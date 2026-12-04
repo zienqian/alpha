@@ -1,0 +1,197 @@
+import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
+import { parseCliArgs } from "./cli-args";
+import { createI18n, namespaces, type Translate } from "./i18n/instance";
+import type { Locale } from "./i18n/locale";
+import { readGitBranch } from "./ui/git-branch";
+
+export interface DoctorCheck {
+  readonly id: string;
+  readonly label: string;
+  readonly status: "ok" | "warn" | "error";
+  readonly detail: string;
+}
+
+export interface DoctorReport {
+  readonly ok: boolean;
+  readonly summary: string;
+  readonly checks: readonly DoctorCheck[];
+}
+
+function expandHome(path: string): string {
+  return path === "~" ? homedir() : /^~[/\\]/.test(path) ? join(homedir(), path.slice(2)) : path;
+}
+
+async function probeBinary(command: string[]): Promise<string | undefined> {
+  try {
+    const proc = Bun.spawn(command, { stdout: "pipe", stderr: "ignore" });
+    const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    if (code !== 0) return undefined;
+    return stdout.split(/\r?\n/)[0]?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function probeServer(
+  databasePath: string,
+  t: Translate,
+): Promise<{ status: "ok" | "warn"; detail: string }> {
+  const descriptorPath = join(dirname(databasePath), `.${basename(databasePath)}.server`, "server.json");
+  if (!existsSync(descriptorPath)) {
+    return { status: "ok", detail: t("cli:doctor.serverIdle") };
+  }
+  try {
+    const raw = JSON.parse(await readFile(descriptorPath, "utf8")) as { origin?: string; token?: string };
+    if (!raw.origin || !raw.token) {
+      return { status: "warn", detail: t("cli:doctor.serverIncomplete", { file: descriptorPath }) };
+    }
+    const response = await fetch(`${raw.origin}/api/info`, {
+      headers: { Authorization: `Bearer ${raw.token}` },
+      signal: AbortSignal.timeout(1500),
+      proxy: false,
+    } as RequestInit);
+    if (!response.ok) {
+      return { status: "warn", detail: t("cli:doctor.serverHttpError", { status: response.status }) };
+    }
+    const info = await response.json() as { protocolVersion?: number };
+    return { status: "ok", detail: t("cli:doctor.serverRunning", { origin: raw.origin, version: info.protocolVersion ?? "?" }) };
+  } catch {
+    return { status: "ok", detail: t("cli:doctor.serverStale") };
+  }
+}
+
+export async function runDoctor(options: {
+  env?: Record<string, string | undefined>;
+  args?: readonly string[];
+  cwd?: string;
+  locale?: Locale;
+} = {}): Promise<DoctorReport> {
+  const env = options.env ?? process.env;
+  const args = options.args ?? [];
+  const cwd = options.cwd ?? process.cwd();
+  const t = createI18n((options.locale ?? { language: "en", formatLocale: "en-US" }).language).getFixedT(null, namespaces);
+  const parsed = parseCliArgs(args);
+  const checks: DoctorCheck[] = [];
+
+  checks.push({
+    id: "runtime",
+    label: t("cli:doctor.runtimeLabel"),
+    status: "ok",
+    detail: `Bun ${Bun.version} (${process.platform}/${process.arch})`,
+  });
+
+  const [gitVersion, rgVersion] = await Promise.all([
+    probeBinary(["git", "--version"]),
+    probeBinary(["rg", "--version"]),
+  ]);
+  checks.push({
+    id: "git",
+    label: t("cli:doctor.gitLabel"),
+    status: gitVersion ? "ok" : "warn",
+    detail: gitVersion ?? t("cli:doctor.gitMissing"),
+  });
+  checks.push({
+    id: "ripgrep",
+    label: t("cli:doctor.rgLabel"),
+    status: rgVersion ? "ok" : "warn",
+    detail: rgVersion ?? t("cli:doctor.rgMissing"),
+  });
+
+  const configDir = resolve(cwd, expandHome(env.ALPHACODE_HOME?.trim() || join(homedir(), ".alphacode")));
+  const configPath = join(configDir, "config.yaml");
+  let defaults: GlobalDefaults = {};
+  if (existsSync(configPath)) {
+    try {
+      const source = await readFile(configPath, "utf8");
+      defaults = parseGlobalConfig(source, configPath);
+      checks.push({ id: "config", label: t("cli:doctor.configLabel"), status: "ok", detail: configPath });
+    } catch (error) {
+      checks.push({
+        id: "config",
+        label: t("cli:doctor.configLabel"),
+        status: "error",
+        detail: error instanceof Error ? error.message : t("cli:doctor.configInvalid", { file: configPath }),
+      });
+    }
+  } else {
+    checks.push({ id: "config", label: t("cli:doctor.configLabel"), status: "warn", detail: t("cli:doctor.configMissing", { file: configPath }) });
+  }
+
+  const workspaceRoot = resolve(cwd, expandHome(parsed.cd ?? env.ALPHACODE_WORKSPACE ?? cwd));
+  const workspaceExists = existsSync(workspaceRoot) && statSync(workspaceRoot).isDirectory();
+  const branch = workspaceExists ? await readGitBranch(workspaceRoot) : undefined;
+  checks.push({
+    id: "workspace",
+    label: t("cli:doctor.workspaceLabel"),
+    status: workspaceExists ? "ok" : "error",
+    detail: workspaceExists ? `${workspaceRoot}${branch ? ` (${branch})` : ""}` : t("cli:doctor.workspaceMissing", { path: workspaceRoot }),
+  });
+
+  const modelId = parsed.model ?? (env.ADK_MODEL !== undefined ? env.ADK_MODEL.trim() : defaults.modelId);
+  checks.push({
+    id: "model",
+    label: t("cli:doctor.modelLabel"),
+    status: modelId ? "ok" : "error",
+    detail: modelId || t("cli:doctor.modelMissing", { file: configPath }),
+  });
+
+  const baseURL = parsed.baseURL ?? env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1";
+  const apiKeyEnv = env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY";
+  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none" : env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false;
+  const hasKey = Boolean(env[apiKeyEnv]?.trim());
+  checks.push({
+    id: "auth",
+    label: t("cli:doctor.authLabel"),
+    status: noAuth || hasKey ? "ok" : "error",
+    detail: noAuth
+      ? t("cli:doctor.authNone", { url: baseURL })
+      : hasKey
+        ? t("cli:doctor.authSet", { url: baseURL, env: apiKeyEnv })
+        : t("cli:doctor.authMissing", { url: baseURL, env: apiKeyEnv }),
+  });
+
+  const globalAgents = join(configDir, "AGENTS.md");
+  const projectAgents = join(workspaceRoot, "AGENTS.md");
+  const agentsParts = [
+    existsSync(globalAgents) ? t("cli:doctor.instructionsGlobal") : undefined,
+    existsSync(projectAgents) ? t("cli:doctor.instructionsProject") : undefined,
+  ].filter(Boolean);
+  checks.push({
+    id: "instructions",
+    label: t("cli:doctor.instructionsLabel"),
+    status: "ok",
+    detail: agentsParts.length ? agentsParts.join(" + ") : t("cli:doctor.instructionsNone"),
+  });
+
+  const databasePath = env.ALPHACODE_DB !== undefined
+    ? resolve(cwd, expandHome(env.ALPHACODE_DB))
+    : resolve(configDir, expandHome(defaults.databasePath ?? "sessions.db"));
+  checks.push({
+    id: "database",
+    label: t("cli:doctor.dbLabel"),
+    status: "ok",
+    detail: existsSync(databasePath) ? databasePath : t("cli:doctor.dbMissing", { path: databasePath }),
+  });
+
+  const serverProbe = await probeServer(databasePath, t);
+  checks.push({ id: "server", label: t("cli:doctor.serverLabel"), status: serverProbe.status, detail: serverProbe.detail });
+
+  const ok = !checks.some(check => check.status === "error");
+  return { ok, summary: ok ? t("cli:doctor.summaryOk") : t("cli:doctor.summaryFail"), checks };
+}
+
+export function formatDoctorReport(report: DoctorReport): string {
+  const icon = (status: DoctorCheck["status"]) => (status === "ok" ? "✓" : status === "warn" ? "!" : "✗");
+  const maxLabel = Math.max(12, ...report.checks.map(check => Bun.stringWidth(check.label)));
+  const lines = report.checks.map(check => {
+    const pad = " ".repeat(Math.max(1, maxLabel - Bun.stringWidth(check.label) + 2));
+    return `  ${icon(check.status)} ${check.label}${pad}${check.detail}`;
+  });
+  lines.push("");
+  lines.push(report.summary);
+  return lines.join("\n");
+}

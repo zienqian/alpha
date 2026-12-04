@@ -20,16 +20,49 @@
   },
   "composer": {
     "busy": "Working… Enter to queue your next message",
+    "busySteer": "Working… Enter to queue · Tab to steer now",
     "queueCount_one": "{{count}} message queued",
     "queueCount_other": "{{count}} messages queued",
-    "placeholder": "Describe your task…"
+    "queuePopHint": "Ctrl+X pop last",
+    "queueSteerHint": "Alt+S steer first",
+    "placeholder": "Describe your task…",
+    "placeholderWide": "Describe your task… (@ files, / commands, ! shell)"
   },
   "commands": {
     "empty": "No matching commands · Esc Back",
+    "scrollHint": "{{current}}/{{total}} · ↑↓ Move · Tab Complete · Enter Run · Esc Back",
+    "argQuery": "[query]",
+    "argModel": "[MODEL]",
+    "argTitle": "TITLE",
+    "argFull": "[full]",
+    "argScope": "[scope]",
+    "argAttach": "PATH",
+    "argMemory": "[on|off|dream]",
+    "argNote": "NOTE",
+    "new": "Start a new session in this workspace",
+    "resume": "Browse and switch to a previous session",
+    "model": "Switch the active model for this session",
+    "rename": "Rename the current session",
+    "status": "Show model, permission, git branch, and context usage",
+    "diff": "Show git status and colored working tree diff",
+    "review": "Ask the agent to review current changes or a scope",
+    "init": "Inspect this repository and create or update AGENTS.md",
+    "copy": "Copy the latest assistant reply to clipboard",
+    "attach": "Attach a local image or file to your next message",
+    "memory": "Inspect, toggle (on/off), or consolidate persistent memory",
+    "remember": "Save a pinned note to persistent memory",
     "web": "Open this live session in your browser",
     "permission": "Choose how tools and commands are approved",
     "skills": "List available skills and loading diagnostics",
-    "compact": "Compact earlier context"
+    "compact": "Compact earlier context",
+    "help": "Show available commands and keyboard shortcuts",
+    "exit": "Save and exit AlphaCode"
+  },
+  "mention": {
+    "header": "@ Files · {{current}}/{{total}} · ↑↓ Move · Tab/Enter Insert · Esc Back",
+    "headerEmpty": "@ Files · Esc Back",
+    "loading": "Indexing workspace files…",
+    "empty": "No files match \"{{query}}\""
   },
   "activity": {
     "waitingModel": "Waiting for model response…",
@@ -38,6 +71,8 @@
     "generatingTool": "Generating tool input",
     "generatedSize": "{{label}} · {{size}} KB received",
     "modelQuiet": "No model output for {{seconds}}s; wait or stop",
+    "retrying": "Retrying in {{seconds}}s (attempt {{attempt}}/{{max}})…",
+    "retryingDetail": "Retrying in {{seconds}}s (attempt {{attempt}}/{{max}} · {{detail}})…",
     "closing": "Saving and exiting…",
     "stopping": "Stopping…",
     "approval": "Waiting for approval",
@@ -47,6 +82,123 @@
     "working": "Working…",
     "reconnecting": "Reconnecting to local server…",
     "compacting": "Compacting context"
+  },
+  "statusBar": {
+    "contextLeft": "{{percent}}% left"
+  },
+  "status": {
+    "title": "Session Status",
+    "model": "Model",
+    "permission": "Permission",
+    "workspace": "Workspace",
+    "session": "Session",
+    "context": "Context",
+    "contextSummary": "~{{used}} / {{limit}} ({{usedPercent}}% used · {{leftPercent}}% left)",
+    "contextUnknown": "Unavailable",
+    "breakdown": "Breakdown",
+    "breakdownSystem": "System {{tokens}}",
+    "breakdownTools": "Tools {{tokens}}",
+    "breakdownSummary": "Summary {{tokens}}",
+    "breakdownMessages": "Messages {{tokens}}",
+    "connection": "Server",
+    "connected": "Connected",
+    "reconnecting": "Reconnecting…"
+  },
+  "help": {
+    "title": "Commands & Shortcuts",
+    "shellSyntax": "!command",
+    "shellDescription": "Run a local shell command in this workspace",
+    "mentionSyntax": "@file",
+    "mentionDescription": "Fuzzy-search and insert a workspace file path",
+    "shortcuts": "Enter Send · Tab Complete/Steer · ↑↓ History · PgUp/PgDn Scroll · Ctrl+O Compact tools · Ctrl+G Editor · Ctrl+X Pop queue · Ctrl+L Clear · Esc Stop · Ctrl+C Exit"
+  },
+  "toolsView": {
+    "compact": "Switched tool output to compact view (Ctrl+O to expand).",
+    "expanded": "Switched tool output to expanded view (Ctrl+O to compact)."
+  },
+  "attach": {
+    "usage": "Usage: /attach PATH (or /attach clear)",
+    "unavailable": "File attachments are unavailable in this mode.",
+    "added": "Attached {{name}} to your next message.",
+    "failed": "Could not attach \"{{path}}\". Check that the file exists and is readable.",
+    "cleared": "Cleared staged attachments.",
+    "staged": "Attached: {{items}} · /attach clear"
+  },
+  "diff": {
+    "title": "Workspace Git Diff",
+    "statusHeading": "Changed files:",
+    "changesHeading": "Diff:",
+    "clean": "Working tree is clean.",
+    "notGitRepo": "Current workspace is not a Git repository.",
+    "fileCount_one": "{{count}} changed file",
+    "fileCount_other": "{{count}} changed files",
+    "truncated": "Preview truncated · PgUp scroll · /diff full for more",
+    "failed": "Could not read Git diff."
+  },
+  "copy": {
+    "empty": "No assistant reply to copy yet.",
+    "success": "Copied {{count}} characters to clipboard.",
+    "failed": "Could not access the system clipboard."
+  },
+  "shell": {
+    "running": "Running…",
+    "noOutput": "(no output)",
+    "exit": "exit {{code}}",
+    "truncated": "output truncated",
+    "failed": "Could not execute local command."
+  },
+  "resume": {
+    "headerWorkspace": "/resume · This workspace",
+    "headerAll": "/resume · All workspaces",
+    "hint": "Tab Scope · ↑↓ Move · Enter Open · Esc Back",
+    "filterLabel": "Filter:",
+    "filterPlaceholder": "Type to filter by title, ID, or message…",
+    "loading": "Loading sessions…",
+    "loadFailed": "Could not load sessions.",
+    "openFailed": "Could not open the selected session.",
+    "empty": "No saved sessions found.",
+    "emptyWorkspace": "No saved sessions in this workspace · Press Tab for all workspaces.",
+    "emptyQuery": "No sessions match your filter.",
+    "current": "current",
+    "running": "running"
+  },
+  "session": {
+    "unavailable": "Session switching is unavailable in this mode.",
+    "startedNew": "Started a new session.",
+    "createFailed": "Could not create a new session."
+  },
+  "model": {
+    "panelTitle": "/model · Session",
+    "panelHint": "↑↓ Move · Enter Apply · Esc Back",
+    "saving": "Saving…",
+    "busy": "Available after this task",
+    "inputLabel": "Model:",
+    "inputPlaceholder": "Type a model ID or choose below…",
+    "useCustom": "Switch to {{modelId}}",
+    "unavailable": "Model switching is unavailable for this session.",
+    "switched": "Switched session model to {{modelId}}.",
+    "failed": "Could not switch model. Wait for the current task to finish and try again."
+  },
+  "memory": {
+    "unavailable": "Memory settings cannot be changed in this mode.",
+    "enabled": "Persistent auto memory enabled.",
+    "disabled": "Persistent auto memory disabled.",
+    "failed": "Could not update memory settings."
+  },
+  "rename": {
+    "usage": "Usage: /rename TITLE",
+    "unavailable": "Renaming is unavailable for this session.",
+    "success": "Session renamed to \"{{title}}\".",
+    "failed": "Could not rename the session."
+  },
+  "time": {
+    "justNow": "just now",
+    "minutesAgo_one": "{{count}}m ago",
+    "minutesAgo_other": "{{count}}m ago",
+    "hoursAgo_one": "{{count}}h ago",
+    "hoursAgo_other": "{{count}}h ago",
+    "daysAgo_one": "{{count}}d ago",
+    "daysAgo_other": "{{count}}d ago"
   },
   "interrupt": " · Esc to interrupt",
   "completion": {

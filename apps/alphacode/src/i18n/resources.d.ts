@@ -11,6 +11,8 @@ export default interface Resources {
       "modelQuiet": "No model output for {{seconds}}s; wait or stop",
       "queued": "Preparing next step…",
       "reconnecting": "Reconnecting to local server…",
+      "retrying": "Retrying in {{seconds}}s (attempt {{attempt}}/{{max}})…",
+      "retryingDetail": "Retrying in {{seconds}}s (attempt {{attempt}}/{{max}} · {{detail}})…",
       "reviewing": "Reviewing results…",
       "saving": "Saving session…",
       "stopping": "Stopping…",
@@ -18,11 +20,42 @@ export default interface Resources {
       "waitingModel": "Waiting for model response…",
       "working": "Working…"
     },
+    "attach": {
+      "added": "Attached {{name}} to your next message.",
+      "cleared": "Cleared staged attachments.",
+      "failed": "Could not attach \"{{path}}\". Check that the file exists and is readable.",
+      "staged": "Attached: {{items}} · /attach clear",
+      "unavailable": "File attachments are unavailable in this mode.",
+      "usage": "Usage: /attach PATH (or /attach clear)"
+    },
     "commands": {
+      "argAttach": "PATH",
+      "argFull": "[full]",
+      "argMemory": "[on|off|dream]",
+      "argModel": "[MODEL]",
+      "argNote": "NOTE",
+      "argQuery": "[query]",
+      "argScope": "[scope]",
+      "argTitle": "TITLE",
+      "attach": "Attach a local image or file to your next message",
       "compact": "Compact earlier context",
+      "copy": "Copy the latest assistant reply to clipboard",
+      "diff": "Show git status and colored working tree diff",
       "empty": "No matching commands · Esc Back",
+      "exit": "Save and exit AlphaCode",
+      "help": "Show available commands and keyboard shortcuts",
+      "init": "Inspect this repository and create or update AGENTS.md",
+      "memory": "Inspect, toggle (on/off), or consolidate persistent memory",
+      "model": "Switch the active model for this session",
+      "new": "Start a new session in this workspace",
       "permission": "Choose how tools and commands are approved",
+      "remember": "Save a pinned note to persistent memory",
+      "rename": "Rename the current session",
+      "resume": "Browse and switch to a previous session",
+      "review": "Ask the agent to review current changes or a scope",
+      "scrollHint": "{{current}}/{{total}} · ↑↓ Move · Tab Complete · Enter Run · Esc Back",
       "skills": "List available skills and loading diagnostics",
+      "status": "Show model, permission, git branch, and context usage",
       "web": "Open this live session in your browser"
     },
     "completion": {
@@ -33,11 +66,63 @@ export default interface Resources {
     },
     "composer": {
       "busy": "Working… Enter to queue your next message",
+      "busySteer": "Working… Enter to queue · Tab to steer now",
       "placeholder": "Describe your task…",
+      "placeholderWide": "Describe your task… (@ files, / commands, ! shell)",
       "queueCount_one": "{{count}} message queued",
-      "queueCount_other": "{{count}} messages queued"
+      "queueCount_other": "{{count}} messages queued",
+      "queuePopHint": "Ctrl+X pop last",
+      "queueSteerHint": "Alt+S steer first"
+    },
+    "copy": {
+      "empty": "No assistant reply to copy yet.",
+      "failed": "Could not access the system clipboard.",
+      "success": "Copied {{count}} characters to clipboard."
+    },
+    "diff": {
+      "changesHeading": "Diff:",
+      "clean": "Working tree is clean.",
+      "failed": "Could not read Git diff.",
+      "fileCount_one": "{{count}} changed file",
+      "fileCount_other": "{{count}} changed files",
+      "notGitRepo": "Current workspace is not a Git repository.",
+      "statusHeading": "Changed files:",
+      "title": "Workspace Git Diff",
+      "truncated": "Preview truncated · PgUp scroll · /diff full for more"
+    },
+    "help": {
+      "mentionDescription": "Fuzzy-search and insert a workspace file path",
+      "mentionSyntax": "@file",
+      "shellDescription": "Run a local shell command in this workspace",
+      "shellSyntax": "!command",
+      "shortcuts": "Enter Send · Tab Complete/Steer · ↑↓ History · PgUp/PgDn Scroll · Ctrl+O Compact tools · Ctrl+G Editor · Ctrl+X Pop queue · Ctrl+L Clear · Esc Stop · Ctrl+C Exit",
+      "title": "Commands & Shortcuts"
     },
     "interrupt": " · Esc to interrupt",
+    "memory": {
+      "disabled": "Persistent auto memory disabled.",
+      "enabled": "Persistent auto memory enabled.",
+      "failed": "Could not update memory settings.",
+      "unavailable": "Memory settings cannot be changed in this mode."
+    },
+    "mention": {
+      "empty": "No files match \"{{query}}\"",
+      "header": "@ Files · {{current}}/{{total}} · ↑↓ Move · Tab/Enter Insert · Esc Back",
+      "headerEmpty": "@ Files · Esc Back",
+      "loading": "Indexing workspace files…"
+    },
+    "model": {
+      "busy": "Available after this task",
+      "failed": "Could not switch model. Wait for the current task to finish and try again.",
+      "inputLabel": "Model:",
+      "inputPlaceholder": "Type a model ID or choose below…",
+      "panelHint": "↑↓ Move · Enter Apply · Esc Back",
+      "panelTitle": "/model · Session",
+      "saving": "Saving…",
+      "switched": "Switched session model to {{modelId}}.",
+      "unavailable": "Model switching is unavailable for this session.",
+      "useCustom": "Switch to {{modelId}}"
+    },
     "newConversation": "New session",
     "note": {
       "incomplete": "Response incomplete",
@@ -53,6 +138,73 @@ export default interface Resources {
       "refused": "Request refused by the model",
       "unknown": "Outcome unknown"
     },
+    "rename": {
+      "failed": "Could not rename the session.",
+      "success": "Session renamed to \"{{title}}\".",
+      "unavailable": "Renaming is unavailable for this session.",
+      "usage": "Usage: /rename TITLE"
+    },
+    "resume": {
+      "current": "current",
+      "empty": "No saved sessions found.",
+      "emptyQuery": "No sessions match your filter.",
+      "emptyWorkspace": "No saved sessions in this workspace · Press Tab for all workspaces.",
+      "filterLabel": "Filter:",
+      "filterPlaceholder": "Type to filter by title, ID, or message…",
+      "headerAll": "/resume · All workspaces",
+      "headerWorkspace": "/resume · This workspace",
+      "hint": "Tab Scope · ↑↓ Move · Enter Open · Esc Back",
+      "loadFailed": "Could not load sessions.",
+      "loading": "Loading sessions…",
+      "openFailed": "Could not open the selected session.",
+      "running": "running"
+    },
+    "session": {
+      "createFailed": "Could not create a new session.",
+      "startedNew": "Started a new session.",
+      "unavailable": "Session switching is unavailable in this mode."
+    },
+    "shell": {
+      "exit": "exit {{code}}",
+      "failed": "Could not execute local command.",
+      "noOutput": "(no output)",
+      "running": "Running…",
+      "truncated": "output truncated"
+    },
+    "status": {
+      "breakdown": "Breakdown",
+      "breakdownMessages": "Messages {{tokens}}",
+      "breakdownSummary": "Summary {{tokens}}",
+      "breakdownSystem": "System {{tokens}}",
+      "breakdownTools": "Tools {{tokens}}",
+      "connected": "Connected",
+      "connection": "Server",
+      "context": "Context",
+      "contextSummary": "~{{used}} / {{limit}} ({{usedPercent}}% used · {{leftPercent}}% left)",
+      "contextUnknown": "Unavailable",
+      "model": "Model",
+      "permission": "Permission",
+      "reconnecting": "Reconnecting…",
+      "session": "Session",
+      "title": "Session Status",
+      "workspace": "Workspace"
+    },
+    "statusBar": {
+      "contextLeft": "{{percent}}% left"
+    },
+    "time": {
+      "daysAgo_one": "{{count}}d ago",
+      "daysAgo_other": "{{count}}d ago",
+      "hoursAgo_one": "{{count}}h ago",
+      "hoursAgo_other": "{{count}}h ago",
+      "justNow": "just now",
+      "minutesAgo_one": "{{count}}m ago",
+      "minutesAgo_other": "{{count}}m ago"
+    },
+    "toolsView": {
+      "compact": "Switched tool output to compact view (Ctrl+O to expand).",
+      "expanded": "Switched tool output to expanded view (Ctrl+O to compact)."
+    },
     "welcome": {
       "description": "Explore a project, fix a bug, or build something new.",
       "tagline": "Code starts here.",
@@ -61,20 +213,57 @@ export default interface Resources {
   },
   "cli": {
     "auth": "ADK_AUTH must be none or api_key. Set the API key in the environment variable named by ADK_API_KEY_ENV.",
-    "help": "AlphaCode {{version}}\n\nUsage: alphacode [--watch] [--lang system|en|zh-CN] [workspace path]\n\n  alphacode              Run the latest source in the current directory\n  alphacode C:/project   Use the specified workspace\n  alphacode --watch      Restart when source files change\n  alphacode --lang zh-CN Use Simplified Chinese\n  alphacode --version    Show the version\n\nThe local server starts automatically and is shared by clients using the same database.\nType /web inside the terminal to open the current session in your browser.\n\nGlobal configuration: ~/.alphacode/config.yaml\nGlobal instructions: ~/.alphacode/AGENTS.md\nSet ALPHACODE_HOME to use a different configuration directory.\nLanguage: --lang > ALPHACODE_LANG > config language > system locale > English.\nEnvironment variables override global configuration; the development launcher also loads the repository's .env.local.",
+    "doctor": {
+      "authLabel": "Provider & Auth",
+      "authMissing": "{{url}} ({{env}} is NOT set)",
+      "authNone": "{{url}} (no auth)",
+      "authSet": "{{url}} ({{env}} is set)",
+      "configInvalid": "Invalid YAML at {{file}}",
+      "configLabel": "Config file",
+      "configMissing": "{{file}} (will be created on first launch)",
+      "dbLabel": "Session DB",
+      "dbMissing": "{{path}} (will be created on first message)",
+      "gitLabel": "Git",
+      "gitMissing": "Not found in PATH (/diff and branch status limited)",
+      "instructionsGlobal": "global AGENTS.md",
+      "instructionsLabel": "Instructions",
+      "instructionsNone": "None found (run /init inside a project to create AGENTS.md)",
+      "instructionsProject": "project AGENTS.md",
+      "modelLabel": "Model",
+      "modelMissing": "Not configured (set ADK_MODEL, --model, or model.id in {{file}})",
+      "rgLabel": "ripgrep",
+      "rgMissing": "Not found in PATH (search and @ mention will use fallback walker)",
+      "runtimeLabel": "Runtime",
+      "serverHttpError": "Local server returned HTTP {{status}}",
+      "serverIdle": "Not running (starts automatically on launch)",
+      "serverIncomplete": "Incomplete server descriptor at {{file}}",
+      "serverLabel": "Local server",
+      "serverRunning": "Running at {{origin}} (protocol v{{version}})",
+      "serverStale": "Stale descriptor (will auto-recover on launch)",
+      "summaryFail": "AlphaCode doctor: found blocking configuration issues.",
+      "summaryOk": "AlphaCode doctor: all required checks passed.",
+      "workspaceLabel": "Workspace",
+      "workspaceMissing": "{{path}} (directory not found)"
+    },
+    "execPromptRequired": "Provide a prompt argument or pipe input via stdin for alphacode exec.",
+    "help": "AlphaCode {{version}}\n\nUsage: alphacode [options] [prompt | workspace]\n       alphacode resume [sessionId | --last] [--all] [prompt]\n       alphacode exec [options] [prompt | -]\n       alphacode review [--base REF] [options] [scope]\n       alphacode doctor [--json]\n\nOptions:\n  -C, --cd DIR                   Use the specified workspace directory\n  -m, --model ID                 Override the model for this session\n  -p, --permission MODE          Set permission mode (ask | auto | full)\n      --full-auto                Shorthand for --permission auto\n      --yolo                     Shorthand for --permission full\n      --base-url URL             Override the provider API base URL\n      --session ID               Resume a specific session ID\n  -i, --image FILE               Attach an image or file (repeatable)\n      --json                     Emit JSONL events (exec/review) or JSON (doctor)\n  -o, --output-last-message FILE Write the final assistant reply to a file (exec/review)\n      --base REF                 Base branch or commit for review\n      --lang LOCALE              UI language (system | en | zh-CN)\n      --watch                    Restart when source files change\n  -v, --version                  Show the version\n  -h, --help                     Show this help\n\nExamples:\n  alphacode                          Start in the current directory\n  alphacode \"Fix failing tests\"      Start and send an initial prompt\n  alphacode -i bug.png \"Fix layout\"  Start with an attached screenshot\n  alphacode -C C:/project            Open a specific workspace\n  alphacode resume --last            Continue the latest session\n  alphacode exec --full-auto \"Fix\"   Run non-interactively and exit\n  alphacode review --base main       Review changes against main\n  alphacode doctor                   Check config, auth, tools, and server\n\nInside the terminal: /help for commands (/new, /resume, /model, /permission, /status, /diff, /review, /init, /copy, /attach, /memory, /remember, /compact, /skills, /web, /exit), @ to mention files, ! to run shell commands.\n\nGlobal configuration: ~/.alphacode/config.yaml\nGlobal instructions: ~/.alphacode/AGENTS.md\nSet ALPHACODE_HOME to use a different configuration directory.\nPrecedence: CLI flags > environment variables > config.yaml > built-in defaults.",
     "incompatible": "An incompatible AlphaCode server is running for this database. Close its clients and restart after it exits.",
     "initFailed": "{{file}}: Could not initialize the global configuration directory. Check directory permissions.",
+    "invalidBaseUrl": "--base-url must be a valid http:// or https:// URL.",
     "invalidConfig": "{{file}}: Invalid {{field}} configuration. Check field names, types, and allowed values.",
     "invalidLanguage": "{{source}} must be system, en, or zh-CN.",
     "invalidYaml": "{{file}}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.",
+    "missingOptionValue": "Option {{option}} requires a value.",
     "modelRequired": "Set ADK_MODEL or model.id in {{file}}.",
     "notFile": "{{file}}: Expected a regular file.",
-    "permission": "ALPHACODE_PERMISSION must be ask, auto, or full.",
+    "permission": "Permission mode must be ask, auto, or full.",
     "readFailed": "{{file}}: Could not read file. Check file permissions and UTF-8 encoding.",
+    "resumeNoSession": "No previous session found for this workspace; started a new session.",
     "serverStart": "Could not start the local AlphaCode server.",
     "serverTimeout": "Local server did not become ready. Inspect {{file}}; an existing owner may still be starting.",
     "tooLarge": "{{file}}: File exceeds the {{limit}} KiB limit.",
-    "usage": "Usage: alphacode [--lang system|en|zh-CN] [workspace path]"
+    "unknownOption": "Unknown option: {{option}}",
+    "usage": "Usage: alphacode [options] [prompt | workspace] | alphacode resume | alphacode exec | alphacode review | alphacode doctor"
   },
   "common": {
     "ready": "Ready"
@@ -89,23 +278,31 @@ export default interface Resources {
     "unsaved": "Session not saved. Saving will be retried on exit."
   },
   "permissions": {
-    "approveCommand": "Run this command? [y] / [n]",
-    "approveTool": "Run this tool? [y] / [n]",
+    "approveCommand": "Run this command?",
+    "approveTool": "Run this tool?",
     "ask": {
       "description": "Ask before running commands; allow workspace file tools",
-      "name": "Ask for approval"
+      "name": "Ask for approval",
+      "short": "Ask"
     },
     "auto": {
       "description": "Auto-approve predefined routine commands; ask before other commands",
-      "name": "Auto approval"
+      "name": "Auto approval",
+      "short": "Auto"
     },
     "busy": "/permission · Available after this task",
+    "choiceAllow": "Allow once",
+    "choiceAuto": "Allow and switch session to Auto approval",
+    "choiceDeny": "Deny",
+    "compactHint": "[y] Allow · [a] Allow + Auto · [n] Deny",
     "full": {
       "description": "Allow all tools and commands with current process permissions",
-      "name": "Full access"
+      "name": "Full access",
+      "short": "Full"
     },
     "hint": "/permission · Session · ↑↓ · Enter Apply · Esc Back",
-    "saving": "/permission · Saving…"
+    "saving": "/permission · Saving…",
+    "switchedToAuto": "Session permission mode switched to Auto approval."
   },
   "skills": {
     "compactResult": "Context compacted. Full conversation history is preserved.",

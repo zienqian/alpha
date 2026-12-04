@@ -20,15 +20,48 @@
   },
   "composer": {
     "busy": "处理中…按 Enter 将下一条消息加入队列",
+    "busySteer": "处理中…按 Enter 排队 · Tab 立即插话",
     "queueCount_other": "{{count}} 条消息排队中",
-    "placeholder": "描述任务…"
+    "queuePopHint": "Ctrl+X 撤回队尾",
+    "queueSteerHint": "Alt+S 插话队首",
+    "placeholder": "描述任务…",
+    "placeholderWide": "描述任务…（@ 引用文件，/ 命令，! 本地命令）"
   },
   "commands": {
     "empty": "无匹配命令 · Esc 返回",
+    "scrollHint": "{{current}}/{{total}} · ↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 返回",
+    "argQuery": "[关键词]",
+    "argModel": "[模型ID]",
+    "argTitle": "标题",
+    "argFull": "[full]",
+    "argScope": "[范围]",
+    "argAttach": "路径",
+    "argMemory": "[on|off|dream]",
+    "argNote": "笔记",
+    "new": "在当前工作区开启新会话",
+    "resume": "浏览并切换到历史会话",
+    "model": "切换当前会话使用的模型",
+    "rename": "重命名当前会话",
+    "status": "查看模型、权限、Git 分支与上下文占用",
+    "diff": "查看 Git 状态与彩色代码差异",
+    "review": "让 Agent 审查当前代码改动或指定范围",
+    "init": "扫描仓库并在项目根目录生成或更新 AGENTS.md",
+    "copy": "复制最新一条助手回复到剪贴板",
+    "attach": "附加本地图片或文件到下一条消息",
+    "memory": "查看、开关（on/off）或整理持久化记忆",
+    "remember": "向持久化记忆写入一条固定笔记",
     "web": "在浏览器中打开当前实时会话",
     "permission": "选择工具和命令的审批方式",
     "skills": "列出可用技能和加载诊断",
-    "compact": "压缩较早的上下文"
+    "compact": "压缩较早的上下文",
+    "help": "查看全部命令与快捷键",
+    "exit": "保存并退出 AlphaCode"
+  },
+  "mention": {
+    "header": "@ 文件 · {{current}}/{{total}} · ↑↓ 选择 · Tab/Enter 插入 · Esc 返回",
+    "headerEmpty": "@ 文件 · Esc 返回",
+    "loading": "正在索引工作区文件…",
+    "empty": "没有匹配“{{query}}”的文件"
   },
   "activity": {
     "waitingModel": "等待模型响应…",
@@ -37,6 +70,8 @@
     "generatingTool": "正在生成工具输入",
     "generatedSize": "{{label}} · 已接收 {{size}} KB",
     "modelQuiet": "模型已 {{seconds}} 秒没有新输出，可等待或停止",
+    "retrying": "{{seconds}}s 后重试（第 {{attempt}}/{{max}} 次）…",
+    "retryingDetail": "{{seconds}}s 后重试（第 {{attempt}}/{{max}} 次 · {{detail}}）…",
     "closing": "正在保存并退出…",
     "stopping": "正在停止…",
     "approval": "等待审批",
@@ -46,6 +81,119 @@
     "working": "正在处理…",
     "reconnecting": "正在重新连接本地服务…",
     "compacting": "正在压缩上下文"
+  },
+  "statusBar": {
+    "contextLeft": "剩余 {{percent}}%"
+  },
+  "status": {
+    "title": "会话状态",
+    "model": "模型",
+    "permission": "权限",
+    "workspace": "工作区",
+    "session": "会话",
+    "context": "上下文",
+    "contextSummary": "~{{used}} / {{limit}}（已用 {{usedPercent}}% · 剩余 {{leftPercent}}%）",
+    "contextUnknown": "暂不可用",
+    "breakdown": "构成",
+    "breakdownSystem": "系统 {{tokens}}",
+    "breakdownTools": "工具 {{tokens}}",
+    "breakdownSummary": "摘要 {{tokens}}",
+    "breakdownMessages": "消息 {{tokens}}",
+    "connection": "本地服务",
+    "connected": "已连接",
+    "reconnecting": "正在重连…"
+  },
+  "help": {
+    "title": "命令与快捷键",
+    "shellSyntax": "!命令",
+    "shellDescription": "在当前工作区直接执行本地 Shell 命令",
+    "mentionSyntax": "@文件",
+    "mentionDescription": "模糊搜索并插入工作区文件路径",
+    "shortcuts": "Enter 发送 · Tab 补全/插话 · ↑↓ 历史 · PgUp/PgDn 滚动 · Ctrl+O 折叠工具 · Ctrl+G 外部编辑器 · Ctrl+X 撤回队列 · Ctrl+L 清卡片 · Esc 中断 · Ctrl+C 退出"
+  },
+  "toolsView": {
+    "compact": "已切换为紧凑工具视图（按 Ctrl+O 展开）。",
+    "expanded": "已切换为展开工具视图（按 Ctrl+O 折叠）。"
+  },
+  "attach": {
+    "usage": "用法：/attach 路径（或 /attach clear）",
+    "unavailable": "当前模式不支持文件附件。",
+    "added": "已附加 {{name}} 到下一条消息。",
+    "failed": "无法附加“{{path}}”，请检查文件是否存在且可读。",
+    "cleared": "已清空待发送附件。",
+    "staged": "已附加：{{items}} · /attach clear 清空"
+  },
+  "diff": {
+    "title": "工作区 Git 差异",
+    "statusHeading": "变更文件：",
+    "changesHeading": "差异详情：",
+    "clean": "工作区干净，暂无未提交改动。",
+    "notGitRepo": "当前工作区不是 Git 仓库。",
+    "fileCount_other": "共 {{count}} 个变更文件",
+    "truncated": "预览已截断 · PgUp 上翻 · /diff full 查看更多",
+    "failed": "无法读取 Git 差异。"
+  },
+  "copy": {
+    "empty": "暂无可复制的助手回复。",
+    "success": "已复制 {{count}} 个字符到剪贴板。",
+    "failed": "无法访问系统剪贴板。"
+  },
+  "shell": {
+    "running": "正在执行…",
+    "noOutput": "（无输出）",
+    "exit": "退出码 {{code}}",
+    "truncated": "输出已截断",
+    "failed": "无法执行本地命令。"
+  },
+  "resume": {
+    "headerWorkspace": "/resume · 当前工作区",
+    "headerAll": "/resume · 全部工作区",
+    "hint": "Tab 切换范围 · ↑↓ 选择 · Enter 打开 · Esc 返回",
+    "filterLabel": "筛选：",
+    "filterPlaceholder": "输入标题、ID 或消息关键词…",
+    "loading": "正在加载历史会话…",
+    "loadFailed": "无法加载历史会话。",
+    "openFailed": "无法打开所选会话。",
+    "empty": "暂无已保存的历史会话。",
+    "emptyWorkspace": "当前工作区暂无历史会话 · 按 Tab 查看全部工作区。",
+    "emptyQuery": "没有匹配的会话。",
+    "current": "当前",
+    "running": "运行中"
+  },
+  "session": {
+    "unavailable": "当前模式不支持切换会话。",
+    "startedNew": "已开启新会话。",
+    "createFailed": "无法创建新会话。"
+  },
+  "model": {
+    "panelTitle": "/model · 当前会话",
+    "panelHint": "↑↓ 选择 · Enter 应用 · Esc 返回",
+    "saving": "正在保存…",
+    "busy": "本次任务结束后可用",
+    "inputLabel": "模型：",
+    "inputPlaceholder": "输入模型 ID 或从下方选择…",
+    "useCustom": "切换为 {{modelId}}",
+    "unavailable": "当前会话不支持切换模型。",
+    "switched": "已将当前会话模型切换为 {{modelId}}。",
+    "failed": "无法切换模型，请等待当前任务结束后重试。"
+  },
+  "memory": {
+    "unavailable": "当前模式无法修改记忆设置。",
+    "enabled": "已开启持久化自动记忆。",
+    "disabled": "已关闭持久化自动记忆。",
+    "failed": "无法更新记忆设置。"
+  },
+  "rename": {
+    "usage": "用法：/rename 标题",
+    "unavailable": "当前会话不支持重命名。",
+    "success": "会话已重命名为“{{title}}”。",
+    "failed": "无法重命名当前会话。"
+  },
+  "time": {
+    "justNow": "刚刚",
+    "minutesAgo_other": "{{count}} 分钟前",
+    "hoursAgo_other": "{{count}} 小时前",
+    "daysAgo_other": "{{count}} 天前"
   },
   "interrupt": " · esc 中断",
   "completion": {

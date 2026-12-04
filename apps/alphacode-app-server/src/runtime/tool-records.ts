@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ToolResultMessage } from "@alpha/adk/core";
-import type { ToolRecord } from "../chat/contracts";
+import type { ToolDiffLine, ToolDiffPreview, ToolRecord } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
 const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context"]);
@@ -20,6 +20,58 @@ export function displayText(value: unknown, limit = 160): string {
   return characters.length > limit ? `${characters.slice(0, limit - 1).join("")}…` : text;
 }
 
+function clipDiffLine(line: string): string {
+  const clean = plain(line).replace(/\t/g, "  ");
+  const chars = Array.from(clean);
+  return chars.length > 200 ? `${chars.slice(0, 199).join("")}…` : clean;
+}
+
+function buildEditDiff(oldText: string, newText: string, maxLines = 16): ToolDiffPreview {
+  const oldLines = plain(oldText).split("\n");
+  const newLines = plain(newText).split("\n");
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix
+    && suffix < newLines.length - prefix
+    && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const removedSlice = oldLines.slice(prefix, oldLines.length - suffix);
+  const addedSlice = newLines.slice(prefix, newLines.length - suffix);
+  const all: ToolDiffLine[] = [];
+  if (prefix > 0) {
+    const ctx = oldLines[prefix - 1];
+    if (ctx !== undefined) all.push({ kind: "context", text: clipDiffLine(ctx) });
+  }
+  for (const line of removedSlice) all.push({ kind: "remove", text: clipDiffLine(line) });
+  for (const line of addedSlice) all.push({ kind: "add", text: clipDiffLine(line) });
+  if (suffix > 0) {
+    const ctx = oldLines[oldLines.length - suffix];
+    if (ctx !== undefined) all.push({ kind: "context", text: clipDiffLine(ctx) });
+  }
+  return {
+    lines: all.slice(0, maxLines),
+    added: addedSlice.length,
+    removed: removedSlice.length,
+    truncated: all.length > maxLines,
+  };
+}
+
+function buildCreateDiff(content: string, maxLines = 14): ToolDiffPreview {
+  const lines = plain(content).split("\n");
+  return {
+    lines: lines.slice(0, maxLines).map(line => ({ kind: "add" as const, text: clipDiffLine(line) })),
+    added: lines.length,
+    removed: 0,
+    truncated: lines.length > maxLines,
+  };
+}
+
 export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const name = displayText(call.name, 80), args = call.arguments;
   const command = call.name === "run_command" ? displayText(args.command, 512) : undefined;
@@ -33,10 +85,16 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "search" ? `Search: ${target}`
     : call.name === "list_files" ? `List files: ${path || "."}` : `Run tool: ${name}`;
   const description = displayText(args.description);
+  const diff = call.name === "edit_file" && typeof args.oldText === "string" && typeof args.newText === "string"
+    ? buildEditDiff(args.oldText, args.newText)
+    : call.name === "create_file" && typeof args.content === "string"
+      ? buildCreateDiff(args.content)
+      : undefined;
   return {
     id: `${assistantId}:${call.id}`, assistantId, callId: call.id, name, target,
     description: description || displayText(fallback), descriptionSource: description ? "model" : "fallback",
     command, path, cwd: displayText(args.cwd, 256) || undefined, status: "queued",
+    ...(diff ? { diff } : {}),
   };
 }
 

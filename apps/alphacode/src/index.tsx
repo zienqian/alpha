@@ -1,26 +1,114 @@
-import { ConfigurationError, loadConfig } from "./config";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+function resolveUserPath(baseDir: string, input: string): string {
+  const expanded = input === "~" ? homedir() : /^~[/\\]/.test(input) ? join(homedir(), input.slice(2)) : input;
+  return resolve(baseDir, expanded);
+}
+import { ConfigurationError, loadCliContext } from "./config";
+import { parseCliArgs } from "./cli-args";
+import { formatDoctorReport, runDoctor } from "./doctor";
+import { readStdinPrompt, runExec } from "./exec";
+import { buildReviewPrompt } from "./prompts";
 import { errorCode } from "@alpha/alphacode-app-server/errors";
 import { bootstrapTranslator, configurationMessage, startupLocale } from "./i18n/bootstrap";
 import { resolveLocale } from "./i18n/locale";
 import { resolveCliLocale } from "./i18n/preferences";
 import { version } from "../package.json";
 
+const rawArgs = process.argv.slice(2);
+const doubleDashIndex = rawArgs.indexOf("--");
+const preSeparatorArgs = doubleDashIndex === -1 ? rawArgs : rawArgs.slice(0, doubleDashIndex);
 let locale = resolveLocale("system", [process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale]);
 try {
-  locale = await startupLocale(process.env, process.argv.slice(2));
-  if (process.argv.slice(2).some(arg => arg === "--help" || arg === "-h")) {
+  locale = await startupLocale(process.env, rawArgs);
+  if (preSeparatorArgs.some(arg => arg === "--help" || arg === "-h")) {
     console.log(bootstrapTranslator(locale)("help", { version }));
-  } else if (process.argv.slice(2).some(arg => arg === "--version" || arg === "-v")) {
+  } else if (preSeparatorArgs.some(arg => arg === "--version" || arg === "-v")) {
     console.log(`alphacode ${version}`);
   } else {
-    const config = await loadConfig();
-    locale = resolveCliLocale(process.env, process.argv.slice(2), config.language);
-    const [{ connectApplication }, { runTerminal }] = await Promise.all([import("@alpha/alphacode-app-server/client"), import("./ui/terminal")]);
-    const chat = await connectApplication(config);
-    try {
-      await runTerminal(chat, locale);
-    } finally {
-      await chat.close();
+    const parsedArgs = parseCliArgs(rawArgs);
+    if (parsedArgs.command === "doctor") {
+      const report = await runDoctor({ env: process.env, args: rawArgs, cwd: process.cwd(), locale });
+      console.log(parsedArgs.json ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
+      process.exitCode = report.ok ? 0 : 1;
+    } else if (parsedArgs.command === "exec" || parsedArgs.command === "review") {
+      const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);
+      let prompt = initialPrompt;
+      if (parsedArgs.command === "review") {
+        prompt = buildReviewPrompt({ base: parsedArgs.reviewBase, scope: initialPrompt });
+      } else if (!prompt || prompt === "-") {
+        prompt = await readStdinPrompt();
+      }
+      if (!prompt?.trim()) {
+        throw new ConfigurationError("Provide a prompt argument or pipe input via stdin for alphacode exec.", {
+          code: "EXEC_PROMPT_REQUIRED",
+        });
+      }
+      const { connectWorkspace } = await import("@alpha/alphacode-app-server/client");
+      const { chat } = await connectWorkspace(config);
+      try {
+        const attachmentPaths = parsedArgs.attachments.map(item => resolveUserPath(process.cwd(), item));
+        const attachments = attachmentPaths.length && chat.uploadFiles
+          ? await chat.uploadFiles(attachmentPaths)
+          : undefined;
+        const result = await runExec(chat, prompt, {
+          json: parsedArgs.json,
+          outputLastMessage: parsedArgs.outputLastMessage,
+          attachments,
+          cwd: process.cwd(),
+        });
+        process.exitCode = result.exitCode;
+      } finally {
+        await chat.close();
+      }
+    } else {
+      const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);
+      locale = resolveCliLocale(process.env, rawArgs, config.language);
+      const [{ connectWorkspace }, { runTerminal }] = await Promise.all([
+        import("@alpha/alphacode-app-server/client"),
+        import("./ui/terminal"),
+      ]);
+      const { chat: initialChat, manager } = await connectWorkspace(config);
+      let activeChat = initialChat;
+      let initialResume: { open: boolean; all?: boolean } | undefined;
+      let initialBanner: string | undefined;
+
+      try {
+        if (parsedArgs.command === "resume") {
+          if (parsedArgs.resume.sessionId) {
+            activeChat = await manager.openSession(parsedArgs.resume.sessionId);
+            await initialChat.close();
+          } else if (parsedArgs.resume.last) {
+            const sessions = await manager.listSessions();
+            const candidate = sessions.find(item => item.id !== initialChat.sessionId
+              && (parsedArgs.resume.all || item.projectId === manager.projectId || item.workspaceRoot === manager.workspaceRoot));
+            if (candidate) {
+              activeChat = await manager.openSession(candidate.id);
+              await initialChat.close();
+            } else {
+              initialBanner = bootstrapTranslator(locale)("resumeNoSession");
+            }
+          } else {
+            initialResume = { open: true, all: parsedArgs.resume.all };
+          }
+        }
+        const attachmentPaths = parsedArgs.attachments.map(item => resolveUserPath(process.cwd(), item));
+        const initialAttachments = attachmentPaths.length && activeChat.uploadFiles
+          ? await activeChat.uploadFiles(attachmentPaths)
+          : undefined;
+        await runTerminal(activeChat, locale, {
+          manager,
+          historyPath: config.configDirectory ? join(config.configDirectory, "history.jsonl") : undefined,
+          initialPrompt,
+          initialAttachments,
+          initialResume,
+          initialBanner,
+          onChatChange: next => { activeChat = next; },
+        });
+      } finally {
+        await activeChat.close();
+      }
     }
   }
 } catch (error) {

@@ -1,60 +1,521 @@
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/react";
-import type { Chat } from "@alpha/alphacode-app-server/contracts";
-import { ApprovalPanel } from "./components/approval-panel";
+import type { Chat, ChatAttachment, SessionManager } from "@alpha/alphacode-app-server/contracts";
+import { ApprovalPanel, type ApprovalDecision } from "./components/approval-panel";
 import { Composer } from "./components/composer";
 import { ComposerStatus } from "./components/composer-status";
 import { Conversation } from "./components/conversation";
+import { ModelPanel } from "./components/model-panel";
+import { ResumePanel } from "./components/resume-panel";
 import { StatusBar } from "./components/status-bar";
+import { copyToClipboard } from "./clipboard";
+import { parseLocalCommand } from "./commands";
+import { openExternalEditor } from "./external-editor";
+import { buildInitPrompt, buildReviewPrompt } from "../prompts";
+import { readGitBranch } from "./git-branch";
 import { useChatKeyboard } from "./keyboard";
+import { buildDiffCard, buildHelpCard, buildShellCard, buildShellRunningCard, buildStatusCard } from "./local-cards";
+import type { LocalEntry } from "./local-entries";
+import { readGitDiffSnapshot } from "./local-git";
+import { runLocalShellCommand } from "./local-shell";
+import { createPromptHistory } from "./prompt-history";
 import { colors } from "./theme";
 import { useTranslation } from "../i18n/react";
 import { presentNotice } from "../i18n/presentation";
 
-export function App(props: { chat: Chat; onExit: () => void }) {
+export interface InitialResumeOptions {
+  readonly open: boolean;
+  readonly all?: boolean;
+  readonly query?: string;
+}
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${bytes} B`;
+}
+
+function expandUserPath(workspaceRoot: string, rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === "~") return homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join(homedir(), trimmed.slice(2));
+  return resolve(workspaceRoot, trimmed);
+}
+
+export function App(props: {
+  chat: Chat;
+  manager?: SessionManager;
+  historyPath?: string;
+  initialPrompt?: string;
+  initialAttachments?: readonly ChatAttachment[];
+  initialResume?: InitialResumeOptions;
+  initialBanner?: string;
+  onChatChange?: (next: Chat) => void;
+  onCopyText?: (text: string) => Promise<boolean>;
+  onEditExternal?: (draft: string) => Promise<string | undefined>;
+  onExit: () => void;
+}) {
   const { t } = useTranslation();
+  const [switched, setSwitched] = useState<{ from: Chat; to: Chat } | undefined>(undefined);
+  const chat = switched?.from === props.chat ? switched.to : props.chat;
   const chatStore = useMemo(() => {
-    let snapshot = props.chat.state;
+    let snapshot = chat.state;
     return {
       getSnapshot: () => snapshot,
       subscribe(notify: () => void) {
-        const unsubscribe = props.chat.subscribe(next => { snapshot = next; notify(); });
-        snapshot = props.chat.state;
+        const unsubscribe = chat.subscribe(next => { snapshot = next; notify(); });
+        snapshot = chat.state;
         return unsubscribe;
       },
     };
-  }, [props.chat]);
+  }, [chat]);
   const state = useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot);
   const queuedRequests = state.queuedRequests ?? [];
   const dimensions = useTerminalDimensions();
+  const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   const commandOpen = useRef(false);
+  const [resumePanel, setResumePanel] = useState<{ query: string; all: boolean } | undefined>(
+    props.initialResume?.open ? { query: props.initialResume.query ?? "", all: Boolean(props.initialResume.all) } : undefined,
+  );
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [recentModels, setRecentModels] = useState<readonly string[]>(() => (chat.modelId ? [chat.modelId] : []));
+  const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>(() =>
+    props.initialBanner ? [{ id: "initial-banner", kind: "notice", text: props.initialBanner, tone: "muted" }] : [],
+  );
+  const [compactTools, setCompactTools] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<readonly ChatAttachment[]>(() => props.initialAttachments ?? []);
+  const pendingAutoPermissionRef = useRef(false);
+  const [gitBranch, setGitBranch] = useState<string | undefined>(undefined);
+  const [externalDraft, setExternalDraft] = useState<{ text: string; nonce: number; replace?: boolean } | undefined>(undefined);
+  const historyStore = useMemo(() => createPromptHistory(props.historyPath), [props.historyPath]);
+  const [historyEntries, setHistoryEntries] = useState<readonly string[]>(() => historyStore.entries);
+  const nextLocalId = useRef(1);
+  const sentInitialPrompt = useRef(false);
+
+  const appendLocal = useCallback((entry: Omit<LocalEntry, "id">) => {
+    const id = `entry-${nextLocalId.current++}`;
+    setLocalEntries(prev => [...prev, { ...entry, id }]);
+    return id;
+  }, []);
+
+  const replaceLocal = useCallback((id: string, next: LocalEntry) => {
+    setLocalEntries(prev => prev.map(item => (item.id === id ? next : item)));
+  }, []);
+
+  useEffect(() => {
+    if (localEntries.length === 0) return;
+    const box = scrollRef.current;
+    if (box) box.scrollTo(box.scrollHeight);
+  }, [localEntries]);
+
+  useEffect(() => {
+    let active = true;
+    void historyStore.load().then(entries => {
+      if (active) setHistoryEntries([...entries]);
+    });
+    return () => { active = false; };
+  }, [historyStore]);
+
+  useEffect(() => {
+    let active = true;
+    void readGitBranch(chat.workspaceRoot).then(branch => {
+      if (active) setGitBranch(branch);
+    });
+    return () => { active = false; };
+  }, [chat.workspaceRoot]);
+
+  useEffect(() => {
+    if (!chat.modelId) return;
+    setRecentModels(prev => (prev.includes(chat.modelId) ? prev : [chat.modelId, ...prev.slice(0, 7)]));
+  }, [chat.modelId]);
+
+  // Apply deferred switch to Auto approval once the active turn settles.
+  useEffect(() => {
+    if (!pendingAutoPermissionRef.current || state.busy || !state.canSend || state.closing || state.settingsSaving) return;
+    pendingAutoPermissionRef.current = false;
+    if (state.permissionMode === "ask") {
+      void chat.setPermissionMode("auto").then(ok => {
+        if (ok) appendLocal({ kind: "notice", text: t("permissions:switchedToAuto"), tone: "success" });
+      });
+    }
+  }, [state.busy, state.canSend, state.closing, state.settingsSaving, state.permissionMode, chat, appendLocal, t]);
+
+  useEffect(() => {
+    const prompt = props.initialPrompt?.trim();
+    if (!prompt || sentInitialPrompt.current || resumePanel) return;
+    if (!state.canSend || state.closing) return;
+    sentInitialPrompt.current = true;
+    const staged = pendingAttachments;
+    if (staged.length > 0) setPendingAttachments([]);
+    historyStore.push(prompt);
+    setHistoryEntries([...historyStore.entries]);
+    void chat.send(prompt, undefined, staged.length ? staged : undefined);
+  }, [props.initialPrompt, resumePanel, state.canSend, state.closing, chat, historyStore, pendingAttachments]);
+
+  const handleScroll = useCallback((delta: "pageUp" | "pageDown" | "lineUp" | "lineDown" | "top" | "bottom") => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const page = Math.max(4, Math.floor((dimensions.height - 8) * 0.75));
+    if (delta === "pageUp") box.scrollBy(-page);
+    else if (delta === "pageDown") box.scrollBy(page);
+    else if (delta === "lineUp") box.scrollBy(-2);
+    else if (delta === "lineDown") box.scrollBy(2);
+    else if (delta === "top") box.scrollTo(0);
+    else if (delta === "bottom") box.scrollTo(box.scrollHeight);
+  }, [dimensions.height]);
+
+  const handlePopQueued = useCallback(() => {
+    const last = queuedRequests.at(-1);
+    if (!last || !chat.cancelQueued) return;
+    void chat.cancelQueued(last.requestId).then(ok => {
+      if (ok) setExternalDraft(prev => ({ text: last.input, nonce: (prev?.nonce ?? 0) + 1 }));
+    });
+  }, [queuedRequests, chat]);
+
+  const handleSteerFirstQueued = useCallback(() => {
+    const first = queuedRequests[0];
+    if (!first || !chat.steerQueued) return;
+    void chat.steerQueued(first.requestId);
+  }, [queuedRequests, chat]);
+
+  const handleToggleCompactTools = useCallback(() => {
+    setCompactTools(prev => {
+      const next = !prev;
+      appendLocal({ kind: "notice", text: t(next ? "chat:toolsView.compact" : "chat:toolsView.expanded"), tone: "muted" });
+      return next;
+    });
+  }, [appendLocal, t]);
+
+  const handleApprovalDecide = useCallback((decision: ApprovalDecision) => {
+    if (decision === "allow-auto") {
+      pendingAutoPermissionRef.current = true;
+      chat.answerApproval(true);
+    } else {
+      chat.answerApproval(decision === "allow");
+    }
+  }, [chat]);
+
+  const handleOpenEditor = useCallback((currentDraft: string) => {
+    const editFn = props.onEditExternal ?? (draft => openExternalEditor(draft));
+    void editFn(currentDraft).then(updated => {
+      if (updated !== undefined) {
+        setExternalDraft(prev => ({ text: updated, nonce: (prev?.nonce ?? 0) + 1, replace: true }));
+      }
+    });
+  }, [props.onEditExternal]);
+
   const setCommandOpen = useCallback((open: boolean) => { commandOpen.current = open; }, []);
-  useChatKeyboard(props.chat, props.onExit, () => commandOpen.current);
+  useChatKeyboard(chat, props.onExit, {
+    commandOpen: () => commandOpen.current || Boolean(resumePanel) || modelPanelOpen,
+    onScroll: handleScroll,
+    onClearLocal: () => setLocalEntries([]),
+    onToggleCompactTools: handleToggleCompactTools,
+    onPopQueued: handlePopQueued,
+    onSteerFirstQueued: handleSteerFirstQueued,
+  });
+
+  const switchToChat = useCallback((nextChat: Chat, noticeText?: string) => {
+    const previous = chat;
+    setResumePanel(undefined);
+    setModelPanelOpen(false);
+    setPendingAttachments([]);
+    setLocalEntries(noticeText ? [{ id: `entry-${nextLocalId.current++}`, kind: "notice", text: noticeText, tone: "success" }] : []);
+    setSwitched({ from: props.chat, to: nextChat });
+    props.onChatChange?.(nextChat);
+    if (previous !== nextChat) void previous.close();
+  }, [chat, props]);
+
+  const switchModel = useCallback((nextModelId: string) => {
+    const trimmed = nextModelId.trim();
+    if (!trimmed) return;
+    if (trimmed === chat.modelId) {
+      setModelPanelOpen(false);
+      return;
+    }
+    if (!chat.setModelId) {
+      setModelPanelOpen(false);
+      appendLocal({ kind: "notice", text: t("chat:model.unavailable"), tone: "warning" });
+      return;
+    }
+    setModelSaving(true);
+    void chat.setModelId(trimmed).then(
+      ok => {
+        setModelSaving(false);
+        setModelPanelOpen(false);
+        if (ok) {
+          setRecentModels(prev => [trimmed, ...prev.filter(item => item !== trimmed)].slice(0, 8));
+          appendLocal({ kind: "notice", text: t("chat:model.switched", { modelId: trimmed }), tone: "success" });
+        } else {
+          appendLocal({ kind: "notice", text: t("chat:model.failed"), tone: "error" });
+        }
+      },
+      () => {
+        setModelSaving(false);
+        setModelPanelOpen(false);
+        appendLocal({ kind: "notice", text: t("chat:model.failed"), tone: "error" });
+      },
+    );
+  }, [chat, appendLocal, t]);
+
+  const handleOpenSession = useCallback(async (sessionId: string) => {
+    if (!props.manager) return;
+    if (sessionId === chat.sessionId) {
+      setResumePanel(undefined);
+      return;
+    }
+    try {
+      const nextChat = await props.manager.openSession(sessionId);
+      switchToChat(nextChat);
+    } catch {
+      setResumePanel(undefined);
+      appendLocal({ kind: "notice", text: t("chat:resume.openFailed"), tone: "error" });
+    }
+  }, [props.manager, chat.sessionId, switchToChat, appendLocal, t]);
+
+  const recordHistory = useCallback((text: string) => {
+    historyStore.push(text);
+    setHistoryEntries([...historyStore.entries]);
+  }, [historyStore]);
+
+  const handleSteer = useCallback((text: string) => {
+    if (!chat.steer) return;
+    const staged = pendingAttachments;
+    if (staged.length > 0) setPendingAttachments([]);
+    recordHistory(text);
+    void chat.steer(text, staged.length ? staged : undefined);
+  }, [chat, pendingAttachments, recordHistory]);
+
+  const handleSubmit = useCallback((text: string) => {
+    const local = parseLocalCommand(text);
+    if (!local) {
+      const staged = pendingAttachments;
+      if (staged.length > 0) setPendingAttachments([]);
+      if (text.trim()) recordHistory(text);
+      void chat.send(text, undefined, staged.length ? staged : undefined);
+      return;
+    }
+    switch (local.kind) {
+      case "exit":
+        props.onExit();
+        return;
+      case "help":
+        appendLocal(buildHelpCard(`help-${nextLocalId.current}`, t));
+        return;
+      case "status":
+        appendLocal(buildStatusCard(`status-${nextLocalId.current}`, t, chat, state, gitBranch));
+        return;
+      case "diff":
+        void readGitDiffSnapshot(chat.workspaceRoot, local.full ? 200 : 50).then(
+          snapshot => appendLocal(buildDiffCard(`diff-${nextLocalId.current}`, t, snapshot)),
+          () => appendLocal({ kind: "notice", text: t("chat:diff.failed"), tone: "error" }),
+        );
+        return;
+      case "init":
+        recordHistory(text);
+        void chat.send(buildInitPrompt());
+        return;
+      case "review":
+        recordHistory(text);
+        if (chat.skills?.some(skill => skill.userInvocable && skill.name.toLowerCase() === "review")) {
+          void chat.send(text);
+        } else {
+          void chat.send(buildReviewPrompt(local.scope ? { scope: local.scope } : {}));
+        }
+        return;
+      case "attachClear":
+        setPendingAttachments([]);
+        appendLocal({ kind: "notice", text: t("chat:attach.cleared"), tone: "muted" });
+        return;
+      case "attach": {
+        if (!local.path) {
+          appendLocal({ kind: "notice", text: t("chat:attach.usage"), tone: "warning" });
+          return;
+        }
+        if (!chat.uploadFiles) {
+          appendLocal({ kind: "notice", text: t("chat:attach.unavailable"), tone: "warning" });
+          return;
+        }
+        const resolvedPath = expandUserPath(chat.workspaceRoot, local.path);
+        void chat.uploadFiles([resolvedPath]).then(
+          uploaded => {
+            if (uploaded.length) {
+              setPendingAttachments(prev => [...prev, ...uploaded]);
+              appendLocal({
+                kind: "notice",
+                text: t("chat:attach.added", { name: uploaded.map(item => item.name).join(", ") }),
+                tone: "success",
+              });
+            }
+          },
+          () => appendLocal({ kind: "notice", text: t("chat:attach.failed", { path: local.path }), tone: "error" }),
+        );
+        return;
+      }
+      case "model": {
+        if (!local.modelId) {
+          setResumePanel(undefined);
+          setModelPanelOpen(true);
+          return;
+        }
+        switchModel(local.modelId);
+        return;
+      }
+      case "memoryToggle": {
+        if (!props.manager?.updateMemorySettings) {
+          appendLocal({ kind: "notice", text: t("chat:memory.unavailable"), tone: "warning" });
+          return;
+        }
+        void props.manager.updateMemorySettings({ enabled: local.enabled }).then(
+          updated => appendLocal({
+            kind: "notice",
+            text: updated.enabled ? t("chat:memory.enabled") : t("chat:memory.disabled"),
+            tone: "success",
+          }),
+          () => appendLocal({ kind: "notice", text: t("chat:memory.failed"), tone: "error" }),
+        );
+        return;
+      }
+      case "copy": {
+        const latest = [...state.messages].reverse().find(message => message.role === "assistant" && message.text.trim());
+        if (!latest) {
+          appendLocal({ kind: "notice", text: t("chat:copy.empty"), tone: "warning" });
+          return;
+        }
+        const copyFn = props.onCopyText ?? copyToClipboard;
+        void copyFn(latest.text).then(ok => {
+          appendLocal(ok
+            ? { kind: "notice", text: t("chat:copy.success", { count: latest.text.length }), tone: "success" }
+            : { kind: "notice", text: t("chat:copy.failed"), tone: "error" });
+        });
+        return;
+      }
+      case "shell": {
+        recordHistory(text);
+        const entryId = appendLocal(buildShellRunningCard("pending", t, local.command));
+        void runLocalShellCommand(local.command, chat.workspaceRoot).then(
+          result => replaceLocal(entryId, buildShellCard(entryId, t, result)),
+          () => replaceLocal(entryId, { id: entryId, kind: "notice", text: t("chat:shell.failed"), tone: "error" }),
+        );
+        return;
+      }
+      case "new":
+        if (!props.manager) {
+          appendLocal({ kind: "notice", text: t("chat:session.unavailable"), tone: "warning" });
+          return;
+        }
+        void props.manager.createSession().then(
+          nextChat => switchToChat(nextChat, t("chat:session.startedNew")),
+          () => appendLocal({ kind: "notice", text: t("chat:session.createFailed"), tone: "error" }),
+        );
+        return;
+      case "resume":
+        if (!props.manager) {
+          appendLocal({ kind: "notice", text: t("chat:session.unavailable"), tone: "warning" });
+          return;
+        }
+        setModelPanelOpen(false);
+        setResumePanel({ query: local.query, all: local.all });
+        return;
+      case "rename": {
+        if (!local.title) {
+          appendLocal({ kind: "notice", text: t("chat:rename.usage"), tone: "warning" });
+          return;
+        }
+        if (!chat.setTitle) {
+          appendLocal({ kind: "notice", text: t("chat:rename.unavailable"), tone: "warning" });
+          return;
+        }
+        void chat.setTitle(local.title).then(
+          () => appendLocal({ kind: "notice", text: t("chat:rename.success", { title: local.title }), tone: "success" }),
+          () => appendLocal({ kind: "notice", text: t("chat:rename.failed"), tone: "error" }),
+        );
+        return;
+      }
+    }
+  }, [chat, state, gitBranch, pendingAttachments, props, appendLocal, replaceLocal, switchToChat, switchModel, recordHistory, t]);
+
+  const queueHint = [
+    chat.cancelQueued ? t("chat:composer.queuePopHint") : undefined,
+    state.canSteer && chat.steerQueued ? t("chat:composer.queueSteerHint") : undefined,
+  ].filter(Boolean).join(" · ");
+
   return (
     <box flexDirection="column" width="100%" height="100%" paddingX={1} paddingTop={1}
       backgroundColor={colors.background} overflow="hidden">
-      <Conversation messages={state.messages} />
+      <Conversation messages={state.messages} localEntries={localEntries} compactTools={compactTools} scrollRef={scrollRef} />
       <box id="composer-dock" flexDirection="column" width="100%" flexShrink={0} paddingTop={1}>
-        {state.approval && <ApprovalPanel request={state.approval} maxHeight={Math.max(4, Math.min(9, dimensions.height - 13))} />}
+        {resumePanel && props.manager && (
+          <ResumePanel
+            manager={props.manager}
+            currentSessionId={chat.sessionId}
+            initialQuery={resumePanel.query}
+            initialAll={resumePanel.all}
+            onSelect={id => { void handleOpenSession(id); }}
+            onClose={() => setResumePanel(undefined)}
+          />
+        )}
+        {modelPanelOpen && (
+          <ModelPanel
+            currentModelId={chat.modelId}
+            recentModels={recentModels}
+            busy={state.busy}
+            saving={modelSaving}
+            onSelect={switchModel}
+            onClose={() => setModelPanelOpen(false)}
+          />
+        )}
+        {state.approval && (
+          <ApprovalPanel
+            request={state.approval}
+            maxHeight={Math.max(4, Math.min(11, dimensions.height - 12))}
+            onDecide={handleApprovalDecide}
+          />
+        )}
         {state.error && <text fg={colors.error} flexShrink={0} maxHeight={2}>{presentNotice(t, state.notice, state.error)}</text>}
         <ComposerStatus state={state} />
-        {queuedRequests.length > 0 && <box flexDirection="column" flexShrink={0}>
-          <text fg={colors.muted}>{t("chat:composer.queueCount", { count: queuedRequests.length })}</text>
+        {queuedRequests.length > 0 && <box flexDirection="column" flexShrink={0} paddingX={1}>
+          <text fg={colors.muted} height={1} truncate wrapMode="none">
+            {t("chat:composer.queueCount", { count: queuedRequests.length })}{queueHint && dimensions.width >= 60 ? ` · ${queueHint}` : ""}
+          </text>
           {queuedRequests.slice(0, 3).map((request, index) => <text key={request.requestId} fg={colors.muted} maxHeight={1}>
             {index + 1}. {request.input.replace(/\s+/g, " ")}
           </text>)}
         </box>}
+        {pendingAttachments.length > 0 && (
+          <text id="pending-attachments" fg={colors.accent} flexShrink={0} height={1} paddingX={1} truncate wrapMode="none">
+            {t("chat:attach.staged", {
+              items: pendingAttachments.map(item => `${item.name} (${formatAttachmentSize(item.size)})`).join(", "),
+            })}
+          </text>
+        )}
         <Composer
-          skills={props.chat.skills}
-          busy={state.busy} canSend={state.canSend} canQueue={state.canQueue}
-          focused={!state.approval && !state.closing}
+          skills={chat.skills}
+          workspaceRoot={chat.workspaceRoot}
+          history={historyEntries}
+          externalDraft={externalDraft}
+          hasAttachments={pendingAttachments.length > 0}
+          busy={state.busy} canSend={state.canSend} canQueue={state.canQueue} canSteer={state.canSteer && Boolean(chat.steer)}
+          focused={!state.approval && !state.closing && !resumePanel && !modelPanelOpen}
           permissionMode={state.permissionMode}
           settingsSaving={state.settingsSaving}
-          onPermissionChange={mode => props.chat.setPermissionMode(mode)}
+          onPermissionChange={mode => chat.setPermissionMode(mode)}
           onCommandOpenChange={setCommandOpen}
-          onSubmit={text => { void props.chat.send(text); }}
+          onSubmit={handleSubmit}
+          onSteer={handleSteer}
+          onOpenEditor={handleOpenEditor}
         />
-        <StatusBar modelId={props.chat.modelId} workspaceRoot={props.chat.workspaceRoot} sessionTitle={state.sessionTitle} />
+        <StatusBar
+          modelId={chat.modelId}
+          workspaceRoot={chat.workspaceRoot}
+          sessionTitle={state.sessionTitle}
+          contextUsage={state.contextUsage}
+          gitBranch={gitBranch}
+          permissionMode={state.permissionMode}
+        />
       </box>
     </box>
   );

@@ -34,6 +34,18 @@ export interface LocalResult {
   diagnostics?: readonly { severity: string; code: string; path: string; field?: string }[];
 }
 
+export interface ToolDiffLine {
+  readonly kind: "add" | "remove" | "context";
+  readonly text: string;
+}
+
+export interface ToolDiffPreview {
+  readonly lines: readonly ToolDiffLine[];
+  readonly added: number;
+  readonly removed: number;
+  readonly truncated?: boolean;
+}
+
 export interface ToolRecord {
   id: string;
   assistantId: string;
@@ -48,6 +60,7 @@ export interface ToolRecord {
   status: ToolStatus;
   output?: string;
   outputLines?: string[];
+  diff?: ToolDiffPreview;
   summaryCode?: "FILE_UPDATED" | "FILE_CREATED";
   errorCode?: string;
   error?: string;
@@ -124,6 +137,9 @@ export interface ChatState {
 export interface Chat {
   readonly canSteer?: boolean;
   steer?(input: string, attachments?: readonly ChatAttachment[]): Promise<boolean>;
+  cancelQueued?(requestId: string): Promise<boolean>;
+  steerQueued?(requestId: string): Promise<boolean>;
+  editQueued?(requestId: string, input: string, expectedInput: string): Promise<boolean>;
   readonly skills?: readonly ChatSkill[];
   readonly state: ChatState;
   readonly modelId: string;
@@ -134,8 +150,45 @@ export interface Chat {
   cancel(): void;
   answerApproval(allow: boolean): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
+  setModelId?(modelId: string): Promise<boolean>;
   setTitle?(title: string): Promise<void>;
+  uploadFiles?(paths: readonly string[]): Promise<readonly ChatAttachment[]>;
   close(): Promise<void>;
+}
+
+export interface MemorySettingsSummary {
+  readonly enabled: boolean;
+  readonly autoExtract: boolean;
+  readonly autoDream: boolean;
+  readonly memoryDir?: string;
+}
+
+export interface SessionSummary {
+  readonly id: string;
+  readonly projectId: string;
+  readonly workspaceRoot: string;
+  readonly title: string;
+  readonly titleStatus?: "pending" | "ready";
+  readonly updatedAt: string;
+  readonly status: string;
+}
+
+export interface SessionSearchHit {
+  readonly session: SessionSummary;
+  readonly matchCount: number;
+  readonly snippets: readonly { readonly messageId: string; readonly role: "user" | "assistant" | "tool"; readonly text: string }[];
+}
+
+export interface SessionManager {
+  readonly projectId: string;
+  readonly workspaceRoot: string;
+  listSessions(): Promise<readonly SessionSummary[]>;
+  searchSessions(query: string): Promise<readonly SessionSearchHit[]>;
+  createSession(): Promise<Chat>;
+  openSession(sessionId: string): Promise<Chat>;
+  deleteSession(sessionId: string): Promise<void>;
+  getMemorySettings?(): Promise<MemorySettingsSummary>;
+  updateMemorySettings?(patch: Partial<Pick<MemorySettingsSummary, "enabled" | "autoExtract" | "autoDream">>): Promise<MemorySettingsSummary>;
 }
 
 // The application consumes conversation events, not Agent or Session internals.
@@ -167,6 +220,7 @@ export interface ChatRuntime {
   readonly unsaved: boolean;
   readonly blocked: boolean;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  setModelId?(modelId: string): Promise<void>;
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;

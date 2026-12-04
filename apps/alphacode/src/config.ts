@@ -1,11 +1,11 @@
-import { parseLanguageArgs, resolveCliLocale } from "./i18n/preferences";
+import { resolveCliLocale } from "./i18n/preferences";
+import { parseCliArgs, resolveInitialPrompt, type ParsedCliArgs } from "./cli-args";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConfigurationError } from "@alpha/alphacode-app-server/errors";
 import { readGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
 
 export { ConfigurationError } from "@alpha/alphacode-app-server/errors";
-
 export type { AppConfig } from "@alpha/alphacode-app-server/config";
 import type { AppConfig } from "@alpha/alphacode-app-server/config";
 
@@ -15,6 +15,75 @@ function expandHome(path: string): string {
 
 function configDirectory(env: Record<string, string | undefined>, cwd: string): string {
   return resolve(cwd, expandHome(env.ALPHACODE_HOME?.trim() || join(homedir(), ".alphacode")));
+}
+
+export interface CliLaunchContext {
+  readonly config: AppConfig;
+  readonly parsed: ParsedCliArgs;
+  readonly initialPrompt?: string;
+}
+
+function buildConfig(
+  env: Record<string, string | undefined>,
+  parsed: ParsedCliArgs,
+  workspaceArg: string | undefined,
+  cwd: string,
+  defaults: GlobalDefaults,
+  rawArgs: readonly string[],
+): AppConfig {
+  const locale = resolveCliLocale(env, rawArgs, defaults.language);
+  const directory = configDirectory(env, cwd);
+  const modelId = parsed.model ?? (env.ADK_MODEL !== undefined ? env.ADK_MODEL.trim() : defaults.modelId);
+  if (!modelId) throw new ConfigurationError(`Set ADK_MODEL or model.id in ${join(directory, "config.yaml")}.`, { code: "MODEL_REQUIRED", params: { file: join(directory, "config.yaml") } });
+  if (env.ADK_AUTH && env.ADK_AUTH !== "none" && env.ADK_AUTH !== "api_key") {
+    throw new ConfigurationError("ADK_AUTH must be none or api_key. Set the API key in the environment variable named by ADK_API_KEY_ENV.", { code: "INVALID_AUTH" });
+  }
+  const permissionMode = parsed.permission ?? env.ALPHACODE_PERMISSION ?? defaults.permissionMode ?? "ask";
+  if (permissionMode !== "ask" && permissionMode !== "auto" && permissionMode !== "full") {
+    throw new ConfigurationError("ALPHACODE_PERMISSION must be ask, auto, or full.", { code: "INVALID_PERMISSION" });
+  }
+  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none" : env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false;
+  const matchesConfiguredModel = defaults.modelId !== undefined && modelId === defaults.modelId;
+  const sessionId = parsed.sessionId ?? (env.ALPHACODE_SESSION?.trim() || undefined);
+  return {
+    language: locale.preference,
+    workspaceRoot: resolve(cwd, expandHome(workspaceArg ?? env.ALPHACODE_WORKSPACE ?? cwd)),
+    databasePath: env.ALPHACODE_DB !== undefined ? resolve(cwd, expandHome(env.ALPHACODE_DB))
+      : resolve(directory, expandHome(defaults.databasePath ?? "sessions.db")),
+    modelId,
+    contextWindow: matchesConfiguredModel ? defaults.contextWindow : undefined,
+    maxOutputTokens: matchesConfiguredModel ? defaults.maxOutputTokens : undefined,
+    autoCompact: defaults.autoCompact,
+    baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
+    apiKeyEnv: env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
+    noAuth,
+    traceEnabled: env.ALPHACODE_TRACE !== "0",
+    permissionMode,
+    skills: defaults.skills,
+    memory: defaults.memory,
+    configDirectory: directory,
+    ...(sessionId ? { sessionId } : {}),
+  };
+}
+
+export async function loadCliContext(
+  env: Record<string, string | undefined> = process.env,
+  args: readonly string[] = process.argv.slice(2),
+  cwd = process.cwd(),
+): Promise<CliLaunchContext> {
+  const parsed = parseCliArgs(args);
+  const { workspaceArg, initialPrompt } = resolveInitialPrompt(parsed, cwd);
+  const directory = configDirectory(env, cwd);
+  const global = await readGlobalConfig(directory);
+  return {
+    parsed,
+    initialPrompt,
+    config: {
+      ...buildConfig(env, parsed, workspaceArg, cwd, global.defaults, args),
+      globalInstructions: global.instructions,
+      globalInstructionsPath: global.instructionsPath,
+    },
+  };
 }
 
 export async function loadConfig(
@@ -37,37 +106,13 @@ export function readConfig(
   cwd = process.cwd(),
   defaults: GlobalDefaults = {},
 ): AppConfig {
-  const locale = resolveCliLocale(env, args, defaults.language);
-  args = parseLanguageArgs(args).positional;
-  if (args.length > 1 || args[0]?.startsWith("-")) {
-    throw new ConfigurationError("Usage: alphacode [--lang system|en|zh-CN] [workspace path]", { code: "CLI_USAGE" });
+  const parsed = parseCliArgs(args);
+  let workspaceArg = parsed.cd;
+  if (!workspaceArg && parsed.command === "chat") {
+    if (parsed.positional.length > 1) {
+      throw new ConfigurationError("Usage: alphacode [options] [prompt | workspace]", { code: "CLI_USAGE" });
+    }
+    workspaceArg = parsed.positional[0];
   }
-  const directory = configDirectory(env, cwd);
-  const modelId = env.ADK_MODEL?.trim() ?? defaults.modelId;
-  if (!modelId) throw new ConfigurationError(`Set ADK_MODEL or model.id in ${join(directory, "config.yaml")}.`, { code: "MODEL_REQUIRED", params: { file: join(directory, "config.yaml") } });
-  if (env.ADK_AUTH && env.ADK_AUTH !== "none" && env.ADK_AUTH !== "api_key") {
-    throw new ConfigurationError("ADK_AUTH must be none or api_key. Set the API key in the environment variable named by ADK_API_KEY_ENV.", { code: "INVALID_AUTH" });
-  }
-  const permissionMode = env.ALPHACODE_PERMISSION ?? defaults.permissionMode ?? "ask";
-  if (permissionMode !== "ask" && permissionMode !== "auto" && permissionMode !== "full") throw new ConfigurationError("ALPHACODE_PERMISSION must be ask, auto, or full.", { code: "INVALID_PERMISSION" });
-  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none" : env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false;
-  return {
-    language: locale.preference,
-    workspaceRoot: resolve(cwd, expandHome(args[0] ?? env.ALPHACODE_WORKSPACE ?? cwd)),
-    databasePath: env.ALPHACODE_DB !== undefined ? resolve(cwd, expandHome(env.ALPHACODE_DB))
-      : resolve(directory, expandHome(defaults.databasePath ?? "sessions.db")),
-    modelId,
-    contextWindow: !env.ADK_MODEL || env.ADK_MODEL.trim() === defaults.modelId ? defaults.contextWindow : undefined,
-    maxOutputTokens: !env.ADK_MODEL || env.ADK_MODEL.trim() === defaults.modelId ? defaults.maxOutputTokens : undefined,
-    autoCompact: defaults.autoCompact,
-    baseURL: env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
-    apiKeyEnv: env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
-    noAuth,
-    traceEnabled: env.ALPHACODE_TRACE !== '0',
-    permissionMode,
-    skills: defaults.skills,
-    memory: defaults.memory,
-    configDirectory: directory,
-    ...(env.ALPHACODE_SESSION?.trim() ? { sessionId: env.ALPHACODE_SESSION.trim() } : {}),
-  };
+  return buildConfig(env, parsed, workspaceArg, cwd, defaults, args);
 }

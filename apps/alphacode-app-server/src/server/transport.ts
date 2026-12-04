@@ -11,11 +11,24 @@ export function createClient(options: {
   const headers = () => ({
     ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
   });
-  async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async function request<T>(path: string, body?: unknown, signal?: AbortSignal, method?: "GET" | "POST" | "PATCH" | "DELETE"): Promise<T> {
+    const resolvedMethod = method ?? (body === undefined ? "GET" : "POST");
     const response = await send(`${options.origin ?? ""}${path}`, {
-      method: body === undefined ? "GET" : "POST", credentials: "omit", redirect: "error", signal,
+      method: resolvedMethod, credentials: "omit", redirect: "error", signal,
       headers: { ...headers(), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({})) as { code?: string };
+      throw new ApiError(response.status, error.code ?? `HTTP_${response.status}`);
+    }
+    return await response.json() as T;
+  }
+  async function upload<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
+    const response = await send(`${options.origin ?? ""}${path}`, {
+      method: "POST", credentials: "omit", redirect: "error", signal,
+      headers: headers(),
+      body: form,
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({})) as { code?: string };
@@ -61,7 +74,7 @@ export function createClient(options: {
       });
     }
   }
-  return { request, subscribe };
+  return { request, upload, subscribe };
 }
 
 export type AlphaClient = ReturnType<typeof createClient>;

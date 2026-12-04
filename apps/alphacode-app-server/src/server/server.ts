@@ -585,7 +585,7 @@ export async function startServer(options: ServerOptions) {
         await webDirectory;
         return Response.json({ url: `${origin}/?session=${encodeURIComponent(entry.chat.sessionId)}` });
       }
-      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|queue))?$/.exec(path);
+      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|model|queue))?$/.exec(path);
       if (match?.[1]) {
         const id = decodeURIComponent(match[1]);
         const action = match[2];
@@ -616,6 +616,12 @@ export async function startServer(options: ServerOptions) {
         if (action === "permission") {
           if (!isPermissionMode(body.mode)) return fail(400, "INVALID_PERMISSION");
           if (entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setPermissionMode(body.mode)) fail(409, "SESSION_BUSY");
+          return Response.json(snapshot(entry));
+        }
+        if (action === "model") {
+          const modelId = requiredString(body, "modelId", 200).trim();
+          if (!modelId || /[\r\n\0]/.test(modelId)) return fail(400, "INVALID_CONFIG");
+          if (!entry.chat.setModelId || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setModelId(modelId)) fail(409, "SESSION_BUSY");
           return Response.json(snapshot(entry));
         }
       }

@@ -35,13 +35,17 @@ export async function startupLocale(env: Record<string, string | undefined>, arg
   return resolveCliLocale(env, args, preference);
 }
 export function configurationMessage(t: ReturnType<typeof bootstrapTranslator>, error: ConfigurationError) {
-  const file = String(error.params?.file ?? ""), field = String(error.params?.field ?? "");
+  const file = String(error.params?.file ?? ""), field = String(error.params?.field ?? ""), option = String(error.params?.option ?? "");
   switch (error.code) {
     case "CLI_USAGE": return t("usage");
     case "INVALID_LANGUAGE": return t("invalidLanguage", { source: error.params?.source ?? "language" });
     case "MODEL_REQUIRED": return t("modelRequired", { file });
     case "INVALID_AUTH": return t("auth");
     case "INVALID_PERMISSION": return t("permission");
+    case "INVALID_BASE_URL": return t("invalidBaseUrl");
+    case "UNKNOWN_OPTION": return t("unknownOption", { option });
+    case "MISSING_OPTION_VALUE": return t("missingOptionValue", { option });
+    case "EXEC_PROMPT_REQUIRED": return t("execPromptRequired");
     case "INVALID_CONFIG": return t("invalidConfig", { file, field });
     case "INVALID_YAML": return t("invalidYaml", { file });
     case "CONFIG_NOT_FILE": return t("notFile", { file });

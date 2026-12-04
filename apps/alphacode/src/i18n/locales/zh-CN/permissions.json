@@ -1,19 +1,27 @@
 {
-  "approveCommand": "执行这条命令？[y] / [n]",
-  "approveTool": "执行此工具？[y] / [n]",
+  "approveCommand": "执行这条命令？",
+  "approveTool": "执行此工具？",
+  "choiceAllow": "仅本次允许",
+  "choiceAuto": "允许并将当前会话切至自动审批",
+  "choiceDeny": "拒绝",
+  "compactHint": "[y] 允许 · [a] 允许并切自动 · [n] 拒绝",
+  "switchedToAuto": "当前会话已切换为自动审批模式。",
   "saving": "/permission · 正在保存…",
   "busy": "/permission · 本次任务结束后可用",
   "hint": "/permission · 会话 · ↑↓ · Enter 应用 · Esc 返回",
   "ask": {
     "name": "请求审批",
+    "short": "询问",
     "description": "执行命令前询问；允许工作区文件工具"
   },
   "auto": {
     "name": "自动审批",
+    "short": "自动",
     "description": "自动批准预定义的常规命令；其他命令需询问"
   },
   "full": {
     "name": "完全访问",
+    "short": "完全",
     "description": "以当前进程权限允许全部工具和命令"
   }
 }

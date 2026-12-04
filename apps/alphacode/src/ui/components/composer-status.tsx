@@ -24,6 +24,17 @@ export function composerActivity(t: Translate, state: ChatState, now = Date.now(
   if (state.phase === "queued") return { text: t("chat:activity.queued"), animated: true, color: colors.muted };
   const model = state.modelActivity;
   if (model) {
+    if (model.retry) {
+      const seconds = Math.max(0, Math.ceil((model.retry.nextAttemptAt - now) / 1000));
+      const detail = model.retry.status !== undefined ? String(model.retry.status) : model.retry.errorCode;
+      return {
+        text: detail
+          ? t("chat:activity.retryingDetail", { seconds, attempt: model.retry.attempt, max: model.retry.maxAttempts, detail })
+          : t("chat:activity.retrying", { seconds, attempt: model.retry.attempt, max: model.retry.maxAttempts }),
+        animated: true,
+        color: colors.warning,
+      };
+    }
     const quiet = Math.max(0, Math.floor((now - model.updatedAt) / 1000));
     if (quiet >= 30) return { text: t("chat:activity.modelQuiet", { seconds: quiet }), animated: false, color: colors.muted };
     if (model.kind === "tool-input") {

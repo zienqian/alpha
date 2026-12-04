@@ -13,7 +13,7 @@ import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import { createCodingAgent, listFilesTool, readContextTool, readFileTool, readSkillTool, searchTool, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
-import { createProvider, type CreateProviderOptions } from "@alpha/provider";
+import { createProvider, type CreateProviderOptions, type LanguageModel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, RequestApproval } from "../chat/contracts";
 import { subscribeToAgent } from "./events";
@@ -63,7 +63,15 @@ export async function createRuntime(config: AppConfig, options: {
   let memoryHandle: MemoryPluginHandle<CodingContext<undefined>> | undefined;
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
-  let activeModel: ReturnType<ReturnType<typeof createProvider>["use"]> | undefined;
+  let activeModel: LanguageModel | undefined;
+  const buildModel = (modelId: string): LanguageModel => createProvider({ providers: { main: {
+    adapter: "openai-completions",
+    options: {
+      baseURL: config.baseURL,
+      apiKey: config.noAuth ? { none: true } : { env: config.apiKeyEnv },
+    },
+    models: { chat: { id: modelId } },
+  } } }, options.provider).use("main", "chat");
   const sessionId = config.sessionId ?? options.draftSessionId ?? randomUUID();
   const uploads = options.uploads ?? createUploadStore(defaultUploadsDirectory(config.databasePath));
   const uploadScope = sessionUploadScope(sessionId);
@@ -143,15 +151,15 @@ export async function createRuntime(config: AppConfig, options: {
       messages = restoreMessages(snapshot.data, urlForAttachment);
       title = displayText(snapshot.data.title, 200);
     }
-    const model = createProvider({ providers: { main: {
-      adapter: "openai-completions",
-      options: {
-        baseURL: config.baseURL,
-        apiKey: config.noAuth ? { none: true } : { env: config.apiKeyEnv },
-      },
-      models: { chat: { id: settings.modelId } },
-    } } }, options.provider).use("main", "chat");
-    activeModel = model;
+    const initialModel = buildModel(settings.modelId);
+    activeModel = initialModel;
+    const model: LanguageModel = {
+      get provider() { return (activeModel ?? initialModel).provider; },
+      get modelId() { return (activeModel ?? initialModel).modelId; },
+      get metadata() { return (activeModel ?? initialModel).metadata; },
+      generate: input => (activeModel ?? initialModel).generate(input),
+      stream: input => (activeModel ?? initialModel).stream(input),
+    };
     const activeManager = manager;
     initialize = async (input) => {
       // A new CLI/Web session is only a draft until a valid prompt reaches here.
@@ -310,7 +318,7 @@ export async function createRuntime(config: AppConfig, options: {
   return {
     get contextUsage() { return contextUsage; },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
-    modelId: settings.modelId,
+    get modelId() { return settings.modelId; },
     workspaceRoot: cwd,
     sessionId,
     get sessionTitle() { return title; },
@@ -371,6 +379,42 @@ export async function createRuntime(config: AppConfig, options: {
           if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
         }
         settings = next;
+      })();
+      changing = work.finally(() => { changing = undefined; void persistTitle(); });
+      return changing;
+    },
+    setModelId(nextModelId) {
+      const cleaned = nextModelId.trim();
+      if (!cleaned || cleaned.length > 200 || /[\r\n\0]/.test(cleaned)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
+      const work = (async () => {
+        await titleSaving;
+        const next: SessionSettings = { ...settings, modelId: cleaned };
+        if (sameSettings(next, settings)) return;
+        const rebuilt = buildModel(cleaned);
+        if (session) {
+          const snapshot = await session.getSnapshot();
+          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          try {
+            await activeManager.updateSession(session.id, {
+              metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
+            }, { expectedRevision: snapshot.revision });
+          } catch (error) {
+            const found = await session.getSnapshot();
+            if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
+          }
+        }
+        settings = next;
+        activeModel = rebuilt;
+        const updatedBase = modelContext(cleaned, cleaned === config.modelId ? config.contextWindow : undefined);
+        contextUsage = {
+          ...updatedBase,
+          tokens: contextUsage.tokens,
+          inputBudget: contextUsage.inputBudget,
+          maxOutputTokens: contextUsage.maxOutputTokens,
+          automatic: contextUsage.automatic,
+        };
+        for (const listener of subscriptions.keys()) listener({ type: "context.usage", usage: contextUsage });
       })();
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;

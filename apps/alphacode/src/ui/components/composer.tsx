@@ -1,52 +1,152 @@
 import { useTranslation } from "../../i18n/react";
 import type { TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatSkill, PermissionMode } from "@alpha/alphacode-app-server/contracts";
-import { matchingCommands, permissionOptions } from "../commands";
+import { isImmediateLocalCommand, matchingCommands, permissionOptions } from "../commands";
+import { extractMentionQuery, listWorkspaceFiles, rankWorkspaceFiles } from "../workspace-files";
 import { CommandPanel } from "./command-panel";
+import { MentionPanel } from "./mention-panel";
 import { colors } from "../theme";
 
 export function Composer(props: {
   skills?: readonly ChatSkill[];
+  workspaceRoot?: string;
+  history?: readonly string[];
+  externalDraft?: { readonly text: string; readonly nonce: number; readonly replace?: boolean };
+  hasAttachments?: boolean;
   busy: boolean;
   canSend: boolean;
   canQueue?: boolean;
+  canSteer?: boolean;
   focused: boolean;
   permissionMode: PermissionMode;
   settingsSaving: boolean;
   onPermissionChange: (mode: PermissionMode) => Promise<boolean>;
   onCommandOpenChange: (open: boolean) => void;
   onSubmit: (text: string) => void;
+  onSteer?: (text: string) => void;
+  onOpenEditor?: (currentDraft: string) => void;
 }) {
   const { t } = useTranslation();
   const input = useRef<TextareaRenderable>(null);
   const dimensions = useTerminalDimensions();
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
+  const [cursorOffset, setCursorOffset] = useState(0);
+  const cursorOffsetRef = useRef(0);
   const [menu, setMenu] = useState({ permission: false, dismissed: false, selected: 0 });
   const menuRef = useRef(menu);
+  const [mentionState, setMentionState] = useState({ dismissed: false, selected: 0 });
+  const mentionStateRef = useRef(mentionState);
+  const [workspaceFiles, setWorkspaceFiles] = useState<readonly string[] | undefined>(undefined);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const loadedRootRef = useRef<string | undefined>(undefined);
+  const historyIndexRef = useRef(-1);
+  const savedDraftRef = useRef("");
+  const applyingHistoryRef = useRef(false);
+
+  const slashMatch = /^\/[^\s/]*$/.test(draft.trimStart());
+  const mentionMatch = !menu.permission && !slashMatch ? extractMentionQuery(draft, cursorOffset) : undefined;
+  const hasMention = Boolean(mentionMatch);
+  const rankedFiles = useMemo(
+    () => (mentionMatch && workspaceFiles ? rankWorkspaceFiles(workspaceFiles, mentionMatch.query) : []),
+    [mentionMatch, workspaceFiles],
+  );
+  const rankedFilesRef = useRef(rankedFiles);
+  rankedFilesRef.current = rankedFiles;
+
+  const commandPanelOpen = props.focused && !menu.dismissed && (menu.permission || slashMatch);
+  const mentionPanelOpen = props.focused && !commandPanelOpen && hasMention && !mentionState.dismissed;
+  const anyPanelOpen = commandPanelOpen || mentionPanelOpen;
+
   const updateMenu = (patch: Partial<typeof menu>) => {
     menuRef.current = { ...menuRef.current, ...patch };
     setMenu(menuRef.current);
-    props.onCommandOpenChange(props.focused && !menuRef.current.dismissed
-      && (menuRef.current.permission || /^\/[^\s/]*$/.test(draftRef.current.trimStart())));
+    const isSlash = /^\/[^\s/]*$/.test(draftRef.current.trimStart());
+    const activeMention = !menuRef.current.permission && !isSlash && Boolean(extractMentionQuery(draftRef.current, cursorOffsetRef.current));
+    const open = props.focused && (
+      (!menuRef.current.dismissed && (menuRef.current.permission || isSlash))
+      || (!mentionStateRef.current.dismissed && activeMention)
+    );
+    props.onCommandOpenChange(open);
   };
-  const panelOpen = props.focused && !menu.dismissed && (menu.permission || /^\/[^\s/]*$/.test(draft.trimStart()));
+
+  const updateMentionState = (patch: Partial<typeof mentionState>) => {
+    mentionStateRef.current = { ...mentionStateRef.current, ...patch };
+    setMentionState(mentionStateRef.current);
+    const isSlash = /^\/[^\s/]*$/.test(draftRef.current.trimStart());
+    const activeMention = !menuRef.current.permission && !isSlash && Boolean(extractMentionQuery(draftRef.current, cursorOffsetRef.current));
+    const open = props.focused && (
+      (!menuRef.current.dismissed && (menuRef.current.permission || isSlash))
+      || (!mentionStateRef.current.dismissed && activeMention)
+    );
+    props.onCommandOpenChange(open);
+  };
+
+  useEffect(() => {
+    if (!props.workspaceRoot) return;
+    if (loadedRootRef.current === props.workspaceRoot) return;
+    setWorkspaceFiles(undefined);
+  }, [props.workspaceRoot]);
+
+  useEffect(() => {
+    if (!hasMention || !props.workspaceRoot) return;
+    if (loadedRootRef.current === props.workspaceRoot && workspaceFiles !== undefined) return;
+    let active = true;
+    const targetRoot = props.workspaceRoot;
+    setFilesLoading(true);
+    void listWorkspaceFiles(targetRoot).then(files => {
+      if (!active) return;
+      loadedRootRef.current = targetRoot;
+      setWorkspaceFiles(files);
+      setFilesLoading(false);
+    }).catch(() => {
+      if (active) setFilesLoading(false);
+    });
+    return () => { active = false; };
+  }, [hasMention, props.workspaceRoot, workspaceFiles]);
+
   const contentChanged = () => {
     const text = input.current?.plainText ?? "";
-    if (text === draftRef.current) return;
+    const offset = input.current ? input.current.cursorOffset : text.length;
+    const textChanged = text !== draftRef.current;
+    const offsetChanged = offset !== cursorOffsetRef.current;
+    if (!textChanged && !offsetChanged) return;
     draftRef.current = text;
+    cursorOffsetRef.current = offset;
     setDraft(text);
-    updateMenu({ dismissed: false, selected: 0 });
+    setCursorOffset(offset);
+    if (textChanged && !applyingHistoryRef.current) {
+      historyIndexRef.current = -1;
+    }
+    if (textChanged) {
+      updateMenu({ dismissed: false, selected: 0 });
+      updateMentionState({ dismissed: false, selected: 0 });
+    }
   };
+
+  useEffect(() => {
+    const ext = props.externalDraft;
+    if (!ext || !input.current || input.current.isDestroyed) return;
+    if (!ext.replace && draftRef.current.trim()) return;
+    input.current.setText(ext.text);
+    input.current.gotoBufferEnd();
+    contentChanged();
+  }, [props.externalDraft?.nonce]);
+
   const { onCommandOpenChange } = props;
-  useLayoutEffect(() => onCommandOpenChange(panelOpen), [onCommandOpenChange, panelOpen]);
+  useLayoutEffect(() => onCommandOpenChange(anyPanelOpen), [onCommandOpenChange, anyPanelOpen]);
   useLayoutEffect(() => () => onCommandOpenChange(false), [onCommandOpenChange]);
+
   const openPermission = () => {
-    updateMenu({ permission: true, dismissed: false,
-      selected: Math.max(0, permissionOptions.findIndex(option => option.value === props.permissionMode)) });
+    updateMenu({
+      permission: true,
+      dismissed: false,
+      selected: Math.max(0, permissionOptions.findIndex(option => option.value === props.permissionMode)),
+    });
   };
+
   const choosePermission = async (mode: PermissionMode) => {
     if (await props.onPermissionChange(mode)) {
       if (!input.current || input.current.isDestroyed) return;
@@ -55,84 +155,222 @@ export function Composer(props: {
       contentChanged();
     }
   };
+
+  const applyMention = (file: string, matchStart: number, matchEnd: number) => {
+    if (!input.current || input.current.isDestroyed) return;
+    const prefix = draftRef.current.slice(0, matchStart);
+    const suffix = draftRef.current.slice(matchEnd);
+    const spacer = suffix.startsWith(" ") ? "" : " ";
+    const inserted = `@${file}${spacer}`;
+    const nextText = `${prefix}${inserted}${suffix}`;
+    input.current.setText(nextText);
+    input.current.cursorOffset = prefix.length + inserted.length;
+    contentChanged();
+    updateMentionState({ dismissed: true, selected: 0 });
+  };
+
   useKeyboard(key => {
     contentChanged();
+    if (!props.focused || key.defaultPrevented) return;
     const current = menuRef.current;
     const slash = /^\/[^\s/]*$/.test(draftRef.current.trimStart());
-    const matches = matchingCommands(draftRef.current, props.skills);
-    if (!props.focused || current.dismissed || (!current.permission && !slash) || key.defaultPrevented || key.ctrl || key.meta || key.super) return;
-    if (props.settingsSaving) { key.preventDefault(); return; }
-    if (key.name === "escape") {
-      key.preventDefault();
-      updateMenu({ permission: false, dismissed: true });
-    } else if (key.name === "up" || key.name === "down") {
-      key.preventDefault();
-      const count = current.permission ? permissionOptions.length : matches.length;
-      if (count) updateMenu({ selected: (current.selected + (key.name === "up" ? -1 : 1) + count) % count });
-    } else if ((key.name === "return" && !key.shift) || key.name === "tab") {
-      key.preventDefault();
-      if (current.permission) {
-        const option = permissionOptions[current.selected];
-        if (key.name === "return" && option) void choosePermission(option.value);
-      } else if (matches[current.selected]) {
-        const command = matches[current.selected];
-        if (!command) return;
-        if (key.name === "tab") {
-          input.current?.setText(command.name);
-          input.current?.gotoBufferEnd();
-          contentChanged();
-        } else if (command.name === "/permission") openPermission();
-        else if (command.name === "/web" || props.canQueue || (props.canSend && !props.busy)) {
-          input.current?.setText("");
-          contentChanged();
-          props.onSubmit(command.name);
+    const cmdOpen = !current.dismissed && (current.permission || slash);
+
+    // 1. Slash command / permission picker handling.
+    if (cmdOpen) {
+      if (key.ctrl || key.meta || key.super) return;
+      if (props.settingsSaving) { key.preventDefault(); return; }
+      const matches = matchingCommands(draftRef.current, props.skills);
+      if (key.name === "escape") {
+        key.preventDefault();
+        updateMenu({ permission: false, dismissed: true });
+      } else if (key.name === "up" || key.name === "down") {
+        key.preventDefault();
+        const count = current.permission ? permissionOptions.length : matches.length;
+        if (count) updateMenu({ selected: (current.selected + (key.name === "up" ? -1 : 1) + count) % count });
+      } else if ((key.name === "return" && !key.shift) || key.name === "tab") {
+        key.preventDefault();
+        if (current.permission) {
+          const option = permissionOptions[current.selected];
+          if (key.name === "return" && option) void choosePermission(option.value);
+        } else if (matches[current.selected]) {
+          const command = matches[current.selected];
+          if (!command) return;
+          if (key.name === "tab") {
+            const completed = command.requiresArgument ? `${command.name} ` : command.name;
+            input.current?.setText(completed);
+            input.current?.gotoBufferEnd();
+            contentChanged();
+          } else if (command.name === "/permission") openPermission();
+          else if (command.requiresArgument) {
+            input.current?.setText(`${command.name} `);
+            input.current?.gotoBufferEnd();
+            contentChanged();
+          } else if (command.allowWhileBusy || props.canQueue || (props.canSend && !props.busy)) {
+            input.current?.setText("");
+            contentChanged();
+            props.onSubmit(command.name);
+          }
+        } else if (key.name === "return") {
+          submit();
         }
-      } else if (key.name === "return") {
-        submit();
+      } else if (current.permission) {
+        // Keep the draft intact while the picker owns text input.
+        key.preventDefault();
       }
-    } else if (current.permission) {
-      // Keep the draft intact while the picker owns text input.
+      return;
+    }
+
+    // 2. @file mention picker handling.
+    const activeMention = !slash ? extractMentionQuery(draftRef.current, cursorOffsetRef.current) : undefined;
+    const isMentionOpen = Boolean(activeMention) && !mentionStateRef.current.dismissed;
+    if (isMentionOpen && activeMention) {
+      if (key.ctrl || key.meta || key.super) return;
+      const files = rankedFilesRef.current;
+      if (key.name === "escape") {
+        key.preventDefault();
+        updateMentionState({ dismissed: true });
+        return;
+      }
+      if (key.name === "up" || key.name === "down") {
+        key.preventDefault();
+        if (files.length > 0) {
+          const next = (mentionStateRef.current.selected + (key.name === "up" ? -1 : 1) + files.length) % files.length;
+          updateMentionState({ selected: next });
+        }
+        return;
+      }
+      if (key.name === "tab" || (key.name === "return" && !key.shift && files.length > 0)) {
+        const chosen = files[Math.min(mentionStateRef.current.selected, Math.max(0, files.length - 1))];
+        if (chosen) {
+          key.preventDefault();
+          applyMention(chosen, activeMention.start, activeMention.end);
+          return;
+        }
+      }
+      return;
+    }
+
+    // 2.5. External $EDITOR via Ctrl+G.
+    if (key.ctrl && key.name === "g" && !key.meta && !key.super && props.onOpenEditor) {
       key.preventDefault();
+      props.onOpenEditor(draftRef.current);
+      return;
+    }
+
+    // 3. Mid-turn steer via Tab when busy with non-empty draft.
+    if (
+      key.name === "tab" && !key.shift && !key.ctrl && !key.meta && !key.super
+      && props.busy && props.canSteer && props.onSteer
+      && draftRef.current.trim() && !isImmediateLocalCommand(draftRef.current)
+    ) {
+      key.preventDefault();
+      const text = draftRef.current;
+      input.current?.setText("");
+      contentChanged();
+      props.onSteer(text);
+      return;
+    }
+
+    // 4. Prompt history navigation with Up / Down at the top / bottom line boundary.
+    const history = props.history ?? [];
+    if (
+      history.length > 0
+      && !key.ctrl && !key.meta && !key.super && !key.shift
+      && (key.name === "up" || key.name === "down")
+    ) {
+      const row = input.current?.logicalCursor.row ?? 0;
+      const lastRow = Math.max(0, (input.current?.lineCount ?? 1) - 1);
+      if (key.name === "up" && row === 0) {
+        key.preventDefault();
+        if (historyIndexRef.current === -1) {
+          savedDraftRef.current = draftRef.current;
+          historyIndexRef.current = history.length - 1;
+        } else if (historyIndexRef.current > 0) {
+          historyIndexRef.current -= 1;
+        }
+        const entry = history[historyIndexRef.current];
+        if (entry !== undefined && input.current && !input.current.isDestroyed) {
+          applyingHistoryRef.current = true;
+          input.current.setText(entry);
+          input.current.gotoBufferEnd();
+          contentChanged();
+          applyingHistoryRef.current = false;
+        }
+      } else if (key.name === "down" && historyIndexRef.current >= 0 && row >= lastRow) {
+        key.preventDefault();
+        if (historyIndexRef.current < history.length - 1) {
+          historyIndexRef.current += 1;
+          const entry = history[historyIndexRef.current] ?? "";
+          if (input.current && !input.current.isDestroyed) {
+            applyingHistoryRef.current = true;
+            input.current.setText(entry);
+            input.current.gotoBufferEnd();
+            contentChanged();
+            applyingHistoryRef.current = false;
+          }
+        } else {
+          historyIndexRef.current = -1;
+          if (input.current && !input.current.isDestroyed) {
+            applyingHistoryRef.current = true;
+            input.current.setText(savedDraftRef.current);
+            input.current.gotoBufferEnd();
+            contentChanged();
+            applyingHistoryRef.current = false;
+          }
+        }
+      }
     }
   });
+
   const maxInputHeight = Math.max(1, Math.min(6, Math.floor(dimensions.height / 4)));
   const submit = () => {
-    const text = input.current?.plainText;
-    if (text?.trim() === "/permission") { openPermission(); return; }
-    if (!text?.trim() || (text.trim() !== "/web" && !props.canQueue && (!props.canSend || props.busy))) return;
+    const text = input.current?.plainText ?? "";
+    if (text.trim() === "/permission") { openPermission(); return; }
+    if ((!text.trim() && !props.hasAttachments) || (!isImmediateLocalCommand(text) && !props.canQueue && (!props.canSend || props.busy))) return;
+    historyIndexRef.current = -1;
+    savedDraftRef.current = "";
     input.current?.setText("");
     contentChanged();
     props.onSubmit(text);
   };
+
+  const placeholder = props.busy
+    ? (props.canSteer ? t("chat:composer.busySteer") : t("chat:composer.busy"))
+    : (dimensions.width >= 64 ? t("chat:composer.placeholderWide") : t("chat:composer.placeholder"));
+
   return (
     <box flexDirection="column" flexShrink={0}>
-    {panelOpen && (
-      <CommandPanel query={draft} permission={menu.permission} selected={menu.selected}
-        skills={props.skills}
-        currentMode={props.permissionMode} busy={props.busy} settingsSaving={props.settingsSaving} />
-    )}
-    <box id="composer" flexDirection="row" backgroundColor={colors.surface}
-      flexShrink={0} padding={1}>
-      <text fg={props.focused ? colors.accent : colors.muted} width={2} flexShrink={0}>›</text>
-      <textarea
-        id="prompt" ref={input} flexGrow={1} minWidth={0}
-        height="auto" minHeight={1} maxHeight={maxInputHeight} wrapMode="word"
-        focused={props.focused && !menu.permission}
-        placeholder={props.busy ? t("chat:composer.busy") : t("chat:composer.placeholder")}
-        placeholderColor={colors.muted}
-        cursorStyle={{ style: "line", blinking: true }} selectionOccupancy="boundary"
-        cursorColor={colors.foreground} selectionBg="#cddcff" selectionFg={colors.foreground}
-        backgroundColor={colors.surface} focusedBackgroundColor={colors.surface}
-        textColor={colors.foreground} focusedTextColor={colors.foreground}
-        keyBindings={[
-          { name: "return", action: "submit" },
-          { name: "return", shift: true, action: "newline" },
-          { name: "j", ctrl: true, action: "newline" },
-        ]}
-        onSubmit={submit}
-        onContentChange={contentChanged}
-      />
-    </box>
+      {commandPanelOpen && (
+        <CommandPanel query={draft} permission={menu.permission} selected={menu.selected}
+          skills={props.skills}
+          currentMode={props.permissionMode} busy={props.busy} settingsSaving={props.settingsSaving} />
+      )}
+      {mentionPanelOpen && mentionMatch && (
+        <MentionPanel query={mentionMatch.query} files={rankedFiles} loading={filesLoading} selected={mentionState.selected} />
+      )}
+      <box id="composer" flexDirection="row" backgroundColor={colors.surface}
+        flexShrink={0} padding={1}>
+        <text fg={props.focused ? colors.accent : colors.muted} width={2} flexShrink={0}>›</text>
+        <textarea
+          id="prompt" ref={input} flexGrow={1} minWidth={0}
+          height="auto" minHeight={1} maxHeight={maxInputHeight} wrapMode="word"
+          focused={props.focused && !menu.permission}
+          placeholder={placeholder}
+          placeholderColor={colors.muted}
+          cursorStyle={{ style: "line", blinking: true }} selectionOccupancy="boundary"
+          cursorColor={colors.foreground} selectionBg="#cddcff" selectionFg={colors.foreground}
+          backgroundColor={colors.surface} focusedBackgroundColor={colors.surface}
+          textColor={colors.foreground} focusedTextColor={colors.foreground}
+          keyBindings={[
+            { name: "return", action: "submit" },
+            { name: "return", shift: true, action: "newline" },
+            { name: "j", ctrl: true, action: "newline" },
+          ]}
+          onSubmit={submit}
+          onContentChange={contentChanged}
+        />
+      </box>
     </box>
   );
 }

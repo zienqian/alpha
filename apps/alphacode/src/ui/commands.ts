@@ -2,10 +2,24 @@ import type { Translate } from "../i18n/instance";
 import type { ChatSkill } from "@alpha/alphacode-app-server/contracts";
 
 export const commands = [
-  { name: "/web", description: "chat:commands.web" },
-  { name: "/permission", description: "chat:commands.permission" },
-  { name: "/skills", description: "chat:commands.skills" },
-  { name: "/compact", description: "chat:commands.compact" },
+  { name: "/new", description: "chat:commands.new", allowWhileBusy: true },
+  { name: "/resume", description: "chat:commands.resume", argumentHintKey: "chat:commands.argQuery", allowWhileBusy: true },
+  { name: "/model", description: "chat:commands.model", argumentHintKey: "chat:commands.argModel", allowWhileBusy: true },
+  { name: "/permission", description: "chat:commands.permission", allowWhileBusy: true },
+  { name: "/status", description: "chat:commands.status", allowWhileBusy: true },
+  { name: "/diff", description: "chat:commands.diff", argumentHintKey: "chat:commands.argFull", allowWhileBusy: true },
+  { name: "/compact", description: "chat:commands.compact", allowWhileBusy: false },
+  { name: "/help", description: "chat:commands.help", allowWhileBusy: true },
+  { name: "/review", description: "chat:commands.review", argumentHintKey: "chat:commands.argScope", allowWhileBusy: false },
+  { name: "/init", description: "chat:commands.init", allowWhileBusy: false },
+  { name: "/rename", description: "chat:commands.rename", argumentHintKey: "chat:commands.argTitle", requiresArgument: true, allowWhileBusy: false },
+  { name: "/copy", description: "chat:commands.copy", allowWhileBusy: true },
+  { name: "/attach", description: "chat:commands.attach", argumentHintKey: "chat:commands.argAttach", requiresArgument: true, allowWhileBusy: true },
+  { name: "/memory", description: "chat:commands.memory", argumentHintKey: "chat:commands.argMemory", allowWhileBusy: false },
+  { name: "/remember", description: "chat:commands.remember", argumentHintKey: "chat:commands.argNote", requiresArgument: true, allowWhileBusy: false },
+  { name: "/skills", description: "chat:commands.skills", allowWhileBusy: false },
+  { name: "/web", description: "chat:commands.web", allowWhileBusy: true },
+  { name: "/exit", description: "chat:commands.exit", allowWhileBusy: true },
 ] as const;
 
 export const permissionOptions = [
@@ -14,8 +28,114 @@ export const permissionOptions = [
   { value: "full", name: "permissions:full.name", description: "permissions:full.description" },
 ] as const;
 
-export function matchingCommands(text: string, skills: readonly ChatSkill[] = [], t?: Translate) {
-  return [...commands.map(command => ({ ...command, description: t ? t(command.description) : command.description })), ...skills.filter(skill => skill.userInvocable).map(skill => ({
-    name: `/${skill.name}`, description: `${skill.description}${skill.argumentHint ? ` · ${skill.argumentHint}` : ""}`,
-  }))].filter(command => command.name.startsWith(text.trim()));
+export interface CommandSuggestion {
+  readonly name: string;
+  readonly description: string;
+  readonly requiresArgument?: boolean;
+  readonly allowWhileBusy?: boolean;
+}
+
+export function matchingCommands(text: string, skills: readonly ChatSkill[] = [], t?: Translate): CommandSuggestion[] {
+  const query = text.trim().toLowerCase();
+  const invocableSkills = skills.filter(skill => skill.userInvocable);
+  const skillNames = new Set(invocableSkills.map(skill => `/${skill.name.toLowerCase()}`));
+  const builtins: CommandSuggestion[] = commands
+    .filter(command => !skillNames.has(command.name.toLowerCase()))
+    .map(command => {
+      const desc = t ? t(command.description) : command.description;
+      const hint = "argumentHintKey" in command ? (t ? t(command.argumentHintKey) : command.argumentHintKey) : undefined;
+      return {
+        name: command.name,
+        description: hint ? `${desc} · ${hint}` : desc,
+        requiresArgument: "requiresArgument" in command ? command.requiresArgument : undefined,
+        allowWhileBusy: command.allowWhileBusy,
+      };
+    });
+  const skillEntries: CommandSuggestion[] = invocableSkills.map(skill => ({
+    name: `/${skill.name}`,
+    description: `${skill.description}${skill.argumentHint ? ` · ${skill.argumentHint}` : ""}`,
+  }));
+  return [...builtins, ...skillEntries].filter(command => command.name.toLowerCase().startsWith(query));
+}
+
+export type ParsedLocalCommand =
+  | { readonly kind: "new" }
+  | { readonly kind: "resume"; readonly query: string; readonly all: boolean }
+  | { readonly kind: "model"; readonly modelId: string }
+  | { readonly kind: "rename"; readonly title: string }
+  | { readonly kind: "status" }
+  | { readonly kind: "diff"; readonly full: boolean }
+  | { readonly kind: "review"; readonly scope: string }
+  | { readonly kind: "init" }
+  | { readonly kind: "memoryToggle"; readonly enabled: boolean }
+  | { readonly kind: "attach"; readonly path: string }
+  | { readonly kind: "attachClear" }
+  | { readonly kind: "copy" }
+  | { readonly kind: "shell"; readonly command: string }
+  | { readonly kind: "help" }
+  | { readonly kind: "exit" };
+
+export function parseLocalCommand(input: string): ParsedLocalCommand | undefined {
+  const trimmed = input.trim();
+  if (trimmed.startsWith("!") && !trimmed.startsWith("!!")) {
+    const command = trimmed.slice(1).trim();
+    if (command) return { kind: "shell", command };
+    return undefined;
+  }
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined;
+  const match = /^(\/[^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (!match?.[1]) return undefined;
+  const name = match[1].toLowerCase();
+  const arg = (match[2] ?? "").trim();
+  switch (name) {
+    case "/new":
+      return arg ? undefined : { kind: "new" };
+    case "/resume": {
+      if (arg === "--all" || arg.toLowerCase() === "all") return { kind: "resume", query: "", all: true };
+      if (arg.startsWith("--all ")) return { kind: "resume", query: arg.slice(6).trim(), all: true };
+      return { kind: "resume", query: arg, all: false };
+    }
+    case "/model":
+      return { kind: "model", modelId: arg };
+    case "/rename":
+      return { kind: "rename", title: arg };
+    case "/status":
+      return arg ? undefined : { kind: "status" };
+    case "/diff":
+      return !arg ? { kind: "diff", full: false } : arg.toLowerCase() === "full" ? { kind: "diff", full: true } : undefined;
+    case "/review":
+      return { kind: "review", scope: arg };
+    case "/init":
+      return arg ? undefined : { kind: "init" };
+    case "/memory": {
+      const lower = arg.toLowerCase();
+      if (lower === "on" || lower === "enable") return { kind: "memoryToggle", enabled: true };
+      if (lower === "off" || lower === "disable") return { kind: "memoryToggle", enabled: false };
+      return undefined;
+    }
+    case "/copy":
+      return arg ? undefined : { kind: "copy" };
+    case "/attach":
+      if (!arg) return { kind: "attach", path: "" };
+      if (arg.toLowerCase() === "clear") return { kind: "attachClear" };
+      return { kind: "attach", path: arg.replace(/^["']|["']$/g, "") };
+    case "/help":
+      return arg ? undefined : { kind: "help" };
+    case "/exit":
+    case "/quit":
+      return arg ? undefined : { kind: "exit" };
+    default:
+      return undefined;
+  }
+}
+
+export function isImmediateLocalCommand(input: string): boolean {
+  const trimmed = input.trim();
+  if (trimmed === "/web" || trimmed === "/permission") return true;
+  const parsed = parseLocalCommand(trimmed);
+  return parsed !== undefined
+    && parsed.kind !== "rename"
+    && (parsed.kind !== "model" || !parsed.modelId)
+    && parsed.kind !== "review"
+    && parsed.kind !== "init";
 }

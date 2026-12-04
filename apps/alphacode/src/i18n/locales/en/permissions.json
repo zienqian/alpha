@@ -1,19 +1,27 @@
 {
-  "approveCommand": "Run this command? [y] / [n]",
-  "approveTool": "Run this tool? [y] / [n]",
+  "approveCommand": "Run this command?",
+  "approveTool": "Run this tool?",
+  "choiceAllow": "Allow once",
+  "choiceAuto": "Allow and switch session to Auto approval",
+  "choiceDeny": "Deny",
+  "compactHint": "[y] Allow · [a] Allow + Auto · [n] Deny",
+  "switchedToAuto": "Session permission mode switched to Auto approval.",
   "saving": "/permission · Saving…",
   "busy": "/permission · Available after this task",
   "hint": "/permission · Session · ↑↓ · Enter Apply · Esc Back",
   "ask": {
     "name": "Ask for approval",
+    "short": "Ask",
     "description": "Ask before running commands; allow workspace file tools"
   },
   "auto": {
     "name": "Auto approval",
+    "short": "Auto",
     "description": "Auto-approve predefined routine commands; ask before other commands"
   },
   "full": {
     "name": "Full access",
+    "short": "Full",
     "description": "Allow all tools and commands with current process permissions"
   }
 }

@@ -30,7 +30,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     get state() { return state; },
     get canSteer() { return state.busy && !state.closing && Boolean(runtime.canSteer); },
     steer(input, attachments) { return runtime.steer?.(input, attachments) ?? Promise.resolve(false); },
-    modelId: runtime.modelId,
+    get modelId() { return runtime.modelId; },
     workspaceRoot: runtime.workspaceRoot,
     sessionId: runtime.sessionId,
     skills: runtime.skills,
@@ -98,6 +98,21 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         return true;
       } catch (error) {
         update({ error: `Could not save permissions: ${errorCode(error)}. Previous permissions remain active.`, notice: { code: "PERMISSION_SAVE_FAILED", params: { cause: errorCode(error) } } });
+        return false;
+      } finally {
+        update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
+      }
+    },
+    async setModelId(modelId) {
+      const cleaned = modelId.trim();
+      if (!cleaned || !runtime.setModelId || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval) return false;
+      update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
+      try {
+        await runtime.setModelId(cleaned);
+        update({ contextUsage: runtime.contextUsage });
+        return true;
+      } catch (error) {
+        update({ error: `Could not switch model: ${errorCode(error)}.`, notice: { code: errorCode(error) } });
         return false;
       } finally {
         update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });

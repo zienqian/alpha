@@ -1,0 +1,160 @@
+import type { Chat, ChatState } from "@alpha/alphacode-app-server/contracts";
+import type { Translate } from "../i18n/instance";
+import { commands } from "./commands";
+import { computeContextMetrics, formatTokens, renderContextBar } from "./context-format";
+import { formatDuration } from "./duration";
+import type { LocalCardLine, LocalCardRow, LocalEntry, LocalTone } from "./local-entries";
+import type { GitDiffSnapshot } from "./local-git";
+import type { LocalShellResult } from "./local-shell";
+import { formatWorkspacePath } from "./workspace-path";
+
+export function buildStatusCard(
+  id: string,
+  t: Translate,
+  chat: Chat,
+  state: ChatState,
+  gitBranch?: string,
+): LocalEntry {
+  const workspace = formatWorkspacePath(chat.workspaceRoot);
+  const workspaceValue = gitBranch ? `${workspace} (${gitBranch})` : workspace;
+  const permissionName = t(`permissions:${state.permissionMode}.name`);
+  const metrics = computeContextMetrics(state.contextUsage);
+  const contextValue = metrics
+    ? `${renderContextBar(metrics.usedPercent)} ${t("chat:status.contextSummary", {
+      used: formatTokens(metrics.usedTokens),
+      limit: formatTokens(metrics.limitTokens),
+      usedPercent: metrics.usedPercent,
+      leftPercent: metrics.leftPercent,
+    })}`
+    : t("chat:status.contextUnknown");
+  const contextTone = metrics?.level === "critical" ? "error"
+    : metrics?.level === "warning" ? "warning" : "default";
+
+  const rows: LocalCardRow[] = [
+    { label: t("chat:status.model"), value: chat.modelId, tone: "accent" },
+    { label: t("chat:status.permission"), value: permissionName, tone: state.permissionMode === "full" ? "warning" : "default" },
+    { label: t("chat:status.workspace"), value: workspaceValue, tone: "success" },
+    { label: t("chat:status.session"), value: `${state.sessionTitle.trim() || t("chat:newConversation")} (${chat.sessionId})`, tone: "default" },
+    { label: t("chat:status.context"), value: contextValue, tone: contextTone },
+  ];
+
+  const tokens = state.contextUsage?.tokens;
+  if (tokens) {
+    const parts = [
+      t("chat:status.breakdownSystem", { tokens: formatTokens(tokens.system) }),
+      t("chat:status.breakdownTools", { tokens: formatTokens(tokens.tools) }),
+      tokens.summary ? t("chat:status.breakdownSummary", { tokens: formatTokens(tokens.summary) }) : undefined,
+      t("chat:status.breakdownMessages", { tokens: formatTokens(tokens.messages) }),
+    ].filter(Boolean).join(" · ");
+    rows.push({ label: t("chat:status.breakdown"), value: parts, tone: "muted" });
+  }
+
+  if (state.connection) {
+    rows.push({
+      label: t("chat:status.connection"),
+      value: state.connection === "connected" ? t("chat:status.connected") : t("chat:status.reconnecting"),
+      tone: state.connection === "connected" ? "success" : "warning",
+    });
+  }
+
+  return {
+    id,
+    kind: "card",
+    title: t("chat:status.title"),
+    rows,
+  };
+}
+
+export function buildHelpCard(id: string, t: Translate): LocalEntry {
+  const rows: LocalCardRow[] = commands.map(command => {
+    const hint = "argumentHintKey" in command ? t(command.argumentHintKey) : undefined;
+    return {
+      label: hint ? `${command.name} ${hint}` : command.name,
+      value: t(command.description),
+      tone: "default",
+    };
+  });
+  rows.push({ label: t("chat:help.shellSyntax"), value: t("chat:help.shellDescription"), tone: "default" });
+  rows.push({ label: t("chat:help.mentionSyntax"), value: t("chat:help.mentionDescription"), tone: "default" });
+  return {
+    id,
+    kind: "card",
+    title: t("chat:help.title"),
+    rows,
+    footer: t("chat:help.shortcuts"),
+  };
+}
+
+function diffLineTone(kind: GitDiffSnapshot["diffLines"][number]["kind"]): LocalTone {
+  switch (kind) {
+    case "add": return "success";
+    case "remove": return "error";
+    case "hunk": return "accent";
+    case "header": return "warning";
+    default: return "muted";
+  }
+}
+
+export function buildDiffCard(id: string, t: Translate, snapshot: GitDiffSnapshot): LocalEntry {
+  if (!snapshot.isGitRepo) {
+    return { id, kind: "notice", text: t("chat:diff.notGitRepo"), tone: "warning" };
+  }
+  if (snapshot.clean) {
+    return { id, kind: "notice", text: t("chat:diff.clean"), tone: "success" };
+  }
+  const lines: LocalCardLine[] = [];
+  if (snapshot.statusLines.length > 0) {
+    lines.push({ text: t("chat:diff.statusHeading"), tone: "accent" });
+    for (const line of snapshot.statusLines) {
+      lines.push({ text: `  ${line}`, tone: "default" });
+    }
+  }
+  if (snapshot.diffLines.length > 0) {
+    lines.push({ text: t("chat:diff.changesHeading"), tone: "accent" });
+    for (const line of snapshot.diffLines) {
+      lines.push({ text: line.text, tone: diffLineTone(line.kind) });
+    }
+  }
+  const footerParts = [
+    snapshot.totalChangedFiles > 0 ? t("chat:diff.fileCount", { count: snapshot.totalChangedFiles }) : undefined,
+    snapshot.truncated ? t("chat:diff.truncated") : undefined,
+  ].filter(Boolean).join(" · ");
+  return {
+    id,
+    kind: "card",
+    title: t("chat:diff.title"),
+    lines,
+    footer: footerParts || undefined,
+  };
+}
+
+export function buildShellRunningCard(id: string, t: Translate, command: string): LocalEntry {
+  return {
+    id,
+    kind: "card",
+    title: `! ${command}`,
+    text: t("chat:shell.running"),
+    tone: "muted",
+  };
+}
+
+export function buildShellCard(id: string, t: Translate, result: LocalShellResult): LocalEntry {
+  const outputLines: LocalCardLine[] = result.output
+    ? result.output.split(/\r?\n/).map(line => ({
+      text: line,
+      tone: result.exitCode === 0 ? "default" : "error",
+    }))
+    : [{ text: t("chat:shell.noOutput"), tone: "muted" }];
+  const footerParts = [
+    t("chat:shell.exit", { code: result.exitCode }),
+    formatDuration(result.durationMs),
+    result.truncated ? t("chat:shell.truncated") : undefined,
+  ].filter(Boolean).join(" · ");
+  return {
+    id,
+    kind: "card",
+    title: `! ${result.command}`,
+    lines: outputLines,
+    footer: footerParts,
+  };
+}

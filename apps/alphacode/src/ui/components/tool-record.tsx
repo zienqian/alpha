@@ -22,20 +22,44 @@ export function toolVerb(t: Translate, tool: ToolRecord): string {
   }
 }
 
-export function ToolRecordView(props: { tool: ToolRecord }) {
+export function ToolRecordView(props: { tool: ToolRecord; compact?: boolean }) {
   const { t } = useTranslation();
-  const header = new StyledText([bold(toolVerb(t, props.tool)), fg(colors.accent)(` ${props.tool.target}`)]);
+  const diff = props.tool.diff;
+  const duration = props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
+    ? formatDuration(props.tool.finishedAt - props.tool.startedAt) : undefined;
+  const diffSummary = diff ? `+${diff.added} -${diff.removed}` : undefined;
+  const headerChunks = [
+    bold(toolVerb(t, props.tool)),
+    fg(colors.accent)(` ${props.tool.target}`),
+    ...(diffSummary ? [fg(colors.muted)(` (${diffSummary})`)] : []),
+    ...(props.compact && duration ? [fg(colors.muted)(` · ${duration}`)] : []),
+  ];
+  const header = new StyledText(headerChunks);
   const color = () => props.tool.status === "succeeded" ? colors.success : props.tool.status === "failed" ? colors.error
     : props.tool.status === "outcome_unknown" || props.tool.status === "awaiting_approval" || props.tool.status === "denied" ? colors.warning
     : props.tool.status === "running" ? colors.accent : colors.muted;
   const footer = () => [
     props.tool.exitCode !== undefined ? t("tools:exit", { code: props.tool.exitCode }) : undefined,
-    props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
-      ? formatDuration(props.tool.finishedAt - props.tool.startedAt) : undefined,
-    props.tool.output ? t("tools:preview") : undefined,
-    props.tool.truncated ? t("tools:truncated") : undefined,
+    duration,
+    props.tool.output && !diff ? t("tools:preview") : undefined,
+    props.tool.truncated || diff?.truncated ? t("tools:truncated") : undefined,
     props.tool.outputIncomplete ? t("tools:incomplete") : undefined,
   ].filter(Boolean).join(" · ");
+
+  if (props.compact) {
+    return (
+      <box id={`tool-${props.tool.id}`} flexDirection="row" flexShrink={0} paddingLeft={1}>
+        <text fg={color()} width={2} flexShrink={0}>•</text>
+        <box flexDirection="column" flexGrow={1} minWidth={0}>
+          <text content={header} height={1} truncate wrapMode="none" fg={colors.foreground} />
+          {props.tool.error && (
+            <text fg={colors.error} paddingLeft={2} maxHeight={1} truncate wrapMode="none">{presentToolError(t, props.tool)}</text>
+          )}
+        </box>
+      </box>
+    );
+  }
+
   return (
     <box id={`tool-${props.tool.id}`} flexDirection="row" flexShrink={0} paddingLeft={1} marginBottom={1}>
       <text fg={color()} width={2} flexShrink={0}>•</text>
@@ -48,7 +72,17 @@ export function ToolRecordView(props: { tool: ToolRecord }) {
         {props.tool.error && (
           <text fg={colors.error} paddingLeft={2} maxHeight={2} truncate>{presentToolError(t, props.tool)}</text>
         )}
-        {props.tool.output && (
+        {diff && diff.lines.length > 0 && (
+          <box flexDirection="column" paddingLeft={2} flexShrink={0}>
+            {diff.lines.map((line, index) => (
+              <text key={`${props.tool.id}-diff-${index}`} height={1} truncate wrapMode="none"
+                fg={line.kind === "add" ? colors.success : line.kind === "remove" ? colors.error : colors.muted}>
+                {line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "} {line.text}
+              </text>
+            ))}
+          </box>
+        )}
+        {props.tool.output && (!diff || props.tool.status === "failed") && (
           <text fg={props.tool.status === "failed" ? colors.error : colors.muted} paddingLeft={2} maxHeight={8} truncate>{presentToolOutput(t, props.tool)}</text>
         )}
         {footer() && <text fg={colors.muted} paddingLeft={2} height={1} truncate wrapMode="none">{footer()}</text>}

@@ -1,4 +1,41 @@
 {
+  "src/cli-args.ts": {
+    "reason": "Structured ConfigurationError fallback messages; CLI presents localized text via configurationMessage.",
+    "messages": [
+      "Hard-coded string \"Option {0} requires a value.\".",
+      "Hard-coded string \"Permission mode must be ask, auto, or full.\".",
+      "Hard-coded string \"--base-url must be a valid http:// or https:// URL.\".",
+      "Hard-coded string \"Specify only one permission flag (--permission, --full-auto, or --yolo).\".",
+      "Hard-coded string \"--lang must be system, en, or zh-CN.\".",
+      "Hard-coded string \"Unknown option: {0}\"."
+    ]
+  },
+  "src/exec.ts": {
+    "reason": "Headless non-interactive stderr diagnostic line.",
+    "messages": [
+      "Hard-coded string \"[approval denied in exec mode] {0} (use --full-auto or --yolo to allow)\n\"."
+    ]
+  },
+  "src/index.tsx": {
+    "reason": "Structured ConfigurationError fallback message; CLI presents localized text via configurationMessage.",
+    "messages": [
+      "Hard-coded string \"Provide a prompt argument or pipe input via stdin for alphacode exec.\"."
+    ]
+  },
+  "src/prompts.ts": {
+    "reason": "Model instruction prompts for /init and /review; the model responds in the user's language.",
+    "messages": [
+      "Hard-coded string \"Inspect this repository's structure, tech stack, build/lint/test commands, and key conventions.\".",
+      "Hard-coded string \"Then create (or update if it already exists) a concise, practical AGENTS.md file in the workspace root that helps future coding agents work effectively here.\".",
+      "Hard-coded string \"Include: project overview, directory layout, common commands, architecture/testing rules, and gotchas. Keep it accurate to the actual codebase and avoid fluff.\".",
+      "Hard-coded string \"changes compared against base branch/ref \"{0}\" (use git diff {1}...HEAD and git status)\".",
+      "Hard-coded string \"code and changes in scope \"{0}\"\".",
+      "Hard-coded string \"current uncommitted working-tree and staged changes (use git status and git diff)\".",
+      "Hard-coded string \"Perform a thorough code review of {0}.\".",
+      "Hard-coded string \"Focus on correctness bugs, regressions, edge cases, security/safety issues, and missing test coverage.\".",
+      "Hard-coded string \"Report findings ordered by severity with exact file paths and line references, and do not modify files unless explicitly asked.\"."
+    ]
+  },
   "src/i18n/preferences.ts": {
     "reason": "Protocol v2 compatibility text; clients use structured codes for localized presentation.",
     "messages": [

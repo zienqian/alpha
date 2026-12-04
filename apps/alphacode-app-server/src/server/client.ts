@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Chat, ChatState } from "../chat/contracts";
+import { basename } from "node:path";
+import type { Chat, ChatAttachment, ChatState, MemorySettingsSummary, SessionManager, SessionSearchHit, SessionSummary } from "../chat/contracts";
 import type { SessionView } from "./protocol";
 import type { AlphaClient } from "./transport";
 import type { AppConfig } from "../config";
@@ -24,6 +25,7 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
     } }),
     canSend: connected && !closed && view.state.canSend,
     canQueue: connected && !closed && Boolean(view.state.canQueue),
+    canSteer: connected && !closed && Boolean(view.state.canSteer),
     activeRunStartedAt: view.state.activeRunStartedAt === undefined ? undefined : view.state.activeRunStartedAt - performance.timeOrigin,
     error: notice ?? view.state.error, notice: noticeData ?? view.state.notice,
     connection: connected ? "connected" : "reconnecting",
@@ -31,48 +33,156 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
   });
   const publish = () => { for (const listener of listeners) listener(state()); };
   const report = (error: unknown) => { notice = error instanceof Error ? error.message : "SERVER_UNAVAILABLE"; noticeData = { code: notice }; publish(); };
-  const action = async <T>(suffix: string, body: unknown) => {
+  const adopt = (next: SessionView) => {
+    if (next.instanceId !== view.instanceId || next.sequence >= view.sequence) view = next;
+    publish();
+  };
+  const action = async <T>(suffix: string, body: unknown, method?: "GET" | "POST" | "PATCH" | "DELETE") => {
     if (!connected || closed) throw new Error("SERVER_DISCONNECTED");
     notice = undefined; noticeData = undefined;
-    return client.request<T>(`${path}/${suffix}`, body, AbortSignal.timeout(15000));
+    const url = suffix ? `${path}/${suffix}` : path;
+    return client.request<T>(url, body, AbortSignal.timeout(15000), method);
   };
   void client.subscribe<SessionView>(`${path}/events`, next => {
     view = next; connected = true; publish();
   }, abort.signal, online => { if (connected !== online) { connected = online; publish(); } });
   return {
     get state() { return state(); },
+    get canSteer() { return Boolean(state().canSteer); },
     get modelId() { return view.modelId; },
     get workspaceRoot() { return view.session.workspaceRoot; },
     get sessionId() { return view.session.id; },
     get skills() { return view.skills; },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async send(input, requestId = randomUUID()) {
+    async send(input, requestId = randomUUID(), attachments) {
       if (closed) return;
       try {
-        if (input.trim() === "/web") {
+        if (input.trim() === "/web" && !attachments?.length) {
           const result = await client.request<{ url: string }>("/api/web", { sessionId: view.session.id });
           try { await launch(result.url); }
           catch { notice = `Open this URL in your browser: ${result.url}`; noticeData = { code: "OPEN_BROWSER", params: { url: result.url } }; publish(); }
           return;
         }
-        await action("requests", { requestId, input });
+        await action("requests", {
+          requestId,
+          input,
+          ...(attachments?.length ? { attachmentIds: attachments.map(item => item.id) } : {}),
+        });
       } catch (error) { report(error); }
+    },
+    async uploadFiles(paths) {
+      if (closed || !paths.length) return [];
+      const form = new FormData();
+      for (const filePath of paths) {
+        const file = Bun.file(filePath);
+        if (!await file.exists()) throw new Error("UPLOAD_FILE_NOT_FOUND");
+        const bytes = await file.arrayBuffer();
+        form.append("files", new File([bytes], basename(filePath), { type: file.type || "application/octet-stream" }));
+      }
+      const result = await client.upload<{ attachments: ChatAttachment[] }>(`${path}/uploads`, form, AbortSignal.timeout(30000));
+      return result.attachments;
+    },
+    async steer(input, attachments) {
+      if (closed) return false;
+      try {
+        const requestId = randomUUID();
+        await action("requests", {
+          requestId,
+          input,
+          ...(attachments?.length ? { attachmentIds: attachments.map(item => item.id) } : {}),
+        });
+        const next = await action<SessionView>("queue", { requestId, action: "steer" });
+        adopt(next);
+        return true;
+      } catch (error) { report(error); return false; }
+    },
+    async cancelQueued(requestId) {
+      if (closed) return false;
+      try {
+        await action("cancel", { requestId, queuedOnly: true });
+        return true;
+      } catch (error) { report(error); return false; }
+    },
+    async steerQueued(requestId) {
+      if (closed) return false;
+      try {
+        const next = await action<SessionView>("queue", { requestId, action: "steer" });
+        adopt(next);
+        return true;
+      } catch (error) { report(error); return false; }
+    },
+    async editQueued(requestId, input, expectedInput) {
+      if (closed) return false;
+      try {
+        const next = await action<SessionView>("queue", { requestId, action: "edit", input, expectedInput });
+        adopt(next);
+        return true;
+      } catch (error) { report(error); return false; }
     },
     cancel() { void action("cancel", { requestId: view.requestId }).catch(report); },
     answerApproval(allow) { void action("approval", { requestId: view.requestId, approvalId: view.approvalId, allow }).catch(report); },
     async setPermissionMode(mode) {
       try {
         const next = await action<SessionView>("permission", { mode });
-        if (next.instanceId !== view.instanceId || next.sequence >= view.sequence) view = next;
-        publish(); return true;
+        adopt(next);
+        return true;
       }
       catch (error) { report(error); return false; }
+    },
+    async setModelId(modelId) {
+      try {
+        const next = await action<SessionView>("model", { modelId });
+        adopt(next);
+        return true;
+      }
+      catch (error) { report(error); return false; }
+    },
+    async setTitle(title) {
+      const result = await action<{ session: SessionSummary }>("", { title }, "PATCH");
+      view = {
+        ...view,
+        session: { ...view.session, title: result.session.title, titleStatus: result.session.titleStatus, updatedAt: result.session.updatedAt },
+        state: { ...view.state, sessionTitle: result.session.title, titleStatus: result.session.titleStatus },
+      };
+      publish();
     },
     async close() { if (closed) return; closed = true; abort.abort(); listeners.clear(); },
   };
 }
 
-export async function connectApplication(config: AppConfig): Promise<Chat> {
+export function createSessionManager(client: AlphaClient, projectId: string, workspaceRoot: string, launch = openBrowser): SessionManager {
+  return {
+    projectId,
+    workspaceRoot,
+    async listSessions() {
+      const result = await client.request<{ sessions: SessionSummary[] }>("/api/sessions", undefined, AbortSignal.timeout(15000));
+      return result.sessions;
+    },
+    async searchSessions(query) {
+      const result = await client.request<{ results: SessionSearchHit[] }>(`/api/sessions/search?q=${encodeURIComponent(query)}`, undefined, AbortSignal.timeout(15000));
+      return result.results;
+    },
+    async createSession() {
+      const view = await client.request<SessionView>("/api/sessions", { projectId }, AbortSignal.timeout(30000));
+      return remoteChat(client, view, launch);
+    },
+    async openSession(sessionId) {
+      const view = await client.request<SessionView>(`/api/sessions/${encodeURIComponent(sessionId)}`, undefined, AbortSignal.timeout(30000));
+      return remoteChat(client, view, launch);
+    },
+    async deleteSession(sessionId) {
+      await client.request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, undefined, AbortSignal.timeout(15000), "DELETE");
+    },
+    async getMemorySettings() {
+      return client.request<MemorySettingsSummary>("/api/settings/memory", undefined, AbortSignal.timeout(15000));
+    },
+    async updateMemorySettings(patch) {
+      return client.request<MemorySettingsSummary>("/api/settings/memory", patch, AbortSignal.timeout(15000), "PATCH");
+    },
+  };
+}
+
+export async function connectWorkspace(config: AppConfig): Promise<{ chat: Chat; manager: SessionManager }> {
   const descriptor = await ensureServer(config.databasePath);
   const client = createNativeClient(descriptor);
   const serverConfig = { ...config };
@@ -81,5 +191,12 @@ export async function connectApplication(config: AppConfig): Promise<Chat> {
     config: { ...serverConfig, databasePath: descriptor.databasePath },
     credential: config.noAuth ? undefined : process.env[config.apiKeyEnv],
   }, AbortSignal.timeout(30000));
-  return remoteChat(client, view);
+  return {
+    chat: remoteChat(client, view),
+    manager: createSessionManager(client, view.session.projectId, view.session.workspaceRoot),
+  };
+}
+
+export async function connectApplication(config: AppConfig): Promise<Chat> {
+  return (await connectWorkspace(config)).chat;
 }
