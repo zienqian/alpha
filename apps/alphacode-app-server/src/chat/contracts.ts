@@ -1,7 +1,16 @@
 export type ChatRunStatus = "completed" | "refused" | "incomplete" | "unknown" | "limited" | "cancelled" | "failed";
 export type PermissionMode = "ask" | "auto" | "full";
+export type InteractionMode = "default" | "plan";
+export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 export type ChatPhase = "idle" | "thinking" | "queued" | "running" | "saving" | "stopping";
 export type ToolStatus = "queued" | "running" | "awaiting_approval" | "succeeded" | "failed" | "denied" | "not_executed" | "outcome_unknown";
+
+export interface SessionUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly turns: number;
+}
 
 /** Transient model activity; never persisted as conversation content. Times are Unix ms. */
 export interface ModelActivity {
@@ -111,6 +120,7 @@ export type RequestApproval = (action: ApprovalRequest, signal: AbortSignal) => 
 export interface ChatState {
   modelActivity?: ModelActivity;
   contextUsage?: ContextUsage;
+  sessionUsage?: SessionUsage;
   sessionTitle: string;
   titleStatus?: "pending" | "ready";
   messages: readonly ChatMessage[];
@@ -129,6 +139,8 @@ export interface ChatState {
   /** Monotonic time for the active turn's elapsed indicator. */
   activeRunStartedAt?: number;
   permissionMode: PermissionMode;
+  interactionMode?: InteractionMode;
+  reasoningEffort?: ReasoningEffort;
   settingsSaving: boolean;
   error?: string;
   approval?: ApprovalRequest;
@@ -150,6 +162,8 @@ export interface Chat {
   cancel(): void;
   answerApproval(allow: boolean): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
+  setInteractionMode?(mode: InteractionMode): Promise<boolean>;
+  setReasoningEffort?(effort: ReasoningEffort): Promise<boolean>;
   setModelId?(modelId: string): Promise<boolean>;
   setTitle?(title: string): Promise<void>;
   uploadFiles?(paths: readonly string[]): Promise<readonly ChatAttachment[]>;
@@ -187,6 +201,8 @@ export interface SessionManager {
   createSession(): Promise<Chat>;
   openSession(sessionId: string): Promise<Chat>;
   deleteSession(sessionId: string): Promise<void>;
+  forkSession?(sessionId: string, options?: { readonly upToUserMessageId?: string; readonly turnCount?: number; readonly title?: string }): Promise<Chat>;
+  rewindSession?(sessionId: string, options: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }): Promise<{ readonly chat: Chat; readonly rewoundPrompt: string }>;
   getMemorySettings?(): Promise<MemorySettingsSummary>;
   updateMemorySettings?(patch: Partial<Pick<MemorySettingsSummary, "enabled" | "autoExtract" | "autoDream">>): Promise<MemorySettingsSummary>;
 }
@@ -194,6 +210,8 @@ export interface SessionManager {
 // The application consumes conversation events, not Agent or Session internals.
 export type ChatEvent =
   | { type: "context.usage"; usage: ContextUsage }
+  | { type: "session.usage"; usage: SessionUsage }
+  | { type: "user.commit"; sourceId: string }
   | { type: "user.message"; id: string; text: string; attachments?: readonly ChatAttachment[] }
   | { type: "session.title"; title: string; status: "pending" | "ready" }
   | { type: "assistant.retry"; id: string; retry: NonNullable<ModelActivity["retry"]> }
@@ -208,6 +226,7 @@ export type ChatEvent =
 
 export interface ChatRuntime {
   readonly contextUsage?: ContextUsage;
+  readonly sessionUsage?: SessionUsage;
   readonly canSteer?: boolean;
   steer?(input: string, attachments?: readonly ChatAttachment[]): Promise<boolean>;
   readonly sessionTitle: string;
@@ -216,10 +235,14 @@ export interface ChatRuntime {
   readonly workspaceRoot: string;
   readonly sessionId: string;
   readonly permissionMode: PermissionMode;
+  readonly interactionMode?: InteractionMode;
+  readonly reasoningEffort?: ReasoningEffort;
   readonly messages: readonly ChatMessage[];
   readonly unsaved: boolean;
   readonly blocked: boolean;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  setInteractionMode?(mode: InteractionMode): Promise<void>;
+  setReasoningEffort?(effort: ReasoningEffort): Promise<void>;
   setModelId?(modelId: string): Promise<void>;
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;

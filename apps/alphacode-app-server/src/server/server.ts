@@ -6,7 +6,8 @@ import { protocolVersion, type SessionView, type RequestReceipt, type SessionSea
 import { createApplication } from "../application";
 import type { AppConfig } from "../config";
 import { modelContext } from "../runtime/context-usage";
-import { isPermissionMode } from "../runtime/session-settings";
+import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runtime/session-settings";
+import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
@@ -547,7 +548,7 @@ export async function startServer(options: ServerOptions) {
         await webDirectory;
         return Response.json({ url: `${origin}/?session=${encodeURIComponent(entry.chat.sessionId)}` });
       }
-      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|model|queue))?$/.exec(path);
+      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|queue))?$/.exec(path);
       if (match?.[1]) {
         const id = decodeURIComponent(match[1]);
         const action = match[2];
@@ -580,11 +581,27 @@ export async function startServer(options: ServerOptions) {
           if (entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setPermissionMode(body.mode)) fail(409, "SESSION_BUSY");
           return Response.json(snapshot(entry));
         }
+        if (action === "interaction-mode") {
+          if (!isInteractionMode(body.mode)) return fail(400, "INVALID_CONFIG");
+          if (!entry.chat.setInteractionMode || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setInteractionMode(body.mode)) fail(409, "SESSION_BUSY");
+          return Response.json(snapshot(entry));
+        }
+        if (action === "reasoning") {
+          if (!isReasoningEffort(body.effort)) return fail(400, "INVALID_CONFIG");
+          if (!entry.chat.setReasoningEffort || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setReasoningEffort(body.effort)) fail(409, "SESSION_BUSY");
+          return Response.json(snapshot(entry));
+        }
         if (action === "model") {
           const modelId = requiredString(body, "modelId", 200).trim();
           if (!modelId || /[\r\n\0]/.test(modelId)) return fail(400, "INVALID_CONFIG");
           if (!entry.chat.setModelId || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setModelId(modelId)) fail(409, "SESSION_BUSY");
           return Response.json(snapshot(entry));
+        }
+        if (action === "fork") {
+          return forkSessionEntry(entry, body);
+        }
+        if (action === "rewind") {
+          return rewindSessionEntry(entry, body);
         }
       }
       return fail(404, "NOT_FOUND");
@@ -601,6 +618,130 @@ export async function startServer(options: ServerOptions) {
     if (!await file.exists()) fail(404, "NOT_FOUND");
     if (appRoute && options.revision) return new Response((await file.text()).replace("<head>", `<head><meta name="alphacode-revision" content="${options.revision}">`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
     return new Response(file);
+  }
+
+  async function clearContextCheckpoints(id: string, namespace: string) {
+    const filename = `${options.databasePath}.context.db`;
+    if (await Bun.file(filename).exists()) {
+      const cache = createSqliteContextStore(filename);
+      try { cache.remove(namespace, id); }
+      finally { cache.close(); }
+    }
+  }
+
+  async function forkSessionEntry(entry: Entry, body: Record<string, unknown>) {
+    const id = entry.chat.sessionId;
+    if (entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving) {
+      return fail(409, "SESSION_BUSY");
+    }
+    const projectId = entry.projectId;
+    const saved = await registry.store.read({ namespace: projectId, id });
+    if (!saved) {
+      const fresh = await createEntry(projectId);
+      return Response.json(snapshot(fresh), { status: 201 });
+    }
+    if (saved.data.pending) return fail(409, "SESSION_BUSY");
+    let turns = [...saved.data.turns];
+    if (typeof body.upToUserMessageId === "string" && body.upToUserMessageId.trim()) {
+      const targetId = body.upToUserMessageId.trim();
+      const idx = saved.data.turns.findIndex(turn => turn.messages.some(m => m.role === "user" && m.id === targetId));
+      if (idx >= 0) turns = saved.data.turns.slice(0, idx);
+      else if (typeof body.turnCount === "number" && Number.isSafeInteger(body.turnCount) && body.turnCount >= 0) {
+        turns = saved.data.turns.slice(0, Math.min(body.turnCount, saved.data.turns.length));
+      }
+    } else if (typeof body.turnCount === "number" && Number.isSafeInteger(body.turnCount) && body.turnCount >= 0) {
+      turns = saved.data.turns.slice(0, Math.min(body.turnCount, saved.data.turns.length));
+    }
+    const newId = randomUUID();
+    const now = new Date().toISOString();
+    const customTitle = typeof body.title === "string" ? body.title.trim() : "";
+    const forkTitle = customTitle
+      ? displayText(customTitle, 200)
+      : (saved.data.title ? displayText(`${saved.data.title} (fork)`, 200) : "");
+    const nextMetadata = { ...saved.data.metadata };
+    delete nextMetadata.alphacodeContext;
+    const key = { namespace: projectId, id: newId };
+    const baseData = {
+      ...saved.data,
+      id: newId,
+      title: forkTitle,
+      metadata: nextMetadata,
+      createdAt: now,
+      updatedAt: now,
+      turns: [] as typeof turns,
+      pending: null,
+    };
+    const created = await registry.store.create(key, baseData);
+    let rev = created.revision;
+    let currentTurns: typeof turns = [];
+    for (const turn of turns) {
+      // Advance 2 revisions per turn to satisfy adk-session's strict committedRevision >= prev + 2 invariant.
+      const step1 = await registry.store.compareAndSet(key, rev, {
+        ...baseData,
+        turns: currentTurns,
+      });
+      if (!step1.applied) return fail(409, "SESSION_CONFLICT");
+      rev = step1.revision;
+      const committedRevision = rev + 1;
+      currentTurns = [...currentTurns, { ...turn, committedRevision }];
+      const step2 = await registry.store.compareAndSet(key, rev, {
+        ...baseData,
+        turns: currentTurns,
+      });
+      if (!step2.applied) return fail(409, "SESSION_CONFLICT");
+      rev = step2.revision;
+    }
+    const forked = await createEntry(projectId, newId);
+    return Response.json(snapshot(forked), { status: 201 });
+  }
+
+  async function rewindSessionEntry(entry: Entry, body: Record<string, unknown>) {
+    const id = entry.chat.sessionId;
+    if (managing.has(id) || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving) {
+      return fail(409, "SESSION_BUSY");
+    }
+    managing.add(id);
+    try {
+      const projectId = entry.projectId;
+      const key = { namespace: projectId, id };
+      const saved = await registry.store.read(key);
+      if (!saved || saved.data.turns.length === 0) return fail(400, "NOTHING_TO_REWIND");
+      if (saved.data.pending) return fail(409, "SESSION_BUSY");
+      let targetTurnIndex = -1;
+      if (typeof body.beforeUserMessageId === "string" && body.beforeUserMessageId.trim()) {
+        const targetId = body.beforeUserMessageId.trim();
+        targetTurnIndex = saved.data.turns.findIndex(turn => turn.messages.some(m => m.role === "user" && m.id === targetId));
+      }
+      if (targetTurnIndex < 0 && typeof body.turnIndex === "number" && Number.isSafeInteger(body.turnIndex)
+        && body.turnIndex >= 0 && body.turnIndex < saved.data.turns.length) {
+        targetTurnIndex = body.turnIndex;
+      }
+      if (targetTurnIndex < 0) return fail(404, "MESSAGE_NOT_FOUND");
+      const targetTurn = saved.data.turns[targetTurnIndex];
+      const firstUser = targetTurn?.messages.find(m => m.role === "user");
+      const rewoundPrompt = firstUser?.role === "user" ? decodeUserInput(firstUser.content).text : "";
+
+      await entry.chat.close();
+      entry.unsubscribe();
+      entries.delete(id);
+
+      const nextMetadata = { ...saved.data.metadata };
+      delete nextMetadata.alphacodeContext;
+      const updatedAt = new Date().toISOString();
+      const cas = await registry.store.compareAndSet(key, saved.revision, {
+        ...saved.data,
+        metadata: nextMetadata,
+        turns: saved.data.turns.slice(0, targetTurnIndex),
+        pending: null,
+        updatedAt,
+      });
+      if (!cas.applied) return fail(409, "SESSION_CONFLICT");
+      await clearContextCheckpoints(id, projectId);
+      const reopened = await createEntry(projectId, id);
+      return Response.json({ view: snapshot(reopened), rewoundPrompt });
+    } finally {
+      managing.delete(id);
+    }
   }
 
   async function removeContext(id: string, namespace?: string) {

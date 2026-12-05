@@ -9,10 +9,14 @@ import type { RestoredChat } from "../server/handoff";
 export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?: RestoredChat): Chat {
   let state: ChatState = {
     contextUsage: runtime.contextUsage,
+    sessionUsage: runtime.sessionUsage,
     sessionTitle: runtime.sessionTitle,
     messages: runtime.messages, busy: false, closing: false,
     canSend: !runtime.unsaved && !runtime.blocked, status: "Ready", phase: "idle",
-    permissionMode: runtime.permissionMode, settingsSaving: false, approval: approvals.pending,
+    permissionMode: runtime.permissionMode,
+    interactionMode: runtime.interactionMode ?? "default",
+    reasoningEffort: runtime.reasoningEffort ?? "off",
+    settingsSaving: false, approval: approvals.pending,
     ...(restored ? { messages: restored.messages, lastRunStatus: restored.lastRunStatus, notice: restored.notice, error: restored.error } : {}),
   };
   const listeners = new Set<(state: ChatState) => void>();
@@ -98,6 +102,35 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         return true;
       } catch (error) {
         update({ error: `Could not save permissions: ${errorCode(error)}. Previous permissions remain active.`, notice: { code: "PERMISSION_SAVE_FAILED", params: { cause: errorCode(error) } } });
+        return false;
+      } finally {
+        update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
+      }
+    },
+    async setInteractionMode(mode) {
+      if (!runtime.setInteractionMode || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval || !["default", "plan"].includes(mode)) return false;
+      update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
+      try {
+        await runtime.setInteractionMode(mode);
+        update({ interactionMode: runtime.interactionMode ?? mode });
+        return true;
+      } catch (error) {
+        update({ error: `Could not switch mode: ${errorCode(error)}.`, notice: { code: errorCode(error) } });
+        return false;
+      } finally {
+        update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
+      }
+    },
+    async setReasoningEffort(effort) {
+      if (!runtime.setReasoningEffort || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval
+        || !["off", "minimal", "low", "medium", "high", "xhigh"].includes(effort)) return false;
+      update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
+      try {
+        await runtime.setReasoningEffort(effort);
+        update({ reasoningEffort: runtime.reasoningEffort ?? effort });
+        return true;
+      } catch (error) {
+        update({ error: `Could not update reasoning effort: ${errorCode(error)}.`, notice: { code: errorCode(error) } });
         return false;
       } finally {
         update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });

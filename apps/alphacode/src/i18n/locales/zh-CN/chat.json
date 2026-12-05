@@ -25,13 +25,18 @@
     "queuePopHint": "Ctrl+X 撤回队尾",
     "queueSteerHint": "Alt+S 插话队首",
     "placeholder": "描述任务…",
-    "placeholderWide": "描述任务…（@ 引用文件，/ 命令，! 本地命令）"
+    "placeholderWide": "描述任务…（@ 文件，/ 命令，! 本地命令，Shift+Tab 规划）",
+    "placeholderPlan": "Plan 模式（只读规划）…描述你要规划的任务（Shift+Tab 切回执行）",
+    "pastedLines": "[已粘贴文本 #{{id}} · {{count}} 行]",
+    "pastedChars": "[已粘贴文本 #{{id}} · {{count}} 字]"
   },
   "commands": {
     "empty": "无匹配命令 · Esc 返回",
     "scrollHint": "{{current}}/{{total}} · ↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 返回",
     "argQuery": "[关键词]",
     "argModel": "[模型ID]",
+    "argPlan": "[on|off]",
+    "argEffort": "[强度]",
     "argTitle": "标题",
     "argFull": "[full]",
     "argScope": "[范围]",
@@ -40,7 +45,11 @@
     "argNote": "笔记",
     "new": "在当前工作区开启新会话",
     "resume": "浏览并切换到历史会话",
-    "model": "切换当前会话使用的模型",
+    "model": "切换当前会话模型或推理强度",
+    "plan": "切换 Plan 只读规划模式与执行模式",
+    "effort": "设置模型推理强度（off/minimal/low/medium/high/xhigh）",
+    "fork": "从当前会话分叉出一个独立新会话",
+    "rewind": "回退或分叉到任意历史提问节点（也可连按两次 Esc）",
     "rename": "重命名当前会话",
     "status": "查看模型、权限、Git 分支与上下文占用",
     "diff": "查看 Git 状态与彩色代码差异",
@@ -88,6 +97,10 @@
   "status": {
     "title": "会话状态",
     "model": "模型",
+    "reasoning": "推理强度",
+    "mode": "模式",
+    "modeBuild": "执行（Build）",
+    "modePlan": "规划（Plan 只读）",
     "permission": "权限",
     "workspace": "工作区",
     "session": "会话",
@@ -99,6 +112,8 @@
     "breakdownTools": "工具 {{tokens}}",
     "breakdownSummary": "摘要 {{tokens}}",
     "breakdownMessages": "消息 {{tokens}}",
+    "usage": "累计消耗",
+    "usageSummary": "输入 {{input}} · 输出 {{output}} · 合计 {{total}} · {{turns}} 轮",
     "connection": "本地服务",
     "connected": "已连接",
     "reconnecting": "正在重连…"
@@ -109,7 +124,7 @@
     "shellDescription": "在当前工作区直接执行本地 Shell 命令",
     "mentionSyntax": "@文件",
     "mentionDescription": "模糊搜索并插入工作区文件路径",
-    "shortcuts": "Enter 发送 · Tab 补全/插话 · ↑↓ 历史 · PgUp/PgDn 滚动 · Ctrl+O 折叠工具 · Ctrl+G 外部编辑器 · Ctrl+X 撤回队列 · Ctrl+L 清卡片 · Esc 中断 · Ctrl+C 退出"
+    "shortcuts": "Enter 发送 · Shift+Tab 规划 · Tab 补全/插话 · Ctrl+V 贴图/粘贴 · Esc×2 回退 · PgUp/Dn 滚动 · Ctrl+O 工具 · Ctrl+G 编辑器 · Ctrl+X 队列 · Ctrl+L 清空 · Ctrl+C 退出"
   },
   "toolsView": {
     "compact": "已切换为紧凑工具视图（按 Ctrl+O 展开）。",
@@ -120,6 +135,7 @@
     "unavailable": "当前模式不支持文件附件。",
     "added": "已附加 {{name}} 到下一条消息。",
     "failed": "无法附加“{{path}}”，请检查文件是否存在且可读。",
+    "clipboardFailed": "无法上传剪贴板中的图片。",
     "cleared": "已清空待发送附件。",
     "staged": "已附加：{{items}} · /attach clear 清空"
   },
@@ -167,15 +183,48 @@
   },
   "model": {
     "panelTitle": "/model · 当前会话",
-    "panelHint": "↑↓ 选择 · Enter 应用 · Esc 返回",
+    "panelHint": "↑↓ 模型 · Tab/←→ 推理强度 · Enter 应用 · Esc 返回",
     "saving": "正在保存…",
     "busy": "本次任务结束后可用",
+    "effortLabel": "推理强度：",
     "inputLabel": "模型：",
     "inputPlaceholder": "输入模型 ID 或从下方选择…",
     "useCustom": "切换为 {{modelId}}",
     "unavailable": "当前会话不支持切换模型。",
     "switched": "已将当前会话模型切换为 {{modelId}}。",
     "failed": "无法切换模型，请等待当前任务结束后重试。"
+  },
+  "plan": {
+    "badge": "PLAN",
+    "prompt": "规划 ›",
+    "enabled": "已进入 Plan 只读规划模式。按 Shift+Tab 或输入 /plan off 切回执行模式。",
+    "disabled": "已切回执行模式（Build）。",
+    "busy": "请等待当前任务结束后再切换 Plan 模式。",
+    "unavailable": "当前会话不支持切换 Plan 模式。",
+    "failed": "无法切换 Plan 模式。"
+  },
+  "effort": {
+    "usage": "用法：/effort off | minimal | low | medium | high | xhigh",
+    "switched": "推理强度已设置为 {{effort}}。",
+    "busy": "请等待当前任务结束后再修改推理强度。",
+    "unavailable": "当前会话不支持调整推理强度。",
+    "failed": "无法更新推理强度。"
+  },
+  "fork": {
+    "success": "已从当前会话分叉出独立新会话。",
+    "busy": "请等待当前任务结束后再分叉会话。",
+    "unavailable": "当前模式不支持会话分叉。",
+    "failed": "无法分叉当前会话。"
+  },
+  "rewind": {
+    "panelTitle": "/rewind · 回退对话节点",
+    "panelHint": "↑↓ 选择 · Enter 回退并编辑 · F 从此处分叉 · Esc 返回",
+    "working": "正在更新会话…",
+    "busy": "本次任务结束后可用",
+    "empty": "当前会话还没有可回退的历史提问。",
+    "success": "已回退到第 #{{turn}} 轮提问之前，原提示词已填入输入框。",
+    "unavailable": "当前模式不支持对话回退。",
+    "failed": "无法回退当前会话。"
   },
   "memory": {
     "unavailable": "当前模式无法修改记忆设置。",

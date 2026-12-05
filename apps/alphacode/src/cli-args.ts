@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { PermissionMode } from "@alpha/alphacode-app-server/contracts";
+import type { PermissionMode, ReasoningEffort } from "@alpha/alphacode-app-server/contracts";
 import { ConfigurationError } from "@alpha/alphacode-app-server/errors";
 import { isLanguagePreference, type LanguagePreference } from "./i18n/locale";
 
@@ -14,6 +14,9 @@ export interface ParsedCliArgs {
   readonly language?: LanguagePreference;
   readonly cd?: string;
   readonly model?: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly plan: boolean;
   readonly permission?: PermissionMode;
   readonly baseURL?: string;
   readonly sessionId?: string;
@@ -72,6 +75,17 @@ function validatePermission(value: string): PermissionMode {
   return value;
 }
 
+function validateReasoningEffort(value: string): ReasoningEffort {
+  const normalized = value.toLowerCase();
+  if (normalized !== "off" && normalized !== "minimal" && normalized !== "low"
+    && normalized !== "medium" && normalized !== "high" && normalized !== "xhigh") {
+    throw new ConfigurationError("Reasoning effort must be off, minimal, low, medium, high, or xhigh.", {
+      code: "INVALID_REASONING_EFFORT",
+    });
+  }
+  return normalized;
+}
+
 function validateBaseUrl(value: string): string {
   try {
     const parsed = new URL(value);
@@ -93,6 +107,9 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let language: LanguagePreference | undefined;
   let cd: string | undefined;
   let model: string | undefined;
+  let profile: string | undefined;
+  let reasoningEffort: ReasoningEffort | undefined;
+  let plan = false;
   let permission: PermissionMode | undefined;
   let baseURL: string | undefined;
   let sessionId: string | undefined;
@@ -131,6 +148,21 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     if (arg === "-v" || arg === "--version") { version = true; continue; }
     if (arg === "--full-auto") { setPermission("auto"); continue; }
     if (arg === "--yolo" || arg === "--dangerously-bypass-approvals-and-sandbox") { setPermission("full"); continue; }
+    if (arg === "--plan") { plan = true; continue; }
+
+    if (arg === "--profile" || arg.startsWith("--profile=")) {
+      const raw = arg.startsWith("--profile=") ? arg.slice(10) : args[++index];
+      profile = requireValue("--profile", raw);
+      continue;
+    }
+    if (arg === "--effort" || arg.startsWith("--effort=") || arg === "--reasoning-effort" || arg.startsWith("--reasoning-effort=")) {
+      const raw = arg.startsWith("--effort=") ? arg.slice(9)
+        : arg.startsWith("--reasoning-effort=") ? arg.slice(19)
+          : args[++index];
+      const flag = arg.startsWith("--reasoning-effort") ? "--reasoning-effort" : "--effort";
+      reasoningEffort = validateReasoningEffort(requireValue(flag, raw));
+      continue;
+    }
 
     if (arg === "--lang" || arg.startsWith("--lang=")) {
       const value = arg === "--lang" ? args[++index] : arg.slice(7);
@@ -236,6 +268,9 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     language,
     cd,
     model,
+    profile,
+    reasoningEffort,
+    plan,
     permission,
     baseURL,
     sessionId,

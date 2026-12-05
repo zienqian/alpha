@@ -129,6 +129,22 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
       }
       catch (error) { report(error); return false; }
     },
+    async setInteractionMode(mode) {
+      try {
+        const next = await action<SessionView>("interaction-mode", { mode });
+        adopt(next);
+        return true;
+      }
+      catch (error) { report(error); return false; }
+    },
+    async setReasoningEffort(effort) {
+      try {
+        const next = await action<SessionView>("reasoning", { effort });
+        adopt(next);
+        return true;
+      }
+      catch (error) { report(error); return false; }
+    },
     async setModelId(modelId) {
       try {
         const next = await action<SessionView>("model", { modelId });
@@ -172,6 +188,22 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
     },
     async deleteSession(sessionId) {
       await client.request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, undefined, AbortSignal.timeout(15000), "DELETE");
+    },
+    async forkSession(sessionId, options) {
+      const view = await client.request<SessionView>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
+        options ?? {},
+        AbortSignal.timeout(30000),
+      );
+      return remoteChat(client, view, launch);
+    },
+    async rewindSession(sessionId, options) {
+      const result = await client.request<{ view: SessionView; rewoundPrompt: string }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/rewind`,
+        options,
+        AbortSignal.timeout(30000),
+      );
+      return { chat: remoteChat(client, result.view, launch), rewoundPrompt: result.rewoundPrompt };
     },
     async getMemorySettings() {
       return client.request<MemorySettingsSummary>("/api/settings/memory", undefined, AbortSignal.timeout(15000));

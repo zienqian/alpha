@@ -3,15 +3,17 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/react";
-import type { Chat, ChatAttachment, SessionManager } from "@alpha/alphacode-app-server/contracts";
+import type { Chat, ChatAttachment, InteractionMode, ReasoningEffort, SessionManager } from "@alpha/alphacode-app-server/contracts";
 import { ApprovalPanel, type ApprovalDecision } from "./components/approval-panel";
-import { Composer } from "./components/composer";
+import { Composer, type ClipboardPasteResult } from "./components/composer";
 import { ComposerStatus } from "./components/composer-status";
 import { Conversation } from "./components/conversation";
-import { ModelPanel } from "./components/model-panel";
+import { ModelPanel, REASONING_EFFORTS, type ModelOption } from "./components/model-panel";
 import { ResumePanel } from "./components/resume-panel";
+import { RewindPanel, type RewindTurnItem } from "./components/rewind-panel";
 import { StatusBar } from "./components/status-bar";
 import { copyToClipboard } from "./clipboard";
+import { readClipboardImage, readClipboardText, type ClipboardImageFile } from "./clipboard-image";
 import { parseLocalCommand } from "./commands";
 import { openExternalEditor } from "./external-editor";
 import { buildInitPrompt, buildReviewPrompt } from "../prompts";
@@ -49,6 +51,7 @@ export function App(props: {
   chat: Chat;
   manager?: SessionManager;
   historyPath?: string;
+  presetModels?: readonly ModelOption[];
   initialPrompt?: string;
   initialAttachments?: readonly ChatAttachment[];
   initialResume?: InitialResumeOptions;
@@ -56,6 +59,8 @@ export function App(props: {
   onChatChange?: (next: Chat) => void;
   onCopyText?: (text: string) => Promise<boolean>;
   onEditExternal?: (draft: string) => Promise<string | undefined>;
+  onReadClipboardImage?: () => Promise<ClipboardImageFile | undefined>;
+  onReadClipboardText?: () => Promise<string | undefined>;
   onExit: () => void;
 }) {
   const { t } = useTranslation();
@@ -82,6 +87,9 @@ export function App(props: {
   );
   const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const [modelSaving, setModelSaving] = useState(false);
+  const [rewindPanelOpen, setRewindPanelOpen] = useState(false);
+  const [rewindWorking, setRewindWorking] = useState(false);
+  const draftEmptyRef = useRef(true);
   const [recentModels, setRecentModels] = useState<readonly string[]>(() => (chat.modelId ? [chat.modelId] : []));
   const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>(() =>
     props.initialBanner ? [{ id: "initial-banner", kind: "notice", text: props.initialBanner, tone: "muted" }] : [],
@@ -209,8 +217,15 @@ export function App(props: {
   }, [props.onEditExternal]);
 
   const setCommandOpen = useCallback((open: boolean) => { commandOpen.current = open; }, []);
+  const handleDraftEmptyChange = useCallback((empty: boolean) => { draftEmptyRef.current = empty; }, []);
   useChatKeyboard(chat, props.onExit, {
-    commandOpen: () => commandOpen.current || Boolean(resumePanel) || modelPanelOpen,
+    commandOpen: () => commandOpen.current || Boolean(resumePanel) || modelPanelOpen || rewindPanelOpen,
+    canDoubleEscape: () => draftEmptyRef.current && state.messages.some(message => message.role === "user"),
+    onDoubleEscape: () => {
+      setResumePanel(undefined);
+      setModelPanelOpen(false);
+      setRewindPanelOpen(true);
+    },
     onScroll: handleScroll,
     onClearLocal: () => setLocalEntries([]),
     onToggleCompactTools: handleToggleCompactTools,
@@ -222,6 +237,7 @@ export function App(props: {
     const previous = chat;
     setResumePanel(undefined);
     setModelPanelOpen(false);
+    setRewindPanelOpen(false);
     setPendingAttachments([]);
     setLocalEntries(noticeText ? [{ id: `entry-${nextLocalId.current++}`, kind: "notice", text: noticeText, tone: "success" }] : []);
     setSwitched({ from: props.chat, to: nextChat });
@@ -229,11 +245,60 @@ export function App(props: {
     if (previous !== nextChat) void previous.close();
   }, [chat, props]);
 
-  const switchModel = useCallback((nextModelId: string) => {
+  const applyInteractionMode = useCallback((mode: InteractionMode) => {
+    if (!chat.setInteractionMode) {
+      appendLocal({ kind: "notice", text: t("chat:plan.unavailable"), tone: "warning" });
+      return;
+    }
+    if (state.busy || state.settingsSaving) {
+      appendLocal({ kind: "notice", text: t("chat:plan.busy"), tone: "warning" });
+      return;
+    }
+    if ((state.interactionMode ?? "default") === mode) return;
+    void chat.setInteractionMode(mode).then(
+      ok => appendLocal(ok
+        ? { kind: "notice", text: t(mode === "plan" ? "chat:plan.enabled" : "chat:plan.disabled"), tone: mode === "plan" ? "accent" : "success" }
+        : { kind: "notice", text: t("chat:plan.failed"), tone: "error" }),
+      () => appendLocal({ kind: "notice", text: t("chat:plan.failed"), tone: "error" }),
+    );
+  }, [chat, state.busy, state.settingsSaving, state.interactionMode, appendLocal, t]);
+
+  const handleTogglePlanMode = useCallback(() => {
+    const next: InteractionMode = (state.interactionMode ?? "default") === "plan" ? "default" : "plan";
+    applyInteractionMode(next);
+  }, [state.interactionMode, applyInteractionMode]);
+
+  const applyReasoningEffort = useCallback((effort: ReasoningEffort, silent = false) => {
+    if (!chat.setReasoningEffort) {
+      if (!silent) appendLocal({ kind: "notice", text: t("chat:effort.unavailable"), tone: "warning" });
+      return;
+    }
+    if (state.busy || state.settingsSaving) {
+      if (!silent) appendLocal({ kind: "notice", text: t("chat:effort.busy"), tone: "warning" });
+      return;
+    }
+    void chat.setReasoningEffort(effort).then(
+      ok => {
+        if (!silent) {
+          appendLocal(ok
+            ? { kind: "notice", text: t("chat:effort.switched", { effort }), tone: "success" }
+            : { kind: "notice", text: t("chat:effort.failed"), tone: "error" });
+        }
+      },
+      () => {
+        if (!silent) appendLocal({ kind: "notice", text: t("chat:effort.failed"), tone: "error" });
+      },
+    );
+  }, [chat, state.busy, state.settingsSaving, appendLocal, t]);
+
+  const switchModel = useCallback((nextModelId: string, presetEffort?: ReasoningEffort) => {
     const trimmed = nextModelId.trim();
     if (!trimmed) return;
     if (trimmed === chat.modelId) {
       setModelPanelOpen(false);
+      if (presetEffort && presetEffort !== (state.reasoningEffort ?? "off")) {
+        applyReasoningEffort(presetEffort);
+      }
       return;
     }
     if (!chat.setModelId) {
@@ -243,7 +308,10 @@ export function App(props: {
     }
     setModelSaving(true);
     void chat.setModelId(trimmed).then(
-      ok => {
+      async ok => {
+        if (ok && presetEffort && chat.setReasoningEffort) {
+          await chat.setReasoningEffort(presetEffort).catch(() => false);
+        }
         setModelSaving(false);
         setModelPanelOpen(false);
         if (ok) {
@@ -259,7 +327,90 @@ export function App(props: {
         appendLocal({ kind: "notice", text: t("chat:model.failed"), tone: "error" });
       },
     );
-  }, [chat, appendLocal, t]);
+  }, [chat, state.reasoningEffort, applyReasoningEffort, appendLocal, t]);
+
+  const handleForkSession = useCallback((turn?: RewindTurnItem) => {
+    if (!props.manager?.forkSession) {
+      setRewindPanelOpen(false);
+      appendLocal({ kind: "notice", text: t("chat:fork.unavailable"), tone: "warning" });
+      return;
+    }
+    if (state.busy) {
+      appendLocal({ kind: "notice", text: t("chat:fork.busy"), tone: "warning" });
+      return;
+    }
+    setRewindWorking(true);
+    const options = turn ? { upToUserMessageId: turn.sourceId ?? turn.messageId, turnCount: turn.turnIndex } : undefined;
+    void props.manager.forkSession(chat.sessionId, options).then(
+      forked => {
+        setRewindWorking(false);
+        switchToChat(forked, t("chat:fork.success"));
+      },
+      () => {
+        setRewindWorking(false);
+        setRewindPanelOpen(false);
+        appendLocal({ kind: "notice", text: t("chat:fork.failed"), tone: "error" });
+      },
+    );
+  }, [props.manager, chat.sessionId, state.busy, switchToChat, appendLocal, t]);
+
+  const handleRewindSession = useCallback((turn: RewindTurnItem) => {
+    if (!props.manager?.rewindSession) {
+      setRewindPanelOpen(false);
+      appendLocal({ kind: "notice", text: t("chat:rewind.unavailable"), tone: "warning" });
+      return;
+    }
+    if (state.busy) return;
+    setRewindWorking(true);
+    void props.manager.rewindSession(chat.sessionId, {
+      beforeUserMessageId: turn.sourceId ?? turn.messageId,
+      turnIndex: turn.turnIndex,
+    }).then(
+      ({ chat: rewoundChat, rewoundPrompt }) => {
+        setRewindWorking(false);
+        switchToChat(rewoundChat, t("chat:rewind.success", { turn: turn.turnIndex + 1 }));
+        if (rewoundPrompt) {
+          setExternalDraft(prev => ({ text: rewoundPrompt, nonce: (prev?.nonce ?? 0) + 1, replace: true }));
+        }
+      },
+      () => {
+        setRewindWorking(false);
+        setRewindPanelOpen(false);
+        appendLocal({ kind: "notice", text: t("chat:rewind.failed"), tone: "error" });
+      },
+    );
+  }, [props.manager, chat.sessionId, state.busy, switchToChat, appendLocal, t]);
+
+  const handlePasteClipboard = useCallback(async (): Promise<ClipboardPasteResult> => {
+    const readImg = props.onReadClipboardImage ?? readClipboardImage;
+    const image = await readImg().catch(() => undefined);
+    if (image) {
+      try {
+        if (!chat.uploadFiles) {
+          appendLocal({ kind: "notice", text: t("chat:attach.unavailable"), tone: "warning" });
+          return { kind: "none" };
+        }
+        const uploaded = await chat.uploadFiles([image.path]);
+        if (uploaded.length) {
+          setPendingAttachments(prev => [...prev, ...uploaded]);
+          appendLocal({
+            kind: "notice",
+            text: t("chat:attach.added", { name: uploaded.map(item => item.name).join(", ") }),
+            tone: "success",
+          });
+          return { kind: "image" };
+        }
+      } catch {
+        appendLocal({ kind: "notice", text: t("chat:attach.clipboardFailed"), tone: "error" });
+        return { kind: "none" };
+      } finally {
+        await image.cleanup();
+      }
+    }
+    const readText = props.onReadClipboardText ?? readClipboardText;
+    const text = await readText().catch(() => undefined);
+    return text ? { kind: "text", text } : { kind: "none" };
+  }, [props.onReadClipboardImage, props.onReadClipboardText, chat, appendLocal, t]);
 
   const handleOpenSession = useCallback(async (sessionId: string) => {
     if (!props.manager) return;
@@ -358,12 +509,40 @@ export function App(props: {
       case "model": {
         if (!local.modelId) {
           setResumePanel(undefined);
+          setRewindPanelOpen(false);
           setModelPanelOpen(true);
           return;
         }
         switchModel(local.modelId);
         return;
       }
+      case "plan": {
+        const nextMode: InteractionMode = local.mode ?? ((state.interactionMode ?? "default") === "plan" ? "default" : "plan");
+        applyInteractionMode(nextMode);
+        return;
+      }
+      case "effort": {
+        if (!local.effort) {
+          setResumePanel(undefined);
+          setRewindPanelOpen(false);
+          setModelPanelOpen(true);
+          return;
+        }
+        if (!(REASONING_EFFORTS as readonly string[]).includes(local.effort)) {
+          appendLocal({ kind: "notice", text: t("chat:effort.usage"), tone: "warning" });
+          return;
+        }
+        applyReasoningEffort(local.effort as ReasoningEffort);
+        return;
+      }
+      case "fork":
+        handleForkSession();
+        return;
+      case "rewind":
+        setResumePanel(undefined);
+        setModelPanelOpen(false);
+        setRewindPanelOpen(true);
+        return;
       case "memoryToggle": {
         if (!props.manager?.updateMemorySettings) {
           appendLocal({ kind: "notice", text: t("chat:memory.unavailable"), tone: "warning" });
@@ -418,6 +597,7 @@ export function App(props: {
           return;
         }
         setModelPanelOpen(false);
+        setRewindPanelOpen(false);
         setResumePanel({ query: local.query, all: local.all });
         return;
       case "rename": {
@@ -436,7 +616,7 @@ export function App(props: {
         return;
       }
     }
-  }, [chat, state, gitBranch, pendingAttachments, props, appendLocal, replaceLocal, switchToChat, switchModel, recordHistory, t]);
+  }, [chat, state, gitBranch, pendingAttachments, props, appendLocal, replaceLocal, switchToChat, switchModel, applyInteractionMode, applyReasoningEffort, handleForkSession, recordHistory, t]);
 
   const queueHint = [
     chat.cancelQueued ? t("chat:composer.queuePopHint") : undefined,
@@ -462,10 +642,23 @@ export function App(props: {
           <ModelPanel
             currentModelId={chat.modelId}
             recentModels={recentModels}
+            presetModels={props.presetModels}
+            reasoningEffort={state.reasoningEffort}
             busy={state.busy}
             saving={modelSaving}
             onSelect={switchModel}
+            onEffortChange={chat.setReasoningEffort ? effort => applyReasoningEffort(effort, true) : undefined}
             onClose={() => setModelPanelOpen(false)}
+          />
+        )}
+        {rewindPanelOpen && (
+          <RewindPanel
+            messages={state.messages}
+            busy={state.busy}
+            working={rewindWorking}
+            onRewind={handleRewindSession}
+            onFork={props.manager?.forkSession ? handleForkSession : undefined}
+            onClose={() => setRewindPanelOpen(false)}
           />
         )}
         {state.approval && (
@@ -499,10 +692,14 @@ export function App(props: {
           externalDraft={externalDraft}
           hasAttachments={pendingAttachments.length > 0}
           busy={state.busy} canSend={state.canSend} canQueue={state.canQueue} canSteer={state.canSteer && Boolean(chat.steer)}
-          focused={!state.approval && !state.closing && !resumePanel && !modelPanelOpen}
+          focused={!state.approval && !state.closing && !resumePanel && !modelPanelOpen && !rewindPanelOpen}
           permissionMode={state.permissionMode}
+          interactionMode={state.interactionMode}
           settingsSaving={state.settingsSaving}
           onPermissionChange={mode => chat.setPermissionMode(mode)}
+          onTogglePlanMode={chat.setInteractionMode ? handleTogglePlanMode : undefined}
+          onPasteClipboard={handlePasteClipboard}
+          onDraftEmptyChange={handleDraftEmptyChange}
           onCommandOpenChange={setCommandOpen}
           onSubmit={handleSubmit}
           onSteer={handleSteer}
@@ -515,6 +712,8 @@ export function App(props: {
           contextUsage={state.contextUsage}
           gitBranch={gitBranch}
           permissionMode={state.permissionMode}
+          interactionMode={state.interactionMode}
+          reasoningEffort={state.reasoningEffort}
         />
       </box>
     </box>

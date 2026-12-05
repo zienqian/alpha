@@ -1,7 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import type { Agent } from "@alpha/adk/core";
+import type { Agent, Plugin } from "@alpha/adk/core";
 import { createMemoryPlugin, type MemoryPluginHandle, type MemoryScope, type MemoryWriteMode } from "@alpha/adk-memory";
 import { createTracePlugin } from "@alpha/adk-trace";
 import { createContextManager, createContextReader } from "@alpha/adk-context";
@@ -10,17 +10,17 @@ import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
 import type { MemoryModelConnection, MemoryService } from "../memory/service";
 import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
-import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore } from "@alpha/adk-session";
+import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import { createCodingAgent, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
-import { createProvider, type CreateProviderOptions, type LanguageModel } from "@alpha/provider";
+import { createProvider, type CreateProviderOptions, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, RequestApproval } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, RequestApproval, SessionUsage } from "../chat/contracts";
 import { subscribeToAgent } from "./events";
 import { permissionDecision } from "./permission-policy";
 import { restoreMessages } from "./history";
 import { globalInstructionsPlugin } from "./global-instructions";
-import { isPermissionMode, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
+import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
 import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { parseInput, encodeAttachmentInput } from "../input";
 import { displayText } from "./tool-records";
@@ -29,6 +29,41 @@ import { modelContext, restoreContext } from "./context-usage";
 import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
+
+function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const turn of turns) {
+    inputTokens += turn.run.usage?.inputTokens ?? 0;
+    outputTokens += turn.run.usage?.outputTokens ?? 0;
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    turns: turns.length,
+  };
+}
+
+function createPlanModePlugin(isPlanMode: () => boolean): Plugin<CodingContext<undefined>> {
+  const id = `alphacode-plan-mode:${randomUUID()}`;
+  return {
+    id: "alphacode/plan-mode",
+    apiVersion: 1,
+    setup(api) {
+      api.hook("beforeModel", messages => isPlanMode()
+        ? [
+          {
+            id,
+            role: "user",
+            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
+          },
+          ...messages,
+        ]
+        : messages);
+    },
+  };
+}
 
 export interface RuntimeMemoryOptions {
   readonly service: MemoryService;
@@ -86,8 +121,15 @@ export async function createRuntime(config: AppConfig, options: {
   let titleWork: Promise<void> | undefined;
   let titleSaving: Promise<void> | undefined;
   let loadedSkills: LoadSkillsResult = { skills: [], diagnostics: [] };
-  let settings: SessionSettings = { version: 1, modelId: config.modelId, permissionMode: config.permissionMode ?? "ask" };
+  let settings: SessionSettings = {
+    version: 1,
+    modelId: config.modelId,
+    permissionMode: config.permissionMode ?? "ask",
+    ...(config.interactionMode && config.interactionMode !== "default" ? { interactionMode: config.interactionMode } : {}),
+    ...(config.reasoningEffort && config.reasoningEffort !== "off" ? { reasoningEffort: config.reasoningEffort } : {}),
+  };
   let contextUsage = modelContext(config.modelId, config.contextWindow);
+  let sessionUsage: SessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
   try {
     await mkdir(dirname(config.databasePath), { recursive: true });
     store = await createSqliteSessionStore({ filename: config.databasePath });
@@ -146,16 +188,22 @@ export async function createRuntime(config: AppConfig, options: {
       }
       const snapshot = await session.getSnapshot();
       messages = restoreMessages(snapshot.data, urlForAttachment);
+      sessionUsage = sumSessionUsage(snapshot.data.turns);
       title = displayText(snapshot.data.title, 200);
     }
     const initialModel = buildModel(settings.modelId);
     activeModel = initialModel;
+    const withEffort = <T extends { thinkingLevel?: ThinkingLevel }>(input: T): T => {
+      const effort = settings.reasoningEffort;
+      if (!effort || effort === "off" || input.thinkingLevel !== undefined) return input;
+      return { ...input, thinkingLevel: effort };
+    };
     const model: LanguageModel = {
       get provider() { return (activeModel ?? initialModel).provider; },
       get modelId() { return (activeModel ?? initialModel).modelId; },
       get metadata() { return (activeModel ?? initialModel).metadata; },
-      generate: input => (activeModel ?? initialModel).generate(input),
-      stream: input => (activeModel ?? initialModel).stream(input),
+      generate: input => (activeModel ?? initialModel).generate(withEffort(input)),
+      stream: input => (activeModel ?? initialModel).stream(withEffort(input)),
     };
     const activeManager = manager;
     initialize = async (input) => {
@@ -216,7 +264,7 @@ export async function createRuntime(config: AppConfig, options: {
           // A second process may have changed metadata before this run's admission.
           const current = readSessionSettings((await policySession.getSnapshot()).data);
           if (!sameSettings(current, settings)) return "deny";
-          return permissionDecision(settings.permissionMode, action);
+          return permissionDecision(settings.permissionMode, action, settings.interactionMode ?? "default");
         } },
         approve: approve ? async (action, ctx) => {
           const scope = { namespace, sessionId };
@@ -236,6 +284,7 @@ export async function createRuntime(config: AppConfig, options: {
         instructions: "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
         plugins: [
           ...(config.globalInstructions ? [globalInstructionsPlugin<CodingContext<undefined>>(config.globalInstructions, config.globalInstructionsPath ?? "~/.alphacode/AGENTS.md")] : []),
+          createPlanModePlugin(() => (settings.interactionMode ?? "default") === "plan"),
           ...(memoryHandle ? [memoryHandle.plugin] : []),
           createSessionPlugin({ session }),
           contextManager.plugin<CodingContext<undefined>>(),
@@ -309,6 +358,7 @@ export async function createRuntime(config: AppConfig, options: {
 
   return {
     get contextUsage() { return contextUsage; },
+    get sessionUsage() { return sessionUsage; },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },
     workspaceRoot: cwd,
@@ -337,6 +387,8 @@ export async function createRuntime(config: AppConfig, options: {
     },
     messages,
     get permissionMode() { return settings.permissionMode; },
+    get interactionMode() { return settings.interactionMode ?? "default"; },
+    get reasoningEffort() { return settings.reasoningEffort ?? "off"; },
     get canSteer() { return !closing && !cancelled && Boolean(agent?.state.canSteer); },
     async steer(input, attachments) {
       if (closing || cancelled || !agent?.state.canSteer) return false;
@@ -369,6 +421,66 @@ export async function createRuntime(config: AppConfig, options: {
           // A lost acknowledgement must not leave persisted and active permissions different.
           const found = await session.getSnapshot();
           if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
+        }
+        settings = next;
+      })();
+      changing = work.finally(() => { changing = undefined; void persistTitle(); });
+      return changing;
+    },
+    setInteractionMode(mode) {
+      if (!isInteractionMode(mode)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
+      const work = (async () => {
+        await titleSaving;
+        const next: SessionSettings = {
+          version: 1,
+          modelId: settings.modelId,
+          permissionMode: settings.permissionMode,
+          ...(mode !== "default" ? { interactionMode: mode } : {}),
+          ...(settings.reasoningEffort && settings.reasoningEffort !== "off" ? { reasoningEffort: settings.reasoningEffort } : {}),
+        };
+        if (sameSettings(next, settings)) return;
+        if (session) {
+          const snapshot = await session.getSnapshot();
+          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          try {
+            await activeManager.updateSession(session.id, {
+              metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
+            }, { expectedRevision: snapshot.revision });
+          } catch (error) {
+            const found = await session.getSnapshot();
+            if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
+          }
+        }
+        settings = next;
+      })();
+      changing = work.finally(() => { changing = undefined; void persistTitle(); });
+      return changing;
+    },
+    setReasoningEffort(effort) {
+      if (!isReasoningEffort(effort)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
+      const work = (async () => {
+        await titleSaving;
+        const next: SessionSettings = {
+          version: 1,
+          modelId: settings.modelId,
+          permissionMode: settings.permissionMode,
+          ...(settings.interactionMode && settings.interactionMode !== "default" ? { interactionMode: settings.interactionMode } : {}),
+          ...(effort !== "off" ? { reasoningEffort: effort } : {}),
+        };
+        if (sameSettings(next, settings)) return;
+        if (session) {
+          const snapshot = await session.getSnapshot();
+          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          try {
+            await activeManager.updateSession(session.id, {
+              metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
+            }, { expectedRevision: snapshot.revision });
+          } catch (error) {
+            const found = await session.getSnapshot();
+            if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
+          }
         }
         settings = next;
       })();
@@ -536,6 +648,8 @@ export async function createRuntime(config: AppConfig, options: {
         if (activeSession.state.persistence?.status === "saved") {
           try {
             const saved = await activeSession.getSnapshot();
+            sessionUsage = sumSessionUsage(saved.data.turns);
+            for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
             await contextManager.persist(saved.data.turns.flatMap(turn => [...turn.messages]));
             const turn = saved.data.turns.findLast(turn => turn.run.runId === result.runId);
             if (turn?.durationMs !== undefined) completion = {

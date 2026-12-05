@@ -6,10 +6,14 @@ export const commands = [
   { name: "/resume", description: "chat:commands.resume", argumentHintKey: "chat:commands.argQuery", allowWhileBusy: true },
   { name: "/model", description: "chat:commands.model", argumentHintKey: "chat:commands.argModel", allowWhileBusy: true },
   { name: "/permission", description: "chat:commands.permission", allowWhileBusy: true },
+  { name: "/plan", description: "chat:commands.plan", argumentHintKey: "chat:commands.argPlan", allowWhileBusy: false },
   { name: "/status", description: "chat:commands.status", allowWhileBusy: true },
   { name: "/diff", description: "chat:commands.diff", argumentHintKey: "chat:commands.argFull", allowWhileBusy: true },
   { name: "/compact", description: "chat:commands.compact", allowWhileBusy: false },
   { name: "/help", description: "chat:commands.help", allowWhileBusy: true },
+  { name: "/effort", description: "chat:commands.effort", argumentHintKey: "chat:commands.argEffort", allowWhileBusy: false },
+  { name: "/fork", description: "chat:commands.fork", allowWhileBusy: false },
+  { name: "/rewind", description: "chat:commands.rewind", allowWhileBusy: true },
   { name: "/review", description: "chat:commands.review", argumentHintKey: "chat:commands.argScope", allowWhileBusy: false },
   { name: "/init", description: "chat:commands.init", allowWhileBusy: false },
   { name: "/rename", description: "chat:commands.rename", argumentHintKey: "chat:commands.argTitle", requiresArgument: true, allowWhileBusy: false },
@@ -62,6 +66,10 @@ export type ParsedLocalCommand =
   | { readonly kind: "new" }
   | { readonly kind: "resume"; readonly query: string; readonly all: boolean }
   | { readonly kind: "model"; readonly modelId: string }
+  | { readonly kind: "plan"; readonly mode?: "default" | "plan" }
+  | { readonly kind: "effort"; readonly effort: string }
+  | { readonly kind: "fork" }
+  | { readonly kind: "rewind" }
   | { readonly kind: "rename"; readonly title: string }
   | { readonly kind: "status" }
   | { readonly kind: "diff"; readonly full: boolean }
@@ -97,6 +105,20 @@ export function parseLocalCommand(input: string): ParsedLocalCommand | undefined
     }
     case "/model":
       return { kind: "model", modelId: arg };
+    case "/plan": {
+      const lower = arg.toLowerCase();
+      if (!lower) return { kind: "plan" };
+      if (lower === "on" || lower === "plan") return { kind: "plan", mode: "plan" };
+      if (lower === "off" || lower === "build" || lower === "default") return { kind: "plan", mode: "default" };
+      return undefined;
+    }
+    case "/effort":
+      return { kind: "effort", effort: arg.toLowerCase() };
+    case "/fork":
+      return arg ? undefined : { kind: "fork" };
+    case "/rewind":
+    case "/undo":
+      return arg ? undefined : { kind: "rewind" };
     case "/rename":
       return { kind: "rename", title: arg };
     case "/status":
@@ -136,6 +158,9 @@ export function isImmediateLocalCommand(input: string): boolean {
   return parsed !== undefined
     && parsed.kind !== "rename"
     && (parsed.kind !== "model" || !parsed.modelId)
+    && parsed.kind !== "plan"
+    && parsed.kind !== "effort"
+    && parsed.kind !== "fork"
     && parsed.kind !== "review"
     && parsed.kind !== "init";
 }

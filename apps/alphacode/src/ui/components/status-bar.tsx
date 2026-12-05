@@ -1,5 +1,5 @@
 import { useTerminalDimensions } from "@opentui/react";
-import type { ContextUsage, PermissionMode } from "@alpha/alphacode-app-server/contracts";
+import type { ContextUsage, InteractionMode, PermissionMode, ReasoningEffort } from "@alpha/alphacode-app-server/contracts";
 import { formatWorkspacePath } from "../workspace-path";
 import { computeContextMetrics } from "../context-format";
 import { colors } from "../theme";
@@ -12,12 +12,16 @@ export function StatusBar(props: {
   contextUsage?: ContextUsage;
   gitBranch?: string;
   permissionMode?: PermissionMode;
+  interactionMode?: InteractionMode;
+  reasoningEffort?: ReasoningEffort;
 }) {
   const { t } = useTranslation();
   const dimensions = useTerminalDimensions();
   const workspace = formatWorkspacePath(props.workspaceRoot);
   const workspaceLabel = props.gitBranch && dimensions.width >= 76 ? `${workspace} (${props.gitBranch})` : workspace;
   const context = computeContextMetrics(props.contextUsage);
+  const isPlan = props.interactionMode === "plan";
+  const showPlan = isPlan && dimensions.width >= 52;
   const showContext = Boolean(context) && dimensions.width >= 58;
   const showMode = props.permissionMode !== undefined && props.permissionMode !== "ask" && dimensions.width >= 72;
   const contextColor = context?.level === "critical" ? colors.error
@@ -25,10 +29,19 @@ export function StatusBar(props: {
   const modeColor = props.permissionMode === "full" ? colors.warning : colors.accent;
   const modeLabel = props.permissionMode === "full" ? t("permissions:full.short")
     : props.permissionMode === "auto" ? t("permissions:auto.short") : undefined;
+  const modelLabel = props.reasoningEffort && props.reasoningEffort !== "off" && dimensions.width >= 68
+    ? `${props.modelId} (${props.reasoningEffort})`
+    : props.modelId;
   return (
     <box id="status-bar" flexDirection="row" flexShrink={0} paddingX={1} gap={1} height={1}>
       <text id="model-info" fg={colors.model} maxWidth={dimensions.width < 60 ? "25%" : "32%"} minWidth={0} flexShrink={1}
-        height={1} truncate wrapMode="none">{props.modelId}</text>
+        height={1} truncate wrapMode="none">{modelLabel}</text>
+      {showPlan && (
+        <>
+          <text fg={colors.muted} flexShrink={0}>·</text>
+          <text id="plan-badge" fg={colors.accent} flexShrink={0} height={1} wrapMode="none">{t("chat:plan.badge")}</text>
+        </>
+      )}
       {showContext && context && (
         <>
           <text fg={colors.muted} flexShrink={0}>·</text>

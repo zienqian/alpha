@@ -4,6 +4,7 @@
     "messages": [
       "Hard-coded string \"Option {0} requires a value.\".",
       "Hard-coded string \"Permission mode must be ask, auto, or full.\".",
+      "Hard-coded string \"Reasoning effort must be off, minimal, low, medium, high, or xhigh.\".",
       "Hard-coded string \"--base-url must be a valid http:// or https:// URL.\".",
       "Hard-coded string \"Specify only one permission flag (--permission, --full-auto, or --yolo).\".",
       "Hard-coded string \"--lang must be system, en, or zh-CN.\".",
@@ -41,6 +42,26 @@
     "messages": [
       "Hard-coded string \"--lang must be system, en, or zh-CN.\".",
       "Hard-coded string \"ALPHACODE_LANG must be system, en, or zh-CN.\"."
+    ]
+  },
+  "src/ui/clipboard-image.ts": {
+    "reason": "Platform-specific PowerShell and AppleScript commands for reading clipboard images.",
+    "messages": [
+      "Hard-coded string \"Add-Type -AssemblyName System.Windows.Forms;\".",
+      "Hard-coded string \"Add-Type -AssemblyName System.Drawing;\".",
+      "Hard-coded string \"set f to open for access POSIX file \"{0}\" with write permission\".",
+      "Hard-coded string \"write (the clipboard as «class PNGf») to f\".",
+      "Hard-coded string \"close access f\".",
+      "Hard-coded string \"on error\".",
+      "Hard-coded string \"error number -128\".",
+      "Hard-coded string \"end try\"."
+    ]
+  },
+  "src/ui/paste-folding.ts": {
+    "reason": "Internal fallback token format when callers do not supply a localized formatter.",
+    "messages": [
+      "Hard-coded string \"[#{0} · {1}L]\".",
+      "Hard-coded string \"[#{0} · {1}C]\"."
     ]
   },
   "src/ui/components/welcome.tsx": {

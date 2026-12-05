@@ -33,17 +33,40 @@ function buildConfig(
 ): AppConfig {
   const locale = resolveCliLocale(env, rawArgs, defaults.language);
   const directory = configDirectory(env, cwd);
-  const modelId = parsed.model ?? (env.ADK_MODEL !== undefined ? env.ADK_MODEL.trim() : defaults.modelId);
+  const profileName = parsed.profile ?? (env.ALPHACODE_PROFILE?.trim() || undefined);
+  const selectedProfile = profileName ? defaults.profiles?.[profileName] : undefined;
+  if (profileName && !selectedProfile) {
+    throw new ConfigurationError(`Unknown profile "${profileName}" in ${join(directory, "config.yaml")}.`, {
+      code: "PROFILE_NOT_FOUND",
+      params: { profile: profileName, file: join(directory, "config.yaml") },
+    });
+  }
+  const effectiveDefaultModelId = selectedProfile?.modelId ?? defaults.modelId;
+  const effectiveContextWindow = selectedProfile?.contextWindow ?? defaults.contextWindow;
+  const effectiveMaxOutputTokens = selectedProfile?.maxOutputTokens ?? defaults.maxOutputTokens;
+  const modelId = parsed.model ?? (env.ADK_MODEL !== undefined ? env.ADK_MODEL.trim() : effectiveDefaultModelId);
   if (!modelId) throw new ConfigurationError(`Set ADK_MODEL or model.id in ${join(directory, "config.yaml")}.`, { code: "MODEL_REQUIRED", params: { file: join(directory, "config.yaml") } });
   if (env.ADK_AUTH && env.ADK_AUTH !== "none" && env.ADK_AUTH !== "api_key") {
     throw new ConfigurationError("ADK_AUTH must be none or api_key. Set the API key in the environment variable named by ADK_API_KEY_ENV.", { code: "INVALID_AUTH" });
   }
-  const permissionMode = parsed.permission ?? env.ALPHACODE_PERMISSION ?? defaults.permissionMode ?? "ask";
+  const permissionMode = parsed.permission ?? env.ALPHACODE_PERMISSION ?? selectedProfile?.permissionMode ?? defaults.permissionMode ?? "ask";
   if (permissionMode !== "ask" && permissionMode !== "auto" && permissionMode !== "full") {
     throw new ConfigurationError("ALPHACODE_PERMISSION must be ask, auto, or full.", { code: "INVALID_PERMISSION" });
   }
-  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none" : env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false;
-  const matchesConfiguredModel = defaults.modelId !== undefined && modelId === defaults.modelId;
+  const envEffort = env.ALPHACODE_EFFORT?.trim().toLowerCase();
+  if (envEffort && !["off", "minimal", "low", "medium", "high", "xhigh"].includes(envEffort)) {
+    throw new ConfigurationError("ALPHACODE_EFFORT must be off, minimal, low, medium, high, or xhigh.", { code: "INVALID_REASONING_EFFORT" });
+  }
+  const reasoningEffort = parsed.reasoningEffort
+    ?? (envEffort as AppConfig["reasoningEffort"])
+    ?? selectedProfile?.reasoningEffort
+    ?? defaults.reasoningEffort;
+  const interactionMode = parsed.plan ? "plan" : (selectedProfile?.interactionMode ?? defaults.interactionMode);
+  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none"
+    : env.ADK_API_KEY_ENV !== undefined ? false
+      : selectedProfile?.noAuth ?? defaults.noAuth ?? false;
+  const matchesConfiguredModel = effectiveDefaultModelId !== undefined && modelId === effectiveDefaultModelId;
+  const matchedPreset = defaults.models?.find(item => item.id === modelId);
   const sessionId = parsed.sessionId ?? (env.ALPHACODE_SESSION?.trim() || undefined);
   return {
     language: locale.preference,
@@ -51,11 +74,14 @@ function buildConfig(
     databasePath: env.ALPHACODE_DB !== undefined ? resolve(cwd, expandHome(env.ALPHACODE_DB))
       : resolve(directory, expandHome(defaults.databasePath ?? "sessions.db")),
     modelId,
-    contextWindow: matchesConfiguredModel ? defaults.contextWindow : undefined,
-    maxOutputTokens: matchesConfiguredModel ? defaults.maxOutputTokens : undefined,
+    ...(defaults.models?.length ? { presetModels: defaults.models } : {}),
+    ...(reasoningEffort && reasoningEffort !== "off" ? { reasoningEffort } : {}),
+    ...(interactionMode && interactionMode !== "default" ? { interactionMode } : {}),
+    contextWindow: matchesConfiguredModel ? effectiveContextWindow : matchedPreset?.contextWindow,
+    maxOutputTokens: matchesConfiguredModel ? effectiveMaxOutputTokens : matchedPreset?.maxOutputTokens,
     autoCompact: defaults.autoCompact,
-    baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
-    apiKeyEnv: env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
+    baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? selectedProfile?.baseURL ?? defaults.baseURL ?? "https://api.openai.com/v1",
+    apiKeyEnv: env.ADK_API_KEY_ENV ?? selectedProfile?.apiKeyEnv ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
     noAuth,
     traceEnabled: env.ALPHACODE_TRACE !== "0",
     permissionMode,

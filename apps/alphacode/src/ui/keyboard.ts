@@ -1,8 +1,11 @@
+import { useRef } from "react";
 import { useKeyboard } from "@opentui/react";
 import type { Chat } from "@alpha/alphacode-app-server/contracts";
 
 export interface KeyboardActions {
   readonly commandOpen?: () => boolean;
+  readonly canDoubleEscape?: () => boolean;
+  readonly onDoubleEscape?: () => void;
   readonly onScroll?: (delta: "pageUp" | "pageDown" | "lineUp" | "lineDown" | "top" | "bottom") => void;
   readonly onClearLocal?: () => void;
   readonly onToggleCompactTools?: () => void;
@@ -12,15 +15,28 @@ export interface KeyboardActions {
 
 export function useChatKeyboard(chat: Chat, onExit: () => void, options: (() => boolean) | KeyboardActions = {}): void {
   const actions: KeyboardActions = typeof options === "function" ? { commandOpen: options } : options;
+  const lastEscapeRef = useRef(0);
   useKeyboard(key => {
     if (key.defaultPrevented) return;
     if (key.ctrl && key.name === "c") {
       key.preventDefault();
       if (chat.state.busy) chat.cancel();
       else onExit();
-    } else if (key.name === "escape" && chat.state.busy && !(actions.commandOpen?.() ?? false)) {
-      key.preventDefault();
-      chat.cancel();
+    } else if (key.name === "escape" && !(actions.commandOpen?.() ?? false)) {
+      if (chat.state.busy) {
+        key.preventDefault();
+        lastEscapeRef.current = 0;
+        chat.cancel();
+      } else if (!chat.state.approval && actions.onDoubleEscape && (actions.canDoubleEscape?.() ?? true)) {
+        const now = Date.now();
+        if (now - lastEscapeRef.current <= 600) {
+          key.preventDefault();
+          lastEscapeRef.current = 0;
+          actions.onDoubleEscape();
+        } else {
+          lastEscapeRef.current = now;
+        }
+      }
     } else if (key.name === "pageup") {
       key.preventDefault();
       actions.onScroll?.("pageUp");

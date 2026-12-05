@@ -1,13 +1,19 @@
 import { useTranslation } from "../../i18n/react";
-import type { TextareaRenderable } from "@opentui/core";
+import type { PasteEvent, TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChatSkill, PermissionMode } from "@alpha/alphacode-app-server/contracts";
+import type { ChatSkill, InteractionMode, PermissionMode } from "@alpha/alphacode-app-server/contracts";
 import { isImmediateLocalCommand, matchingCommands, permissionOptions } from "../commands";
+import { createPasteStore, normalizePastedText, shouldFoldPaste } from "../paste-folding";
 import { extractMentionQuery, listWorkspaceFiles, rankWorkspaceFiles } from "../workspace-files";
 import { CommandPanel } from "./command-panel";
 import { MentionPanel } from "./mention-panel";
 import { colors } from "../theme";
+
+export type ClipboardPasteResult =
+  | { readonly kind: "image" }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "none" };
 
 export function Composer(props: {
   skills?: readonly ChatSkill[];
@@ -21,8 +27,12 @@ export function Composer(props: {
   canSteer?: boolean;
   focused: boolean;
   permissionMode: PermissionMode;
+  interactionMode?: InteractionMode;
   settingsSaving: boolean;
   onPermissionChange: (mode: PermissionMode) => Promise<boolean>;
+  onTogglePlanMode?: () => void;
+  onPasteClipboard?: () => Promise<ClipboardPasteResult>;
+  onDraftEmptyChange?: (empty: boolean) => void;
   onCommandOpenChange: (open: boolean) => void;
   onSubmit: (text: string) => void;
   onSteer?: (text: string) => void;
@@ -45,6 +55,7 @@ export function Composer(props: {
   const historyIndexRef = useRef(-1);
   const savedDraftRef = useRef("");
   const applyingHistoryRef = useRef(false);
+  const pasteStoreRef = useRef(createPasteStore());
 
   const slashMatch = /^\/[^\s/]*$/.test(draft.trimStart());
   const mentionMatch = !menu.permission && !slashMatch ? extractMentionQuery(draft, cursorOffset) : undefined;
@@ -121,9 +132,37 @@ export function Composer(props: {
       historyIndexRef.current = -1;
     }
     if (textChanged) {
+      props.onDraftEmptyChange?.(text.length === 0);
+      if (text.length === 0) pasteStoreRef.current.clear();
       updateMenu({ dismissed: false, selected: 0 });
       updateMentionState({ dismissed: false, selected: 0 });
     }
+  };
+
+  const insertPastedText = (raw: string) => {
+    if (!input.current || input.current.isDestroyed) return;
+    const normalized = normalizePastedText(raw);
+    if (!normalized) return;
+    const piece = shouldFoldPaste(normalized)
+      ? pasteStoreRef.current.fold(normalized, ({ id, lines, chars }) =>
+        lines > 1
+          ? t("chat:composer.pastedLines", { id, count: lines })
+          : t("chat:composer.pastedChars", { id, count: chars }))
+      : normalized;
+    const currentText = input.current.plainText;
+    const offset = Math.max(0, Math.min(input.current.cursorOffset, currentText.length));
+    const nextText = `${currentText.slice(0, offset)}${piece}${currentText.slice(offset)}`;
+    input.current.setText(nextText);
+    input.current.cursorOffset = offset + piece.length;
+    contentChanged();
+  };
+
+  const handleTextareaPaste = (event: PasteEvent) => {
+    if (!props.focused) return;
+    const decoded = new TextDecoder("utf-8").decode(event.bytes);
+    if (!shouldFoldPaste(decoded)) return;
+    event.preventDefault();
+    insertPastedText(decoded);
   };
 
   useEffect(() => {
@@ -254,7 +293,23 @@ export function Composer(props: {
     // 2.5. External $EDITOR via Ctrl+G.
     if (key.ctrl && key.name === "g" && !key.meta && !key.super && props.onOpenEditor) {
       key.preventDefault();
-      props.onOpenEditor(draftRef.current);
+      props.onOpenEditor(pasteStoreRef.current.expand(draftRef.current));
+      return;
+    }
+
+    // 2.6. Shift+Tab toggles Plan (read-only) / Build mode when idle.
+    if (key.name === "tab" && key.shift && !key.ctrl && !key.meta && !key.super && props.onTogglePlanMode) {
+      key.preventDefault();
+      props.onTogglePlanMode();
+      return;
+    }
+
+    // 2.7. Ctrl+V / Alt+V pastes clipboard image (or folds large clipboard text).
+    if ((key.ctrl || key.meta) && !key.shift && !key.super && key.name === "v" && props.onPasteClipboard) {
+      key.preventDefault();
+      void props.onPasteClipboard().then(result => {
+        if (result.kind === "text" && result.text) insertPastedText(result.text);
+      });
       return;
     }
 
@@ -265,7 +320,8 @@ export function Composer(props: {
       && draftRef.current.trim() && !isImmediateLocalCommand(draftRef.current)
     ) {
       key.preventDefault();
-      const text = draftRef.current;
+      const text = pasteStoreRef.current.expand(draftRef.current);
+      pasteStoreRef.current.clear();
       input.current?.setText("");
       contentChanged();
       props.onSteer(text);
@@ -325,19 +381,27 @@ export function Composer(props: {
 
   const maxInputHeight = Math.max(1, Math.min(6, Math.floor(dimensions.height / 4)));
   const submit = () => {
-    const text = input.current?.plainText ?? "";
+    const rawText = input.current?.plainText ?? "";
+    const text = pasteStoreRef.current.expand(rawText);
     if (text.trim() === "/permission") { openPermission(); return; }
     if ((!text.trim() && !props.hasAttachments) || (!isImmediateLocalCommand(text) && !props.canQueue && (!props.canSend || props.busy))) return;
     historyIndexRef.current = -1;
     savedDraftRef.current = "";
+    pasteStoreRef.current.clear();
     input.current?.setText("");
     contentChanged();
     props.onSubmit(text);
   };
 
+  const isPlan = props.interactionMode === "plan";
+  const showPlanPrompt = isPlan && dimensions.width >= 52;
+  const planPrompt = t("chat:plan.prompt");
+  const promptWidth = showPlanPrompt ? Bun.stringWidth(planPrompt) + 1 : 2;
   const placeholder = props.busy
     ? (props.canSteer ? t("chat:composer.busySteer") : t("chat:composer.busy"))
-    : (dimensions.width >= 64 ? t("chat:composer.placeholderWide") : t("chat:composer.placeholder"));
+    : isPlan
+      ? (dimensions.width >= 64 ? t("chat:composer.placeholderPlan") : t("chat:composer.placeholder"))
+      : (dimensions.width >= 64 ? t("chat:composer.placeholderWide") : t("chat:composer.placeholder"));
 
   return (
     <box flexDirection="column" flexShrink={0}>
@@ -351,7 +415,9 @@ export function Composer(props: {
       )}
       <box id="composer" flexDirection="row" backgroundColor={colors.surface}
         flexShrink={0} padding={1}>
-        <text fg={props.focused ? colors.accent : colors.muted} width={2} flexShrink={0}>›</text>
+        <text fg={props.focused ? colors.accent : colors.muted} width={promptWidth} flexShrink={0}>
+          {showPlanPrompt ? planPrompt : "›"}
+        </text>
         <textarea
           id="prompt" ref={input} flexGrow={1} minWidth={0}
           height="auto" minHeight={1} maxHeight={maxInputHeight} wrapMode="word"
@@ -368,6 +434,7 @@ export function Composer(props: {
             { name: "j", ctrl: true, action: "newline" },
           ]}
           onSubmit={submit}
+          onPaste={handleTextareaPaste}
           onContentChange={contentChanged}
         />
       </box>

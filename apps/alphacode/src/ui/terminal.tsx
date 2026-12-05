@@ -3,6 +3,7 @@ import { createRoot } from "@opentui/react";
 import { finished } from "node:stream/promises";
 import type { Chat, ChatAttachment, SessionManager } from "@alpha/alphacode-app-server/contracts";
 import { App, type InitialResumeOptions } from "./app";
+import type { ModelOption } from "./components/model-panel";
 import { openExternalEditor } from "./external-editor";
 import { VscodeImageOutput } from "./vscode-output";
 import { TerminalLanguageProvider } from "./i18n-provider";
@@ -11,6 +12,7 @@ import type { Locale } from "../i18n/locale";
 export interface RunTerminalOptions {
   readonly manager?: SessionManager;
   readonly historyPath?: string;
+  readonly presetModels?: readonly ModelOption[];
   readonly initialPrompt?: string;
   readonly initialAttachments?: readonly ChatAttachment[];
   readonly initialResume?: InitialResumeOptions;
@@ -44,6 +46,7 @@ export async function runTerminal(chat: Chat, locale: Locale, options: RunTermin
           chat={chat}
           manager={options.manager}
           historyPath={options.historyPath}
+          presetModels={options.presetModels}
           initialPrompt={options.initialPrompt}
           initialAttachments={options.initialAttachments}
           initialResume={options.initialResume}

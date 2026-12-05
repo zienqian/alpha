@@ -30,8 +30,13 @@ export function buildStatusCard(
   const contextTone = metrics?.level === "critical" ? "error"
     : metrics?.level === "warning" ? "warning" : "default";
 
+  const isPlan = state.interactionMode === "plan";
   const rows: LocalCardRow[] = [
     { label: t("chat:status.model"), value: chat.modelId, tone: "accent" },
+    ...(state.reasoningEffort && state.reasoningEffort !== "off"
+      ? [{ label: t("chat:status.reasoning"), value: state.reasoningEffort, tone: "accent" as const }]
+      : []),
+    { label: t("chat:status.mode"), value: isPlan ? t("chat:status.modePlan") : t("chat:status.modeBuild"), tone: isPlan ? "accent" : "default" },
     { label: t("chat:status.permission"), value: permissionName, tone: state.permissionMode === "full" ? "warning" : "default" },
     { label: t("chat:status.workspace"), value: workspaceValue, tone: "success" },
     { label: t("chat:status.session"), value: `${state.sessionTitle.trim() || t("chat:newConversation")} (${chat.sessionId})`, tone: "default" },
@@ -47,6 +52,20 @@ export function buildStatusCard(
       t("chat:status.breakdownMessages", { tokens: formatTokens(tokens.messages) }),
     ].filter(Boolean).join(" · ");
     rows.push({ label: t("chat:status.breakdown"), value: parts, tone: "muted" });
+  }
+
+  const usage = state.sessionUsage;
+  if (usage && (usage.totalTokens > 0 || usage.turns > 0)) {
+    rows.push({
+      label: t("chat:status.usage"),
+      value: t("chat:status.usageSummary", {
+        input: formatTokens(usage.inputTokens),
+        output: formatTokens(usage.outputTokens),
+        total: formatTokens(usage.totalTokens),
+        turns: usage.turns,
+      }),
+      tone: "muted",
+    });
   }
 
   if (state.connection) {

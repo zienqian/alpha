@@ -6,11 +6,32 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
-import type { PermissionMode } from "./chat/contracts";
+import type { InteractionMode, PermissionMode, ReasoningEffort } from "./chat/contracts";
 import { ConfigurationError } from "./errors";
+
+export interface ModelPreset {
+  readonly id: string;
+  readonly label?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+}
+
+export interface ConfigProfile {
+  readonly modelId?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly baseURL?: string;
+  readonly apiKeyEnv?: string;
+  readonly noAuth?: boolean;
+  readonly permissionMode?: PermissionMode;
+  readonly interactionMode?: InteractionMode;
+}
 
 export interface ModelOverrideDefaults {
   modelId?: string;
+  reasoningEffort?: ReasoningEffort;
   contextWindow?: number;
   maxOutputTokens?: number;
   baseURL?: string;
@@ -50,6 +71,10 @@ export interface GlobalDefaults {
   skills?: SkillsSettings;
   memory?: MemoryGlobalDefaults;
   modelId?: string;
+  reasoningEffort?: ReasoningEffort;
+  interactionMode?: InteractionMode;
+  models?: readonly ModelPreset[];
+  profiles?: Readonly<Record<string, ConfigProfile>>;
   contextWindow?: number;
   maxOutputTokens?: number;
   autoCompact?: boolean;
@@ -138,10 +163,22 @@ function string(value: unknown, file: string, field: string): string {
   return value.trim();
 }
 
-function parseModelSection(raw: unknown, file: string, prefix: string): Pick<ModelOverrideDefaults, "modelId" | "contextWindow" | "maxOutputTokens"> {
-  const model = object(raw, file, prefix, ["id", "contextWindow", "maxOutputTokens"]);
-  const result: Pick<ModelOverrideDefaults, "modelId" | "contextWindow" | "maxOutputTokens"> = {};
+function isReasoningEffortValue(value: unknown): value is ReasoningEffort {
+  return value === "off" || value === "minimal" || value === "low" || value === "medium" || value === "high" || value === "xhigh";
+}
+
+function isInteractionModeValue(value: unknown): value is InteractionMode {
+  return value === "default" || value === "plan";
+}
+
+function parseModelSection(raw: unknown, file: string, prefix: string): Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> {
+  const model = object(raw, file, prefix, ["id", "reasoningEffort", "contextWindow", "maxOutputTokens"]);
+  const result: Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> = {};
   if (model.id !== undefined) result.modelId = string(model.id, file, `${prefix}.id`);
+  if (model.reasoningEffort !== undefined) {
+    if (!isReasoningEffortValue(model.reasoningEffort)) invalid(file, `${prefix}.reasoningEffort (off / minimal / low / medium / high / xhigh)`);
+    result.reasoningEffort = model.reasoningEffort;
+  }
   if (model.contextWindow !== undefined) {
     if (typeof model.contextWindow !== "number" || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) invalid(file, `${prefix}.contextWindow`);
     result.contextWindow = model.contextWindow;
@@ -151,6 +188,77 @@ function parseModelSection(raw: unknown, file: string, prefix: string): Pick<Mod
     result.maxOutputTokens = model.maxOutputTokens;
   }
   return result;
+}
+
+function parseModelPresets(raw: unknown, file: string): ModelPreset[] {
+  if (!Array.isArray(raw)) invalid(file, "models");
+  const presets: ModelPreset[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (typeof entry === "string") {
+      presets.push({ id: string(entry, file, `models[${i}]`) });
+      continue;
+    }
+    const item = object(entry, file, `models[${i}]`, ["id", "label", "reasoningEffort", "contextWindow", "maxOutputTokens"]);
+    const id = string(item.id, file, `models[${i}].id`);
+    const preset: {
+      id: string;
+      label?: string;
+      reasoningEffort?: ReasoningEffort;
+      contextWindow?: number;
+      maxOutputTokens?: number;
+    } = { id };
+    if (item.label !== undefined) preset.label = string(item.label, file, `models[${i}].label`);
+    if (item.reasoningEffort !== undefined) {
+      if (!isReasoningEffortValue(item.reasoningEffort)) invalid(file, `models[${i}].reasoningEffort`);
+      preset.reasoningEffort = item.reasoningEffort;
+    }
+    if (item.contextWindow !== undefined) {
+      if (typeof item.contextWindow !== "number" || !Number.isSafeInteger(item.contextWindow) || item.contextWindow <= 0) invalid(file, `models[${i}].contextWindow`);
+      preset.contextWindow = item.contextWindow;
+    }
+    if (item.maxOutputTokens !== undefined) {
+      if (typeof item.maxOutputTokens !== "number" || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) invalid(file, `models[${i}].maxOutputTokens`);
+      preset.maxOutputTokens = item.maxOutputTokens;
+    }
+    presets.push(preset);
+  }
+  return presets;
+}
+
+function parseProfiles(raw: unknown, file: string): Record<string, ConfigProfile> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "profiles");
+  const profiles: Record<string, ConfigProfile> = {};
+  for (const [name, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const key = name.trim();
+    if (!key || !/^[A-Za-z0-9._-]+$/.test(key)) invalid(file, `profiles.${name}`);
+    const section = object(entry, file, `profiles.${key}`, ["model", "provider", "permissionMode", "interactionMode"]);
+    const profile: {
+      modelId?: string;
+      reasoningEffort?: ReasoningEffort;
+      contextWindow?: number;
+      maxOutputTokens?: number;
+      baseURL?: string;
+      apiKeyEnv?: string;
+      noAuth?: boolean;
+      permissionMode?: PermissionMode;
+      interactionMode?: InteractionMode;
+    } = {};
+    if (section.model !== undefined) Object.assign(profile, parseModelSection(section.model, file, `profiles.${key}.model`));
+    if (section.provider !== undefined) Object.assign(profile, parseProviderSection(section.provider, file, `profiles.${key}.provider`));
+    if (section.permissionMode !== undefined) {
+      if (section.permissionMode !== "ask" && section.permissionMode !== "auto" && section.permissionMode !== "full") {
+        invalid(file, `profiles.${key}.permissionMode`);
+      }
+      profile.permissionMode = section.permissionMode;
+    }
+    if (section.interactionMode !== undefined) {
+      if (!isInteractionModeValue(section.interactionMode)) invalid(file, `profiles.${key}.interactionMode`);
+      profile.interactionMode = section.interactionMode;
+    }
+    profiles[key] = profile;
+  }
+  return profiles;
 }
 
 function parseProviderSection(raw: unknown, file: string, prefix: string): Pick<ModelOverrideDefaults, "baseURL" | "apiKeyEnv" | "noAuth"> {
@@ -193,7 +301,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "model", "context", "permissionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
+  const root = object(value, file, "root", ["provider", "model", "models", "profiles", "context", "permissionMode", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
   const defaults: GlobalDefaults = {};
   if (root.context !== undefined) {
     const context = object(root.context, file, "context", ["autoCompact"]);
@@ -224,10 +332,16 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     defaults.skills = settings;
   }
   if (root.model !== undefined) Object.assign(defaults, parseModelSection(root.model, file, "model"));
+  if (root.models !== undefined) defaults.models = parseModelPresets(root.models, file);
+  if (root.profiles !== undefined) defaults.profiles = parseProfiles(root.profiles, file);
   if (root.provider !== undefined) Object.assign(defaults, parseProviderSection(root.provider, file, "provider"));
   if (root.permissionMode !== undefined) {
     if (root.permissionMode !== "ask" && root.permissionMode !== "auto" && root.permissionMode !== "full") invalid(file, "permissionMode (ask / auto / full)");
     defaults.permissionMode = root.permissionMode;
+  }
+  if (root.interactionMode !== undefined) {
+    if (!isInteractionModeValue(root.interactionMode)) invalid(file, "interactionMode (default / plan)");
+    defaults.interactionMode = root.interactionMode;
   }
   if (root.databasePath !== undefined) defaults.databasePath = string(root.databasePath, file, "databasePath");
   if (root.defaultWorkspace !== undefined) {

@@ -48,6 +48,13 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
   switch (event.type) {
     case "context.usage":
       return { ...state, contextUsage: event.usage };
+    case "session.usage":
+      return { ...state, sessionUsage: event.usage };
+    case "user.commit": {
+      const idx = state.messages.findLastIndex(message => message.role === "user" && !message.sourceId);
+      if (idx < 0) return state;
+      return { ...state, messages: state.messages.map((message, i) => (i === idx ? { ...message, sourceId: event.sourceId } : message)) };
+    }
     case "user.message":
       return { ...state, messages: [...state.messages, { id: event.id, role: "user", text: event.text, ...(event.attachments?.length ? { attachments: event.attachments } : {}) }] };
     case "session.title":

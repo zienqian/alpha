@@ -223,9 +223,16 @@ test("TUI /model, /init, /review, and /memory on|off commands work smoothly", as
 
     input.setText("/model");
     ui.mockInput.pressEnter();
-    await waitFor(() => Boolean(ui.renderer.root.findDescendantById("model-panel")));
+    await waitFor(async () => {
+      await ui.renderOnce();
+      return Boolean(ui.renderer.root.findDescendantById("model-panel"));
+    });
     ui.mockInput.pressEscape();
-    await waitFor(() => !ui.renderer.root.findDescendantById("model-panel"));
+    await waitFor(async () => {
+      await ui.renderOnce();
+      return !ui.renderer.root.findDescendantById("model-panel");
+    });
+    await Bun.sleep(40);
     expect(modelId).toBe("gpt-5.4-pro");
 
     // /memory on and /memory off toggle settings via manager

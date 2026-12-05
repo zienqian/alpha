@@ -42,7 +42,9 @@ export function subscribeToAgent(agent: Agent, listener: (event: ChatEvent) => v
       case "message.commit": {
         if (event.role === "user") {
           const message = agent.state.messages.find(message => message.id === event.messageId);
-          if (!initialUser && message?.role === "user") {
+          if (initialUser && message?.role === "user") {
+            listener({ type: "user.commit", sourceId: message.id });
+          } else if (!initialUser && message?.role === "user") {
             const decoded = decodeUserInput(message.content, urlForAttachment);
             listener({ type: "user.message", id: message.id, text: decoded.text, ...(decoded.attachments?.length ? { attachments: decoded.attachments } : {}) });
           }

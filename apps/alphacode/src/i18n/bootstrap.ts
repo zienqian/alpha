@@ -42,6 +42,8 @@ export function configurationMessage(t: ReturnType<typeof bootstrapTranslator>, 
     case "MODEL_REQUIRED": return t("modelRequired", { file });
     case "INVALID_AUTH": return t("auth");
     case "INVALID_PERMISSION": return t("permission");
+    case "INVALID_REASONING_EFFORT": return t("invalidReasoningEffort");
+    case "PROFILE_NOT_FOUND": return t("profileNotFound", { profile: String(error.params?.profile ?? ""), file });
     case "INVALID_BASE_URL": return t("invalidBaseUrl");
     case "UNKNOWN_OPTION": return t("unknownOption", { option });
     case "MISSING_OPTION_VALUE": return t("missingOptionValue", { option });

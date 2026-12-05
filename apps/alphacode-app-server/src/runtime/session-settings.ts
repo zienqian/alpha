@@ -1,10 +1,12 @@
 import type { SessionData } from "@alpha/adk-session";
-import type { PermissionMode } from "../chat/contracts";
+import type { InteractionMode, PermissionMode, ReasoningEffort } from "../chat/contracts";
 
 export interface SessionSettings {
   readonly version: 1;
   readonly modelId: string;
   readonly permissionMode: PermissionMode;
+  readonly interactionMode?: InteractionMode;
+  readonly reasoningEffort?: ReasoningEffort;
 }
 
 export function settingsError(code: string): Error {
@@ -13,6 +15,14 @@ export function settingsError(code: string): Error {
 
 export function isPermissionMode(value: unknown): value is PermissionMode {
   return value === "ask" || value === "auto" || value === "full";
+}
+
+export function isInteractionMode(value: unknown): value is InteractionMode {
+  return value === "default" || value === "plan";
+}
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return value === "off" || value === "minimal" || value === "low" || value === "medium" || value === "high" || value === "xhigh";
 }
 
 export function readSessionSettings(data: SessionData): SessionSettings {
@@ -27,9 +37,20 @@ export function readSessionSettings(data: SessionData): SessionSettings {
   const value = saved as Record<string, unknown>;
   if (value.version !== 1 || typeof value.modelId !== "string" || !value.modelId.trim()
     || !isPermissionMode(value.permissionMode)) throw settingsError("SESSION_SETTINGS_INVALID");
-  return { version: 1, modelId: value.modelId, permissionMode: value.permissionMode };
+  if (value.interactionMode !== undefined && !isInteractionMode(value.interactionMode)) throw settingsError("SESSION_SETTINGS_INVALID");
+  if (value.reasoningEffort !== undefined && !isReasoningEffort(value.reasoningEffort)) throw settingsError("SESSION_SETTINGS_INVALID");
+  return {
+    version: 1,
+    modelId: value.modelId,
+    permissionMode: value.permissionMode,
+    ...(value.interactionMode ? { interactionMode: value.interactionMode } : {}),
+    ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
+  };
 }
 
 export function sameSettings(left: SessionSettings, right: SessionSettings): boolean {
-  return left.modelId === right.modelId && left.permissionMode === right.permissionMode;
+  return left.modelId === right.modelId
+    && left.permissionMode === right.permissionMode
+    && (left.interactionMode ?? "default") === (right.interactionMode ?? "default")
+    && (left.reasoningEffort ?? "off") === (right.reasoningEffort ?? "off");
 }

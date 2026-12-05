@@ -100,6 +100,7 @@ try {
         await runTerminal(activeChat, locale, {
           manager,
           historyPath: config.configDirectory ? join(config.configDirectory, "history.jsonl") : undefined,
+          presetModels: config.presetModels,
           initialPrompt,
           initialAttachments,
           initialResume,
