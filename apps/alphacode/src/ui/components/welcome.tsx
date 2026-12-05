@@ -22,6 +22,9 @@ export function Welcome(props: { empty: boolean }) {
           <box flexDirection="column" gap={1} paddingLeft={3}>
             <text fg={colors.accent}>{t("chat:welcome.title")}</text>
             <text fg={colors.muted}>{t("chat:welcome.description")}</text>
+            {dimensions.width >= 60 && (
+              <text fg={colors.muted} height={1} truncate wrapMode="none">{t("chat:welcome.tips")}</text>
+            )}
           </box>
         )}
       </box>

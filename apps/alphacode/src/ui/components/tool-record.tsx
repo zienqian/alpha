@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useTranslation } from "../../i18n/react";
 import type { Translate } from "../../i18n/instance";
 import { presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "../../i18n/presentation";
@@ -22,7 +23,7 @@ export function toolVerb(t: Translate, tool: ToolRecord): string {
   }
 }
 
-export function ToolRecordView(props: { tool: ToolRecord; compact?: boolean }) {
+export const ToolRecordView = memo(function ToolRecordView(props: { tool: ToolRecord; compact?: boolean }) {
   const { t } = useTranslation();
   const diff = props.tool.diff;
   const duration = props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
@@ -89,4 +90,4 @@ export function ToolRecordView(props: { tool: ToolRecord; compact?: boolean }) {
       </box>
     </box>
   );
-}
+});

@@ -16,7 +16,8 @@
   "welcome": {
     "tagline": "Code starts here.",
     "title": "What would you like to build?",
-    "description": "Explore a project, fix a bug, or build something new."
+    "description": "Explore a project, fix a bug, or build something new.",
+    "tips": "Shift+Tab Plan · /model · /resume · @file · !cmd · Ctrl+V paste"
   },
   "composer": {
     "busy": "Working… Enter to queue your next message",
@@ -25,6 +26,7 @@
     "queueCount_other": "{{count}} messages queued",
     "queuePopHint": "Ctrl+X pop last",
     "queueSteerHint": "Alt+S steer first",
+    "clearedDraft": "Cleared input · Press Ctrl+C again to exit",
     "placeholder": "Describe your task…",
     "placeholderWide": "Describe your task… (@ files, / commands, ! shell, Shift+Tab plan)",
     "placeholderPlan": "Plan mode (read-only)… describe what to plan (Shift+Tab to build)",

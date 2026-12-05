@@ -16,7 +16,8 @@
   "welcome": {
     "tagline": "从这里开始编程。",
     "title": "你想构建什么？",
-    "description": "探索项目、修复问题，或创造新事物。"
+    "description": "探索项目、修复问题，或创造新事物。",
+    "tips": "Shift+Tab 规划 · /model · /resume · @文件 · !命令 · Ctrl+V 贴图"
   },
   "composer": {
     "busy": "处理中…按 Enter 将下一条消息加入队列",
@@ -24,6 +25,7 @@
     "queueCount_other": "{{count}} 条消息排队中",
     "queuePopHint": "Ctrl+X 撤回队尾",
     "queueSteerHint": "Alt+S 插话队首",
+    "clearedDraft": "已清空输入 · 再按一次 Ctrl+C 退出",
     "placeholder": "描述任务…",
     "placeholderWide": "描述任务…（@ 文件，/ 命令，! 本地命令，Shift+Tab 规划）",
     "placeholderPlan": "Plan 模式（只读规划）…描述你要规划的任务（Shift+Tab 切回执行）",

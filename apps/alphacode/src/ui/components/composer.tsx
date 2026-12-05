@@ -236,7 +236,7 @@ export function Composer(props: {
           const command = matches[current.selected];
           if (!command) return;
           if (key.name === "tab") {
-            const completed = command.requiresArgument ? `${command.name} ` : command.name;
+            const completed = command.requiresArgument || command.hasArguments ? `${command.name} ` : command.name;
             input.current?.setText(completed);
             input.current?.gotoBufferEnd();
             contentChanged();
@@ -295,6 +295,22 @@ export function Composer(props: {
       key.preventDefault();
       props.onOpenEditor(pasteStoreRef.current.expand(draftRef.current));
       return;
+    }
+
+    // 2.55. Ctrl+U clears the current composer draft (matches terminal & modal pickers).
+    if (key.ctrl && key.name === "u" && !key.meta && !key.super && draftRef.current.length > 0) {
+      key.preventDefault();
+      historyIndexRef.current = -1;
+      savedDraftRef.current = "";
+      pasteStoreRef.current.clear();
+      input.current?.setText("");
+      contentChanged();
+      return;
+    }
+
+    // 2.58. Keep cursorOffset synced immediately on horizontal navigation so @ mentions never lag by a keystroke.
+    if (!key.ctrl && !key.meta && !key.super && (key.name === "left" || key.name === "right" || key.name === "home" || key.name === "end")) {
+      queueMicrotask(contentChanged);
     }
 
     // 2.6. Shift+Tab toggles Plan (read-only) / Build mode when idle.

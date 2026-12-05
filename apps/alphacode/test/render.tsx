@@ -5,7 +5,7 @@ import { TerminalLanguageProvider } from "../src/ui/i18n-provider";
 import type { Locale } from "../src/i18n/locale";
 
 export async function testRender(node: ReactNode, options: TestRendererOptions, locale: Locale = { language: "en", formatLocale: "en-US" }) {
-  const ui = await createTestRenderer(options);
+  const ui = await createTestRenderer({ exitOnCtrlC: false, ...options });
   const root = createRoot(ui.renderer);
   const rerender = (content: ReactNode) => flushSync(() => root.render(<TerminalLanguageProvider locale={locale}>{content}</TerminalLanguageProvider>));
   try { rerender(node); }

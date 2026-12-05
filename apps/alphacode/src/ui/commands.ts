@@ -13,7 +13,7 @@ export const commands = [
   { name: "/help", description: "chat:commands.help", allowWhileBusy: true },
   { name: "/effort", description: "chat:commands.effort", argumentHintKey: "chat:commands.argEffort", allowWhileBusy: false },
   { name: "/fork", description: "chat:commands.fork", allowWhileBusy: false },
-  { name: "/rewind", description: "chat:commands.rewind", allowWhileBusy: true },
+  { name: "/rewind", description: "chat:commands.rewind", aliases: ["/undo"], allowWhileBusy: true },
   { name: "/review", description: "chat:commands.review", argumentHintKey: "chat:commands.argScope", allowWhileBusy: false },
   { name: "/init", description: "chat:commands.init", allowWhileBusy: false },
   { name: "/rename", description: "chat:commands.rename", argumentHintKey: "chat:commands.argTitle", requiresArgument: true, allowWhileBusy: false },
@@ -23,7 +23,7 @@ export const commands = [
   { name: "/remember", description: "chat:commands.remember", argumentHintKey: "chat:commands.argNote", requiresArgument: true, allowWhileBusy: false },
   { name: "/skills", description: "chat:commands.skills", allowWhileBusy: false },
   { name: "/web", description: "chat:commands.web", allowWhileBusy: true },
-  { name: "/exit", description: "chat:commands.exit", allowWhileBusy: true },
+  { name: "/exit", description: "chat:commands.exit", aliases: ["/quit"], allowWhileBusy: true },
 ] as const;
 
 export const permissionOptions = [
@@ -35,7 +35,9 @@ export const permissionOptions = [
 export interface CommandSuggestion {
   readonly name: string;
   readonly description: string;
+  readonly aliases?: readonly string[];
   readonly requiresArgument?: boolean;
+  readonly hasArguments?: boolean;
   readonly allowWhileBusy?: boolean;
 }
 
@@ -51,7 +53,9 @@ export function matchingCommands(text: string, skills: readonly ChatSkill[] = []
       return {
         name: command.name,
         description: hint ? `${desc} · ${hint}` : desc,
+        aliases: "aliases" in command ? command.aliases : undefined,
         requiresArgument: "requiresArgument" in command ? command.requiresArgument : undefined,
+        hasArguments: Boolean(hint),
         allowWhileBusy: command.allowWhileBusy,
       };
     });
@@ -59,7 +63,23 @@ export function matchingCommands(text: string, skills: readonly ChatSkill[] = []
     name: `/${skill.name}`,
     description: `${skill.description}${skill.argumentHint ? ` · ${skill.argumentHint}` : ""}`,
   }));
-  return [...builtins, ...skillEntries].filter(command => command.name.toLowerCase().startsWith(query));
+  const all = [...builtins, ...skillEntries];
+  if (!query || query === "/") return all;
+  const bare = query.startsWith("/") ? query.slice(1) : query;
+  const prefixMatches: CommandSuggestion[] = [];
+  const aliasMatches: CommandSuggestion[] = [];
+  const fuzzyMatches: CommandSuggestion[] = [];
+  for (const command of all) {
+    const lowerName = command.name.toLowerCase();
+    if (lowerName.startsWith(query)) {
+      prefixMatches.push(command);
+    } else if (command.aliases?.some(alias => alias.toLowerCase().startsWith(query))) {
+      aliasMatches.push(command);
+    } else if (bare && (lowerName.includes(bare) || command.description.toLowerCase().includes(bare))) {
+      fuzzyMatches.push(command);
+    }
+  }
+  return [...prefixMatches, ...aliasMatches, ...fuzzyMatches];
 }
 
 export type ParsedLocalCommand =

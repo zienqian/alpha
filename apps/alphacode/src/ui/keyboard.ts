@@ -4,6 +4,8 @@ import type { Chat } from "@alpha/alphacode-app-server/contracts";
 
 export interface KeyboardActions {
   readonly commandOpen?: () => boolean;
+  readonly hasDraft?: () => boolean;
+  readonly onClearDraft?: () => void;
   readonly canDoubleEscape?: () => boolean;
   readonly onDoubleEscape?: () => void;
   readonly onScroll?: (delta: "pageUp" | "pageDown" | "lineUp" | "lineDown" | "top" | "bottom") => void;
@@ -21,6 +23,7 @@ export function useChatKeyboard(chat: Chat, onExit: () => void, options: (() => 
     if (key.ctrl && key.name === "c") {
       key.preventDefault();
       if (chat.state.busy) chat.cancel();
+      else if (actions.onClearDraft && (actions.hasDraft?.() ?? false)) actions.onClearDraft();
       else onExit();
     } else if (key.name === "escape" && !(actions.commandOpen?.() ?? false)) {
       if (chat.state.busy) {

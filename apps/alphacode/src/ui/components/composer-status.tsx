@@ -56,11 +56,14 @@ export function ComposerStatus(props: { state: ChatState }) {
   const activity = composerActivity(t, props.state);
   const busy = props.state.busy || props.state.closing;
   const runStartedAt = props.state.activeRunStartedAt;
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
     if (!busy) return;
     const started = runStartedAt ?? performance.now();
-    const tick = () => setElapsed(Math.max(0, performance.now() - started));
+    const tick = () => {
+      const nextSeconds = Math.floor(Math.max(0, performance.now() - started) / 1000);
+      setElapsedSeconds(prev => (prev === nextSeconds ? prev : nextSeconds));
+    };
     tick();
     const timer = setInterval(tick, 250);
     return () => clearInterval(timer);
@@ -71,7 +74,7 @@ export function ComposerStatus(props: { state: ChatState }) {
         <Spinner active={activity.animated} color={activity.color} />
         <ShimmerText text={activity.text} animated={activity.animated} color={activity.color} />
         <text id="activity-elapsed" fg={colors.muted} flexShrink={0} height={1}>
-          ({formatDuration(elapsed)}{props.state.busy && dimensions.width >= 48 ? t("chat:interrupt") : ""})
+          ({formatDuration(elapsedSeconds * 1000)}{props.state.busy && dimensions.width >= 48 ? t("chat:interrupt") : ""})
         </text>
       </box>
   );

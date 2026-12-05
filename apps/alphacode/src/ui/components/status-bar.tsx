@@ -34,7 +34,7 @@ export function StatusBar(props: {
     : props.modelId;
   return (
     <box id="status-bar" flexDirection="row" flexShrink={0} paddingX={1} gap={1} height={1}>
-      <text id="model-info" fg={colors.model} maxWidth={dimensions.width < 60 ? "25%" : "32%"} minWidth={0} flexShrink={1}
+      <text id="model-info" fg={colors.model} maxWidth={dimensions.width < 60 ? "25%" : "28%"} minWidth={0} flexShrink={1}
         height={1} truncate wrapMode="none">{modelLabel}</text>
       {showPlan && (
         <>
@@ -60,7 +60,7 @@ export function StatusBar(props: {
       <text id="cwd-info" fg={colors.success} flexGrow={1} flexBasis={0} minWidth={0} maxWidth={Bun.stringWidth(workspaceLabel)}
         height={1} truncate wrapMode="none">{workspaceLabel}</text>
       <text fg={colors.muted} flexShrink={0}>·</text>
-      <text id="session-title" fg={colors.muted} flexShrink={1} minWidth={0} maxWidth={dimensions.width < 60 ? "35%" : "32%"}
+      <text id="session-title" fg={colors.muted} flexShrink={1} minWidth={0} maxWidth={dimensions.width < 60 ? "26%" : "24%"}
         height={1} truncate wrapMode="none">{props.sessionTitle.trim() || t("chat:newConversation")}</text>
     </box>
   );

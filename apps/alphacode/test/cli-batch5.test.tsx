@@ -16,6 +16,7 @@ import { parseCliArgs } from "../src/cli-args";
 import { ConfigurationError, loadCliContext } from "../src/config";
 import { App } from "../src/ui/app";
 import { createPasteStore, shouldFoldPaste } from "../src/ui/paste-folding";
+import { matchingCommands } from "../src/ui/commands";
 import { fixture, textResponse, toolResponse, waitFor } from "./helpers";
 import { testRender } from "./render";
 
@@ -303,6 +304,80 @@ test("TUI supports Shift+Tab Plan mode, ModelPanel presets & Tab effort, Ctrl+V 
     input.setText("/fork");
     ui.mockInput.pressEnter();
     await waitFor(() => forkedCalls === 1);
+  } finally {
+    await ui.dispose();
+  }
+});
+
+test("Silkiness polish: fuzzy/alias commands, smart Tab space, Ctrl+C draft safety, Ctrl+U clear, and ephemeral dock toast", async () => {
+  expect(matchingCommands("/undo")[0]?.name).toBe("/rewind");
+  expect(matchingCommands("/quit")[0]?.name).toBe("/exit");
+
+  let exits = 0;
+  let state: ChatState = {
+    sessionTitle: "Polish",
+    messages: [],
+    busy: false,
+    closing: false,
+    canSend: true,
+    status: "Ready",
+    phase: "idle",
+    permissionMode: "ask",
+    interactionMode: "default",
+    settingsSaving: false,
+    connection: "connected",
+  };
+  const listeners = new Set<(next: ChatState) => void>();
+  const chat: Chat = {
+    get state() { return state; },
+    modelId: "gpt-5.4",
+    workspaceRoot: "/workspace/alpha",
+    sessionId: "polish-1",
+    subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
+    async send() { /* No-op. */ },
+    cancel() { /* No-op. */ },
+    answerApproval() { /* No-op. */ },
+    async setPermissionMode() { return true; },
+    async setInteractionMode(mode) { state = { ...state, interactionMode: mode }; for (const l of listeners) l(state); return true; },
+    async close() { /* No-op. */ },
+  };
+
+  const ui = await testRender(<App chat={chat} onExit={() => { exits++; }} />, { width: 96, height: 24 });
+  const input = ui.renderer.root.findDescendantById("prompt") as TextareaRenderable;
+  try {
+    await ui.renderOnce();
+    // Welcome quick tips visible on empty session
+    expect(ui.captureCharFrame()).toContain("Shift+Tab Plan");
+
+    // Tab on command with arguments appends trailing space; Ctrl+U clears draft
+    await ui.mockInput.typeText("/ef");
+    ui.mockInput.pressTab();
+    expect(input.plainText).toBe("/effort ");
+    ui.mockInput.pressKey("u", { ctrl: true });
+    expect(input.plainText).toBe("");
+
+    // Shift+Tab renders ephemeral dock toast without polluting conversation scrollbox
+    ui.mockInput.pressTab({ shift: true });
+    await waitFor(async () => {
+      await ui.renderOnce();
+      return Boolean(ui.renderer.root.findDescendantById("dock-toast"));
+    });
+    expect(ui.captureCharFrame()).toContain("Plan mode enabled");
+    expect(ui.renderer.root.findDescendantById("conversation")?.getChildrenCount()).toBe(1);
+
+    // Ctrl+C with non-empty draft clears draft instead of exiting; second Ctrl+C exits
+    await ui.mockInput.typeText("unsent important prompt");
+    await ui.renderOnce();
+    ui.mockInput.pressCtrlC();
+    await waitFor(async () => {
+      await ui.renderOnce();
+      return input.plainText === "";
+    });
+    expect(exits).toBe(0);
+    expect(ui.captureCharFrame()).toContain("Cleared input");
+
+    ui.mockInput.pressCtrlC();
+    expect(exits).toBe(1);
   } finally {
     await ui.dispose();
   }

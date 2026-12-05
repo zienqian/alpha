@@ -74,6 +74,7 @@ export default interface Resources {
     "composer": {
       "busy": "Working… Enter to queue your next message",
       "busySteer": "Working… Enter to queue · Tab to steer now",
+      "clearedDraft": "Cleared input · Press Ctrl+C again to exit",
       "pastedChars": "[Pasted text #{{id}} · {{count}} chars]",
       "pastedLines": "[Pasted text #{{id}} · {{count}} lines]",
       "placeholder": "Describe your task…",
@@ -257,6 +258,7 @@ export default interface Resources {
     "welcome": {
       "description": "Explore a project, fix a bug, or build something new.",
       "tagline": "Code starts here.",
+      "tips": "Shift+Tab Plan · /model · /resume · @file · !cmd · Ctrl+V paste",
       "title": "What would you like to build?"
     }
   },

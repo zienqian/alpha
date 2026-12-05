@@ -20,7 +20,7 @@ import { buildInitPrompt, buildReviewPrompt } from "../prompts";
 import { readGitBranch } from "./git-branch";
 import { useChatKeyboard } from "./keyboard";
 import { buildDiffCard, buildHelpCard, buildShellCard, buildShellRunningCard, buildStatusCard } from "./local-cards";
-import type { LocalEntry } from "./local-entries";
+import type { LocalEntry, LocalTone } from "./local-entries";
 import { readGitDiffSnapshot } from "./local-git";
 import { runLocalShellCommand } from "./local-shell";
 import { createPromptHistory } from "./prompt-history";
@@ -45,6 +45,16 @@ function expandUserPath(workspaceRoot: string, rawPath: string): string {
   if (trimmed === "~") return homedir();
   if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join(homedir(), trimmed.slice(2));
   return resolve(workspaceRoot, trimmed);
+}
+
+function toastColor(tone: LocalTone): string {
+  switch (tone) {
+    case "accent": return colors.accent;
+    case "success": return colors.success;
+    case "warning": return colors.warning;
+    case "error": return colors.error;
+    default: return colors.muted;
+  }
 }
 
 export function App(props: {
@@ -91,9 +101,11 @@ export function App(props: {
   const [rewindWorking, setRewindWorking] = useState(false);
   const draftEmptyRef = useRef(true);
   const [recentModels, setRecentModels] = useState<readonly string[]>(() => (chat.modelId ? [chat.modelId] : []));
-  const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>(() =>
-    props.initialBanner ? [{ id: "initial-banner", kind: "notice", text: props.initialBanner, tone: "muted" }] : [],
+  const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>([]);
+  const [toast, setToast] = useState<{ readonly id: number; readonly text: string; readonly tone: LocalTone } | undefined>(() =>
+    props.initialBanner ? { id: 0, text: props.initialBanner, tone: "muted" } : undefined,
   );
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [compactTools, setCompactTools] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<readonly ChatAttachment[]>(() => props.initialAttachments ?? []);
   const pendingAutoPermissionRef = useRef(false);
@@ -104,11 +116,29 @@ export function App(props: {
   const nextLocalId = useRef(1);
   const sentInitialPrompt = useRef(false);
 
+  const showToast = useCallback((text: string, tone: LocalTone = "muted", durationMs = 4000) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const id = nextLocalId.current++;
+    setToast({ id, text, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(current => (current?.id === id ? undefined : current));
+      toastTimerRef.current = undefined;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
   const appendLocal = useCallback((entry: Omit<LocalEntry, "id">) => {
+    if (entry.kind === "notice" && entry.text) {
+      showToast(entry.text, entry.tone ?? "muted");
+      return `toast-${nextLocalId.current}`;
+    }
     const id = `entry-${nextLocalId.current++}`;
     setLocalEntries(prev => [...prev, { ...entry, id }]);
     return id;
-  }, []);
+  }, [showToast]);
 
   const replaceLocal = useCallback((id: string, next: LocalEntry) => {
     setLocalEntries(prev => prev.map(item => (item.id === id ? next : item)));
@@ -117,7 +147,12 @@ export function App(props: {
   useEffect(() => {
     if (localEntries.length === 0) return;
     const box = scrollRef.current;
-    if (box) box.scrollTo(box.scrollHeight);
+    if (!box) return;
+    box.scrollTo(box.scrollHeight);
+    box.afterLayout(() => {
+      const current = scrollRef.current;
+      if (current) current.scrollTo(current.scrollHeight);
+    });
   }, [localEntries]);
 
   useEffect(() => {
@@ -218,8 +253,14 @@ export function App(props: {
 
   const setCommandOpen = useCallback((open: boolean) => { commandOpen.current = open; }, []);
   const handleDraftEmptyChange = useCallback((empty: boolean) => { draftEmptyRef.current = empty; }, []);
+  const handleClearDraft = useCallback(() => {
+    setExternalDraft(prev => ({ text: "", nonce: (prev?.nonce ?? 0) + 1, replace: true }));
+    showToast(t("chat:composer.clearedDraft"), "muted");
+  }, [showToast, t]);
   useChatKeyboard(chat, props.onExit, {
     commandOpen: () => commandOpen.current || Boolean(resumePanel) || modelPanelOpen || rewindPanelOpen,
+    hasDraft: () => !draftEmptyRef.current,
+    onClearDraft: handleClearDraft,
     canDoubleEscape: () => draftEmptyRef.current && state.messages.some(message => message.role === "user"),
     onDoubleEscape: () => {
       setResumePanel(undefined);
@@ -227,7 +268,10 @@ export function App(props: {
       setRewindPanelOpen(true);
     },
     onScroll: handleScroll,
-    onClearLocal: () => setLocalEntries([]),
+    onClearLocal: () => {
+      setLocalEntries([]);
+      setToast(undefined);
+    },
     onToggleCompactTools: handleToggleCompactTools,
     onPopQueued: handlePopQueued,
     onSteerFirstQueued: handleSteerFirstQueued,
@@ -239,11 +283,13 @@ export function App(props: {
     setModelPanelOpen(false);
     setRewindPanelOpen(false);
     setPendingAttachments([]);
-    setLocalEntries(noticeText ? [{ id: `entry-${nextLocalId.current++}`, kind: "notice", text: noticeText, tone: "success" }] : []);
+    setLocalEntries([]);
+    if (noticeText) showToast(noticeText, "success");
+    else setToast(undefined);
     setSwitched({ from: props.chat, to: nextChat });
     props.onChatChange?.(nextChat);
     if (previous !== nextChat) void previous.close();
-  }, [chat, props]);
+  }, [chat, props, showToast]);
 
   const applyInteractionMode = useCallback((mode: InteractionMode) => {
     if (!chat.setInteractionMode) {
@@ -668,7 +714,12 @@ export function App(props: {
             onDecide={handleApprovalDecide}
           />
         )}
-        {state.error && <text fg={colors.error} flexShrink={0} maxHeight={2}>{presentNotice(t, state.notice, state.error)}</text>}
+        {state.error && <text fg={colors.error} flexShrink={0} maxHeight={2} paddingX={1}>{presentNotice(t, state.notice, state.error)}</text>}
+        {toast && !state.error && (
+          <text id="dock-toast" fg={toastColor(toast.tone)} flexShrink={0} height={1} paddingX={1} truncate wrapMode="none">
+            • {toast.text}
+          </text>
+        )}
         <ComposerStatus state={state} />
         {queuedRequests.length > 0 && <box flexDirection="column" flexShrink={0} paddingX={1}>
           <text fg={colors.muted} height={1} truncate wrapMode="none">
