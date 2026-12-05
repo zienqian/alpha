@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import type { Chat, ChatAttachment, ChatState, MemorySettingsSummary, SessionManager, SessionSearchHit, SessionSummary } from "../chat/contracts";
+import type { Chat, ChatAttachment, ChatState, MemorySettingsSummary, ProviderCatalog, SessionManager, SessionSearchHit, SessionSummary } from "../chat/contracts";
 import type { SessionView } from "./protocol";
 import type { AlphaClient } from "./transport";
 import type { AppConfig } from "../config";
@@ -145,9 +145,12 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
       }
       catch (error) { report(error); return false; }
     },
-    async setModelId(modelId) {
+    async setModelId(modelId, providerId) {
       try {
-        const next = await action<SessionView>("model", { modelId });
+        const next = await action<SessionView>("model", {
+          modelId,
+          ...(providerId !== undefined ? { providerId } : {}),
+        });
         adopt(next);
         return true;
       }
@@ -210,6 +213,36 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
     },
     async updateMemorySettings(patch) {
       return client.request<MemorySettingsSummary>("/api/settings/memory", patch, AbortSignal.timeout(15000), "PATCH");
+    },
+    async getProviderCatalog() {
+      return client.request<ProviderCatalog>("/api/settings/providers", undefined, AbortSignal.timeout(15000));
+    },
+    async saveCustomProvider(input) {
+      return client.request<ProviderCatalog>("/api/settings/providers", input, AbortSignal.timeout(15000));
+    },
+    async deleteCustomProvider(providerId) {
+      return client.request<ProviderCatalog>(`/api/settings/providers/${encodeURIComponent(providerId)}`, undefined, AbortSignal.timeout(15000), "DELETE");
+    },
+    async addProviderModel(providerId, model) {
+      return client.request<ProviderCatalog>(`/api/settings/providers/${encodeURIComponent(providerId)}/models`, model, AbortSignal.timeout(15000));
+    },
+    async removeProviderModel(providerId, modelId) {
+      return client.request<ProviderCatalog>(
+        `/api/settings/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
+        undefined,
+        AbortSignal.timeout(15000),
+        "DELETE",
+      );
+    },
+    async setDefaultModel(modelId, providerId) {
+      return client.request<ProviderCatalog>("/api/settings/default-model", {
+        modelId,
+        ...(providerId ? { providerId } : {}),
+      }, AbortSignal.timeout(15000));
+    },
+    async discoverProviderModels(input) {
+      const result = await client.request<{ models: readonly string[] }>("/api/settings/providers/discover", input, AbortSignal.timeout(15000));
+      return result.models;
     },
   };
 }

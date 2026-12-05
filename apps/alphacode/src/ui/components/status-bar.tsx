@@ -7,6 +7,7 @@ import { useTranslation } from "../../i18n/react";
 
 export function StatusBar(props: {
   modelId: string;
+  providerId?: string;
   workspaceRoot: string;
   sessionTitle: string;
   contextUsage?: ContextUsage;
@@ -29,9 +30,10 @@ export function StatusBar(props: {
   const modeColor = props.permissionMode === "full" ? colors.warning : colors.accent;
   const modeLabel = props.permissionMode === "full" ? t("permissions:full.short")
     : props.permissionMode === "auto" ? t("permissions:auto.short") : undefined;
+  const baseModelLabel = props.providerId ? `${props.providerId}/${props.modelId}` : props.modelId;
   const modelLabel = props.reasoningEffort && props.reasoningEffort !== "off" && dimensions.width >= 68
-    ? `${props.modelId} (${props.reasoningEffort})`
-    : props.modelId;
+    ? `${baseModelLabel} (${props.reasoningEffort})`
+    : baseModelLabel;
   return (
     <box id="status-bar" flexDirection="row" flexShrink={0} paddingX={1} gap={1} height={1}>
       <text id="model-info" fg={colors.model} maxWidth={dimensions.width < 60 ? "25%" : "28%"} minWidth={0} flexShrink={1}

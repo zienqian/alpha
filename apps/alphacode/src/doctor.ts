@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
+import { getProviderApiKey, maskApiKey, parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
 import { parseCliArgs } from "./cli-args";
 import { createI18n, namespaces, type Translate } from "./i18n/instance";
 import type { Locale } from "./i18n/locale";
@@ -131,27 +131,48 @@ export async function runDoctor(options: {
     detail: workspaceExists ? `${workspaceRoot}${branch ? ` (${branch})` : ""}` : t("cli:doctor.workspaceMissing", { path: workspaceRoot }),
   });
 
+  const defaultProvider = !parsed.baseURL && !env.ADK_BASE_URL && defaults.defaultProviderId
+    ? defaults.providers?.[defaults.defaultProviderId]
+    : undefined;
   const modelId = parsed.model ?? (env.ADK_MODEL !== undefined ? env.ADK_MODEL.trim() : defaults.modelId);
+  const modelDetail = modelId
+    ? (defaultProvider ? `${defaultProvider.id}/${modelId}` : modelId)
+    : t("cli:doctor.modelMissing", { file: configPath });
   checks.push({
     id: "model",
     label: t("cli:doctor.modelLabel"),
     status: modelId ? "ok" : "error",
-    detail: modelId || t("cli:doctor.modelMissing", { file: configPath }),
+    detail: modelDetail,
   });
 
-  const baseURL = parsed.baseURL ?? env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1";
-  const apiKeyEnv = env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY";
-  const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none" : env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false;
-  const hasKey = Boolean(env[apiKeyEnv]?.trim());
+  const baseURL = parsed.baseURL ?? env.ADK_BASE_URL ?? defaultProvider?.baseURL ?? defaults.baseURL ?? "https://api.openai.com/v1";
+  const apiKeyEnv = env.ADK_API_KEY_ENV ?? defaultProvider?.apiKeyEnv ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY";
+  const noAuth = env.ADK_AUTH
+    ? env.ADK_AUTH === "none"
+    : env.ADK_API_KEY_ENV !== undefined
+      ? false
+      : defaultProvider
+        ? defaultProvider.authKind === "none"
+        : (defaults.noAuth ?? false);
+  const storedKey = defaultProvider && defaultProvider.authKind === "stored" && !env.ADK_AUTH && env.ADK_API_KEY_ENV === undefined
+    ? await getProviderApiKey(configDir, defaultProvider.id)
+    : undefined;
+  const hasEnvKey = Boolean(env[apiKeyEnv]?.trim());
+  const authOk = noAuth || Boolean(storedKey) || hasEnvKey;
+  const authDetail = noAuth
+    ? t("cli:doctor.authNone", { url: baseURL })
+    : storedKey
+      ? t("cli:doctor.authStored", { url: baseURL, masked: maskApiKey(storedKey) })
+      : defaultProvider?.authKind === "stored" && !env.ADK_AUTH && env.ADK_API_KEY_ENV === undefined
+        ? t("cli:doctor.authStoredMissing", { url: baseURL, provider: defaultProvider.id })
+        : hasEnvKey
+          ? t("cli:doctor.authSet", { url: baseURL, env: apiKeyEnv })
+          : t("cli:doctor.authMissing", { url: baseURL, env: apiKeyEnv });
   checks.push({
     id: "auth",
     label: t("cli:doctor.authLabel"),
-    status: noAuth || hasKey ? "ok" : "error",
-    detail: noAuth
-      ? t("cli:doctor.authNone", { url: baseURL })
-      : hasKey
-        ? t("cli:doctor.authSet", { url: baseURL, env: apiKeyEnv })
-        : t("cli:doctor.authMissing", { url: baseURL, env: apiKeyEnv }),
+    status: authOk ? "ok" : "error",
+    detail: authDetail,
   });
 
   const globalAgents = join(configDir, "AGENTS.md");

@@ -33,6 +33,9 @@ import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
 import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
 import { createMemoryRoutes } from "./memory";
+import { createProviderRoutes } from "./providers";
+import { getProviderApiKey } from "../auth-store";
+import { globalConfigDirectory } from "../global-config";
 import { createMemoryService } from "../memory/service";
 import { displayText } from "../runtime/tool-records";
 import type { ServerHandoff, SessionHandoff, UpdateStatus } from "./handoff";
@@ -124,6 +127,12 @@ export async function startServer(options: ServerOptions) {
     service: memoryService,
     onChanged: changed,
   });
+  const providerRoutes = createProviderRoutes({
+    configDirectory: options.configDirectory,
+    onChanged: changed,
+    onDefaultModelChanged: registry.updateDefaultModel,
+    onProviderDeleted: registry.clearDeletedProvider,
+  });
   const traceRoutes = createTraceRoutes({ service: traces,
     async session(id) {
       const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
@@ -158,6 +167,7 @@ export async function startServer(options: ServerOptions) {
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
     const chat = await factory({ ...config, sessionId,
+      ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
       permissionMode: restore?.state.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
     // Reading history or restoring a worker is not new conversation activity.
     const entry: Entry = { chat, projectId, queue: [],
@@ -485,6 +495,9 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
       if (path === "/api/settings/memory") return memoryRoutes(request, url);
+      if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {
+        return providerRoutes(request, url);
+      }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
         revision: options.revision, managed: Boolean(options.updateStatus), updateStatus: options.updateStatus?.() });
       if (path === "/api/server/update" && request.method === "POST" && options.onUpdateRequest) {
@@ -528,7 +541,11 @@ export async function startServer(options: ServerOptions) {
         if (config.maxOutputTokens !== undefined && (!Number.isSafeInteger(config.maxOutputTokens) || config.maxOutputTokens <= 0)) return fail(400, "INVALID_CONFIG");
         if (config.autoCompact !== undefined && typeof config.autoCompact !== 'boolean') return fail(400, "INVALID_CONFIG");
         if (body.credential !== undefined && typeof body.credential !== "string") fail(400, "INVALID_CREDENTIAL");
-        if (!config.noAuth && (typeof body.credential !== "string" || !body.credential)) fail(400, "CREDENTIAL_REQUIRED");
+        const hasStoredProviderKey = Boolean(
+          config.providerId
+          && await getProviderApiKey(config.configDirectory ?? options.configDirectory ?? globalConfigDirectory(), config.providerId),
+        );
+        if (!config.noAuth && !hasStoredProviderKey && (typeof body.credential !== "string" || !body.credential)) fail(400, "CREDENTIAL_REQUIRED");
         const projectId = await registry.register(config, body.credential as string | undefined);
         const entry = config.sessionId ? await open(config.sessionId) : await createEntry(projectId);
         if (entry.projectId !== projectId) fail(409, "SESSION_PROJECT_MISMATCH");
@@ -593,8 +610,17 @@ export async function startServer(options: ServerOptions) {
         }
         if (action === "model") {
           const modelId = requiredString(body, "modelId", 200).trim();
-          if (!modelId || /[\r\n\0]/.test(modelId)) return fail(400, "INVALID_CONFIG");
-          if (!entry.chat.setModelId || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setModelId(modelId)) fail(409, "SESSION_BUSY");
+          if (!modelId || modelId.includes("\r") || modelId.includes("\n") || modelId.includes("\0")) return fail(400, "INVALID_CONFIG");
+          let providerId: string | undefined;
+          if (body.providerId !== undefined) {
+            if (typeof body.providerId !== "string") return fail(400, "INVALID_CONFIG");
+            const trimmedProvider = body.providerId.trim();
+            if (trimmedProvider && (trimmedProvider.length > 64 || !/^[A-Za-z0-9._-]+$/.test(trimmedProvider))) {
+              return fail(400, "INVALID_CONFIG");
+            }
+            providerId = trimmedProvider;
+          }
+          if (!entry.chat.setModelId || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || !await entry.chat.setModelId(modelId, providerId)) fail(409, "SESSION_BUSY");
           return Response.json(snapshot(entry));
         }
         if (action === "fork") {

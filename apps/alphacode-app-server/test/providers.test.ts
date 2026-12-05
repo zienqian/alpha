@@ -1,0 +1,327 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createNativeClient, createSessionManager, remoteChat } from "../src/client";
+import { startServer } from "../src/server/server";
+
+function sseReply(text: string): Response {
+  const payload = [
+    `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: null }] })}`,
+    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 42, completion_tokens: 12 } })}`,
+    "data: [DONE]",
+    "",
+  ].join("\n\n");
+  return new Response(payload, { headers: { "Content-Type": "text/event-stream" } });
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await Bun.sleep(15);
+  }
+  throw new Error("Timed out waiting for condition");
+}
+
+test("Custom providers: secure auth.json storage, live /models discovery, hot-switching, persistence, and cleanup", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-providers-"));
+  const dbPath = join(dir, "sessions.db");
+  const workspace = join(dir, "workspace");
+  const configDir = join(dir, "config");
+  await Bun.write(join(workspace, "README.md"), "# demo\n");
+
+  const secretKey = "sk-custom-secret-9999";
+  const upstreamCalls: Array<{ path: string; auth: string | null; model?: string }> = [];
+
+  const upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      const auth = request.headers.get("authorization");
+      if (url.pathname === "/v1/models" && request.method === "GET") {
+        upstreamCalls.push({ path: url.pathname, auth });
+        if (auth !== `Bearer ${secretKey}`) return new Response("unauthorized", { status: 401 });
+        return Response.json({
+          data: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }],
+        });
+      }
+      if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
+        const body = await request.json() as { stream?: boolean; model?: string };
+        upstreamCalls.push({ path: url.pathname, auth, model: body.model });
+        if (auth !== `Bearer ${secretKey}`) return new Response("unauthorized", { status: 401 });
+        if (!body.stream) {
+          return Response.json({ choices: [{ message: { content: "Custom Provider Chat" }, finish_reason: "stop" }] });
+        }
+        return sseReply(`Hello from ${body.model ?? "unknown"}`);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: join(dir, "server"),
+    configDirectory: configDir,
+  });
+
+  try {
+    const client = createNativeClient({ origin: server.origin, token: server.token });
+    const initialView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "initial-model",
+        baseURL: "http://127.0.0.1:1/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        permissionMode: "auto",
+        traceEnabled: false,
+      },
+    });
+    const chat = remoteChat(client, initialView);
+    const manager = createSessionManager(client, initialView.session.projectId, initialView.session.workspaceRoot);
+    await waitFor(() => chat.state.connection === "connected");
+
+    // 1. Save custom provider with stored API key
+    const savedCatalog = await manager.saveCustomProvider?.({
+      id: "deepseek",
+      name: "DeepSeek",
+      adapter: "openai-completions",
+      baseURL: `${upstream.url.origin}/v1`,
+      authKind: "stored",
+      apiKey: secretKey,
+      models: [{ id: "deepseek-chat", label: "General" }],
+      setDefaultModelId: "deepseek-chat",
+    });
+    expect(savedCatalog?.defaultProviderId).toBe("deepseek");
+    expect(savedCatalog?.defaultModelId).toBe("deepseek-chat");
+    const ds = savedCatalog?.providers.find(item => item.id === "deepseek");
+    expect(ds?.authConfigured).toBe(true);
+    expect(ds?.maskedKey).toBe("sk-c…9999");
+    expect(JSON.stringify(savedCatalog)).not.toContain(secretKey);
+
+    // Security invariant: config.yaml MUST NOT contain raw API key; auth.json stores it
+    const rawConfigYaml = await readFile(join(configDir, "config.yaml"), "utf8");
+    expect(rawConfigYaml).toContain("deepseek");
+    expect(rawConfigYaml).toContain("stored: true");
+    expect(rawConfigYaml).not.toContain(secretKey);
+    const rawAuthJson = await readFile(join(configDir, "auth.json"), "utf8");
+    expect(rawAuthJson).toContain(secretKey);
+
+    // 2. Live /models discovery uses stored key from auth.json
+    const discovered = await manager.discoverProviderModels?.({ providerId: "deepseek" });
+    expect(discovered).toEqual(["deepseek-chat", "deepseek-reasoner"]);
+
+    // 3. Add discovered model to provider
+    const withAdded = await manager.addProviderModel?.("deepseek", { id: "deepseek-reasoner", label: "Reasoning" });
+    expect(withAdded?.providers.find(item => item.id === "deepseek")?.models.map(m => m.id)).toContain("deepseek-reasoner");
+
+    // 4. Hot-switch active session to custom provider + model and send a real turn
+    expect(await chat.setModelId?.("deepseek-reasoner", "deepseek")).toBe(true);
+    expect(chat.modelId).toBe("deepseek-reasoner");
+    expect(chat.state.providerId).toBe("deepseek");
+
+    await chat.send("Ping custom provider");
+    await waitFor(() => !chat.state.busy && chat.state.messages.some(m => m.text === "Hello from deepseek-reasoner"));
+
+    const chatCall = upstreamCalls.find(call => call.path === "/v1/chat/completions");
+    expect(chatCall?.auth).toBe(`Bearer ${secretKey}`);
+    expect(chatCall?.model).toBe("deepseek-reasoner");
+
+    // 5. Reopen persisted session -> retains providerId & modelId
+    await chat.close();
+    const reopened = await manager.openSession(initialView.session.id);
+    await waitFor(() => reopened.state.connection === "connected");
+    expect(reopened.modelId).toBe("deepseek-reasoner");
+    expect(reopened.state.providerId).toBe("deepseek");
+    await reopened.close();
+
+    // 6. Fresh /api/connect using stored providerId works WITHOUT env credential
+    const storedConnectView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "deepseek-chat",
+        providerId: "deepseek",
+        adapter: "openai-completions",
+        baseURL: `${upstream.url.origin}/v1`,
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: false,
+        permissionMode: "auto",
+        traceEnabled: false,
+      },
+    });
+    expect(storedConnectView.modelId).toBe("deepseek-chat");
+    expect(storedConnectView.state.providerId).toBe("deepseek");
+
+    // 7. Set default model, remove model, and delete provider (cleans auth.json too)
+    const defaultUpdated = await manager.setDefaultModel?.("deepseek-reasoner", "deepseek");
+    expect(defaultUpdated?.defaultModelId).toBe("deepseek-reasoner");
+
+    const afterRemoveModel = await manager.removeProviderModel?.("deepseek", "deepseek-chat");
+    expect(afterRemoveModel?.providers.find(item => item.id === "deepseek")?.models.map(m => m.id)).toEqual(["deepseek-reasoner"]);
+
+    const afterDelete = await manager.deleteCustomProvider?.("deepseek");
+    expect(afterDelete?.providers).toHaveLength(0);
+    const authAfterDelete = await readFile(join(configDir, "auth.json"), "utf8");
+    expect(authAfterDelete).not.toContain(secretKey);
+  } finally {
+    await server.close();
+    await upstream.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function anthropicSseReply(text: string): Response {
+  const payload = [
+    `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 20 } } })}`,
+    `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}`,
+    `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })}`,
+    `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`,
+    `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 9 } })}`,
+    `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}`,
+    "",
+  ].join("\n\n");
+  return new Response(payload, { headers: { "Content-Type": "text/event-stream" } });
+}
+
+test("Custom providers: Anthropic Messages max_tokens, /new inherits default, bare URL discovery, and graceful reopen after delete", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-providers-dogfood-"));
+  const dbPath = join(dir, "sessions.db");
+  const workspace = join(dir, "workspace");
+  const configDir = join(dir, "config");
+  await Bun.write(join(workspace, "README.md"), "# dogfood\n");
+
+  const anthropicKey = "sk-ant-dogfood-1234";
+  const seenAnthropicBodies: Array<{ model?: string; max_tokens?: number; apiKey: string | null }> = [];
+  const upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/v1/models" && request.method === "GET") {
+        return Response.json({ data: [{ id: "claude-sonnet-4-20250514" }] });
+      }
+      if (url.pathname === "/v1/messages" && request.method === "POST") {
+        const body = await request.json() as { stream?: boolean; model?: string; max_tokens?: number };
+        seenAnthropicBodies.push({ model: body.model, max_tokens: body.max_tokens, apiKey: request.headers.get("x-api-key") });
+        if (!body.max_tokens) return new Response("missing max_tokens", { status: 400 });
+        if (!body.stream) {
+          return Response.json({
+            content: [{ type: "text", text: "Anthropic Title" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 3 },
+          });
+        }
+        return anthropicSseReply(`Anthropic OK: ${body.model}`);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: join(dir, "server"),
+    configDirectory: configDir,
+  });
+
+  try {
+    const client = createNativeClient({ origin: server.origin, token: server.token });
+    const initialView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "fallback-model",
+        baseURL: "http://127.0.0.1:1/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        permissionMode: "auto",
+        traceEnabled: false,
+      },
+    });
+    const chat = remoteChat(client, initialView);
+    const manager = createSessionManager(client, initialView.session.projectId, initialView.session.workspaceRoot);
+    await waitFor(() => chat.state.connection === "connected");
+
+    // 1. Bare host URL (no /v1) discovery falls back cleanly to /v1/models
+    const discovered = await manager.discoverProviderModels?.({
+      baseURL: upstream.url.origin,
+      adapter: "anthropic-messages",
+      authKind: "stored",
+      apiKey: anthropicKey,
+    });
+    expect(discovered).toEqual(["claude-sonnet-4-20250514"]);
+
+    // 2. Save Anthropic provider as global default
+    await manager.saveCustomProvider?.({
+      id: "anthropic",
+      name: "Anthropic",
+      adapter: "anthropic-messages",
+      baseURL: `${upstream.url.origin}/v1`,
+      authKind: "stored",
+      apiKey: anthropicKey,
+      models: [{ id: "claude-sonnet-4-20250514" }],
+      setDefaultModelId: "claude-sonnet-4-20250514",
+    });
+
+    // 3. /new (createSession) in the SAME running server inherits the newly saved default provider/model!
+    const fresh = await manager.createSession();
+    await waitFor(() => fresh.state.connection === "connected");
+    expect(fresh.modelId).toBe("claude-sonnet-4-20250514");
+    expect(fresh.state.providerId).toBe("anthropic");
+
+    // 4. Sending a real message to Anthropic Messages succeeds with auto-populated max_tokens + x-api-key!
+    await fresh.send("Hello Claude");
+    await waitFor(() => !fresh.state.busy && fresh.state.messages.some(m => m.text === "Anthropic OK: claude-sonnet-4-20250514"));
+    expect(seenAnthropicBodies[0]?.apiKey).toBe(anthropicKey);
+    expect((seenAnthropicBodies[0]?.max_tokens ?? 0) > 0).toBe(true);
+
+    const archivedSessionId = fresh.sessionId;
+    await fresh.close();
+
+    // 5. Delete the Anthropic provider -> /new clears deleted provider AND reopening after server restart falls back gracefully!
+    await manager.deleteCustomProvider?.("anthropic");
+    const afterDeleteNew = await manager.createSession();
+    await waitFor(() => afterDeleteNew.state.connection === "connected");
+    expect(afterDeleteNew.state.providerId).toBeUndefined();
+    await afterDeleteNew.close();
+    await chat.close();
+    await server.close();
+
+    const restarted = await startServer({
+      databasePath: dbPath,
+      directory: join(dir, "server"),
+      configDirectory: configDir,
+    });
+    try {
+      const client2 = createNativeClient({ origin: restarted.origin, token: restarted.token });
+      const view2 = await client2.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+        config: {
+          workspaceRoot: workspace,
+          databasePath: dbPath,
+          modelId: "fallback-model",
+          baseURL: "http://127.0.0.1:1/v1",
+          apiKeyEnv: "OPENAI_API_KEY",
+          noAuth: true,
+          permissionMode: "auto",
+          traceEnabled: false,
+        },
+      });
+      const manager2 = createSessionManager(client2, view2.session.projectId, view2.session.workspaceRoot);
+      const reopened = await manager2.openSession(archivedSessionId);
+      await waitFor(() => reopened.state.connection === "connected");
+      expect(reopened.state.messages.some(m => m.text === "Anthropic OK: claude-sonnet-4-20250514")).toBe(true);
+      expect(reopened.state.providerId).toBeUndefined();
+      await reopened.close();
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await server.close();
+    await upstream.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

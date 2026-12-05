@@ -46,7 +46,8 @@ export async function createRegistry(databasePath: string, directory: string) {
       const config: AppConfig = {
         workspaceRoot, databasePath, configDirectory: input.configDirectory,
         projectName: input.projectName ?? configs.get(projectId)?.projectName,
-        modelId: input.modelId, baseURL: input.baseURL, apiKeyEnv: input.apiKeyEnv, noAuth: input.noAuth,
+        modelId: input.modelId, providerId: input.providerId, adapter: input.adapter,
+        baseURL: input.baseURL, apiKeyEnv: input.apiKeyEnv, noAuth: input.noAuth,
         reasoningEffort: input.reasoningEffort, interactionMode: input.interactionMode,
         contextWindow: input.contextWindow,
         maxOutputTokens: input.maxOutputTokens, autoCompact: input.autoCompact,
@@ -78,6 +79,34 @@ export async function createRegistry(databasePath: string, directory: string) {
           configs.set(projectId, { ...config, skills });
         }
         await writeJson(file, Object.fromEntries(configs));
+      });
+      await writing;
+    },
+    async updateDefaultModel(modelId: string, providerId?: string) {
+      writing = writing.catch(() => undefined).then(async () => {
+        for (const [projectId, config] of configs) {
+          const nextConfig: AppConfig = {
+            ...config,
+            modelId,
+            providerId: providerId || undefined,
+          };
+          configs.set(projectId, nextConfig);
+        }
+        await writeJson(file, Object.fromEntries(configs));
+      });
+      await writing;
+    },
+    async clearDeletedProvider(providerId: string) {
+      writing = writing.catch(() => undefined).then(async () => {
+        let dirty = false;
+        for (const [projectId, config] of configs) {
+          if (config.providerId === providerId) {
+            const nextConfig: AppConfig = { ...config, providerId: undefined };
+            configs.set(projectId, nextConfig);
+            dirty = true;
+          }
+        }
+        if (dirty) await writeJson(file, Object.fromEntries(configs));
       });
       await writing;
     },

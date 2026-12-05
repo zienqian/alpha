@@ -1,3 +1,4 @@
+export { getProviderApiKey, maskApiKey } from "./auth-store";
 export type LanguagePreference = "system" | "en" | "zh-CN";
 export const isLanguagePreference = (value: unknown): value is LanguagePreference =>
   value === "system" || value === "en" || value === "zh-CN";
@@ -6,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
-import type { InteractionMode, PermissionMode, ReasoningEffort } from "./chat/contracts";
+import type { InteractionMode, PermissionMode, ProviderAdapterKind, ProviderAuthKind, ReasoningEffort } from "./chat/contracts";
 import { ConfigurationError } from "./errors";
 
 export interface ModelPreset {
@@ -15,6 +16,16 @@ export interface ModelPreset {
   readonly reasoningEffort?: ReasoningEffort;
   readonly contextWindow?: number;
   readonly maxOutputTokens?: number;
+}
+
+export interface CustomProviderConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly adapter: ProviderAdapterKind;
+  readonly baseURL: string;
+  readonly authKind: ProviderAuthKind;
+  readonly apiKeyEnv?: string;
+  readonly models: readonly ModelPreset[];
 }
 
 export interface ConfigProfile {
@@ -71,9 +82,11 @@ export interface GlobalDefaults {
   skills?: SkillsSettings;
   memory?: MemoryGlobalDefaults;
   modelId?: string;
+  defaultProviderId?: string;
   reasoningEffort?: ReasoningEffort;
   interactionMode?: InteractionMode;
   models?: readonly ModelPreset[];
+  providers?: Readonly<Record<string, CustomProviderConfig>>;
   profiles?: Readonly<Record<string, ConfigProfile>>;
   contextWindow?: number;
   maxOutputTokens?: number;
@@ -171,10 +184,68 @@ function isInteractionModeValue(value: unknown): value is InteractionMode {
   return value === "default" || value === "plan";
 }
 
-function parseModelSection(raw: unknown, file: string, prefix: string): Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> {
-  const model = object(raw, file, prefix, ["id", "reasoningEffort", "contextWindow", "maxOutputTokens"]);
-  const result: Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> = {};
+function isProviderAdapterValue(value: unknown): value is ProviderAdapterKind {
+  return value === "openai-completions" || value === "openai-responses" || value === "anthropic-messages";
+}
+
+function parseCustomProviders(raw: unknown, file: string): Record<string, CustomProviderConfig> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "providers");
+  const providers: Record<string, CustomProviderConfig> = {};
+  for (const [rawId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const id = rawId.trim();
+    if (!id || id.length > 64 || !/^[A-Za-z0-9._-]+$/.test(id) || id === "default") invalid(file, `providers.${rawId}`);
+    const section = object(entry, file, `providers.${id}`, ["name", "adapter", "baseURL", "apiKey", "models"]);
+    const name = section.name !== undefined ? string(section.name, file, `providers.${id}.name`) : id;
+    const adapter: ProviderAdapterKind = section.adapter !== undefined
+      ? (isProviderAdapterValue(section.adapter) ? section.adapter : invalid(file, `providers.${id}.adapter`))
+      : "openai-completions";
+    const baseURL = string(section.baseURL, file, `providers.${id}.baseURL`);
+    try {
+      if (!["https:", "http:"].includes(new URL(baseURL).protocol)) invalid(file, `providers.${id}.baseURL`);
+    } catch {
+      invalid(file, `providers.${id}.baseURL`);
+    }
+    let authKind: ProviderAuthKind = "none";
+    let apiKeyEnv: string | undefined;
+    if (section.apiKey !== undefined) {
+      const key = object(section.apiKey, file, `providers.${id}.apiKey`, ["env", "stored", "none"]);
+      if (Object.keys(key).length !== 1) invalid(file, `providers.${id}.apiKey`);
+      if (key.env !== undefined) {
+        const envName = string(key.env, file, `providers.${id}.apiKey.env`);
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(envName)) invalid(file, `providers.${id}.apiKey.env`);
+        authKind = "env";
+        apiKeyEnv = envName;
+      } else if (key.stored !== undefined) {
+        if (key.stored !== true) invalid(file, `providers.${id}.apiKey.stored`);
+        authKind = "stored";
+      } else {
+        if (key.none !== true) invalid(file, `providers.${id}.apiKey.none`);
+        authKind = "none";
+      }
+    }
+    const models = section.models !== undefined ? parseModelPresets(section.models, file) : [];
+    providers[id] = {
+      id,
+      name,
+      adapter,
+      baseURL,
+      authKind,
+      ...(apiKeyEnv ? { apiKeyEnv } : {}),
+      models,
+    };
+  }
+  return providers;
+}
+
+function parseModelSection(raw: unknown, file: string, prefix: string): Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> & { defaultProviderId?: string } {
+  const model = object(raw, file, prefix, ["id", "provider", "reasoningEffort", "contextWindow", "maxOutputTokens"]);
+  const result: Pick<ModelOverrideDefaults, "modelId" | "reasoningEffort" | "contextWindow" | "maxOutputTokens"> & { defaultProviderId?: string } = {};
   if (model.id !== undefined) result.modelId = string(model.id, file, `${prefix}.id`);
+  if (model.provider !== undefined) {
+    const providerId = string(model.provider, file, `${prefix}.provider`);
+    if (!/^[A-Za-z0-9._-]+$/.test(providerId)) invalid(file, `${prefix}.provider`);
+    result.defaultProviderId = providerId;
+  }
   if (model.reasoningEffort !== undefined) {
     if (!isReasoningEffortValue(model.reasoningEffort)) invalid(file, `${prefix}.reasoningEffort (off / minimal / low / medium / high / xhigh)`);
     result.reasoningEffort = model.reasoningEffort;
@@ -301,7 +372,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "model", "models", "profiles", "context", "permissionMode", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
+  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
   const defaults: GlobalDefaults = {};
   if (root.context !== undefined) {
     const context = object(root.context, file, "context", ["autoCompact"]);
@@ -333,6 +404,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
   }
   if (root.model !== undefined) Object.assign(defaults, parseModelSection(root.model, file, "model"));
   if (root.models !== undefined) defaults.models = parseModelPresets(root.models, file);
+  if (root.providers !== undefined) defaults.providers = parseCustomProviders(root.providers, file);
   if (root.profiles !== undefined) defaults.profiles = parseProfiles(root.profiles, file);
   if (root.provider !== undefined) Object.assign(defaults, parseProviderSection(root.provider, file, "provider"));
   if (root.permissionMode !== undefined) {
@@ -507,4 +579,132 @@ export async function updateMemorySettings(directory: string, patch: MemoryGloba
   await writeFile(temporary, updated, { mode: 0o600 });
   await rename(temporary, configPath);
   return verified;
+}
+
+function serializeModelPreset(preset: ModelPreset): Record<string, unknown> {
+  return {
+    id: preset.id,
+    ...(preset.label ? { label: preset.label } : {}),
+    ...(preset.reasoningEffort && preset.reasoningEffort !== "off" ? { reasoningEffort: preset.reasoningEffort } : {}),
+    ...(preset.contextWindow ? { contextWindow: preset.contextWindow } : {}),
+    ...(preset.maxOutputTokens ? { maxOutputTokens: preset.maxOutputTokens } : {}),
+  };
+}
+
+function serializeCustomProvider(provider: CustomProviderConfig): Record<string, unknown> {
+  const apiKey = provider.authKind === "env" && provider.apiKeyEnv
+    ? { env: provider.apiKeyEnv }
+    : provider.authKind === "stored"
+      ? { stored: true }
+      : { none: true };
+  return {
+    name: provider.name,
+    adapter: provider.adapter,
+    baseURL: provider.baseURL,
+    apiKey,
+    models: provider.models.map(serializeModelPreset),
+  };
+}
+
+async function mutateGlobalConfig(
+  directory: string,
+  mutate: (doc: ReturnType<typeof parseDocument>, current: GlobalDefaults) => void,
+): Promise<GlobalDefaults> {
+  const configPath = join(directory, "config.yaml");
+  await mkdir(directory, { recursive: true });
+  try { await writeFile(configPath, template, { flag: "wx" }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const source = await readBounded(configPath, 64 * 1024);
+  const current = parseGlobalConfig(source, configPath);
+  const doc = parseDocument(source || template, { prettyErrors: false, uniqueKeys: true, stringKeys: true, merge: false });
+  if (doc.errors.length || doc.warnings.length) {
+    throw new ConfigurationError(`${configPath}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file: configPath } });
+  }
+  if (!doc.contents) doc.contents = parseDocument("{}").contents;
+  mutate(doc, current);
+  const updated = doc.toString();
+  const verified = parseGlobalConfig(updated, configPath);
+  const temporary = `${configPath}.${randomUUID()}.tmp`;
+  await writeFile(temporary, updated, { mode: 0o600 });
+  await rename(temporary, configPath);
+  return verified;
+}
+
+export async function upsertCustomProviderConfig(
+  directory: string,
+  provider: CustomProviderConfig,
+  setDefaultModelId?: string,
+): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, doc => {
+    doc.setIn(["providers", provider.id], serializeCustomProvider(provider));
+    if (setDefaultModelId) {
+      doc.setIn(["model", "id"], setDefaultModelId);
+      doc.setIn(["model", "provider"], provider.id);
+    }
+  });
+}
+
+export async function deleteCustomProviderConfig(directory: string, providerId: string): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, (doc, current) => {
+    doc.deleteIn(["providers", providerId]);
+    if (current.defaultProviderId === providerId) {
+      doc.deleteIn(["model", "provider"]);
+    }
+  });
+}
+
+export async function upsertProviderModelConfig(
+  directory: string,
+  providerId: string,
+  model: ModelPreset,
+): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, (doc, current) => {
+    if (providerId === "default") {
+      const existing = current.models ?? [];
+      const next = [...existing.filter(item => item.id !== model.id), model];
+      doc.setIn(["models"], next.map(serializeModelPreset));
+      return;
+    }
+    const provider = current.providers?.[providerId];
+    if (!provider) {
+      throw new ConfigurationError(`Unknown provider "${providerId}".`, { code: "PROVIDER_NOT_FOUND" });
+    }
+    const nextModels = [...provider.models.filter(item => item.id !== model.id), model];
+    doc.setIn(["providers", providerId, "models"], nextModels.map(serializeModelPreset));
+  });
+}
+
+export async function removeProviderModelConfig(
+  directory: string,
+  providerId: string,
+  modelId: string,
+): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, (doc, current) => {
+    if (providerId === "default") {
+      const next = (current.models ?? []).filter(item => item.id !== modelId);
+      doc.setIn(["models"], next.map(serializeModelPreset));
+      return;
+    }
+    const provider = current.providers?.[providerId];
+    if (!provider) {
+      throw new ConfigurationError(`Unknown provider "${providerId}".`, { code: "PROVIDER_NOT_FOUND" });
+    }
+    const nextModels = provider.models.filter(item => item.id !== modelId);
+    doc.setIn(["providers", providerId, "models"], nextModels.map(serializeModelPreset));
+  });
+}
+
+export async function setDefaultModelConfig(
+  directory: string,
+  modelId: string,
+  providerId?: string,
+): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, doc => {
+    doc.setIn(["model", "id"], modelId);
+    if (providerId && providerId !== "default") {
+      doc.setIn(["model", "provider"], providerId);
+    } else {
+      doc.deleteIn(["model", "provider"]);
+    }
+  });
 }

@@ -41,6 +41,9 @@ function buildConfig(
       params: { profile: profileName, file: join(directory, "config.yaml") },
     });
   }
+  const defaultProvider = !parsed.baseURL && !env.ADK_BASE_URL && !selectedProfile && defaults.defaultProviderId
+    ? defaults.providers?.[defaults.defaultProviderId]
+    : undefined;
   const effectiveDefaultModelId = selectedProfile?.modelId ?? defaults.modelId;
   const effectiveContextWindow = selectedProfile?.contextWindow ?? defaults.contextWindow;
   const effectiveMaxOutputTokens = selectedProfile?.maxOutputTokens ?? defaults.maxOutputTokens;
@@ -64,9 +67,10 @@ function buildConfig(
   const interactionMode = parsed.plan ? "plan" : (selectedProfile?.interactionMode ?? defaults.interactionMode);
   const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none"
     : env.ADK_API_KEY_ENV !== undefined ? false
-      : selectedProfile?.noAuth ?? defaults.noAuth ?? false;
+      : selectedProfile?.noAuth ?? (defaultProvider ? defaultProvider.authKind === "none" : (defaults.noAuth ?? false));
   const matchesConfiguredModel = effectiveDefaultModelId !== undefined && modelId === effectiveDefaultModelId;
-  const matchedPreset = defaults.models?.find(item => item.id === modelId);
+  const matchedPreset = defaultProvider?.models.find(item => item.id === modelId)
+    ?? defaults.models?.find(item => item.id === modelId);
   const sessionId = parsed.sessionId ?? (env.ALPHACODE_SESSION?.trim() || undefined);
   return {
     language: locale.preference,
@@ -74,14 +78,15 @@ function buildConfig(
     databasePath: env.ALPHACODE_DB !== undefined ? resolve(cwd, expandHome(env.ALPHACODE_DB))
       : resolve(directory, expandHome(defaults.databasePath ?? "sessions.db")),
     modelId,
+    ...(defaultProvider ? { providerId: defaultProvider.id, adapter: defaultProvider.adapter } : {}),
     ...(defaults.models?.length ? { presetModels: defaults.models } : {}),
     ...(reasoningEffort && reasoningEffort !== "off" ? { reasoningEffort } : {}),
     ...(interactionMode && interactionMode !== "default" ? { interactionMode } : {}),
     contextWindow: matchesConfiguredModel ? effectiveContextWindow : matchedPreset?.contextWindow,
     maxOutputTokens: matchesConfiguredModel ? effectiveMaxOutputTokens : matchedPreset?.maxOutputTokens,
     autoCompact: defaults.autoCompact,
-    baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? selectedProfile?.baseURL ?? defaults.baseURL ?? "https://api.openai.com/v1",
-    apiKeyEnv: env.ADK_API_KEY_ENV ?? selectedProfile?.apiKeyEnv ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
+    baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? selectedProfile?.baseURL ?? defaultProvider?.baseURL ?? defaults.baseURL ?? "https://api.openai.com/v1",
+    apiKeyEnv: env.ADK_API_KEY_ENV ?? selectedProfile?.apiKeyEnv ?? defaultProvider?.apiKeyEnv ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
     noAuth,
     traceEnabled: env.ALPHACODE_TRACE !== "0",
     permissionMode,

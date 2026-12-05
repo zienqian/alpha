@@ -2,6 +2,56 @@ export type ChatRunStatus = "completed" | "refused" | "incomplete" | "unknown" |
 export type PermissionMode = "ask" | "auto" | "full";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type ProviderAdapterKind = "openai-completions" | "openai-responses" | "anthropic-messages";
+export type ProviderAuthKind = "env" | "stored" | "none";
+
+export interface ProviderModelSummary {
+  readonly id: string;
+  readonly label?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+}
+
+export interface CustomProviderSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly adapter: ProviderAdapterKind;
+  readonly baseURL: string;
+  readonly authKind: ProviderAuthKind;
+  readonly apiKeyEnv?: string;
+  readonly authConfigured: boolean;
+  readonly maskedKey?: string;
+  readonly models: readonly ProviderModelSummary[];
+}
+
+export interface ProviderCatalog {
+  readonly defaultModelId?: string;
+  readonly defaultProviderId?: string;
+  readonly presetModels: readonly ProviderModelSummary[];
+  readonly providers: readonly CustomProviderSummary[];
+}
+
+export interface SaveCustomProviderInput {
+  readonly id: string;
+  readonly name?: string;
+  readonly adapter: ProviderAdapterKind;
+  readonly baseURL: string;
+  readonly authKind: ProviderAuthKind;
+  readonly apiKeyEnv?: string;
+  readonly apiKey?: string;
+  readonly models?: readonly ProviderModelSummary[];
+  readonly setDefaultModelId?: string;
+}
+
+export interface DiscoverModelsInput {
+  readonly providerId?: string;
+  readonly baseURL?: string;
+  readonly adapter?: ProviderAdapterKind;
+  readonly authKind?: ProviderAuthKind;
+  readonly apiKeyEnv?: string;
+  readonly apiKey?: string;
+}
 export type ChatPhase = "idle" | "thinking" | "queued" | "running" | "saving" | "stopping";
 export type ToolStatus = "queued" | "running" | "awaiting_approval" | "succeeded" | "failed" | "denied" | "not_executed" | "outcome_unknown";
 
@@ -141,6 +191,7 @@ export interface ChatState {
   permissionMode: PermissionMode;
   interactionMode?: InteractionMode;
   reasoningEffort?: ReasoningEffort;
+  providerId?: string;
   settingsSaving: boolean;
   error?: string;
   approval?: ApprovalRequest;
@@ -164,7 +215,7 @@ export interface Chat {
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
   setInteractionMode?(mode: InteractionMode): Promise<boolean>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<boolean>;
-  setModelId?(modelId: string): Promise<boolean>;
+  setModelId?(modelId: string, providerId?: string): Promise<boolean>;
   setTitle?(title: string): Promise<void>;
   uploadFiles?(paths: readonly string[]): Promise<readonly ChatAttachment[]>;
   close(): Promise<void>;
@@ -205,6 +256,13 @@ export interface SessionManager {
   rewindSession?(sessionId: string, options: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }): Promise<{ readonly chat: Chat; readonly rewoundPrompt: string }>;
   getMemorySettings?(): Promise<MemorySettingsSummary>;
   updateMemorySettings?(patch: Partial<Pick<MemorySettingsSummary, "enabled" | "autoExtract" | "autoDream">>): Promise<MemorySettingsSummary>;
+  getProviderCatalog?(): Promise<ProviderCatalog>;
+  saveCustomProvider?(input: SaveCustomProviderInput): Promise<ProviderCatalog>;
+  deleteCustomProvider?(providerId: string): Promise<ProviderCatalog>;
+  addProviderModel?(providerId: string, model: ProviderModelSummary): Promise<ProviderCatalog>;
+  removeProviderModel?(providerId: string, modelId: string): Promise<ProviderCatalog>;
+  setDefaultModel?(modelId: string, providerId?: string): Promise<ProviderCatalog>;
+  discoverProviderModels?(input: DiscoverModelsInput): Promise<readonly string[]>;
 }
 
 // The application consumes conversation events, not Agent or Session internals.
@@ -237,13 +295,14 @@ export interface ChatRuntime {
   readonly permissionMode: PermissionMode;
   readonly interactionMode?: InteractionMode;
   readonly reasoningEffort?: ReasoningEffort;
+  readonly providerId?: string;
   readonly messages: readonly ChatMessage[];
   readonly unsaved: boolean;
   readonly blocked: boolean;
   setPermissionMode(mode: PermissionMode): Promise<void>;
   setInteractionMode?(mode: InteractionMode): Promise<void>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<void>;
-  setModelId?(modelId: string): Promise<void>;
+  setModelId?(modelId: string, providerId?: string): Promise<void>;
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;

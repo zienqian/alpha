@@ -16,6 +16,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     permissionMode: runtime.permissionMode,
     interactionMode: runtime.interactionMode ?? "default",
     reasoningEffort: runtime.reasoningEffort ?? "off",
+    ...(runtime.providerId ? { providerId: runtime.providerId } : {}),
     settingsSaving: false, approval: approvals.pending,
     ...(restored ? { messages: restored.messages, lastRunStatus: restored.lastRunStatus, notice: restored.notice, error: restored.error } : {}),
   };
@@ -136,13 +137,13 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
       }
     },
-    async setModelId(modelId) {
+    async setModelId(modelId, providerId) {
       const cleaned = modelId.trim();
       if (!cleaned || !runtime.setModelId || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval) return false;
       update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
       try {
-        await runtime.setModelId(cleaned);
-        update({ contextUsage: runtime.contextUsage });
+        await runtime.setModelId(cleaned, providerId);
+        update({ contextUsage: runtime.contextUsage, providerId: runtime.providerId });
         return true;
       } catch (error) {
         update({ error: `Could not switch model: ${errorCode(error)}.`, notice: { code: errorCode(error) } });

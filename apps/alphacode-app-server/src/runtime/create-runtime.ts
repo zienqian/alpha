@@ -13,9 +13,11 @@ import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import { createCodingAgent, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
-import { createProvider, type CreateProviderOptions, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
+import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, RequestApproval, SessionUsage } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionUsage } from "../chat/contracts";
+import { getProviderApiKey } from "../auth-store";
+import { globalConfigDirectory, readGlobalDefaults } from "../global-config";
 import { subscribeToAgent } from "./events";
 import { permissionDecision } from "./permission-policy";
 import { restoreMessages } from "./history";
@@ -96,14 +98,70 @@ export async function createRuntime(config: AppConfig, options: {
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
   let activeModel: LanguageModel | undefined;
-  const buildModel = (modelId: string): LanguageModel => createProvider({ providers: { main: {
-    adapter: "openai-completions",
-    options: {
-      baseURL: config.baseURL,
-      apiKey: config.noAuth ? { none: true } : { env: config.apiKeyEnv },
-    },
-    models: { chat: { id: modelId } },
-  } } }, options.provider).use("main", "chat");
+  const configDir = config.configDirectory ?? globalConfigDirectory();
+  const buildModelWithAdapter = (
+    modelId: string,
+    adapter: ProviderAdapterKind,
+    baseURL: string,
+    apiKey: Credential,
+    maxOutputTokens?: number,
+  ): LanguageModel => {
+    if (adapter === "anthropic-messages") {
+      if ("none" in apiKey) throw settingsError("CREDENTIAL_REQUIRED");
+      return createProvider({
+        providers: {
+          main: {
+            adapter: "anthropic-messages",
+            options: { baseURL, apiKey, maxOutputTokens: maxOutputTokens ?? config.maxOutputTokens ?? 8192 },
+            models: { chat: { id: modelId } },
+          },
+        },
+      }, options.provider).use("main", "chat");
+    }
+    if (adapter === "openai-responses") {
+      return createProvider({
+        providers: {
+          main: {
+            adapter: "openai-responses",
+            options: { baseURL, apiKey },
+            models: { chat: { id: modelId } },
+          },
+        },
+      }, options.provider).use("main", "chat");
+    }
+    return createProvider({
+      providers: {
+        main: {
+          adapter: "openai-completions",
+          options: { baseURL, apiKey },
+          models: { chat: { id: modelId } },
+        },
+      },
+    }, options.provider).use("main", "chat");
+  };
+  const buildModel = async (modelId: string, providerId?: string): Promise<LanguageModel> => {
+    if (providerId) {
+      const defaults = await readGlobalDefaults(configDir);
+      const custom = defaults.providers?.[providerId];
+      if (!custom) throw settingsError("PROVIDER_NOT_FOUND");
+      const matchedModel = custom.models.find(item => item.id === modelId);
+      let apiKey: Credential;
+      if (custom.authKind === "none") {
+        apiKey = { none: true };
+      } else if (custom.authKind === "stored") {
+        const storedKey = await getProviderApiKey(configDir, providerId);
+        if (!storedKey) throw settingsError("CREDENTIAL_REQUIRED");
+        apiKey = { value: storedKey };
+      } else {
+        const envName = custom.apiKeyEnv ?? config.apiKeyEnv;
+        apiKey = { env: envName };
+      }
+      return buildModelWithAdapter(modelId, custom.adapter, custom.baseURL, apiKey, matchedModel?.maxOutputTokens);
+    }
+    const defaultAdapter: ProviderAdapterKind = config.adapter ?? "openai-completions";
+    const defaultCredential: Credential = config.noAuth ? { none: true } : { env: config.apiKeyEnv };
+    return buildModelWithAdapter(modelId, defaultAdapter, config.baseURL, defaultCredential, config.maxOutputTokens);
+  };
   const sessionId = config.sessionId ?? options.draftSessionId ?? randomUUID();
   const uploads = options.uploads ?? createUploadStore(defaultUploadsDirectory(config.databasePath));
   const uploadScope = sessionUploadScope(sessionId);
@@ -124,6 +182,7 @@ export async function createRuntime(config: AppConfig, options: {
   let settings: SessionSettings = {
     version: 1,
     modelId: config.modelId,
+    ...(config.providerId ? { providerId: config.providerId } : {}),
     permissionMode: config.permissionMode ?? "ask",
     ...(config.interactionMode && config.interactionMode !== "default" ? { interactionMode: config.interactionMode } : {}),
     ...(config.reasoningEffort && config.reasoningEffort !== "off" ? { reasoningEffort: config.reasoningEffort } : {}),
@@ -191,7 +250,22 @@ export async function createRuntime(config: AppConfig, options: {
       sessionUsage = sumSessionUsage(snapshot.data.turns);
       title = displayText(snapshot.data.title, 200);
     }
-    const initialModel = buildModel(settings.modelId);
+    let initialModel: LanguageModel;
+    try {
+      initialModel = await buildModel(settings.modelId, settings.providerId);
+    } catch (error) {
+      // Allow reopening archived sessions even if their historical custom provider was later deleted.
+      if (!saved || !settings.providerId) throw error;
+      settings = {
+        version: 1,
+        modelId: config.modelId,
+        ...(config.providerId ? { providerId: config.providerId } : {}),
+        permissionMode: settings.permissionMode,
+        ...(settings.interactionMode ? { interactionMode: settings.interactionMode } : {}),
+        ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+      };
+      initialModel = await buildModel(settings.modelId, settings.providerId);
+    }
     activeModel = initialModel;
     const withEffort = <T extends { thinkingLevel?: ThinkingLevel }>(input: T): T => {
       const effort = settings.reasoningEffort;
@@ -361,6 +435,7 @@ export async function createRuntime(config: AppConfig, options: {
     get sessionUsage() { return sessionUsage; },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },
+    get providerId() { return settings.providerId; },
     workspaceRoot: cwd,
     sessionId,
     get sessionTitle() { return title; },
@@ -435,6 +510,7 @@ export async function createRuntime(config: AppConfig, options: {
         const next: SessionSettings = {
           version: 1,
           modelId: settings.modelId,
+          ...(settings.providerId ? { providerId: settings.providerId } : {}),
           permissionMode: settings.permissionMode,
           ...(mode !== "default" ? { interactionMode: mode } : {}),
           ...(settings.reasoningEffort && settings.reasoningEffort !== "off" ? { reasoningEffort: settings.reasoningEffort } : {}),
@@ -465,6 +541,7 @@ export async function createRuntime(config: AppConfig, options: {
         const next: SessionSettings = {
           version: 1,
           modelId: settings.modelId,
+          ...(settings.providerId ? { providerId: settings.providerId } : {}),
           permissionMode: settings.permissionMode,
           ...(settings.interactionMode && settings.interactionMode !== "default" ? { interactionMode: settings.interactionMode } : {}),
           ...(effort !== "off" ? { reasoningEffort: effort } : {}),
@@ -487,16 +564,37 @@ export async function createRuntime(config: AppConfig, options: {
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
     },
-    setModelId(nextModelId) {
+    setModelId(nextModelId, nextProviderId) {
       const cleaned = nextModelId.trim();
-      if (!cleaned || cleaned.length > 200 || /[\r\n\0]/.test(cleaned)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      if (!cleaned || cleaned.length > 200 || cleaned.includes("\r") || cleaned.includes("\n") || cleaned.includes("\0")) {
+        return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      }
+      let resolvedProviderId: string | undefined;
+      if (nextProviderId === undefined) {
+        resolvedProviderId = settings.providerId;
+      } else {
+        const trimmedProvider = nextProviderId.trim();
+        if (!trimmedProvider || trimmedProvider === "default") {
+          resolvedProviderId = undefined;
+        } else if (trimmedProvider.length > 64 || !/^[A-Za-z0-9._-]+$/.test(trimmedProvider)) {
+          return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+        } else {
+          resolvedProviderId = trimmedProvider;
+        }
+      }
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
       const work = (async () => {
         await titleSaving;
-        const next: SessionSettings = { ...settings, modelId: cleaned };
-        if (sameSettings(next, settings)) return;
-        const rebuilt = buildModel(cleaned);
-        if (session) {
+        const next: SessionSettings = {
+          version: 1,
+          modelId: cleaned,
+          ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
+          permissionMode: settings.permissionMode,
+          ...(settings.interactionMode && settings.interactionMode !== "default" ? { interactionMode: settings.interactionMode } : {}),
+          ...(settings.reasoningEffort && settings.reasoningEffort !== "off" ? { reasoningEffort: settings.reasoningEffort } : {}),
+        };
+        const rebuilt = await buildModel(cleaned, resolvedProviderId);
+        if (!sameSettings(next, settings) && session) {
           const snapshot = await session.getSnapshot();
           if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
           try {
@@ -510,7 +608,7 @@ export async function createRuntime(config: AppConfig, options: {
         }
         settings = next;
         activeModel = rebuilt;
-        const updatedBase = modelContext(cleaned, cleaned === config.modelId ? config.contextWindow : undefined);
+        const updatedBase = modelContext(cleaned, cleaned === config.modelId && !resolvedProviderId ? config.contextWindow : undefined);
         contextUsage = {
           ...updatedBase,
           tokens: contextUsage.tokens,

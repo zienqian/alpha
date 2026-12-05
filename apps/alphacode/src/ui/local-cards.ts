@@ -31,8 +31,9 @@ export function buildStatusCard(
     : metrics?.level === "warning" ? "warning" : "default";
 
   const isPlan = state.interactionMode === "plan";
+  const modelDisplay = state.providerId ? `${state.providerId}/${chat.modelId}` : chat.modelId;
   const rows: LocalCardRow[] = [
-    { label: t("chat:status.model"), value: chat.modelId, tone: "accent" },
+    { label: t("chat:status.model"), value: modelDisplay, tone: "accent" },
     ...(state.reasoningEffort && state.reasoningEffort !== "off"
       ? [{ label: t("chat:status.reasoning"), value: state.reasoningEffort, tone: "accent" as const }]
       : []),

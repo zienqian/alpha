@@ -1,5 +1,5 @@
 import type { LanguagePreference, MemoryGlobalDefaults, ModelPreset, SkillsSettings } from "./global-config";
-import type { InteractionMode, PermissionMode, ReasoningEffort } from "./chat/contracts";
+import type { InteractionMode, PermissionMode, ProviderAdapterKind, ReasoningEffort } from "./chat/contracts";
 
 export interface AppConfig {
   language?: LanguagePreference;
@@ -9,6 +9,8 @@ export interface AppConfig {
   projectName?: string;
   databasePath: string;
   modelId: string;
+  providerId?: string;
+  adapter?: ProviderAdapterKind;
   presetModels?: readonly ModelPreset[];
   reasoningEffort?: ReasoningEffort;
   interactionMode?: InteractionMode;
