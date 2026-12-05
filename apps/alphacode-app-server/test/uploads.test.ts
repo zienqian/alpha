@@ -51,7 +51,7 @@ async function createServerFixture(
     databasePath: paths.database,
     directory: paths.directory,
     idleMs: 60000,
-    botsConfigDirectory: join(root, "config"),
+    configDirectory: join(root, "config"),
     createChat: async (input: AppConfig) => createApplication(input, {
       provider: {
         fetch: async (_url, init) => {
@@ -60,14 +60,6 @@ async function createServerFixture(
           calls.push(body);
           return reply(body, calls.length);
         },
-      },
-    }),
-    botsProvider: () => ({
-      fetch: async (_url: RequestInfo | URL, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body)) as ModelRequest;
-        if (!body.stream) return Response.json({ choices: [{ message: { content: "Bot reply" }, finish_reason: "stop" }] });
-        calls.push(body);
-        return reply(body, calls.length);
       },
     }),
   };
@@ -306,65 +298,6 @@ test("queued messages preserve attachments and deliver them when drained", async
     const secondCall = fixture.calls[1];
     const secondUser = secondCall?.messages.findLast(m => m.role === "user");
     expect(String(secondUser?.content)).toContain("queued file body");
-  } finally {
-    await fixture.dispose();
-  }
-});
-
-test("bots support uploading and sending files with router hydration and cleanup on delete", async () => {
-  const fixture = await createServerFixture(() => textResponse("bot saw file"));
-  try {
-    const session = await fixture.connect();
-    const created = await fixture.client().request<{ bot: { id: string } }>("/api/bots", {
-      name: "UploadBot",
-      projectId: session.session.projectId,
-    });
-    const botId = created.bot.id;
-
-    const uploaded = await fixture.uploadTo(`/api/bots/${botId}/uploads`, [
-      { name: "brief.md", bytes: "Build login page", type: "text/markdown" },
-      { name: "ui.png", bytes: tinyPng, type: "image/png" },
-    ]);
-    expect(uploaded.status).toBe(201);
-    const attachments = uploaded.body.attachments ?? [];
-    expect(attachments).toHaveLength(2);
-
-    await fixture.client().request(`/api/bots/${botId}/messages`, {
-      requestId: "bot-attach-1",
-      input: "",
-      attachmentIds: attachments.map(a => a.id),
-    });
-
-    await waitFor(async () => {
-      const state = await fixture.client().request<{ router: { busy: boolean; messages: Array<{ role: string; text: string; attachments?: ChatAttachment[] }> } }>(`/api/bots/${botId}/state`);
-      return !state.router.busy && state.router.messages.some(m => m.role === "assistant" && m.text === "bot saw file");
-    });
-
-    const botCall = fixture.calls[0];
-    const userMsg = botCall?.messages.findLast(m => m.role === "user");
-    expect(Array.isArray(userMsg?.content)).toBe(true);
-    const parts = userMsg?.content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
-    expect(parts[0]?.text).toContain("Build login page");
-    expect(parts[1]?.type).toBe("image_url");
-
-    const state = await fixture.client().request<{ router: { messages: Array<{ role: string; text: string; attachments?: ChatAttachment[] }> } }>(`/api/bots/${botId}/state`);
-    const userEntry = state.router.messages.find(m => m.role === "user");
-    expect(userEntry?.attachments?.map(a => a.name)).toEqual(["brief.md", "ui.png"]);
-
-    const firstAttachment = attachments[0];
-    if (!firstAttachment?.url) throw new Error("Missing bot attachment");
-    const openFile = await fetch(`${fixture.server.origin}${firstAttachment.url}?mode=open`, { proxy: false });
-    expect(openFile.status).toBe(200);
-    expect(await openFile.text()).toBe("Build login page");
-
-    const del = await fetch(`${fixture.server.origin}/api/bots/${botId}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${fixture.server.token}` },
-      proxy: false,
-    });
-    expect(del.status).toBe(200);
-    const afterDel = await fetch(`${fixture.server.origin}${firstAttachment.url}?mode=open`, { proxy: false });
-    expect(afterDel.status).toBe(404);
   } finally {
     await fixture.dispose();
   }

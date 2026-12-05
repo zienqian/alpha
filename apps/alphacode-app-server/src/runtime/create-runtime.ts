@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { createCodingAgent, listFilesTool, readContextTool, readFileTool, readSkillTool, searchTool, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
+import { createCodingAgent, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type LanguageModel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, RequestApproval } from "../chat/contracts";
@@ -47,9 +47,6 @@ export async function createRuntime(config: AppConfig, options: {
   trace?: RuntimeTrace;
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
-  namespace?: string;
-  accessMode?: "readonly" | "write";
-  instructions?: string;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -95,7 +92,7 @@ export async function createRuntime(config: AppConfig, options: {
     await mkdir(dirname(config.databasePath), { recursive: true });
     store = await createSqliteSessionStore({ filename: config.databasePath });
     const sessionStore = store;
-    const namespace = options.namespace ?? sessionNamespace(cwd);
+    const namespace = sessionNamespace(cwd);
     const memoryConnection: MemoryModelConnection = {
       baseURL: config.baseURL,
       apiKeyEnv: config.apiKeyEnv,
@@ -174,9 +171,6 @@ export async function createRuntime(config: AppConfig, options: {
       if (agent) return { agent, session };
       const approve = options.approve;
       const policySession = session;
-      const readonlyTools = options.accessMode === "readonly"
-        ? [readFileTool, listFilesTool, searchTool, readSkillTool, readContextTool]
-        : undefined;
       const memoryCfg = options.memory;
       const memoryActive = Boolean(
         memoryCfg
@@ -187,7 +181,7 @@ export async function createRuntime(config: AppConfig, options: {
         const memSettings = await memoryCfg.service.getSettings();
         const projectScope: MemoryScope = { type: "project", id: namespace };
         const userScope: MemoryScope = { type: "user", id: "default" };
-        memoryWriteMode = memoryCfg.writeMode ?? (options.accessMode === "readonly" ? "readonly" : "direct");
+        memoryWriteMode = memoryCfg.writeMode ?? "direct";
         memoryPrimaryScope = memoryCfg.writeScope ?? projectScope;
         memoryHandle = createMemoryPlugin<CodingContext<undefined>>({
           store: memoryCfg.service.store,
@@ -209,10 +203,8 @@ export async function createRuntime(config: AppConfig, options: {
         model: wrapModelWithAttachments(model, {
           uploads,
           scopeId: uploadScope,
-          mode: "coding",
           onStreamStart: () => startTitle(model),
         }), cwd,
-        ...(readonlyTools ? { tools: readonlyTools } : {}),
         skills: loadedSkills.skills,
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         fileAccess: "host", commandTimeoutMs: null,
@@ -241,7 +233,7 @@ export async function createRuntime(config: AppConfig, options: {
             options.trace?.service.recordApproval(scope, ctx.runId, action.call.assistantId, action.call.callId, 'end', allowed);
           }
         } : undefined,
-        instructions: options.instructions ?? "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
+        instructions: "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
         plugins: [
           ...(config.globalInstructions ? [globalInstructionsPlugin<CodingContext<undefined>>(config.globalInstructions, config.globalInstructionsPath ?? "~/.alphacode/AGENTS.md")] : []),
           ...(memoryHandle ? [memoryHandle.plugin] : []),
@@ -482,7 +474,7 @@ export async function createRuntime(config: AppConfig, options: {
           }
           const targetScope: MemoryScope = isUserScope
             ? { type: "user", id: "default" }
-            : (options.memory?.writeScope ?? { type: "project", id: options.namespace ?? sessionNamespace(cwd) });
+            : (options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) });
           const savedTopic = await memorySvc.rememberExplicit(targetScope, content, isUserScope ? "user" : "feedback");
           return { status: "completed", localText: `Remembered (${targetScope.type}): ${savedTopic.path} [user-locked]` };
         }
@@ -500,7 +492,7 @@ export async function createRuntime(config: AppConfig, options: {
             if (!activeModel) {
               return { status: "completed", localText: "Model is not initialized yet." };
             }
-            const dreamScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: options.namespace ?? sessionNamespace(cwd) };
+            const dreamScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
             const report = await memorySvc.runDream(dreamScope, activeModel, {
               force: true,
               connection: {
@@ -517,7 +509,7 @@ export async function createRuntime(config: AppConfig, options: {
                 : `Auto-Dream ${report.status}: ${report.reason ?? "unknown"}.`,
             };
           }
-          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: options.namespace ?? sessionNamespace(cwd) };
+          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
           const userTopics = await memorySvc.store.listTopics({ type: "user", id: "default" });
           const projectTopics = await memorySvc.store.listTopics(projectScope);
           return {
@@ -558,7 +550,7 @@ export async function createRuntime(config: AppConfig, options: {
               const allMessages = saved.data.turns.flatMap(t => [...t.messages]);
               options.memory.service.scheduleStage1({
                 scope: memoryPrimaryScope,
-                sessionKey: `${options.namespace ?? sessionNamespace(cwd)}:${activeSession.id}`,
+                sessionKey: `${sessionNamespace(cwd)}:${activeSession.id}`,
                 sessionId: activeSession.id,
                 sessionRevision: saved.revision,
                 messages: allMessages,

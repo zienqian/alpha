@@ -8,7 +8,6 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { isThemeMode, useTheme, type ThemeMode } from "@/components/theme-provider";
-import { BotsDefaultsSection } from "@/features/bots/bots-defaults-section";
 import { useLanguage } from "@/i18n/provider";
 import { isLanguagePreference } from "@/i18n/locale";
 import { useTranslation } from "@/i18n/react";
@@ -107,15 +106,11 @@ export function SettingsPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: "theme" | "language" | "memory" | "bots") => {
+  const matches = (field: "theme" | "language" | "memory") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
-      ...(field === "bots" ? [
-        t("bots:defaults.sectionTitle", { lng }), t("bots:defaults.cardTitle", { lng }),
-        t("bots:defaults.maxConcurrentWorkers", { lng }), t("bots:defaults.perBotMaxWorkers", { lng }),
-        t("bots:defaults.routerModelId", { lng }), t("bots:defaults.workerModelId", { lng }),
-      ] : field === "memory" ? [
+      ...(field === "memory" ? [
         t("settings:preferences", { lng }), t("settings:memory.label", { lng }), t("settings:memory.description", { lng }),
       ] : [
         t("settings:preferences", { lng }), t("settings:system", { lng }),
@@ -128,8 +123,7 @@ export function SettingsPage() {
   const showTheme = matches("theme");
   const showLanguage = matches("language");
   const showMemory = matches("memory");
-  const showBots = matches("bots");
-  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showBots);
+  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory);
 
   async function handleMemoryToggle(enabled: boolean) {
     if (memorySaving) return;
@@ -251,8 +245,6 @@ export function SettingsPage() {
           </div>}
         </div>
       </section>}
-
-      {showBots && <BotsDefaultsSection />}
 
       {resultCount === 0 && <Empty className="mt-8 rounded-2xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
         <EmptyHeader>

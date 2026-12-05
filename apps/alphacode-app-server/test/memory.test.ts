@@ -45,13 +45,12 @@ describe("Memory global config and server toggle", () => {
     expect(disabled.autoDream).toBe(false);
   });
 
-  test("exposes GET/PATCH /api/settings/memory and Bot memoryMode toggle", async () => {
+  test("exposes GET/PATCH /api/settings/memory", async () => {
     const dir = await makeTempDir();
-    const projectDir = await makeTempDir();
     const server = await startServer({
       databasePath: join(dir, "sessions.db"),
       directory: join(dir, "server"),
-      botsConfigDirectory: dir,
+      configDirectory: dir,
       token: "test-token",
     });
 
@@ -85,42 +84,6 @@ describe("Memory global config and server toggle", () => {
         body: JSON.stringify({ enabled: "yes" }),
       });
       expect(bad.status).toBe(400);
-
-      // Register project & create Bot with memoryMode = "off", then toggle to "alphacode"
-      const connect = await fetch(`${server.origin}/api/connect`, {
-        method: "POST",
-        headers: auth,
-        body: JSON.stringify({
-          config: {
-            workspaceRoot: projectDir,
-            databasePath: join(dir, "sessions.db"),
-            modelId: "mock-model",
-            baseURL: "http://127.0.0.1:9999/v1",
-            apiKeyEnv: "OPENAI_API_KEY",
-            noAuth: true,
-          },
-        }),
-      });
-      expect(connect.status).toBe(200);
-      const sessionView = await connect.json() as { session: { projectId: string } };
-      const projectId = sessionView.session.projectId;
-
-      const createdRes = await fetch(`${server.origin}/api/bots`, {
-        method: "POST",
-        headers: auth,
-        body: JSON.stringify({ name: "Mem Bot", projectId, memoryMode: "off" }),
-      });
-      expect(createdRes.status).toBe(201);
-      const { bot: created } = await createdRes.json() as { bot: { id: string; memoryMode: string } };
-      expect(created.memoryMode).toBe("off");
-
-      const updatedRes = await fetch(`${server.origin}/api/bots/${created.id}`, {
-        method: "PATCH",
-        headers: auth,
-        body: JSON.stringify({ memoryMode: "alphacode" }),
-      });
-      expect(updatedRes.status).toBe(200);
-      expect((await updatedRes.json() as { bot: { memoryMode: string } }).bot.memoryMode).toBe("alphacode");
     } finally {
       await server.close();
     }

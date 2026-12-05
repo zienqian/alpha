@@ -30,7 +30,6 @@ function fenceLang(name: string): string {
 export interface HydrateAttachmentsOptions {
   readonly uploads?: UploadStore;
   readonly scopeId: string;
-  readonly mode: "coding" | "router";
   readonly includeImages?: boolean;
   readonly imageFallbackNote?: boolean;
 }
@@ -106,9 +105,7 @@ export async function hydrateModelInput(
         continue;
       }
 
-      const inspectHint = options.mode === "router"
-        ? "pass this local path to dispatch_task so a background Worker can inspect the file"
-        : "use read_file (for text files) or run_command to inspect this file at the local path";
+      const inspectHint = "use read_file (for text files) or run_command to inspect this file at the local path";
       lines.push(`- ${upload.name} (${upload.mediaType}, ${formatBytes(upload.size)}, local path: ${upload.path}) — ${inspectHint}.`);
     }
 
@@ -139,7 +136,6 @@ export function wrapModelWithAttachments(
   options: {
     readonly uploads?: UploadStore;
     readonly scopeId: string;
-    readonly mode: "coding" | "router";
     readonly onStreamStart?: () => void;
   },
 ): LanguageModel {
@@ -151,7 +147,6 @@ export function wrapModelWithAttachments(
       const prepared = await hydrateModelInput(input, {
         uploads: options.uploads,
         scopeId: options.scopeId,
-        mode: options.mode,
         includeImages: true,
       });
       try {
@@ -161,7 +156,6 @@ export function wrapModelWithAttachments(
         const fallback = await hydrateModelInput(input, {
           uploads: options.uploads,
           scopeId: options.scopeId,
-          mode: options.mode,
           includeImages: false,
           imageFallbackNote: true,
         });
@@ -173,7 +167,6 @@ export function wrapModelWithAttachments(
       const prepared = await hydrateModelInput(input, {
         uploads: options.uploads,
         scopeId: options.scopeId,
-        mode: options.mode,
         includeImages: true,
       });
       let emitted = false;
@@ -187,7 +180,6 @@ export function wrapModelWithAttachments(
         const fallback = await hydrateModelInput(input, {
           uploads: options.uploads,
           scopeId: options.scopeId,
-          mode: options.mode,
           includeImages: false,
           imageFallbackNote: true,
         });

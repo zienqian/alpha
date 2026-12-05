@@ -31,11 +31,8 @@ import { createSqliteContextStore } from "@alpha/adk-context/sqlite";
 import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
 import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
-import { createBotsRoutes } from "./bots";
 import { createMemoryRoutes } from "./memory";
-import { createBotManager } from "../bots/manager";
 import { createMemoryService } from "../memory/service";
-import type { CreateProviderOptions } from "@alpha/provider";
 import { displayText } from "../runtime/tool-records";
 import type { ServerHandoff, SessionHandoff, UpdateStatus } from "./handoff";
 
@@ -74,9 +71,8 @@ export interface ServerOptions {
   onIdle?: () => void;
   /** Injectable for hosts/tests; otherwise this daemon owns an independent SQLite Worker. */
   traces?: TraceService;
-  /** Optional overrides for Bots offline testing. */
-  botsConfigDirectory?: string;
-  botsProvider?: (role: "router" | "worker", config: AppConfig, botId: string) => CreateProviderOptions | undefined;
+  /** Optional global config directory override for offline testing. */
+  configDirectory?: string;
 }
 
 export async function startServer(options: ServerOptions) {
@@ -104,17 +100,16 @@ export async function startServer(options: ServerOptions) {
   let webDirectory: Promise<string> | undefined;
   let updating = options.paused ?? false;
   const changed = () => { sequence++; lastActivity = Date.now(); for (const listener of listeners) listener(); };
-  const onProjectsChanged = () => { changed(); bots.notifyProjectsChanged(); };
   const skillRoutes = createSkillRoutes(registry.configs, {
     onChanged: changed,
     onSkillsSettingsChanged: registry.updateSkills,
   });
-  const projectRoutes = createProjectRoutes(registry, options.databasePath, onProjectsChanged);
+  const projectRoutes = createProjectRoutes(registry, options.databasePath, changed);
   const security = createSecurity(token, () => origin);
   const memoryService = createMemoryService({
     instanceId,
     databasePath: options.databasePath,
-    configDirectory: options.botsConfigDirectory,
+    configDirectory: options.configDirectory,
   });
   const uploads = createUploadStore(join(options.directory, "uploads"));
   const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {
@@ -124,38 +119,9 @@ export async function startServer(options: ServerOptions) {
     provider: { getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name] },
   }));
   const detachTrace = traces.subscribe(() => changed());
-  const bots = createBotManager({
-    instanceId,
-    databasePath: options.databasePath,
-    configDirectory: options.botsConfigDirectory,
-    registry,
-    trace,
-    memory: memoryService,
-    uploads,
-    providerForRole: options.botsProvider,
-    onChanged: changed,
-  });
   const memoryRoutes = createMemoryRoutes({
     service: memoryService,
-    onChanged: () => {
-      bots.notifyMemorySettingsChanged();
-      changed();
-    },
-  });
-  const botsRoutes = createBotsRoutes({
-    manager: bots,
-    instanceId,
-    uploads,
-    registerStream(finish) {
-      connections++;
-      streams.add(finish);
-      return () => {
-        if (streams.delete(finish)) {
-          connections--;
-          lastActivity = Date.now();
-        }
-      };
-    },
+    onChanged: changed,
   });
   const traceRoutes = createTraceRoutes({ service: traces,
     async session(id) {
@@ -518,10 +484,6 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
       if (path === "/api/settings/memory") return memoryRoutes(request, url);
-      if (path === "/api/bots" || path.startsWith("/api/bots/")) {
-        if (path === "/api/bots/events" || /^\/api\/bots\/[^/]+\/events$/.test(path)) server.timeout(request, 0);
-        return botsRoutes(request, url);
-      }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
         revision: options.revision, managed: Boolean(options.updateStatus), updateStatus: options.updateStatus?.() });
       if (path === "/api/server/update" && request.method === "POST" && options.onUpdateRequest) {
@@ -630,7 +592,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:settings\/?|skills\/?|bots(?:\/[^/]+(?:\/settings)?)?\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:settings\/?|skills\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);
@@ -673,7 +635,6 @@ export async function startServer(options: ServerOptions) {
       }
       // Unregister only: local files, saved conversations and traces remain recoverable.
       await registry.unregister(projectId);
-      bots.notifyProjectsChanged();
       changed();
       return Response.json({ ok: true });
     } finally { removingProjects.delete(projectId); }
@@ -768,7 +729,7 @@ export async function startServer(options: ServerOptions) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
-  const settled = () => !operations && !opening.size && !running.size && !bots.busy && [...entries.values()].every(entry => {
+  const settled = () => !operations && !opening.size && !running.size && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
@@ -787,7 +748,6 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
       }
       await Promise.all([...running]);
-      await bots.close();
       await memoryService.close();
       for (const entry of entries.values()) entry.unsubscribe();
       detachTrace();

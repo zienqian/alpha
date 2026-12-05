@@ -14,19 +14,15 @@ export async function createApplication(config: AppConfig, options: {
   trace?: RuntimeTrace;
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
-  namespace?: string;
-  accessMode?: "readonly" | "write";
-  instructions?: string;
-  draftSessionId?: string;
 } = {}): Promise<Chat> {
   const approvals = createApprovals();
-  const runtime = await createRuntime(config, { approve: approvals.request, provider: options.provider,
+  const runtime = await createRuntime(config, {
+    approve: approvals.request,
+    provider: options.provider,
     trace: options.trace,
     memory: options.memory,
     uploads: options.uploads,
-    namespace: options.namespace,
-    accessMode: options.accessMode,
-    instructions: options.instructions,
-    draftSessionId: options.draftSessionId ?? (options.restore && !options.restore.persisted ? options.restore.sessionId : undefined) });
+    draftSessionId: options.restore && !options.restore.persisted ? options.restore.sessionId : undefined,
+  });
   return createChat(runtime, approvals, options.restore?.state);
 }

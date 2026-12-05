@@ -11,7 +11,6 @@ test('document links map from the trusted desktop origin to a browser route with
   expect(documentPath('alphacode-app://app/api/sessions/s/artifacts?reference=context%3A%2F%2Ftest&mode=open')).toContain('/artifacts?');
   expect(documentPath('alphacode-app://app/api/sessions/s/uploads/12345678-1234-1234-1234-1234567890ab?mode=open')).toContain('/uploads/');
   expect(documentPath('alphacode-app://app/api/sessions/s/uploads/12345678-1234-1234-1234-1234567890ab?mode=download')).toContain('mode=download');
-  expect(documentPath('alphacode-app://app/api/bots/bot_1/uploads/12345678-1234-1234-1234-1234567890ab?mode=open')).toContain('/bots/bot_1/uploads/');
   for (const value of ['https://evil.test' + path, 'alphacode-app://other' + path,
     'alphacode-app://app/api/info?mode=open', 'alphacode-app://app/api/sessions/s/files?mode=info',
     'alphacode-app://app/api/sessions/s/files?mode=preview', 'file:///C:/doc.html']) {
@@ -47,7 +46,7 @@ test("only the application's scheme and host can reach the desktop bridge", () =
 test("local assets cannot escape the Web build directory", () => {
   const root = resolve("web");
   expect(assetPath(root, "/")).toBe(resolve(root, "index.html"));
-  for (const route of ["/settings", "/settings/", "/skills", "/skills/", "/bots/new", "/bots/bot_1", "/bots/bot_1/settings"]) {
+  for (const route of ["/settings", "/settings/", "/skills", "/skills/"]) {
     expect(assetPath(root, route)).toBe(resolve(root, "index.html"));
     expect(isApplicationURL(`alphacode-app://app${route}`)).toBe(true);
   }

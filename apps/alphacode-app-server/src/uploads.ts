@@ -121,16 +121,8 @@ export function sessionUploadScope(sessionId: string): string {
   return `session:${sessionId}`;
 }
 
-export function botUploadScope(botId: string): string {
-  return `bot:${botId}`;
-}
-
 export function sessionUploadUrl(sessionId: string, uploadId: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/uploads/${encodeURIComponent(uploadId)}`;
-}
-
-export function botUploadUrl(botId: string, uploadId: string): string {
-  return `/api/bots/${encodeURIComponent(botId)}/uploads/${encodeURIComponent(uploadId)}`;
 }
 
 export function toChatAttachment(upload: Pick<StoredUpload, "id" | "name" | "mediaType" | "size" | "sha256">, url: string): ChatAttachment {
