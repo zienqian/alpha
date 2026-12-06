@@ -15,6 +15,7 @@ import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
 
+const AlfiPage = lazy(() => import("@/features/personal/alfi-page").then(module => ({ default: module.AlfiPage })));
 const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 
@@ -30,26 +31,29 @@ function WorkspaceLayout() {
   const location = useLocation();
   const experiments = useExperimentalFeatures();
   const navigate = useNavigate();
+  const alfiOpen = Boolean(useMatch("/alfi"));
   const settingsOpen = Boolean(useMatch("/settings"));
   const skillsOpen = Boolean(useMatch("/skills"));
-  const sessionOpen = !settingsOpen && !skillsOpen;
+  const sessionOpen = !alfiOpen && !settingsOpen && !skillsOpen;
   const canvasOpen = sessionOpen;
-  const contentId = settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
+  const contentId = alfiOpen ? "alfi-content" : settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
 
   // Keep document.title synchronized with client-side route & session transitions (better-accessibility).
   useEffect(() => {
-    const viewTitle = settingsOpen
-      ? t("settings:title")
-      : skillsOpen
-        ? t("skills:market.title")
-        : workspace.isWelcome
-          ? t("workspace:title")
-          : selectedSession?.title?.trim() || t("sessions:new");
+    const viewTitle = alfiOpen
+      ? t("workspace:alfi")
+      : settingsOpen
+        ? t("settings:title")
+        : skillsOpen
+          ? t("skills:market.title")
+          : workspace.isWelcome
+            ? t("workspace:title")
+            : selectedSession?.title?.trim() || t("sessions:new");
     document.title = `${viewTitle} · AlphaCode`;
-  }, [settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
+  }, [alfiOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
-  const openPage = (pathname: "/settings" | "/skills") => {
+  const openPage = (pathname: "/alfi" | "/settings" | "/skills") => {
     if (location.pathname !== pathname) void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
   };
   const returnToSession = () => workspace.selectSession(selectedSessionId);
@@ -63,6 +67,7 @@ function WorkspaceLayout() {
       folders={folders} selectedSessionId={selectedSessionId} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
       onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} creatingIds={workspace.creatingIds}
+      onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
       onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
       onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
       onAddToCanvas={id => { experiments.setAddition({ sessionId: id }); workspace.selectSession(selectedSessionId); }}
@@ -105,6 +110,7 @@ export function App() {
     <Routes>
       <Route element={<SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider>}>
         <Route index element={<SessionPage />} />
+        <Route path="alfi" element={<AlfiPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="skills" element={<SkillsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

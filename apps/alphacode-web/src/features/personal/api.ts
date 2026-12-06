@@ -1,0 +1,180 @@
+import { SessionApiError, type HistoryMessage } from "@/features/sessions/api";
+import { subscribeSnapshots } from "@/features/sessions/stream";
+import type { ConnectionStatus } from "@/features/sessions/application/session-gateway";
+
+export interface PersonalConfirmOption {
+  readonly id: string;
+  readonly label: string;
+  readonly style?: "primary" | "neutral";
+}
+
+export interface PersonalPendingConfirm {
+  readonly id: string;
+  readonly taskId: string;
+  readonly kind: "merge_worktree" | "tool_confirm" | "connector_confirm" | "question";
+  readonly prompt: string;
+  readonly options: readonly PersonalConfirmOption[];
+  readonly createdAt: string;
+}
+
+export interface PersonalActiveTaskSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: "personal_doc" | "research" | "coding";
+  readonly status: string;
+  readonly projectId?: string;
+  readonly outputRef?: string;
+  readonly workerSessionId: string;
+}
+
+export type PersonalConnectorType = "github" | "notion" | "linear" | "webhook" | "mcp_http";
+export type PersonalConnectorStatus = "connected" | "disconnected" | "error";
+
+export interface PersonalConnectorView {
+  readonly id: string;
+  readonly type: PersonalConnectorType;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly config: Readonly<Record<string, string>>;
+  readonly hasSecret: boolean;
+  readonly maskedSecret?: string;
+  readonly status: PersonalConnectorStatus;
+  readonly statusMessage?: string;
+  readonly lastCheckedAt?: string;
+  readonly discoveredTools?: readonly { readonly name: string; readonly description?: string }[];
+}
+
+export interface ConnectorCatalogItem {
+  readonly type: PersonalConnectorType;
+  readonly defaultName: string;
+  readonly secretRequired: boolean;
+  readonly configFields: readonly ("baseUrl" | "channel" | "owner")[];
+  readonly operations: readonly string[];
+}
+
+export interface AlfiMessage extends HistoryMessage {
+  readonly createdAt?: string;
+}
+
+export interface AlfiStateView {
+  readonly instanceId: string;
+  readonly sequence: number;
+  readonly sessionId: string;
+  readonly projectId: string;
+  readonly modelId: string;
+  readonly busy: boolean;
+  readonly thinking?: boolean;
+  readonly canSend: boolean;
+  readonly pendingInputCount?: number;
+  readonly activityHint?: string;
+  readonly messages: readonly AlfiMessage[];
+  readonly pendingConfirms: readonly PersonalPendingConfirm[];
+  readonly activeTasks: readonly PersonalActiveTaskSummary[];
+  readonly connectors?: readonly PersonalConnectorView[];
+  readonly error?: string;
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const isJson = response.headers.get("content-type")?.includes("application/json");
+  const payload = isJson ? await response.json().catch(() => ({})) as { code?: string } : {};
+  if (!response.ok) {
+    throw new SessionApiError(response.status, payload.code ?? `HTTP_${response.status}`);
+  }
+  if (!isJson) {
+    throw new SessionApiError(response.status, "API_UNAVAILABLE");
+  }
+  return payload as T;
+}
+
+export function alfiDocumentURL(href: string): string {
+  const query = new URLSearchParams({ path: href, mode: "open" });
+  return `/api/personal/alfi/files?${query.toString()}`;
+}
+
+export function fetchAlfiState(): Promise<AlfiStateView> {
+  return requestJson<AlfiStateView>("/api/personal/alfi");
+}
+
+export function sendAlfiMessage(input: string, requestId: string): Promise<{ requestId: string; status: "accepted" }> {
+  return requestJson<{ requestId: string; status: "accepted" }>("/api/personal/alfi/messages", {
+    method: "POST",
+    body: JSON.stringify({ input, requestId }),
+  });
+}
+
+export function confirmAlfiAction(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView> {
+  return requestJson<AlfiStateView>("/api/personal/alfi/confirm", {
+    method: "POST",
+    body: JSON.stringify({ taskId, confirmId, choice }),
+  });
+}
+
+export function cancelAlfiRun(): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>("/api/personal/alfi/cancel", {
+    method: "POST",
+  });
+}
+
+export function fetchAlfiConnectors(): Promise<{ catalog: ConnectorCatalogItem[]; connectors: PersonalConnectorView[] }> {
+  return requestJson<{ catalog: ConnectorCatalogItem[]; connectors: PersonalConnectorView[] }>("/api/personal/connectors");
+}
+
+export function saveAlfiConnector(input: {
+  id?: string;
+  type: PersonalConnectorType;
+  name?: string;
+  enabled?: boolean;
+  config?: Record<string, string>;
+  secret?: string;
+}): Promise<{ connector: PersonalConnectorView }> {
+  return requestJson<{ connector: PersonalConnectorView }>("/api/personal/connectors", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAlfiConnector(
+  id: string,
+  patch: { name?: string; enabled?: boolean; config?: Record<string, string>; secret?: string | null },
+): Promise<{ connector: PersonalConnectorView }> {
+  return requestJson<{ connector: PersonalConnectorView }>(`/api/personal/connectors/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAlfiConnector(id: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(`/api/personal/connectors/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function testAlfiConnector(id: string): Promise<{
+  ok: boolean;
+  status: PersonalConnectorStatus;
+  message: string;
+  connector: PersonalConnectorView;
+}> {
+  return requestJson(`/api/personal/connectors/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+}
+
+export function subscribeAlfiState(
+  receive: (view: AlfiStateView) => void,
+  signal: AbortSignal,
+  onConnection?: (status: ConnectionStatus) => void,
+): Promise<void> {
+  return subscribeSnapshots<AlfiStateView>("/api/personal/alfi/events", receive, signal, onConnection);
+}

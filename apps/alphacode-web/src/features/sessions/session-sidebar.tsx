@@ -2,6 +2,7 @@ import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Folder, Plus, Search, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import { useSessionCompletions } from "./use-session-completions";
 import { sessionErrorMessage } from "@/features/sessions/api";
 import { SessionSearch } from "@/features/sessions/session-search";
@@ -33,6 +34,8 @@ interface SessionSidebarProps {
   refreshing: boolean;
   error: Error | null;
   onRefresh: () => void;
+  onOpenAlfi?: () => void;
+  alfiActive?: boolean;
   onOpenSkills?: () => void;
   skillsActive?: boolean;
   onOpenSettings: () => void;
@@ -40,7 +43,7 @@ interface SessionSidebarProps {
   onAddToCanvas?: (id: string) => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, creatingIds, loading, refreshing, error, onRefresh, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -124,6 +127,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       </SidebarHeader>
       {compact ? <>
         <SidebarHeader className="items-center gap-1.5 px-1.5 pt-2 pb-2">
+          {onOpenAlfi && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:alfi")} aria-current={alfiActive ? "page" : undefined} onClick={onOpenAlfi}><AlfiMiniIcon className="size-4" /></Button>
+          </TooltipTrigger><TooltipContent side="right">{t("workspace:alfi")}</TooltipContent></Tooltip>}
           <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("sessions:new")} onClick={() => startSession()}><SquarePen aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("sessions:new")}</TooltipContent></Tooltip>
@@ -140,7 +146,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {folders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:folder", { name: folder.name })} aria-expanded={false}
-                data-active={!skillsActive && !settingsActive && activeFolderId === folder.id}
+                data-active={!alfiActive && !skillsActive && !settingsActive && activeFolderId === folder.id}
                 onClick={() => { folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{folder.name}</TooltipContent></Tooltip>)}
             {error && <Tooltip><TooltipTrigger asChild>
@@ -156,6 +162,11 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       </> : <>
       <SidebarHeader className="gap-0 p-0">
         <div className="space-y-0.5 px-(--sidebar-inset) pt-1.5">
+          {onOpenAlfi && <Button variant="ghost" size="sm"
+            className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+            aria-current={alfiActive ? "page" : undefined} onClick={() => { onOpenAlfi(); setOpenMobile(false); }}>
+            <AlfiMiniIcon className="size-icon shrink-0" /><span>{t("workspace:alfi")}</span>
+          </Button>}
           <Button ref={searchTriggerRef} variant="ghost" size="sm" static
             className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
             aria-label={t("sessions:search")} aria-haspopup="dialog" aria-expanded={searchOpen}
@@ -205,7 +216,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                         <SidebarMenuSub className="mx-0 mt-0.5 translate-x-0 gap-0.5 border-0 p-0">
                           {folder.sessions.map((session) => (
                             <SidebarMenuSubItem key={session.id} className="relative">
-                              <SessionNavItem session={session} active={!skillsActive && !settingsActive && selectedSessionId === session.id} disabled={creatingIds[session.id]}
+                              <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && selectedSessionId === session.id} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
                                 onRename={onRenameSession} onDelete={onDeleteSession} />

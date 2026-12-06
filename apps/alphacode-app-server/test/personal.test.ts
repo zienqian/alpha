@@ -1,0 +1,644 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import type { AppConfig } from "../src/config";
+import type { AlfiStateView } from "../src/personal/contracts";
+import { isRedLineCommand } from "../src/personal/orchestrator";
+import { createPersonalStore } from "../src/personal/store";
+import { runGit } from "../src/personal/worktree";
+import { startServer } from "../src/server/server";
+import { serverPaths } from "../src/server/storage";
+import { createClient } from "../src/server/transport";
+import { controlledStream, textResponse, toolResponse, waitFor, type RequestBody } from "./helpers";
+
+async function personalFixture(
+  reply: (body: RequestBody, count: number) => Response,
+  options: { initGit?: boolean; connectorFetch?: typeof fetch } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "alphacode-personal-test-"));
+  const workspaceRoot = join(root, "workspace");
+  await mkdir(workspaceRoot, { recursive: true });
+  if (options.initGit) {
+    await writeFile(join(workspaceRoot, "README.md"), "# Demo\n");
+    await runGit(workspaceRoot, ["init"]);
+    await runGit(workspaceRoot, ["add", "-A"]);
+    await runGit(workspaceRoot, ["-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "init"]);
+  }
+  const paths = await serverPaths(join(root, "sessions.db"));
+  const config: AppConfig = {
+    workspaceRoot,
+    databasePath: paths.database,
+    configDirectory: join(root, "config"),
+    modelId: "offline-model",
+    baseURL: "https://offline.invalid/v1",
+    apiKeyEnv: "UNUSED",
+    noAuth: true,
+    skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+  };
+  const calls: RequestBody[] = [];
+  const providerFetch = async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as RequestBody;
+    if (!body.stream) {
+      return Response.json({ choices: [{ message: { content: "Alfi" }, finish_reason: "stop" }] });
+    }
+    calls.push(body);
+    return reply(body, calls.length);
+  };
+
+  let server = await startServer({
+    databasePath: paths.database,
+    directory: paths.directory,
+    configDirectory: config.configDirectory,
+    idleMs: 60_000,
+    personalProvider: () => ({ fetch: providerFetch as typeof fetch }),
+    personalConnectorFetch: options.connectorFetch,
+  });
+
+  const nativeClient = () => createClient(server);
+  const browser = () => createClient({
+    origin: server.origin,
+    fetch: (url, init) => {
+      const headers = new Headers(init.headers);
+      headers.set("Origin", server.origin);
+      headers.set("Sec-Fetch-Site", "same-origin");
+      return fetch(url, { ...init, headers, proxy: false });
+    },
+  });
+
+  // Register project via native /api/connect so Alfi has a ready model config.
+  const connected = await nativeClient().request<{ session: { projectId: string } }>("/api/connect", { config });
+
+  return {
+    root,
+    workspaceRoot,
+    projectId: connected.session.projectId,
+    paths,
+    config,
+    calls,
+    browser,
+    get server() { return server; },
+    async restart() {
+      await server.close();
+      server = await startServer({
+        databasePath: paths.database,
+        directory: paths.directory,
+        configDirectory: config.configDirectory,
+        idleMs: 60_000,
+        personalProvider: () => ({ fetch: providerFetch as typeof fetch }),
+        personalConnectorFetch: options.connectorFetch,
+      });
+    },
+    async dispose() {
+      await server.close();
+      if (dirname(resolve(root)) !== resolve(tmpdir()) || !basename(root).startsWith("alphacode-personal-test-")) {
+        throw new Error("Unsafe fixture cleanup");
+      }
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
+
+test("red-line command classifier flags push/publish/destructive commands and allows normal local tests", () => {
+  expect(isRedLineCommand("git push origin main")).toBe(true);
+  expect(isRedLineCommand("git reset --hard HEAD~1")).toBe(true);
+  expect(isRedLineCommand("rm -rf /")).toBe(true);
+  expect(isRedLineCommand("bun publish")).toBe(true);
+  expect(isRedLineCommand("bun test auth")).toBe(false);
+  expect(isRedLineCommand("git status")).toBe(false);
+});
+
+test("PersonalStore persists tasks, links, schedules and recovers interrupted work on restart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-personal-store-"));
+  const dbPath = join(dir, "sessions.db.personal.db");
+  try {
+    const store = createPersonalStore(dbPath);
+    const now = new Date().toISOString();
+    store.setMeta("alfiSessionId", "alfi-1");
+    store.createTask({
+      id: "task-1",
+      shortId: "abcd1234",
+      title: "整理周报",
+      goal: "整理本周工作要点",
+      kind: "personal_doc",
+      workspaceRoot: dir,
+      isolationMode: "personal_workspace",
+      workerSessionId: "worker-1",
+      status: "running",
+      lastActivityAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.createSchedule({
+      id: "sched-1",
+      name: "每日巡检",
+      prompt: "检查 TODO",
+      scheduleJson: JSON.stringify({ expression: "daily 09:00" }),
+      autoArchiveNoop: true,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.upsertLink({ fromId: "alfi-1", toId: "task-1", relation: "dispatched", createdAt: now });
+    store.close();
+
+    const reopened = createPersonalStore(dbPath);
+    expect(reopened.getMeta("alfiSessionId")).toBe("alfi-1");
+    expect(reopened.recoverInterrupted()).toBe(1);
+    expect(reopened.getTask("task-1")?.status).toBe("interrupted");
+    expect(reopened.listSchedules()).toHaveLength(1);
+    expect(reopened.listLinks("alfi-1")).toHaveLength(1);
+    reopened.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("Alfi Router answers conversationally and persists history across server restart", async () => {
+  const fixture = await personalFixture(() => textResponse("好，我在呢。\n---\n有事直接说。"));
+  try {
+    const initial = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(initial.sessionId).toBeTruthy();
+    expect(initial.messages).toHaveLength(0);
+
+    const accepted = await fixture.browser().request<{ requestId: string; status: string }>("/api/personal/alfi/messages", {
+      requestId: "req-hello",
+      input: "你好 Alfi",
+    });
+    expect(accepted.status).toBe("accepted");
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.role === "assistant" && m.text.includes("有事直接说"));
+    }, 8000);
+
+    const liveState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    const assistantBubbles = liveState.messages.filter(m => m.role === "assistant");
+    expect(assistantBubbles.map(m => m.text)).toEqual(["好，我在呢。", "有事直接说。"]);
+    expect(assistantBubbles[0]?.createdAt).toBeTruthy();
+
+    await fixture.restart();
+    const afterRestart = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(afterRestart.sessionId).toBe(initial.sessionId);
+    expect(afterRestart.messages.some(m => m.role === "user" && m.text === "你好 Alfi")).toBe(true);
+    expect(afterRestart.messages.some(m => m.role === "assistant" && m.text.includes("好，我在呢"))).toBe(true);
+    expect(afterRestart.messages.some(m => m.role === "assistant" && m.text.includes("有事直接说"))).toBe(true);
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi dispatches background coding worker in isolated git worktree and merges on inline confirm", async () => {
+  let routerCalls = 0;
+  let workerCalls = 0;
+  let targetProjectId = "";
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      routerCalls++;
+      if (routerCalls === 1) {
+        return toolResponse("dispatch_task", {
+          title: "添加问候文件",
+          goal: "在仓库里创建 hello.txt 并写入 hello from alfi",
+          kind: "coding",
+          projectId: targetProjectId,
+        });
+      }
+      return textResponse("好，已经开独立分支去改了，改完叫你。");
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return toolResponse("create_file", {
+        path: "hello.txt",
+        content: "hello from alfi\n",
+      });
+    }
+    return textResponse("已经在独立分支里建好 hello.txt 了。");
+  }, { initGit: true });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-code",
+      input: "帮我在仓库里加一个 hello.txt",
+    });
+
+    let waitingView: AlfiStateView | undefined;
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      if (state.pendingConfirms.length > 0) {
+        waitingView = state;
+        return true;
+      }
+      return false;
+    }, 10_000);
+
+    const confirm = waitingView?.pendingConfirms[0];
+    expect(confirm?.kind).toBe("merge_worktree");
+    if (!confirm) throw new Error("Expected pending merge_worktree confirm");
+
+    // Clicking a file link before merge resolves the file directly from the isolated worktree.
+    const preMergeFile = await fetch(`${fixture.server.origin}/api/personal/alfi/files?path=hello.txt&mode=open`, {
+      headers: { Origin: fixture.server.origin, "Sec-Fetch-Site": "same-origin" },
+      proxy: false,
+    });
+    expect(preMergeFile.status).toBe(200);
+    expect((await preMergeFile.text()).trim()).toBe("hello from alfi");
+
+    // Opening Alfi should not pollute the user's Projects sidebar with an extra Default workspace.
+    const projects = await fixture.browser().request<{ projects: { workspaceRoot: string }[] }>("/api/projects");
+    expect(projects.projects).toHaveLength(1);
+
+    const mergedView = await fixture.browser().request<AlfiStateView>("/api/personal/alfi/confirm", {
+      taskId: confirm.taskId,
+      confirmId: confirm.id,
+      choice: "merge",
+    });
+    expect(mergedView.pendingConfirms).toHaveLength(0);
+    expect(mergedView.messages.some(m => m.role === "assistant" && m.text.includes("合回主分支"))).toBe(true);
+
+    const mergedFile = await readFile(join(fixture.workspaceRoot, "hello.txt"), "utf8");
+    expect(mergedFile.trim()).toBe("hello from alfi");
+
+    // Background completion notice and inline confirmation history persist across server restart.
+    await fixture.restart();
+    const afterRestart = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(afterRestart.messages.some(m => m.role === "user" && m.text === "合吧")).toBe(true);
+    expect(afterRestart.messages.some(m => m.role === "assistant" && m.text.includes("合回主分支"))).toBe(true);
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi supports continuous multi-message bursts while busy and coalesces follow-ups", async () => {
+  const firstTurn = controlledStream();
+  let callIndex = 0;
+  let coalescedPrompt = "";
+  const fixture = await personalFixture(body => {
+    callIndex++;
+    if (callIndex === 1) {
+      // Emit partial token so turn 1 has already started outputting (post-TTFT path).
+      firstTurn.text("在的，");
+      return firstTurn.response;
+    }
+    coalescedPrompt = [...body.messages].reverse().find(m => m.role === "user")?.content ?? "";
+    return textResponse("收到，这两条我都看到了。");
+  });
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    const r1 = await fixture.browser().request<{ status: string }>("/api/personal/alfi/messages", {
+      requestId: "burst-1",
+      input: "在吗",
+    });
+    expect(r1.status).toBe("accepted");
+
+    await waitFor(async () => {
+      const s = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return s.busy && s.messages.some(m => m.streaming && m.text.includes("在的"));
+    }, 5000);
+
+    // Fire two more messages back-to-back while Alfi is actively streaming turn 1.
+    const r2 = await fixture.browser().request<{ status: string }>("/api/personal/alfi/messages", {
+      requestId: "burst-2",
+      input: "顺便帮我整理一下周报",
+    });
+    const r3 = await fixture.browser().request<{ status: string }>("/api/personal/alfi/messages", {
+      requestId: "burst-3",
+      input: "重点标一下上线进度",
+    });
+    expect(r2.status).toBe("accepted");
+    expect(r3.status).toBe("accepted");
+
+    const midState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(midState.canSend).toBe(true);
+    expect(midState.pendingInputCount).toBe(2);
+    expect(midState.messages.filter(m => m.role === "user").map(m => m.text)).toEqual([
+      "在吗",
+      "顺便帮我整理一下周报",
+      "重点标一下上线进度",
+    ]);
+
+    firstTurn.text("说吧。");
+    firstTurn.end();
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.pendingInputCount === 0 && state.messages.some(m => m.text.includes("这两条我都看到了"));
+    }, 8000);
+
+    expect(coalescedPrompt).toContain("顺便帮我整理一下周报");
+    expect(coalescedPrompt).toContain("重点标一下上线进度");
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi pre-TTFT burst interrupts stale waiting turn and re-coalesces all messages into one reply", async () => {
+  const stalledFirst = controlledStream();
+  let calls = 0;
+  let combinedPrompt = "";
+  const fixture = await personalFixture(body => {
+    calls++;
+    if (calls === 1) {
+      // Hold open with zero tokens emitted yet (pre-TTFT).
+      return stalledFirst.response;
+    }
+    combinedPrompt = [...body.messages].reverse().find(m => m.role === "user")?.content ?? "";
+    return textResponse("明白，两件事一起帮你盯。");
+  });
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", { requestId: "pre-1", input: "在吗" });
+    await waitFor(async () => (await fixture.browser().request<AlfiStateView>("/api/personal/alfi")).busy, 5000);
+
+    // Send follow-up BEFORE first token arrives -> must supersede turn 1 and coalesce both.
+    await fixture.browser().request("/api/personal/alfi/messages", { requestId: "pre-2", input: "帮我看下今天发版清单" });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.role === "assistant" && m.text.includes("两件事一起帮你盯"));
+    }, 8000);
+
+    expect(combinedPrompt).toContain("在吗");
+    expect(combinedPrompt).toContain("帮我看下今天发版清单");
+    const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(state.messages.filter(m => m.role === "assistant")).toHaveLength(1);
+  } finally {
+    stalledFirst.end();
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("MCP Streamable HTTP handles initialize, Mcp-Session-Id, SSE frames, and Webhook enforces inline confirm", async () => {
+  let webhookDeliveredText = "";
+  const connectorFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+    if (url === "https://mcp.local/rpc") {
+      if (body.method === "initialize") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-03-26" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json", "Mcp-Session-Id": "sess-42" },
+        });
+      }
+      if (body.method === "notifications/initialized") {
+        return new Response("", { status: 202 });
+      }
+      const headers = new Headers(init?.headers);
+      if (headers.get("Mcp-Session-Id") !== "sess-42") {
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32600, message: "Missing session" } }, { status: 400 });
+      }
+      if (body.method === "tools/list") {
+        const sse = `event: message\ndata: ${JSON.stringify({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: { tools: [{ name: "calendar_today", description: "Read today's events" }] },
+        })}\n\n`;
+        return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (body.method === "tools/call") {
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "15:00 设计评审" }] } });
+      }
+    }
+    if (url === "https://open.feishu.cn/open-apis/bot/v2/hook/demo") {
+      webhookDeliveredText = ((body.content as { text?: string } | undefined)?.text) ?? "";
+      return Response.json({ StatusCode: 0 });
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as typeof fetch;
+
+  let turn = 0;
+  const fixture = await personalFixture(() => {
+    turn++;
+    if (turn === 1) {
+      return toolResponse("use_connector", {
+        action: "call",
+        connectorId: "webhook",
+        operation: "send_message",
+        params: { text: "今晚 8 点准时发版" },
+      });
+    }
+    return textResponse("准备发到飞书群：「今晚 8 点准时发版」，确认发出去吗？");
+  }, { connectorFetch });
+
+  try {
+    // Reject empty secret for GitHub instead of creating a broken ghost record.
+    const badRes = await fetch(`${fixture.server.origin}/api/personal/connectors`, {
+      method: "POST",
+      headers: { Origin: fixture.server.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "github" }),
+      proxy: false,
+    });
+    expect(badRes.status).toBe(400);
+
+    // Connect MCP Streamable HTTP server and verify handshake + SSE tool discovery.
+    const mcpCreated = await fixture.browser().request<{ connector: { id: string } }>("/api/personal/connectors", {
+      type: "mcp_http",
+      name: "Calendar MCP",
+      config: { baseUrl: "https://mcp.local/rpc" },
+    });
+    const mcpTest = await fixture.browser().request<{
+      ok: boolean;
+      connector: { discoveredTools?: { name: string }[] };
+    }>(`/api/personal/connectors/${mcpCreated.connector.id}/test`, {});
+    expect(mcpTest.ok).toBe(true);
+    expect(mcpTest.connector.discoveredTools?.[0]?.name).toBe("calendar_today");
+
+    // Connect Feishu webhook and verify send_message requires inline confirmation before posting.
+    await fixture.browser().request("/api/personal/connectors", {
+      type: "webhook",
+      name: "研发飞书群",
+      secret: "https://open.feishu.cn/open-apis/bot/v2/hook/demo",
+    });
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-wh-1",
+      input: "帮我给研发飞书群发一句：今晚 8 点准时发版",
+    });
+
+    let waiting: AlfiStateView | undefined;
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      if (state.pendingConfirms.some(c => c.kind === "connector_confirm")) {
+        waiting = state;
+        return true;
+      }
+      return false;
+    }, 8000);
+
+    // Must NOT have fired externally before user clicks confirm.
+    expect(webhookDeliveredText).toBe("");
+    const confirm = waiting?.pendingConfirms.find(c => c.kind === "connector_confirm");
+    if (!confirm) throw new Error("Expected connector_confirm");
+
+    const afterConfirm = await fixture.browser().request<AlfiStateView>("/api/personal/alfi/confirm", {
+      taskId: confirm.taskId,
+      confirmId: confirm.id,
+      choice: "send",
+    });
+    expect(afterConfirm.pendingConfirms).toHaveLength(0);
+    expect(webhookDeliveredText).toBe("今晚 8 点准时发版");
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi Connectors store masked credentials, pass live test, and execute via use_connector tool", async () => {
+  const connectorFetch: typeof fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/user")) {
+      return Response.json({ login: "ziyang" });
+    }
+    if (url.includes("/notifications")) {
+      return Response.json([
+        {
+          repository: { full_name: "acme/alpha" },
+          reason: "review_requested",
+          subject: { title: "Fix Alfi burst chat", type: "PullRequest" },
+          unread: true,
+          updated_at: "2026-12-06T00:00:00Z",
+        },
+      ]);
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as typeof fetch;
+
+  let turn = 0;
+  let toolPayload = "";
+  const fixture = await personalFixture(body => {
+    turn++;
+    if (turn === 1) {
+      return toolResponse("use_connector", {
+        action: "call",
+        connectorId: "github",
+        operation: "list_notifications",
+      });
+    }
+    toolPayload = body.messages.at(-1)?.content ?? "";
+    return textResponse("你有一条 GitHub 通知：acme/alpha 的 PR「Fix Alfi burst chat」等你评审。");
+  }, { connectorFetch });
+
+  try {
+    const created = await fixture.browser().request<{ connector: { id: string; hasSecret: boolean; maskedSecret?: string } }>(
+      "/api/personal/connectors",
+      {
+        type: "github",
+        secret: "ghp_supersecret1234567890",
+      },
+    );
+    expect(created.connector.id).toBe("github");
+    expect(created.connector.hasSecret).toBe(true);
+    expect(created.connector.maskedSecret).not.toContain("supersecret");
+
+    const tested = await fixture.browser().request<{ ok: boolean; status: string; message: string }>(
+      "/api/personal/connectors/github/test",
+      {},
+    );
+    expect(tested.ok).toBe(true);
+    expect(tested.status).toBe("connected");
+    expect(tested.message).toContain("@ziyang");
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-gh-1",
+      input: "帮我看看 GitHub 有啥未读通知",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.role === "assistant" && m.text.includes("Fix Alfi burst chat"));
+    }, 8000);
+
+    expect(toolPayload).toContain("Fix Alfi burst chat");
+
+    await fixture.browser().request("/api/personal/connectors/github", undefined, undefined, "DELETE");
+    const listAfter = await fixture.browser().request<{ connectors: unknown[] }>("/api/personal/connectors");
+    expect(listAfter.connectors).toHaveLength(0);
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi splits --- live without flashing hr, preserves fenced --- blocks, and keeps mid-stream follow-up order", async () => {
+  let turn = 0;
+  let releaseSecondHalf!: () => void;
+  const secondHalfGate = new Promise<void>(resolve => { releaseSecondHalf = resolve; });
+  let firstChunkSent!: () => void;
+  const firstChunkReady = new Promise<void>(resolve => { firstChunkSent = resolve; });
+
+  const fixture = await personalFixture(() => {
+    turn++;
+    if (turn === 1) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const emit = (content: string) => {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`));
+          };
+          emit("第一句含代码块：\n```yaml\n---\nkey: val\n```\n--");
+          firstChunkSent();
+          await secondHalfGate;
+          emit("-\n第二条气泡收尾。");
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
+    return textResponse("收到你的插话追问。");
+  });
+
+  try {
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-stream-1",
+      input: "给我看一段带分隔线的回复",
+    });
+    await firstChunkReady;
+    await Bun.sleep(40);
+
+    // While streaming before "---" finishes, the trailing "--" must NOT leak into the visible bubble.
+    const midStream = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    const streamingBubble = midStream.messages.find(m => m.role === "assistant");
+    expect(streamingBubble?.text).toContain("key: val");
+    expect(streamingBubble?.text.endsWith("--")).toBe(false);
+    expect(midStream.thinking).toBe(false);
+
+    // Fire a user follow-up mid-stream, then release the rest of turn 1.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-stream-2",
+      input: "顺便帮我记一下",
+    });
+    releaseSecondHalf();
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.role === "assistant" && m.text.includes("收到你的插话追问"));
+    }, 8000);
+
+    const finalState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(finalState.thinking).toBe(false);
+    const texts = finalState.messages.map(m => `${m.role}:${m.text}`);
+    const part1Idx = texts.findIndex(t => t.startsWith("assistant:第一句含代码块"));
+    const part2Idx = texts.findIndex(t => t === "assistant:第二条气泡收尾。");
+    const followUpIdx = texts.findIndex(t => t === "user:顺便帮我记一下");
+    const followUpReplyIdx = texts.findIndex(t => t === "assistant:收到你的插话追问。");
+
+    // Code-fenced --- stayed intact inside part 1, and part 2 stayed strictly BEFORE the mid-stream user follow-up!
+    expect(part1Idx).toBeGreaterThanOrEqual(0);
+    expect(texts[part1Idx]).toContain("---\nkey: val");
+    expect(part2Idx).toBe(part1Idx + 1);
+    expect(followUpIdx).toBeGreaterThan(part2Idx);
+    expect(followUpReplyIdx).toBeGreaterThan(followUpIdx);
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);

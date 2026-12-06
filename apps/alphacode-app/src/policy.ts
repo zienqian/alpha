@@ -40,7 +40,7 @@ export function externalURL(value: string) {
 export function documentPath(value: string, development?: string) {
   if (!isRendererURL(value, development)) return undefined;
   const url = new URL(value);
-  if (!/^\/api\/sessions\/[^/]+\/(?:files|artifacts|uploads\/[^/]+)$/.test(url.pathname)
+  if (!/^\/api\/(?:sessions\/[^/]+\/(?:files|artifacts|uploads\/[^/]+)|personal\/alfi\/files)$/.test(url.pathname)
     || !['open', 'download'].includes(url.searchParams.get('mode') ?? '')) return undefined;
   return url.pathname + url.search + url.hash;
 }
@@ -48,7 +48,7 @@ export function documentPath(value: string, development?: string) {
 export function assetPath(directory: string, pathname: string) {
   const decoded = decodeURIComponent(pathname);
   if (decoded.includes("\0") || decoded.includes("\\")) throw new Error("INVALID_ASSET_PATH");
-  const appRoute = /^\/(?:settings\/?|skills\/?)?$/.test(decoded);
+  const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?)?$/.test(decoded);
   const file = resolve(directory, appRoute ? "index.html" : `.${decoded}`);
   const within = relative(directory, file);
   if (!within || within.startsWith("..") || isAbsolute(within)) throw new Error("INVALID_ASSET_PATH");

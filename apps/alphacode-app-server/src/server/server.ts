@@ -34,6 +34,9 @@ import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
 import { createMemoryRoutes } from "./memory";
 import { createProviderRoutes } from "./providers";
+import { createPersonalRoutes } from "./personal";
+import { createPersonalService } from "../personal/router";
+import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
 import { globalConfigDirectory } from "../global-config";
 import { createMemoryService } from "../memory/service";
@@ -77,6 +80,10 @@ export interface ServerOptions {
   traces?: TraceService;
   /** Optional global config directory override for offline testing. */
   configDirectory?: string;
+  /** Optional provider factory override for Personal Agent offline testing. */
+  personalProvider?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
+  /** Optional fetch override for Personal Agent Connectors offline testing. */
+  personalConnectorFetch?: typeof fetch;
 }
 
 export async function startServer(options: ServerOptions) {
@@ -127,11 +134,33 @@ export async function startServer(options: ServerOptions) {
     service: memoryService,
     onChanged: changed,
   });
+  const personalService = createPersonalService({
+    instanceId,
+    databasePath: options.databasePath,
+    directory: options.directory,
+    configDirectory: options.configDirectory,
+    registry,
+    memoryService,
+    trace,
+    providerOverride: options.personalProvider,
+    connectorFetch: options.personalConnectorFetch,
+    onChanged: changed,
+  });
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
     onChanged: changed,
-    onDefaultModelChanged: registry.updateDefaultModel,
-    onProviderDeleted: registry.clearDeletedProvider,
+    onDefaultModelChanged: async (...args) => {
+      await registry.updateDefaultModel(...args);
+      personalService.invalidateModel();
+    },
+    onProviderDeleted: async (...args) => {
+      await registry.clearDeletedProvider(...args);
+      personalService.invalidateModel();
+    },
+  });
+  const personalRoutes = createPersonalRoutes({
+    service: personalService,
+    stream: (read, signal) => stream(read, signal),
   });
   const traceRoutes = createTraceRoutes({ service: traces,
     async session(id) {
@@ -498,6 +527,10 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {
         return providerRoutes(request, url);
       }
+      if (path.startsWith("/api/personal/")) {
+        if (path.endsWith("/events")) server.timeout(request, 0);
+        return personalRoutes(request, url);
+      }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
         revision: options.revision, managed: Boolean(options.updateStatus), updateStatus: options.updateStatus?.() });
       if (path === "/api/server/update" && request.method === "POST" && options.onUpdateRequest) {
@@ -635,7 +668,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:settings\/?|skills\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);
@@ -872,6 +905,7 @@ export async function startServer(options: ServerOptions) {
   } catch (error) {
     detachTrace();
     for (const entry of entries.values()) { entry.unsubscribe(); await entry.chat.close(); }
+    await personalService.close();
     await memoryService.close();
     await registry.close();
     if (!options.traces) await traces.close();
@@ -896,7 +930,7 @@ export async function startServer(options: ServerOptions) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
-  const settled = () => !operations && !opening.size && !running.size && [...entries.values()].every(entry => {
+  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
@@ -915,6 +949,7 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
       }
       await Promise.all([...running]);
+      await personalService.close();
       await memoryService.close();
       for (const entry of entries.values()) entry.unsubscribe();
       detachTrace();

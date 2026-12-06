@@ -1,0 +1,626 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useNavigate } from "react-router";
+import { AnimatePresence, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { ArrowDown, ArrowUp, Check, Copy, Plug } from "lucide-react";
+import { useTranslation } from "@/i18n/react";
+import { LocalFileLinks } from "@/components/local-file-links";
+import { Markdown } from "@/components/markdown";
+import { SessionApiError } from "@/features/sessions/api";
+import { exitTransition, swapSpring } from "@/lib/motion";
+import { cn } from "@/lib/utils";
+import { AlfiAvatar } from "./alfi-avatar";
+import { AlfiConnectorsDialog } from "./connectors-dialog";
+import {
+  alfiDocumentURL,
+  confirmAlfiAction,
+  fetchAlfiState,
+  sendAlfiMessage,
+  subscribeAlfiState,
+  type AlfiMessage,
+  type AlfiStateView,
+} from "./api";
+
+const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
+
+function formatTimeDivider(iso: string, locale: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+  } catch {
+    return null;
+  }
+}
+
+function needsTimeDivider(prev?: AlfiMessage, curr?: AlfiMessage): boolean {
+  if (!curr?.createdAt) return false;
+  if (!prev?.createdAt) return false;
+  const prevMs = Date.parse(prev.createdAt);
+  const currMs = Date.parse(curr.createdAt);
+  if (Number.isNaN(prevMs) || Number.isNaN(currMs)) return false;
+  return currMs - prevMs >= TIME_DIVIDER_GAP_MS;
+}
+
+function bubbleRadius(role: "user" | "assistant", sameAsPrev: boolean, sameAsNext: boolean): string {
+  if (!sameAsPrev && !sameAsNext) return "rounded-[19px]";
+  if (role === "user") {
+    if (!sameAsPrev && sameAsNext) return "rounded-[19px] rounded-br-[6px]";
+    if (sameAsPrev && sameAsNext) return "rounded-[19px] rounded-r-[6px]";
+    return "rounded-[19px] rounded-tr-[6px]";
+  }
+  if (!sameAsPrev && sameAsNext) return "rounded-[19px] rounded-bl-[6px]";
+  if (sameAsPrev && sameAsNext) return "rounded-[19px] rounded-l-[6px]";
+  return "rounded-[19px] rounded-tl-[6px]";
+}
+
+function AssistantCopyButton({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable in restricted contexts.
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label={copied ? t("workspace:alfiCopied") : t("workspace:alfiCopyMessage")}
+      title={copied ? t("workspace:alfiCopied") : t("workspace:alfiCopyMessage")}
+      className="mb-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 opacity-0 transition-[opacity,color,background-color,transform] duration-150 ease-out group-hover/bubble:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none enabled:active:scale-[0.96]"
+    >
+      {copied
+        ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        : <Copy className="size-3" aria-hidden="true" />}
+    </button>
+  );
+}
+
+export function AlfiPage() {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const reducedMotion = useReducedMotion();
+  const [view, setView] = useState<AlfiStateView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [fatalErrorCode, setFatalErrorCode] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [isMultiline, setIsMultiline] = useState(false);
+  const [optimisticMessages, setOptimisticMessages] = useState<AlfiMessage[]>([]);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const stickToBottomRef = useRef(true);
+  const didInitialScrollRef = useRef(false);
+  const initialHistoryIdsRef = useRef<Set<string>>(new Set());
+  const prevMessageCountRef = useRef(0);
+  const sendChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setFatalErrorCode(null);
+    didInitialScrollRef.current = false;
+
+    void (async () => {
+      try {
+        const initial = await fetchAlfiState();
+        if (!active) return;
+        initialHistoryIdsRef.current = new Set(initial.messages.map(msg => msg.id));
+        prevMessageCountRef.current = initial.messages.length;
+        setView(initial);
+        setFatalErrorCode(null);
+        setLoading(false);
+        requestAnimationFrame(() => inputRef.current?.focus());
+        await subscribeAlfiState(
+          next => {
+            if (!active) return;
+            setView(next);
+            setFatalErrorCode(null);
+            const knownIds = new Set(next.messages.map(m => m.id));
+            setOptimisticMessages(prev => prev.filter(item => !knownIds.has(item.id)));
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        if (!active || controller.signal.aborted) return;
+        setLoading(false);
+        const code = error instanceof SessionApiError ? error.code : "SERVER_UNAVAILABLE";
+        setFatalErrorCode(code);
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [retryToken]);
+
+  const displayedMessages = useMemo(() => {
+    const serverMessages = view?.messages ?? [];
+    if (optimisticMessages.length === 0) return serverMessages;
+    const knownIds = new Set(serverMessages.map(m => m.id));
+    const pending = optimisticMessages.filter(item => !knownIds.has(item.id));
+    return pending.length > 0 ? [...serverMessages, ...pending] : serverMessages;
+  }, [view?.messages, optimisticMessages]);
+
+  const messageCount = displayedMessages.length;
+  const latestText = displayedMessages.at(-1)?.text ?? "";
+  const isStreaming = displayedMessages.some(m => m.streaming);
+  const confirmCount = view?.pendingConfirms.length ?? 0;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || loading) return;
+
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      prevMessageCountRef.current = messageCount;
+      return;
+    }
+
+    const addedBubble = messageCount > prevMessageCountRef.current;
+    prevMessageCountRef.current = messageCount;
+
+    if (stickToBottomRef.current) {
+      if (addedBubble && !isStreaming && !reducedMotion && typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+    } else if (addedBubble) {
+      setHasUnreadBelow(true);
+    }
+  }, [loading, messageCount, latestText, confirmCount, isStreaming, reducedMotion]);
+
+  useLayoutEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    textarea.style.height = "0px";
+    const nextHeight = Math.min(Math.max(textarea.scrollHeight, 24), 136);
+    textarea.style.height = `${nextHeight}px`;
+    setIsMultiline(nextHeight > 32 || draft.includes("\n"));
+  }, [draft]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 80;
+    stickToBottomRef.current = nearBottom;
+    setScrolledUp(distanceFromBottom > 140);
+    if (nearBottom) setHasUnreadBelow(false);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setScrolledUp(false);
+    setHasUnreadBelow(false);
+    if (!reducedMotion && typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [reducedMotion]);
+
+  const submitDraft = useCallback(() => {
+    const text = draft.trim();
+    if (!text || fatalErrorCode) return;
+    const requestId = crypto.randomUUID();
+    const optimisticId = `user:${requestId}`;
+    setActionError(null);
+    setDraft("");
+    stickToBottomRef.current = true;
+    setScrolledUp(false);
+    setHasUnreadBelow(false);
+    setOptimisticMessages(prev => [
+      ...prev,
+      { id: optimisticId, role: "user", text, createdAt: new Date().toISOString() },
+    ]);
+    requestAnimationFrame(() => inputRef.current?.focus());
+
+    // Serialize rapid burst POSTs in strict FIFO order so messages never reorder on the server.
+    sendChainRef.current = sendChainRef.current.then(async () => {
+      try {
+        await sendAlfiMessage(text, requestId);
+      } catch (error) {
+        setOptimisticMessages(prev => prev.filter(item => item.id !== optimisticId));
+        setDraft(prev => prev || text);
+        if (error instanceof SessionApiError && error.code === "MODEL_REQUIRED") {
+          setFatalErrorCode("MODEL_REQUIRED");
+        } else {
+          setActionError(t("workspace:alfiActionFailed"));
+        }
+      }
+    });
+  }, [draft, fatalErrorCode, t]);
+
+  // Global "just start typing" focus so users can type immediately without clicking the pill.
+  useEffect(() => {
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (connectorsOpen || fatalErrorCode) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const inEditable = target && (
+        target.tagName === "INPUT"
+        || target.tagName === "TEXTAREA"
+        || target.isContentEditable
+        || Boolean(target.closest("[role='dialog']"))
+      );
+      if (!inEditable && event.key.length === 1 && !event.repeat) {
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [connectorsOpen, fatalErrorCode]);
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    submitDraft();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submitDraft();
+  }
+
+  async function handleConfirm(taskId: string, confirmId: string, choice: string) {
+    if (confirmingId) return;
+    setConfirmingId(confirmId);
+    setActionError(null);
+    stickToBottomRef.current = true;
+    try {
+      const updated = await confirmAlfiAction(taskId, confirmId, choice);
+      setView(updated);
+    } catch {
+      setActionError(t("workspace:alfiActionFailed"));
+    } finally {
+      setConfirmingId(null);
+    }
+  }
+
+  const runningTask = view?.activeTasks.find(task => task.status === "running" || task.status === "queued");
+  const connectedCount = view?.connectors?.filter(c => c.enabled && c.status === "connected").length ?? 0;
+  const hasDraft = Boolean(draft.trim());
+  const canSubmit = hasDraft && !fatalErrorCode;
+  const isWaitingReply = Boolean(view?.thinking ?? view?.busy) || (view?.pendingInputCount ?? 0) > 0 || optimisticMessages.length > 0;
+  const showThinking = isWaitingReply && !isStreaming;
+  const mascotActive = Boolean(view?.busy) || Boolean(runningTask) || optimisticMessages.length > 0;
+
+  const formattedViewError = view?.error === "MODEL_REQUIRED"
+    ? t("workspace:alfiModelRequired")
+    : view?.error === "CREDENTIAL_REQUIRED"
+      ? t("workspace:alfiCredentialRequired")
+      : view?.error;
+  const visibleError = actionError ?? formattedViewError;
+
+  const topCaption = view?.activityHint
+    ? `${t("workspace:alfiMascotLabel")} · ${view.activityHint}`
+    : runningTask
+      ? `${t("workspace:alfiMascotLabel")} · ${t("workspace:alfiWorking", { title: runningTask.title })}`
+      : t("workspace:alfiMascotLabel");
+
+  const handleConnectorsChange = useCallback((nextConnectors: NonNullable<AlfiStateView["connectors"]>) => {
+    setView(prev => prev ? { ...prev, connectors: nextConnectors } : prev);
+  }, []);
+
+  const bubbleEnterTransition = reducedMotion
+    ? { duration: 0.14, ease: "easeOut" as const }
+    : swapSpring;
+
+  return (
+    <section
+      id="alfi-content"
+      aria-label={t("workspace:alfi")}
+      tabIndex={-1}
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background outline-none"
+    >
+      {/* Floating centered mascot with soft fade mask & living presence */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-24 flex-col items-center bg-gradient-to-b from-background from-58% via-background/95 via-78% to-transparent pt-3">
+        <AlfiAvatar active={mascotActive} />
+        <span className="mt-1 max-w-[260px] truncate text-xs font-medium text-muted-foreground transition-opacity duration-150">
+          {topCaption}
+        </span>
+      </div>
+
+      {/* Pure centered chat stream */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-24 pb-6 [scrollbar-width:thin] sm:px-7"
+      >
+        <div className="mx-auto flex w-full max-w-[620px] flex-col">
+          {loading && (
+            <div role="status" className="self-start rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] text-muted-foreground dark:bg-muted">
+              {t("workspace:alfiLoading")}
+            </div>
+          )}
+
+          {!loading && fatalErrorCode === "MODEL_REQUIRED" && (
+            <div role="alert" className="flex max-w-[86%] flex-col items-start gap-2.5 sm:max-w-[80%]">
+              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted">
+                {t("workspace:alfiModelRequired")}
+              </div>
+              <button
+                type="button"
+                onClick={() => void navigate("/settings")}
+                className="inline-flex h-[30px] items-center rounded-full bg-[#e8f5ff] px-4 text-xs font-medium text-[#0284d4] transition-[background-color,transform] duration-150 ease-out hover:bg-[#d8eeff] enabled:active:scale-[0.96] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
+              >
+                {t("workspace:alfiOpenSettings")}
+              </button>
+            </div>
+          )}
+
+          {!loading && fatalErrorCode && fatalErrorCode !== "MODEL_REQUIRED" && (
+            <div role="alert" className="flex max-w-[86%] flex-col items-start gap-2.5 sm:max-w-[80%]">
+              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] text-foreground dark:bg-muted">
+                {t("workspace:alfiUnavailable")}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetryToken(prev => prev + 1)}
+                className="inline-flex h-[30px] items-center rounded-full bg-[#e8f5ff] px-4 text-xs font-medium text-[#0284d4] transition-[background-color,transform] duration-150 ease-out hover:bg-[#d8eeff] enabled:active:scale-[0.96] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
+              >
+                {t("workspace:alfiRetry")}
+              </button>
+            </div>
+          )}
+
+          {!loading && !fatalErrorCode && view && displayedMessages.length === 0 && (
+            <div className="flex max-w-[86%] flex-col items-start gap-1.5 sm:max-w-[78%]">
+              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted">
+                {t("workspace:alfiGreeting")}
+              </div>
+            </div>
+          )}
+
+          {view && (
+            <LocalFileLinks sessionId={view.sessionId} resolveUrl={alfiDocumentURL}>
+              {displayedMessages.map((message, index) => {
+                const prev = index > 0 ? displayedMessages[index - 1] : undefined;
+                const next = index < displayedMessages.length - 1 ? displayedMessages[index + 1] : undefined;
+                const showDivider = needsTimeDivider(prev, message);
+                const dividerLabel = showDivider && message.createdAt ? formatTimeDivider(message.createdAt, i18n.language) : null;
+                const sameAsPrev = !showDivider && prev?.role === message.role;
+                const sameAsNext = next ? (!needsTimeDivider(message, next) && next.role === message.role) : false;
+                const spacing = index === 0 ? "" : showDivider ? "mt-2" : sameAsPrev ? "mt-[3px]" : "mt-3.5";
+                const animateEnter = !initialHistoryIdsRef.current.has(message.id);
+
+                if (message.role === "user") {
+                  return (
+                    <div key={message.id} className="flex flex-col">
+                      {dividerLabel && (
+                        <div className="my-3.5 select-none text-center text-[11px] font-normal text-muted-foreground/70">
+                          {dividerLabel}
+                        </div>
+                      )}
+                      <m.div
+                        initial={animateEnter ? (reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }) : false}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={bubbleEnterTransition}
+                        className={cn("flex max-w-[82%] origin-bottom-right flex-col items-end self-end sm:max-w-[74%]", spacing)}
+                      >
+                        <div
+                          className={cn(
+                            "max-w-full bg-[#0099f7] px-4 py-2.5 text-[13.5px] leading-[1.52] break-words whitespace-pre-wrap text-white [overflow-wrap:anywhere]",
+                            bubbleRadius("user", sameAsPrev, sameAsNext),
+                          )}
+                        >
+                          {message.text}
+                        </div>
+                      </m.div>
+                    </div>
+                  );
+                }
+
+                if (message.role === "assistant" && message.text.trim()) {
+                  return (
+                    <div key={message.id} className="flex flex-col">
+                      {dividerLabel && (
+                        <div className="my-3.5 select-none text-center text-[11px] font-normal text-muted-foreground/70">
+                          {dividerLabel}
+                        </div>
+                      )}
+                      <m.div
+                        initial={animateEnter ? (reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }) : false}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={bubbleEnterTransition}
+                        className={cn("group/bubble flex max-w-[88%] origin-bottom-left items-end gap-1.5 self-start sm:max-w-[80%]", spacing)}
+                      >
+                        <div
+                          className={cn(
+                            "min-w-0 bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted",
+                            bubbleRadius("assistant", sameAsPrev, sameAsNext),
+                          )}
+                        >
+                          <Markdown className="text-[13.5px] leading-[1.56] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>p]:my-0 [&>p+p]:mt-2 [&_a]:font-medium [&_a]:text-[#0088e0] [&_a]:underline-offset-2 hover:[&_a]:underline dark:[&_a]:text-sky-400">
+                            {message.text}
+                          </Markdown>
+                        </div>
+                        {!message.streaming && <AssistantCopyButton text={message.text} />}
+                      </m.div>
+                    </div>
+                  );
+                }
+                return null;
+              })}
+            </LocalFileLinks>
+          )}
+
+          <AnimatePresence initial={false}>
+            {showThinking && (
+              <m.div
+                key="alfi-thinking"
+                role="status"
+                aria-label={t("workspace:alfiThinking")}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96, transition: exitTransition }}
+                transition={bubbleEnterTransition}
+                className="mt-3 flex origin-bottom-left items-center gap-1.5 self-start rounded-[19px] bg-[#f1f2f4] px-3.5 py-3 dark:bg-muted"
+              >
+                <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse" />
+                <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse [animation-delay:150ms]" />
+                <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse [animation-delay:300ms]" />
+              </m.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence initial={false}>
+            {view?.pendingConfirms.map(confirm => (
+              <m.div
+                key={confirm.id}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, transition: exitTransition }}
+                transition={bubbleEnterTransition}
+                className="mt-2 flex max-w-[88%] flex-col items-start gap-1.5 self-start sm:max-w-[80%]"
+              >
+                {confirmCount > 1 && confirm.prompt && (
+                  <span className="px-1 text-xs text-muted-foreground">
+                    {confirm.prompt}
+                  </span>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {confirm.options.map(option => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      disabled={confirmingId !== null}
+                      onClick={() => void handleConfirm(confirm.taskId, confirm.id, option.id)}
+                      className={cn(
+                        "inline-flex h-[30px] items-center rounded-full px-4 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-out enabled:active:scale-[0.96] disabled:opacity-50",
+                        option.style === "primary"
+                          ? "bg-[#e8f5ff] text-[#0284d4] hover:bg-[#d8eeff] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
+                          : "bg-[#f4f5f7] text-muted-foreground hover:bg-[#eceef2] hover:text-foreground dark:bg-muted dark:hover:bg-accent",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </m.div>
+            ))}
+          </AnimatePresence>
+
+          {visibleError && (
+            <div role="alert" className="mt-2 self-start px-1 text-xs text-destructive">
+              {visibleError}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom centered full-pill composer */}
+      <div className="relative shrink-0 bg-background px-3.5 pt-1.5 pb-4 sm:px-7 sm:pb-5">
+        {/* Floating jump-to-bottom button anchored dynamically above composer */}
+        <AnimatePresence initial={false}>
+          {scrolledUp && (
+            <m.button
+              key="scroll-bottom"
+              type="button"
+              onClick={jumpToBottom}
+              aria-label={t("workspace:alfiScrollToBottom")}
+              title={t("workspace:alfiScrollToBottom")}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.94, transition: exitTransition }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="absolute bottom-full left-1/2 z-20 mb-2.5 inline-flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border/80 bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground enabled:active:scale-[0.96]"
+            >
+              <ArrowDown className="size-4" aria-hidden="true" />
+              {hasUnreadBelow && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-[#0099f7] ring-2 ring-background"
+                />
+              )}
+            </m.button>
+          )}
+        </AnimatePresence>
+        <form
+          onSubmit={handleSubmit}
+          className={cn(
+            "mx-auto flex w-full max-w-[620px] items-end gap-1.5 border border-border/80 bg-background ps-1.5 pe-1.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[border-color,box-shadow,border-radius] duration-150 ease-out focus-within:border-foreground/20 focus-within:ring-2 focus-within:ring-[#0099f7]/14",
+            isMultiline ? "rounded-[22px]" : "rounded-full",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => setConnectorsOpen(true)}
+            aria-label={t("workspace:alfiConnectors")}
+            title={t("workspace:alfiConnectors")}
+            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground enabled:active:scale-[0.96]"
+          >
+            <Plug className="size-4" aria-hidden="true" />
+            {connectedCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background"
+              />
+            )}
+          </button>
+
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={draft}
+            onChange={event => {
+              setDraft(event.target.value);
+              if (actionError) setActionError(null);
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={t("workspace:alfiPlaceholder")}
+            disabled={Boolean(fatalErrorCode)}
+            aria-label={t("workspace:alfiPlaceholder")}
+            className="max-h-[136px] min-h-[24px] min-w-0 flex-1 resize-none self-center bg-transparent py-1 text-[13.5px] leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground/75 disabled:opacity-50"
+          />
+
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            aria-label={t("workspace:alfiSend")}
+            className={cn(
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-white transition-[background-color,transform] duration-150 ease-out enabled:active:scale-[0.96]",
+              canSubmit ? "bg-[#0099f7] hover:bg-[#0088de]" : "bg-[#82ccf9]",
+            )}
+          >
+            <ArrowUp className="size-4" strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+
+      <AlfiConnectorsDialog
+        open={connectorsOpen}
+        onOpenChange={setConnectorsOpen}
+        initialConnectors={view?.connectors}
+        onConnectorsChange={handleConnectorsChange}
+      />
+    </section>
+  );
+}
