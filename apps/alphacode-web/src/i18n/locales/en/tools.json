@@ -1,6 +1,7 @@
 {
   "approval": "Tool execution approval",
   "allowOnce": "Allow once",
+  "allowAndAuto": "Allow & Auto",
   "deny": "Deny",
   "activity": "Tool activity",
   "allow": "Allow {{toolName}} to run?",

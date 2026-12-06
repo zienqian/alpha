@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "@/i18n/react";
-import type { PermissionMode, SessionView } from "@/features/sessions/api";
+import type { InteractionMode, PermissionMode, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { useSharedWorkspace } from "./workspace-state";
 import { presentActionError } from "@/features/sessions/presentation/errors";
 
@@ -19,7 +19,11 @@ export function useSessionActions(view: SessionView | undefined, selectedId: str
     pending: state.pending,
     controlling: state.controlling,
     permissionSaving: Boolean(state.permissionSaving),
+    modelSaving: Boolean(state.modelSaving),
     setPermissionMode: (id: string, mode: PermissionMode) => commands.setPermissionMode(id, mode),
+    setModel: (id: string, modelId: string, providerId?: string) => commands.setModel(id, modelId, providerId),
+    setReasoningEffort: (id: string, effort: ReasoningEffort) => commands.setReasoningEffort(id, effort),
+    setInteractionMode: (id: string, mode: InteractionMode) => commands.setInteractionMode(id, mode),
     retry: () => { void commands.retry(selectedId); },
     cancel: () => { void commands.control(selectedId, view, "cancel"); },
     cancelQueued: (requestId: string) => { void commands.cancelQueued(selectedId, requestId); },

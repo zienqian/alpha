@@ -7,12 +7,14 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
-import { EditorState } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 
 interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onKeyDown?: (event: KeyboardEvent) => boolean;
+  onTogglePlanMode?: () => void;
   onPasteFiles?: (files: File[]) => void;
   canSend: boolean;
   label: string;
@@ -59,6 +61,17 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       },
       handleDOMEvents: {
         keydown(view, event) {
+          if (current.current.onKeyDown) {
+            if (!(view.composing || event.isComposing || event.keyCode === 229) && current.current.onKeyDown(event)) {
+              return true;
+            }
+          }
+          if (event.key === "Tab" && event.shiftKey && current.current.onTogglePlanMode) {
+            if (view.composing || event.isComposing || event.keyCode === 229) return false;
+            event.preventDefault();
+            current.current.onTogglePlanMode();
+            return true;
+          }
           if (event.key !== "Enter") return false;
           // Let the IME confirm text without running ProseMirror's Enter commands or sending.
           if (view.composing || event.isComposing || event.keyCode === 229) return true;
@@ -110,10 +123,21 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   useEffect(() => {
     if (!editor || props.value === lastValue.current) return;
     lastValue.current = props.value;
-    editor.commands.setContent(props.value, { contentType: "markdown", emitUpdate: false });
+    if (props.value.endsWith(" ") && !props.value.includes("\n")) {
+      editor.commands.setContent({
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: props.value }] }],
+      }, { emitUpdate: false });
+    } else {
+      editor.commands.setContent(props.value, { contentType: "markdown", emitUpdate: false });
+    }
     // Accepted sends and externally restored drafts start a fresh undo history.
+    const doc = editor.state.doc;
     editor.view.updateState(EditorState.create({
-      schema: editor.schema, doc: editor.state.doc, plugins: editor.state.plugins,
+      schema: editor.schema,
+      doc,
+      selection: TextSelection.atEnd(doc),
+      plugins: editor.state.plugins,
     }));
   }, [editor, props.value]);
 

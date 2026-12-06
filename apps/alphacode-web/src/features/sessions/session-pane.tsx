@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, type ComponentProps } from "react";
+import { useNavigate } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { PromptInput } from "@/components/ai-elements/prompt-input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -7,6 +8,7 @@ import { sessionErrorMessage } from "./api";
 import { SessionApproval } from "./session-approval";
 import { SessionQueue } from "./session-queue";
 import { SessionRetry } from "./session-retry";
+import { SlashCommandPalette, useSlashCommandPalette, type SlashPaletteAction } from "./slash-command-palette";
 import type { SessionWorkspace } from "./use-session-workspace";
 import { presentNotice } from "@/i18n/presentation";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,80 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const isWelcome = workspace.isWelcome;
   const view = workspace.history.data;
   const connectionLabel = workspace.connected ? t("sessions:connected") : workspace.history.connection === "error" ? t("sessions:connectionFailed") : workspace.history.connection === "reconnecting" ? t("sessions:reconnecting") : t("sessions:connecting");
+  const navigate = useNavigate();
+  const skillsProjectId = view?.session.projectId ?? (selectedFolder?.path ? selectedFolder.id : undefined);
+  const canSendCommand = !workspace.actions.pending && !workspace.actions.controlling && !workspace.submitting
+    && (workspace.isLocal ? true : workspace.connected && Boolean(view?.state.canSend) && !view?.state.closing && !view?.state.settingsSaving);
+
+  const handleSlashAction = useCallback((action: SlashPaletteAction) => {
+    switch (action.kind) {
+      case "plan":
+        workspace.updateDraft({ text: "" });
+        workspace.changeInteractionMode("plan");
+        workspace.focusComposer();
+        break;
+      case "build":
+        workspace.updateDraft({ text: "" });
+        workspace.changeInteractionMode("default");
+        workspace.focusComposer();
+        break;
+      case "diff":
+        workspace.updateDraft({ text: "" });
+        workspace.setDiffSheetOpen(true);
+        break;
+      case "review":
+        workspace.updateDraft({ text: "" });
+        void workspace.send(t("sessions:git.reviewPrompt"));
+        break;
+      case "init":
+        workspace.updateDraft({ text: "" });
+        void workspace.send(t("sessions:git.initPrompt"));
+        break;
+      case "compact":
+        workspace.updateDraft({ text: "" });
+        void workspace.send("/compact");
+        break;
+      case "memory":
+        workspace.updateDraft({ text: "" });
+        void workspace.send("/memory");
+        break;
+      case "new":
+        workspace.updateDraft({ text: "" });
+        workspace.newSession(selectedFolder?.id);
+        break;
+      case "fork":
+        if (!workspace.isLocal) {
+          workspace.updateDraft({ text: "" });
+          void workspace.forkSession(selectedSessionId);
+        }
+        break;
+      case "insert":
+        workspace.updateDraft({ text: action.text });
+        workspace.focusComposer();
+        break;
+      case "navigate":
+        workspace.updateDraft({ text: "" });
+        void navigate(action.path);
+        break;
+    }
+  }, [workspace, selectedFolder?.id, selectedSessionId, navigate, t]);
+
+  const handleReplaceDraft = useCallback((text: string) => {
+    workspace.updateDraft({ text });
+    workspace.focusComposer();
+  }, [workspace]);
+
+  const slashPalette = useSlashCommandPalette({
+    draftText: draft.text,
+    projectId: skillsProjectId,
+    isLocal: workspace.isLocal,
+    busy: workspace.busy,
+    canSendCommand,
+    canChangePermission: workspace.canChangePermission,
+    interactionMode: workspace.interactionMode,
+    onExecute: handleSlashAction,
+    onReplaceDraft: handleReplaceDraft,
+  });
   const composer = <>
     {workspace.busy && view?.state.modelActivity?.retry && <SessionRetry retry={view.state.modelActivity.retry}
       disabled={!workspace.connected || workspace.actions.controlling || !view.requestId || view.state.phase === "stopping"}
@@ -45,21 +121,41 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       {workspace.actions.pending?.status === "uncertain" && <Button size="sm" variant="outline" disabled={!workspace.connected} onClick={workspace.actions.retry}>{t("sessions:retrySend")}</Button>}
     </div>}
     {view?.state.approval && <SessionApproval approval={view.state.approval}
-      disabled={!workspace.connected || workspace.actions.controlling || !view.approvalId} onAnswer={workspace.actions.approve} />}
+      disabled={!workspace.connected || workspace.actions.controlling || !view.approvalId} onAnswer={workspace.actions.approve}
+      onAllowAuto={workspace.permissionMode === "ask" ? workspace.approveWithAuto : undefined} />}
     <SessionQueue key={selectedSessionId} requests={view?.state.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling}
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
     <PromptInput key={`composer-${selectedSessionId}`} draft={draft} onChange={workspace.updateDraft} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
       folder={isWelcome ? selectedFolder : undefined}
+      onEditorKeyDown={slashPalette.handleKeyDown}
+      composerOverlay={
+        <SlashCommandPalette
+          open={slashPalette.open}
+          items={slashPalette.items}
+          activeIndex={slashPalette.activeIndex}
+          loadingSkills={slashPalette.loadingSkills}
+          untrustedSkillCount={slashPalette.untrustedSkillCount}
+          onDismiss={slashPalette.dismiss}
+          onManageSkills={() => handleSlashAction({ kind: "navigate", path: "/skills" })}
+          onHover={slashPalette.setActiveIndex}
+          onSelect={slashPalette.selectItem}
+        />
+      }
       projectPicker={isWelcome && (selectedFolder || (!workspace.projects.isPending && !workspace.index.isPending)) ? <ProjectPicker folders={workspace.folders.filter(folder => folder.path)} selectedId={selectedFolder?.path ? selectedFolder.id : undefined} onSelect={workspace.selectProject}
         onCreate={() => workspace.setProjectDialogOpen(true)} disabled={Boolean(workspace.submitting)} /> : undefined}
       showContextUsage={Boolean(view?.state.messages.length)}
       contextUsage={view?.state.contextUsage ?? (selectedSession?.local ? selectedFolder?.defaultContext : undefined)}
+      sessionUsage={view?.state.sessionUsage}
+      interactionMode={workspace.interactionMode} onTogglePlanMode={workspace.togglePlanMode}
       permissionMode={workspace.permissionMode} onPermissionChange={workspace.changePermission}
       canChangePermission={workspace.canChangePermission} permissionSaving={workspace.actions.permissionSaving || Boolean(view?.state.settingsSaving)}
+      modelId={workspace.modelId} providerId={workspace.providerId} reasoningEffort={workspace.reasoningEffort}
+      onModelChange={workspace.changeModel} onReasoningEffortChange={workspace.changeReasoningEffort}
+      modelSaving={workspace.actions.modelSaving || Boolean(view?.state.settingsSaving)}
       onSend={() => void workspace.send()} canSend={workspace.canSend} busy={workspace.busy} submitting={workspace.submitting} uploading={workspace.uploading}
       onCancel={workspace.actions.cancel} canCancel={workspace.connected && !workspace.actions.controlling && Boolean(view?.requestId) && view?.state.phase !== "stopping"}
-      status={isWelcome ? "" : !workspace.connected ? connectionLabel : workspace.busy ? view?.state.phase === "stopping" ? t("sessions:stopping") : "" : view?.state.canSend ? "" : t("sessions:unavailable")} />
+      status={isWelcome ? "" : !workspace.connected ? connectionLabel : workspace.busy && view?.state.phase === "stopping" ? t("sessions:stopping") : ""} />
   </>;
 
   return <>
@@ -88,7 +184,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         </HistoryColumn>}
         {workspace.history.data?.state.error && <HistoryColumn role="status" className="py-2 text-xs leading-[1.5] text-status-danger">{presentNotice(t, workspace.history.data.state.notice, workspace.history.data.state.error)}</HistoryColumn>}
         {workspace.history.isPending ? <HistoryLoading /> : selectedSession?.historyLoaded && (
-          <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity} /></Suspense>
+          <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity}
+            canMutateHistory={workspace.canChangePermission}
+            onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex }) : undefined}
+            onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }) : undefined} /></Suspense>
         )}
       </div>
       <HistoryColumn className="pt-2.5 pb-5">{composer}</HistoryColumn>

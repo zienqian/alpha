@@ -29,6 +29,7 @@ interface SessionSidebarProps {
   onNewSession: (folderId?: string) => void;
   onRenameSession: (id: string, title: string) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
+  onForkSession?: (id: string) => Promise<void>;
   creatingIds: Record<string, boolean>;
   loading: boolean;
   refreshing: boolean;
@@ -43,7 +44,7 @@ interface SessionSidebarProps {
   onAddToCanvas?: (id: string) => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -219,7 +220,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                               <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && selectedSessionId === session.id} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
-                                onRename={onRenameSession} onDelete={onDeleteSession} />
+                                onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} />
                               {(session.status === "running" || completed.has(session.id)) && <span role="img"
                                 aria-label={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
                                 title={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}

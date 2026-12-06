@@ -13,6 +13,7 @@ import { isLanguagePreference } from "@/i18n/locale";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 import { getMemorySettings, memorySettingsQueryKey, updateMemorySettings } from "./memory-api";
+import { ProvidersSettingsSection } from "./providers-settings";
 
 const selectClass = "h-8 w-full shrink-0 rounded-lg text-base font-medium text-foreground sm:w-40 md:text-xs";
 
@@ -106,11 +107,16 @@ export function SettingsPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: "theme" | "language" | "memory") => {
+  const matches = (field: "theme" | "language" | "memory" | "providers") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
-      ...(field === "memory" ? [
+      ...(field === "providers" ? [
+        t("settings:providers.sectionTitle", { lng }),
+        t("settings:providers.defaultModelLabel", { lng }),
+        t("settings:providers.addProvider", { lng }),
+        t("settings:providers.syncHint", { lng }),
+      ] : field === "memory" ? [
         t("settings:preferences", { lng }), t("settings:memory.label", { lng }), t("settings:memory.description", { lng }),
       ] : [
         t("settings:preferences", { lng }), t("settings:system", { lng }),
@@ -123,7 +129,8 @@ export function SettingsPage() {
   const showTheme = matches("theme");
   const showLanguage = matches("language");
   const showMemory = matches("memory");
-  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory);
+  const showProviders = matches("providers");
+  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders);
 
   async function handleMemoryToggle(enabled: boolean) {
     if (memorySaving) return;
@@ -245,6 +252,8 @@ export function SettingsPage() {
           </div>}
         </div>
       </section>}
+
+      {showProviders && <ProvidersSettingsSection />}
 
       {resultCount === 0 && <Empty className="mt-8 rounded-2xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
         <EmptyHeader>

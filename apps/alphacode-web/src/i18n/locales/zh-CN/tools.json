@@ -1,6 +1,7 @@
 {
   "approval": "工具执行审批",
   "allowOnce": "允许一次",
+  "allowAndAuto": "允许并切自动",
   "deny": "拒绝",
   "activity": "工具活动",
   "allow": "允许执行 {{toolName}}？",

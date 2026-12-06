@@ -10,6 +10,8 @@ import { HistoryNavigation } from "@/components/history-navigation";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
 import { SessionPage } from "@/features/sessions/session-page";
 import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
+import { type GitScope } from "@/features/sessions/git-api";
+import { WorkspaceDiffSidebar } from "@/features/sessions/workspace-diff-sheet";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
 import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
@@ -44,12 +46,12 @@ function WorkspaceLayout() {
     const viewTitle = alfiOpen
       ? t("workspace:alfi")
       : settingsOpen
-        ? t("settings:title")
-        : skillsOpen
-          ? t("skills:market.title")
-          : workspace.isWelcome
-            ? t("workspace:title")
-            : selectedSession?.title?.trim() || t("sessions:new");
+      ? t("settings:title")
+      : skillsOpen
+        ? t("skills:market.title")
+        : workspace.isWelcome
+          ? t("workspace:title")
+          : selectedSession?.title?.trim() || t("sessions:new");
     document.title = `${viewTitle} · AlphaCode`;
   }, [alfiOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
@@ -57,6 +59,9 @@ function WorkspaceLayout() {
     if (location.pathname !== pathname) void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
   };
   const returnToSession = () => workspace.selectSession(selectedSessionId);
+  const gitScope: GitScope | undefined = !workspace.isLocal
+    ? { kind: "session", id: selectedSessionId }
+    : (selectedFolder?.path ? { kind: "project", id: selectedFolder.id } : undefined);
 
   return <SidebarProvider mobileMode="inline" className="workspace-shell h-dvh min-h-0 overflow-hidden"
     style={{ "--sidebar-width": "var(--workspace-sidebar-width, 16.5rem)", "--sidebar-width-icon": "3.5rem" } as CSSProperties}>
@@ -66,7 +71,7 @@ function WorkspaceLayout() {
     <SessionSidebar
       folders={folders} selectedSessionId={selectedSessionId} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
-      onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} creatingIds={workspace.creatingIds}
+      onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} creatingIds={workspace.creatingIds}
       onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
       onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
       onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
@@ -95,10 +100,19 @@ function WorkspaceLayout() {
           </div>
         ) : null}
       </header>
-      <div className="workspace-surface flex min-h-0 flex-1 flex-col overflow-hidden" data-docking={canvasOpen || undefined}>
-        <Suspense fallback={<div role="status" aria-label={t("common:loading")} className="space-y-3 p-6"><Skeleton className="h-5 w-24 rounded-md" /><Skeleton className="h-4 max-w-sm rounded-md" /></div>}>
-          <Outlet context={workspace} />
-        </Suspense>
+      <div className="workspace-surface flex min-h-0 flex-1 flex-row overflow-hidden" data-docking={canvasOpen || undefined}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Suspense fallback={<div role="status" aria-label={t("common:loading")} className="space-y-3 p-6"><Skeleton className="h-5 w-24 rounded-md" /><Skeleton className="h-4 max-w-sm rounded-md" /></div>}>
+            <Outlet context={workspace} />
+          </Suspense>
+        </div>
+        <WorkspaceDiffSidebar
+          open={sessionOpen && workspace.diffSheetOpen && Boolean(gitScope)}
+          onClose={() => workspace.setDiffSheetOpen(false)}
+          scope={gitScope}
+          selectedPath={workspace.diffSelectedPath}
+          onSelectPath={workspace.setDiffSelectedPath}
+        />
       </div>
     </SidebarInset>
   </SidebarProvider>;

@@ -84,6 +84,8 @@
 }
 .session-canvas .flexlayout__tab_toolbar { gap: 2px; padding-right: 2px; }
 .session-canvas .flexlayout__tab_toolbar [data-slot="button"],
+.session-canvas .flexlayout__tab_toolbar [data-slot="popover-trigger"],
+.session-canvas .flexlayout__tab_toolbar [data-slot="tooltip-trigger"],
 .session-canvas .flexlayout__tab_toolbar_button,
 .session-canvas .flexlayout__tab_button_overflow {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;

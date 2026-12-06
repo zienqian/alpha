@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { actionErrorMessage, createProject, createSession, deleteProject, SessionApiError, uploadSessionFiles, type ChatAttachment, type PermissionMode, type ProjectInfo, type SessionInfo, type SessionView } from "@/features/sessions/api";
+import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type SessionInfo, type SessionView } from "@/features/sessions/api";
 import { useSessionActions } from "@/features/sessions/use-session-actions";
 import { useProjectsQuery, useSessionQuery, useSessionsQuery } from "@/features/sessions/queries";
 import { groupSessions, sessionFromView, type Session } from "@/features/sessions/types";
@@ -26,6 +26,10 @@ export interface SessionDraft {
   text: string;
   attachments: DraftAttachment[];
   permissionMode?: PermissionMode;
+  interactionMode?: InteractionMode;
+  modelId?: string;
+  providerId?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 const defaultDraftFolderId = "local-default-workspace";
@@ -48,7 +52,7 @@ export function useSessionWorkspace(paneId?: string) {
   const { localSessions, setLocalSessions, setSelectedSessionId, selection, creating, creatingIds, setCreatingIds,
     creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects, openedProjects, setOpenedProjects,
-    projectDialogOpen, setProjectDialogOpen, replacements, setReplacements, focusTarget, setFocusTarget } = shared;
+    projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, replacements, setReplacements, focusTarget, setFocusTarget } = shared;
   const selectedSessionId = paneId ?? shared.selectedSessionId;
   const isLocal = localSessions.some((session) => session.id === selectedSessionId);
   const history = useSessionQuery(isLocal || deletedIds.has(selectedSessionId) ? undefined : selectedSessionId);
@@ -312,7 +316,12 @@ export function useSessionWorkspace(paneId?: string) {
 
   const connected = history.connection === "connected";
   const busy = Boolean(history.data?.state.busy);
+  const pendingAutoPermissionRef = useRef<string | null>(null);
   const permissionMode = isLocal ? draft.permissionMode ?? "ask" : history.data?.state.permissionMode;
+  const interactionMode: InteractionMode = isLocal ? draft.interactionMode ?? "default" : (history.data?.state.interactionMode ?? "default");
+  const modelId = isLocal ? draft.modelId : history.data?.modelId;
+  const providerId = isLocal ? draft.providerId : history.data?.state.providerId;
+  const reasoningEffort = isLocal ? draft.reasoningEffort ?? "off" : (history.data?.state.reasoningEffort ?? "off");
   const canChangePermission = !creatingIds[selectedSessionId] && !actions.pending && !actions.controlling
     && (isLocal || connected && Boolean(history.data?.state.canSend)
       && !busy && !history.data?.state.queuedRequests?.length && !history.data?.state.closing && !history.data?.state.settingsSaving && !history.data?.state.approval);
@@ -320,6 +329,78 @@ export function useSessionWorkspace(paneId?: string) {
     if (!canChangePermission) return;
     if (isLocal) updateDraft({ permissionMode: mode });
     else void actions.setPermissionMode(selectedSessionId, mode);
+  }
+  function changeInteractionMode(mode: InteractionMode) {
+    if (!canChangePermission) return;
+    if (isLocal) updateDraft({ interactionMode: mode });
+    else void actions.setInteractionMode(selectedSessionId, mode);
+  }
+  function togglePlanMode() {
+    changeInteractionMode(interactionMode === "plan" ? "default" : "plan");
+  }
+  function changeModel(nextModelId: string, nextProviderId?: string, presetEffort?: ReasoningEffort) {
+    if (!canChangePermission) return;
+    const cleaned = nextModelId.trim();
+    if (!cleaned) return;
+    if (isLocal) {
+      updateDraft({
+        modelId: cleaned,
+        providerId: nextProviderId === undefined ? draft.providerId : (nextProviderId.trim() || undefined),
+        ...(presetEffort ? { reasoningEffort: presetEffort } : {}),
+      });
+    } else {
+      void actions.setModel(selectedSessionId, cleaned, nextProviderId).then(ok => {
+        if (ok && presetEffort) void actions.setReasoningEffort(selectedSessionId, presetEffort);
+      });
+    }
+  }
+  function changeReasoningEffort(effort: ReasoningEffort) {
+    if (!canChangePermission) return;
+    if (isLocal) updateDraft({ reasoningEffort: effort });
+    else void actions.setReasoningEffort(selectedSessionId, effort);
+  }
+  function approveWithAuto() {
+    if (!isLocal && permissionMode === "ask") {
+      pendingAutoPermissionRef.current = selectedSessionId;
+    }
+    actions.approve(true);
+  }
+  useEffect(() => {
+    if (pendingAutoPermissionRef.current !== selectedSessionId) return;
+    if (isLocal || busy || !connected || !history.data?.state.canSend || history.data?.state.closing || history.data?.state.settingsSaving || history.data?.state.approval) return;
+    pendingAutoPermissionRef.current = null;
+    if (permissionMode === "ask") {
+      void actions.setPermissionMode(selectedSessionId, "auto");
+    }
+  }, [selectedSessionId, isLocal, busy, connected, history.data?.state.canSend, history.data?.state.closing, history.data?.state.settingsSaving, history.data?.state.approval, permissionMode, actions]);
+
+  async function forkSession(targetSessionId: string, options?: ForkSessionOptions) {
+    if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return;
+    const forker = gateway.fork ?? forkSessionApi;
+    const forked = await forker(targetSessionId, options);
+    client.setQueryData(sessionKeys.detail(forked.session.id), forked);
+    client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => [
+      forked.session,
+      ...(previous ?? []).filter(info => info.id !== forked.session.id),
+    ]);
+    void client.invalidateQueries({ queryKey: sessionKeys.list });
+    selectSession(forked.session.id, false);
+    requestFocus(forked.session.id);
+  }
+
+  async function rewindSession(targetSessionId: string, options: RewindSessionOptions) {
+    if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return;
+    const rewinder = gateway.rewind ?? rewindSessionApi;
+    const result = await rewinder(targetSessionId, options);
+    client.setQueryData(sessionKeys.detail(targetSessionId), result.view);
+    void client.invalidateQueries({ queryKey: sessionKeys.list });
+    if (result.rewoundPrompt) {
+      setDrafts(previous => ({
+        ...previous,
+        [targetSessionId]: { ...(previous[targetSessionId] ?? emptyDraft), text: result.rewoundPrompt },
+      }));
+    }
+    requestFocus(targetSessionId);
   }
   const hasDraftContent = Boolean(draft.text.trim() || draft.attachments.length > 0);
   const canSend = !deletedIds.has(selectedSessionId) && hasDraftContent && !uploadingIds[selectedSessionId] && !actions.pending
@@ -398,10 +479,16 @@ export function useSessionWorkspace(paneId?: string) {
     }
   }
 
-  async function send() {
-    if (!canSend || creating.current.has(selectedSessionId) || uploading.current.has(selectedSessionId)) return;
-    const attachments = draft.attachments;
-    const input = draft.text;
+  async function send(overrideInput?: string) {
+    const input = overrideInput ?? draft.text;
+    const attachments = overrideInput !== undefined ? [] : draft.attachments;
+    const canSubmit = overrideInput !== undefined
+      ? Boolean(input.trim()) && !deletedIds.has(selectedSessionId) && !uploadingIds[selectedSessionId] && !actions.pending
+        && !actions.controlling && !creatingIds[selectedSessionId] && (isLocal ? !localSession?.folderId || Boolean(selectedFolder) : connected
+          && Boolean(history.data?.state.canQueue || (!busy && history.data?.state.canSend))
+          && !history.data?.state.closing && !history.data?.state.settingsSaving)
+      : canSend;
+    if (!canSubmit || creating.current.has(selectedSessionId) || uploading.current.has(selectedSessionId)) return;
     if (!isLocal) {
       const attachmentIds = await uploadDraftAttachments(selectedSessionId, attachments);
       if (!attachmentIds) return;
@@ -433,6 +520,9 @@ export function useSessionWorkspace(paneId?: string) {
       // Apply the draft's displayed choice before admitting its first message.
       // A failed save keeps the draft in the new session and never starts a run.
       if (!await actions.setPermissionMode(id, draft.permissionMode ?? "ask")) return;
+      if (draft.interactionMode === "plan" && !await actions.setInteractionMode(id, "plan")) return;
+      if (draft.modelId && !await actions.setModel(id, draft.modelId, draft.providerId ?? "")) return;
+      if (draft.reasoningEffort && draft.reasoningEffort !== "off" && !await actions.setReasoningEffort(id, draft.reasoningEffort)) return;
       const attachmentIds = await uploadDraftAttachments(id, attachments);
       if (!attachmentIds) return;
       await actions.send(id, input, attachmentIds.length ? attachmentIds : undefined);
@@ -459,9 +549,12 @@ export function useSessionWorkspace(paneId?: string) {
   }, [selectedSessionId, localSessions, drafts, creatingIds, actions.canRefresh, paneId]);
 
   return { folders, selectedFolder, selectedSession, selectedSessionId, selectSession, draft, updateDraft, addFiles, replacements, deletedIds,
-    projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen,
-    newSession, renameSession, deleteSession, creatingIds, focusRequest, isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
+    projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath,
+    newSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
     permissionMode, canChangePermission, changePermission,
+    interactionMode, changeInteractionMode, togglePlanMode,
+    modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,
+    forkSession, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
     submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",
     actionError: uploadErrors[selectedSessionId] ?? actions.error ?? (creationErrors[selectedSessionId] ? t("errors:create") : undefined) };

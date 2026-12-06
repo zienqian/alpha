@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { InputGroupButton } from "@/components/ui/input-group";
-import type { ContextUsage } from "./api";
+import type { ContextUsage, SessionUsage } from "./api";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +20,7 @@ export function formatTokens(value: number): string {
 }
 
 // https://ui.shadcn.com/docs/ai-elements/radix/context
-export function ContextUsageIndicator({ usage }: { usage?: ContextUsage }) {
+export function ContextUsageIndicator({ usage, sessionUsage }: { usage?: ContextUsage; sessionUsage?: SessionUsage }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
@@ -61,13 +61,13 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage }) {
         {percent}
       </InputGroupButton>
     </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={10} collisionPadding={12}
+      <PopoverContent side="top" align="end" sideOffset={8} collisionPadding={12}
         aria-labelledby={headingId}
         onPointerEnter={enter} onPointerLeave={leave}
         onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => { event.preventDefault(); if (pinned.current) trigger.current?.focus(); }}
         onEscapeKeyDown={() => { pinned.current = false; trigger.current?.focus(); }}
-        className="workspace-popover z-50 w-76 max-w-[calc(100vw-24px)] p-4 text-popover-foreground outline-none">
+        className="w-76 max-w-[calc(100vw-24px)] rounded-2xl p-4">
         <div className="flex items-baseline justify-between gap-3 text-[0.8125rem]">
           <h2 id={headingId} className="font-medium text-foreground">{t("sessions:context.used")} <span className="ms-1 font-normal text-muted-foreground tabular-nums">{percent}</span></h2>
           <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{tokens ? `~${formatTokens(tokens.total)}` : "—"} / {limit ? formatTokens(limit) : "—"}</span>
@@ -84,6 +84,23 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage }) {
             <dd className="font-mono text-xs text-foreground tabular-nums">{tokens ? `~${formatTokens(tokens[key] ?? 0)}` : "—"}</dd>
           </div>)}
         </dl>
+        {sessionUsage && (sessionUsage.totalTokens > 0 || sessionUsage.turns > 0) && (
+          <div className="mt-3 space-y-1 border-t border-separator pt-2.5 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium text-foreground">{t("sessions:context.sessionUsage")}</span>
+              <span className="font-mono text-muted-foreground tabular-nums">
+                {t("sessions:context.sessionTurns", { count: sessionUsage.turns })}
+              </span>
+            </div>
+            <p className="font-mono text-muted-foreground tabular-nums">
+              {t("sessions:context.sessionTokens", {
+                input: formatTokens(sessionUsage.inputTokens),
+                output: formatTokens(sessionUsage.outputTokens),
+                total: formatTokens(sessionUsage.totalTokens),
+              })}
+            </p>
+          </div>
+        )}
         {(usage?.compaction?.status === "start" || usage?.inputBudget !== undefined) && (
           <div className="mt-3 space-y-1 border-t border-separator pt-2.5 text-xs leading-[1.45] text-muted-foreground">
             {usage?.compaction?.status === "start" && <p role="status">{t("sessions:context.compacting")}</p>}

@@ -4,6 +4,15 @@ import type { Notice, LocalResult } from "@/i18n/presentation";
 // Browser-owned projections of server/protocol.ts and chat/contracts.ts.
 // Keep this module free of CLI, runtime and Bun imports.
 export type PermissionMode = "ask" | "auto" | "full";
+export type InteractionMode = "default" | "plan";
+export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+
+export interface SessionUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  turns: number;
+}
 
 export interface ModelActivity {
   id: string;
@@ -109,6 +118,10 @@ export interface SessionView {
     settingsSaving: boolean;
     phase: string;
     permissionMode: PermissionMode;
+    interactionMode?: InteractionMode;
+    reasoningEffort?: ReasoningEffort;
+    providerId?: string;
+    sessionUsage?: SessionUsage;
     approval?: {
       name: string;
       preview: { type: "command"; shell: string; cwd: string; command: string } | { type: "tool" };
@@ -217,6 +230,28 @@ export const answerApproval = (id: string, requestId: string, approvalId: string
   requestJson(`${sessionPath(id)}/approval`, AbortSignal.timeout(15_000), { requestId, approvalId, allow });
 export const setPermissionMode = (id: string, mode: PermissionMode) =>
   requestJson<SessionView>(`${sessionPath(id)}/permission`, AbortSignal.timeout(15_000), { mode });
+export const setSessionModel = (id: string, modelId: string, providerId?: string) =>
+  requestJson<SessionView>(`${sessionPath(id)}/model`, AbortSignal.timeout(15_000), {
+    modelId,
+    ...(providerId !== undefined ? { providerId } : {}),
+  });
+export const setSessionReasoning = (id: string, effort: ReasoningEffort) =>
+  requestJson<SessionView>(`${sessionPath(id)}/reasoning`, AbortSignal.timeout(15_000), { effort });
+export const setSessionInteractionMode = (id: string, mode: InteractionMode) =>
+  requestJson<SessionView>(`${sessionPath(id)}/interaction-mode`, AbortSignal.timeout(15_000), { mode });
+export interface ForkSessionOptions {
+  readonly title?: string;
+  readonly upToUserMessageId?: string;
+  readonly turnCount?: number;
+}
+export interface RewindSessionOptions {
+  readonly beforeUserMessageId?: string;
+  readonly turnIndex?: number;
+}
+export const forkSession = (id: string, options?: ForkSessionOptions) =>
+  requestJson<SessionView>(`${sessionPath(id)}/fork`, AbortSignal.timeout(30_000), options ?? {});
+export const rewindSession = (id: string, options: RewindSessionOptions) =>
+  requestJson<{ view: SessionView; rewoundPrompt: string }>(`${sessionPath(id)}/rewind`, AbortSignal.timeout(30_000), options);
 
 export function actionErrorMessage(t: Translate, error: unknown) {
   if (error instanceof SessionApiError) {

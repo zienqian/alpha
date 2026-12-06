@@ -14,6 +14,7 @@ import { createSecurity, fail, jsonBody, requiredString, secret } from "./securi
 import { createSkillRoutes } from "./skills";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
 import { sessionFile } from "./files";
+import { readWorkspaceGitSnapshot } from "./git";
 import { artifactDocument, artifactForPath, documentWrites } from './artifacts';
 import { documentResponse } from "./document-response";
 import {
@@ -97,6 +98,7 @@ export async function startServer(options: ServerOptions) {
   const entries = new Map<string, Entry>();
   const opening = new Map<string, Promise<Entry>>();
   const managing = new Set<string>();
+  const rewinding = new Set<string>();
   const removingProjects = new Set<string>();
   const creatingProjects = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -513,6 +515,26 @@ export async function startServer(options: ServerOptions) {
         }
         return sessionFile(config.workspaceRoot, url);
       }
+      const projectGitMatch = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
+      if (projectGitMatch?.[1]) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const projectId = decodeURIComponent(projectGitMatch[1]);
+        if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+        const config = registry.configs.get(projectId);
+        if (!config) return fail(404, "PROJECT_NOT_FOUND");
+        return Response.json(await readWorkspaceGitSnapshot(config.workspaceRoot));
+      }
+      const sessionGitMatch = /^\/api\/sessions\/([^/]+)\/git$/.exec(path);
+      if (sessionGitMatch?.[1]) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const id = decodeURIComponent(sessionGitMatch[1]);
+        const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
+        const projectId = entry?.projectId ?? saved?.projectId;
+        const workspaceRoot = entry?.chat.workspaceRoot ?? saved?.config.workspaceRoot;
+        if (!projectId || !workspaceRoot) return fail(404, "SESSION_NOT_FOUND");
+        if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+        return Response.json(await readWorkspaceGitSnapshot(workspaceRoot));
+      }
       const projectMatch = /^\/api\/projects\/([^/]+)$/.exec(path);
       if (projectMatch?.[1]) {
         if (request.method !== "DELETE") return fail(405, "METHOD_NOT_ALLOWED");
@@ -607,7 +629,14 @@ export async function startServer(options: ServerOptions) {
         if (managing.has(id)) fail(409, "SESSION_BUSY");
         if (removingProjects.has(entry.projectId)) fail(409, "PROJECT_BUSY");
         if (request.method === "GET" && !action) return Response.json(snapshot(entry));
-        if (request.method === "GET" && action === "events") { server.timeout(request, 0); return stream(() => snapshot(entry), request.signal, () => entries.get(id) === entry); }
+        if (request.method === "GET" && action === "events") {
+          server.timeout(request, 0);
+          return stream(
+            () => snapshot(entries.get(id) ?? entry),
+            request.signal,
+            () => entries.has(id) || rewinding.has(id),
+          );
+        }
         if (request.method !== "POST") fail(405, "METHOD_NOT_ALLOWED");
         const body = await jsonBody(request);
         if (removingProjects.has(entry.projectId) || entries.get(id) !== entry) fail(409, "PROJECT_BUSY");
@@ -760,6 +789,7 @@ export async function startServer(options: ServerOptions) {
       return fail(409, "SESSION_BUSY");
     }
     managing.add(id);
+    rewinding.add(id);
     try {
       const projectId = entry.projectId;
       const key = { namespace: projectId, id };
@@ -797,8 +827,11 @@ export async function startServer(options: ServerOptions) {
       if (!cas.applied) return fail(409, "SESSION_CONFLICT");
       await clearContextCheckpoints(id, projectId);
       const reopened = await createEntry(projectId, id);
+      rewinding.delete(id);
+      changed();
       return Response.json({ view: snapshot(reopened), rewoundPrompt });
     } finally {
+      rewinding.delete(id);
       managing.delete(id);
     }
   }

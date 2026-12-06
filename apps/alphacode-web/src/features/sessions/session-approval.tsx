@@ -6,8 +6,11 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import type { SessionView } from "@/features/sessions/api";
 
 // https://ui.shadcn.com/docs/ai-elements/radix/confirmation — Item + CodeBlock approval card.
-export function SessionApproval({ approval, disabled, onAnswer }: {
-  approval: NonNullable<SessionView["state"]["approval"]>; disabled: boolean; onAnswer: (allow: boolean) => void;
+export function SessionApproval({ approval, disabled, onAnswer, onAllowAuto }: {
+  approval: NonNullable<SessionView["state"]["approval"]>;
+  disabled: boolean;
+  onAnswer: (allow: boolean) => void;
+  onAllowAuto?: () => void;
 }) {
   const { t } = useTranslation();
   const commandPreview = approval.preview.type === "command" ? approval.preview : undefined;
@@ -28,6 +31,9 @@ export function SessionApproval({ approval, disabled, onAnswer }: {
           </ItemContent>
           <ItemActions className="ms-auto">
             <Button size="sm" variant="outline" disabled={disabled} onClick={() => onAnswer(false)}>{t("tools:deny")}</Button>
+            {onAllowAuto && (
+              <Button size="sm" variant="outline" disabled={disabled} onClick={onAllowAuto}>{t("tools:allowAndAuto")}</Button>
+            )}
             <Button size="sm" disabled={disabled} onClick={() => onAnswer(true)}>{t("tools:allowOnce")}</Button>
           </ItemActions>
         </div>

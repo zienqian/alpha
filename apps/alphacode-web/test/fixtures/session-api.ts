@@ -12,6 +12,26 @@ export function mockSessionApi() {
     autoDream: true,
     memoryDir: "/tmp/alphacode-memory",
   };
+  let providerCatalog: {
+    defaultModelId?: string;
+    defaultProviderId?: string;
+    presetModels: Array<{ id: string; label?: string; reasoningEffort?: string }>;
+    providers: Array<{
+      id: string;
+      name: string;
+      adapter: "openai-completions" | "openai-responses" | "anthropic-messages";
+      baseURL: string;
+      authKind: "env" | "stored" | "none";
+      apiKeyEnv?: string;
+      authConfigured: boolean;
+      maskedKey?: string;
+      models: Array<{ id: string; label?: string; reasoningEffort?: string }>;
+    }>;
+  } = {
+    defaultModelId: "offline-model",
+    presetModels: [{ id: "offline-model", label: "Default" }],
+    providers: [],
+  };
   const infos: SessionInfo[] = demoFolders.flatMap((folder) => folder.sessions.map((session) => ({
     id: session.id, projectId: folder.id, workspaceRoot: folder.path, title: session.title,
     updatedAt: "2026-11-09T01:00:00.000Z", status: "ready",
@@ -61,6 +81,197 @@ export function mockSessionApi() {
     if (override) return override(init);
     const parsedUrl = new URL(path, "http://localhost");
     const pathname = parsedUrl.pathname;
+    if (pathname === "/api/settings/default-model" && init.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { modelId: string; providerId?: string };
+      providerCatalog = {
+        ...providerCatalog,
+        defaultModelId: body.modelId,
+        defaultProviderId: body.providerId && body.providerId !== "default" ? body.providerId : undefined,
+      };
+      return Response.json(providerCatalog);
+    }
+    if (pathname === "/api/settings/providers/discover" && init.method === "POST") {
+      return Response.json({ models: ["deepseek-chat", "deepseek-reasoner"] });
+    }
+    if (pathname === "/api/settings/providers") {
+      if ((init.method ?? "GET") === "GET") return Response.json(providerCatalog);
+      if (init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as {
+          id: string;
+          name?: string;
+          adapter?: "openai-completions" | "openai-responses" | "anthropic-messages";
+          baseURL: string;
+          authKind?: "env" | "stored" | "none";
+          apiKeyEnv?: string;
+          apiKey?: string;
+          models?: Array<{ id: string; label?: string }>;
+          setDefaultModelId?: string;
+        };
+        const existing = providerCatalog.providers.find(item => item.id === body.id);
+        const maskedKey = body.apiKey
+          ? `${body.apiKey.slice(0, 4)}…${body.apiKey.slice(-4)}`
+          : existing?.maskedKey;
+        const models = [...(body.models ?? existing?.models ?? [])];
+        if (body.setDefaultModelId && !models.some(item => item.id === body.setDefaultModelId)) {
+          models.unshift({ id: body.setDefaultModelId });
+        }
+        const entry = {
+          id: body.id,
+          name: body.name || body.id,
+          adapter: body.adapter ?? "openai-completions",
+          baseURL: body.baseURL,
+          authKind: body.authKind ?? "none",
+          ...(body.apiKeyEnv ? { apiKeyEnv: body.apiKeyEnv } : {}),
+          authConfigured: body.authKind === "none" ? true : body.authKind === "stored" ? Boolean(maskedKey) : true,
+          ...(body.authKind === "stored" && maskedKey ? { maskedKey } : {}),
+          models,
+        };
+        providerCatalog = {
+          ...providerCatalog,
+          ...(body.setDefaultModelId ? { defaultModelId: body.setDefaultModelId, defaultProviderId: body.id } : {}),
+          providers: [...providerCatalog.providers.filter(item => item.id !== body.id), entry],
+        };
+        return Response.json(providerCatalog, { status: existing ? 200 : 201 });
+      }
+    }
+    const providerModelMatch = /^\/api\/settings\/providers\/([^/]+)\/models(?:\/(.+))?$/.exec(pathname);
+    if (providerModelMatch?.[1]) {
+      const targetProviderId = decodeURIComponent(providerModelMatch[1]);
+      const targetModelId = providerModelMatch[2] ? decodeURIComponent(providerModelMatch[2]) : undefined;
+      if (!targetModelId && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { id: string; label?: string };
+        if (targetProviderId === "default") {
+          providerCatalog = {
+            ...providerCatalog,
+            presetModels: [...providerCatalog.presetModels.filter(item => item.id !== body.id), body],
+          };
+        } else {
+          providerCatalog = {
+            ...providerCatalog,
+            providers: providerCatalog.providers.map(item => item.id === targetProviderId
+              ? { ...item, models: [...item.models.filter(m => m.id !== body.id), body] }
+              : item),
+          };
+        }
+        return Response.json(providerCatalog, { status: 201 });
+      }
+      if (targetModelId && init.method === "DELETE") {
+        if (targetProviderId === "default") {
+          providerCatalog = {
+            ...providerCatalog,
+            presetModels: providerCatalog.presetModels.filter(item => item.id !== targetModelId),
+          };
+        } else {
+          providerCatalog = {
+            ...providerCatalog,
+            providers: providerCatalog.providers.map(item => item.id === targetProviderId
+              ? { ...item, models: item.models.filter(m => m.id !== targetModelId) }
+              : item),
+          };
+        }
+        return Response.json(providerCatalog);
+      }
+    }
+    const providerDeleteMatch = /^\/api\/settings\/providers\/([^/]+)$/.exec(pathname);
+    if (providerDeleteMatch?.[1] && init.method === "DELETE") {
+      const targetProviderId = decodeURIComponent(providerDeleteMatch[1]);
+      providerCatalog = {
+        ...providerCatalog,
+        defaultProviderId: providerCatalog.defaultProviderId === targetProviderId ? undefined : providerCatalog.defaultProviderId,
+        providers: providerCatalog.providers.filter(item => item.id !== targetProviderId),
+      };
+      return Response.json(providerCatalog);
+    }
+    const gitMatch = /^\/api\/(sessions|projects)\/([^/]+)\/git$/.exec(pathname);
+    if (gitMatch?.[1] && gitMatch[2] && (init.method ?? "GET") === "GET") {
+      return Response.json({
+        isGitRepo: true,
+        workspaceRoot: "/repo/alpha",
+        branch: "main",
+        headSha: "7300453",
+        clean: false,
+        totalAdditions: 18,
+        totalDeletions: 4,
+        truncated: false,
+        files: [
+          {
+            path: "src/app.tsx",
+            status: "modified",
+            staged: false,
+            unstaged: true,
+            additions: 12,
+            deletions: 4,
+            diff: [
+              "diff --git a/src/app.tsx b/src/app.tsx",
+              "--- a/src/app.tsx",
+              "+++ b/src/app.tsx",
+              "@@ -10,4 +10,6 @@",
+              " export function App() {",
+              "-  return <OldView />;",
+              "+  return <NewView />;",
+              " }",
+            ].join("\n"),
+          },
+          {
+            path: "src/features/git-api.ts",
+            status: "untracked",
+            staged: false,
+            unstaged: true,
+            additions: 6,
+            deletions: 0,
+            diff: [
+              "--- /dev/null",
+              "+++ b/src/features/git-api.ts",
+              "@@ -0,0 +1,2 @@",
+              "+export const ready = true;",
+            ].join("\n"),
+          },
+        ],
+      });
+    }
+    if (pathname === "/api/skills" && (init.method ?? "GET") === "GET") {
+      return Response.json({
+        projects: projects.map(project => ({ id: project.projectId, name: project.name, path: project.workspaceRoot, trusted: true })),
+        directories: [],
+        skills: [
+          {
+            name: "review-pr",
+            description: "Review local git changes and highlight bugs",
+            filePath: "/repo/.agents/skills/review-pr/SKILL.md",
+            directoryId: "project-local",
+            source: "project",
+            kind: "local",
+            status: "available",
+            userInvocable: true,
+            disableModelInvocation: false,
+            argumentHint: "[base-branch]",
+          },
+          {
+            name: "better-ui",
+            description: "Polish layout, contrast and typography",
+            filePath: "/home/test/.alphacode/skills/better-ui/SKILL.md",
+            directoryId: "user-local",
+            source: "user",
+            kind: "local",
+            status: "available",
+            userInvocable: true,
+            disableModelInvocation: false,
+          },
+          {
+            name: "hidden-internal",
+            description: "Model-only internal helper",
+            filePath: "/home/test/.alphacode/skills/hidden-internal/SKILL.md",
+            directoryId: "user-local",
+            source: "user",
+            kind: "local",
+            status: "available",
+            userInvocable: false,
+            disableModelInvocation: false,
+          },
+        ],
+        diagnostics: [],
+      });
+    }
     if (pathname === "/api/settings/memory") {
       if ((init.method ?? "GET") === "GET") {
         return Response.json({ ...memorySettings });
@@ -131,10 +342,85 @@ export function mockSessionApi() {
       }
       return Response.json({ attachments: created }, { status: 201 });
     }
-    const action = /^\/api\/sessions\/([^/]+)\/(requests|cancel|approval|permission|queue)$/.exec(path);
+    const action = /^\/api\/sessions\/([^/]+)\/(requests|cancel|approval|permission|interaction-mode|model|reasoning|fork|rewind|queue)$/.exec(path);
     if (action?.[1]) {
       const current = view(action[1]);
       const body = JSON.parse(String(init.body));
+      if (action[2] === "interaction-mode") {
+        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        current.state = { ...current.state, interactionMode: body.mode };
+        publish(current.session.id);
+        return Response.json(current);
+      }
+      if (action[2] === "fork") {
+        if (current.state.busy || current.state.settingsSaving) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        let messages = [...current.state.messages];
+        if (typeof body.upToUserMessageId === "string" && body.upToUserMessageId) {
+          const idx = messages.findIndex(m => m.role === "user" && (m.id === body.upToUserMessageId || m.sourceId === body.upToUserMessageId));
+          if (idx >= 0) messages = messages.slice(0, idx);
+        } else if (typeof body.turnCount === "number") {
+          let seenUsers = 0;
+          const cutoff = messages.findIndex(m => {
+            if (m.role !== "user") return false;
+            seenUsers++;
+            return seenUsers > body.turnCount;
+          });
+          if (cutoff >= 0) messages = messages.slice(0, cutoff);
+        }
+        const newId = crypto.randomUUID();
+        const forked: SessionView = {
+          ...current,
+          sequence: 1,
+          session: {
+            ...current.session,
+            id: newId,
+            title: body.title || `${current.session.title || "New session"} (fork)`,
+            updatedAt: new Date().toISOString(),
+          },
+          state: { ...current.state, messages },
+        };
+        infos.unshift(forked.session);
+        views.set(newId, forked);
+        return Response.json(forked, { status: 201 });
+      }
+      if (action[2] === "rewind") {
+        if (current.state.busy || current.state.settingsSaving) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        const messages = [...current.state.messages];
+        let cutIdx = -1;
+        if (typeof body.beforeUserMessageId === "string" && body.beforeUserMessageId) {
+          cutIdx = messages.findIndex(m => m.role === "user" && (m.id === body.beforeUserMessageId || m.sourceId === body.beforeUserMessageId));
+        }
+        if (cutIdx < 0 && typeof body.turnIndex === "number") {
+          let userCount = 0;
+          cutIdx = messages.findIndex(m => {
+            if (m.role !== "user") return false;
+            if (userCount === body.turnIndex) return true;
+            userCount++;
+            return false;
+          });
+        }
+        if (cutIdx < 0) return Response.json({ code: "MESSAGE_NOT_FOUND" }, { status: 404 });
+        const rewoundPrompt = messages[cutIdx]?.text ?? "";
+        current.state = { ...current.state, messages: messages.slice(0, cutIdx) };
+        publish(current.session.id);
+        return Response.json({ view: current, rewoundPrompt });
+      }
+      if (action[2] === "model") {
+        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        current.modelId = String(body.modelId);
+        if (body.providerId !== undefined) {
+          const trimmed = String(body.providerId).trim();
+          current.state = { ...current.state, providerId: trimmed && trimmed !== "default" ? trimmed : undefined };
+        }
+        publish(current.session.id);
+        return Response.json(current);
+      }
+      if (action[2] === "reasoning") {
+        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        current.state = { ...current.state, reasoningEffort: body.effort };
+        publish(current.session.id);
+        return Response.json(current);
+      }
       if (action[2] === "queue") {
         const queue = [...(current.state.queuedRequests ?? [])];
         const index = queue.findIndex(item => item.requestId === body.requestId);

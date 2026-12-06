@@ -1,5 +1,5 @@
 import {
-  answerApproval, cancelRequest, deleteSession, getSession, listSessions, renameSession, searchSessions, sendRequest, sessionPath, setPermissionMode, updateQueue, uploadSessionFiles,
+  answerApproval, cancelRequest, deleteSession, forkSession, getSession, listSessions, renameSession, rewindSession, searchSessions, sendRequest, sessionPath, setPermissionMode, setSessionInteractionMode, setSessionModel, setSessionReasoning, updateQueue, uploadSessionFiles,
 } from "@/features/sessions/api";
 import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { SessionGateway } from "@/features/sessions/application/session-gateway";
@@ -18,6 +18,11 @@ export const httpSessionGateway: SessionGateway = {
   updateQueue,
   answerApproval,
   setPermissionMode,
+  setModel: setSessionModel,
+  setReasoningEffort: setSessionReasoning,
+  setInteractionMode: setSessionInteractionMode,
+  fork: forkSession,
+  rewind: rewindSession,
   subscribeIndex: (receive, signal) => subscribeSnapshots("/api/events", receive, signal),
   subscribeSession: (id, receive, signal, connection) =>
     subscribeSnapshots(`${sessionPath(id)}/events`, receive, signal, connection),

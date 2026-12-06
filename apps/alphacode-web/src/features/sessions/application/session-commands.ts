@@ -1,4 +1,4 @@
-import type { PermissionMode, QueueAction, SessionView } from "@/features/sessions/api";
+import type { InteractionMode, PermissionMode, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { isUncertainSubmission, type SessionActionError } from "@/features/sessions/domain/errors";
 import { hasAdvanced, type PendingRequest } from "@/features/sessions/domain/request";
 import type { SessionGateway } from "./session-gateway";
@@ -8,6 +8,7 @@ export interface SessionCommandState {
   error?: SessionActionError;
   controlling: boolean;
   permissionSaving?: boolean;
+  modelSaving?: boolean;
 }
 
 export interface SessionCommandCache {
@@ -27,7 +28,7 @@ export class SessionCommands {
   private readonly listeners = new Set<() => void>();
 
   constructor(
-    private readonly gateway: Pick<SessionGateway, "get" | "send" | "cancel" | "answerApproval" | "setPermissionMode" | "updateQueue">,
+    private readonly gateway: Pick<SessionGateway, "get" | "send" | "cancel" | "answerApproval" | "setPermissionMode" | "updateQueue" | "setModel" | "setReasoningEffort" | "setInteractionMode">,
     private readonly cache: SessionCommandCache,
     private readonly onAccepted: (id: string, input: string, attachmentIds?: readonly string[]) => void,
   ) {}
@@ -153,6 +154,67 @@ export class SessionCommands {
     } finally {
       this.controlling.delete(id);
       this.update(id, { controlling: false, permissionSaving: false });
+    }
+  }
+
+  async setModel(id: string, modelId: string, providerId?: string): Promise<boolean> {
+    const view = this.cache.get(id);
+    if (!view || !this.gateway.setModel || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
+      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
+    const normalizedProvider = providerId === undefined ? view.state.providerId : (providerId.trim() || undefined);
+    if (view.modelId === modelId && view.state.providerId === normalizedProvider) return true;
+    this.controlling.add(id);
+    this.update(id, { controlling: true, modelSaving: true, error: undefined });
+    try {
+      this.cache.write(await this.gateway.setModel(id, modelId, providerId));
+      return this.cache.get(id)?.modelId === modelId;
+    } catch (cause) {
+      this.update(id, { error: { cause } });
+      await this.refresh(id).catch(() => undefined);
+      return false;
+    } finally {
+      this.controlling.delete(id);
+      this.update(id, { controlling: false, modelSaving: false });
+    }
+  }
+
+  async setReasoningEffort(id: string, effort: ReasoningEffort): Promise<boolean> {
+    const view = this.cache.get(id);
+    if (!view || !this.gateway.setReasoningEffort || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
+      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
+    if ((view.state.reasoningEffort ?? "off") === effort) return true;
+    this.controlling.add(id);
+    this.update(id, { controlling: true, modelSaving: true, error: undefined });
+    try {
+      this.cache.write(await this.gateway.setReasoningEffort(id, effort));
+      return (this.cache.get(id)?.state.reasoningEffort ?? "off") === effort;
+    } catch (cause) {
+      this.update(id, { error: { cause } });
+      await this.refresh(id).catch(() => undefined);
+      return false;
+    } finally {
+      this.controlling.delete(id);
+      this.update(id, { controlling: false, modelSaving: false });
+    }
+  }
+
+  async setInteractionMode(id: string, mode: InteractionMode): Promise<boolean> {
+    const view = this.cache.get(id);
+    if (!view || !this.gateway.setInteractionMode || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
+      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
+    if ((view.state.interactionMode ?? "default") === mode) return true;
+    this.controlling.add(id);
+    this.update(id, { controlling: true, modelSaving: true, error: undefined });
+    try {
+      this.cache.write(await this.gateway.setInteractionMode(id, mode));
+      return (this.cache.get(id)?.state.interactionMode ?? "default") === mode;
+    } catch (cause) {
+      this.update(id, { error: { cause } });
+      await this.refresh(id).catch(() => undefined);
+      return false;
+    } finally {
+      this.controlling.delete(id);
+      this.update(id, { controlling: false, modelSaving: false });
     }
   }
 

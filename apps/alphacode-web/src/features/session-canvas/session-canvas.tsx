@@ -3,7 +3,9 @@ import { Actions, I18nLabel, Layout, TabNode, TabSetNode, type Action, type ITab
 import { ChevronDown, ChevronLeft, ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SessionPane } from "@/features/sessions/session-pane";
+import { WorkspaceGitSummaryControls } from "@/features/sessions/workspace-diff-sheet";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
 import { SessionApiError } from "@/features/sessions/api";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
@@ -66,8 +68,15 @@ const DockedSession = memo(function DockedSession({ node, closeMissing, focus }:
 function CollapseButton({ node }: { node: TabSetNode }) {
   const { t } = useTranslation();
   const Icon = collapseAxis(node) === "vertical" ? ChevronLeft : ChevronUp;
-  return <Button variant="ghost" size="icon-sm" aria-label={t("sessions:canvas.collapse")} title={t("sessions:canvas.collapse")}
-    onClick={() => collapseGroup(node)}><Icon aria-hidden="true" /></Button>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={t("sessions:canvas.collapse")}
+          onClick={() => collapseGroup(node)}><Icon aria-hidden="true" /></Button>
+      </TooltipTrigger>
+      <TooltipContent>{t("sessions:canvas.collapse")}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export default function SessionCanvas({ workspace }: { workspace: SessionWorkspace }) {
@@ -229,7 +238,12 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
         </button>)}
       </div> : null}
     </div>;
-    if (!isCollapsed(node)) values.buttons.push(<CollapseButton key="collapse" node={node} />);
+    if (!isCollapsed(node)) {
+      const selectedTab = node.getSelectedNode();
+      const tabSessionId = selectedTab instanceof TabNode ? sessionIdOf(selectedTab) : undefined;
+      values.buttons.push(<WorkspaceGitSummaryControls key="git-summary" sessionId={tabSessionId} />);
+      values.buttons.push(<CollapseButton key="collapse" node={node} />);
+    }
   }, [focus, t]);
   const translate = useCallback((key: string) => {
     switch (key) {
