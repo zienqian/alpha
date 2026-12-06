@@ -1,5 +1,5 @@
 import { useTranslation } from "@/i18n/react";
-import { memo } from "react";
+import { memo, useMemo, useRef } from "react";
 import { MessageSquare } from "lucide-react";
 import { ChatMessage } from "@/components/ai-elements/message";
 import { ReplyProgress } from "@/components/ai-elements/chain-of-thought";
@@ -12,6 +12,8 @@ import type { Session } from "@/features/sessions/types";
 import { presentNote, presentLocalResult } from "@/i18n/presentation";
 import { ToolActivity } from "@/features/sessions/tool-message";
 import { buildSessionHistory } from "@/features/sessions/domain/history";
+import { buildSessionOutline } from "@/features/sessions/domain/outline";
+import { SessionOutline } from "@/features/sessions/session-outline";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
 import type { ModelActivity } from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
@@ -25,7 +27,20 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   modelActivity?: ModelActivity;
 }) {
   const { t } = useTranslation();
-  const { items, finalReplyIds, last, streamingReply, showProgress, empty } = buildSessionHistory(session.messages, busy, phase, connected);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const { items, finalReplyIds, last, streamingReply, showProgress, empty } = useMemo(
+    () => buildSessionHistory(session.messages, busy, phase, connected),
+    [session.messages, busy, phase, connected],
+  );
+  const outlineEntries = useMemo(
+    () => buildSessionOutline(items, finalReplyIds, {
+      messageText: message => message.localResult ? presentLocalResult(t, message.localResult) : message.content,
+      userFallback: t("sessions:userMessage"),
+      assistantFallback: t("sessions:assistantMessage"),
+      attachmentSummary: count => t("sessions:attachmentCount", { count }),
+    }),
+    [items, finalReplyIds, t],
+  );
   if (empty) {
     return (
       <Empty role="status">
@@ -39,7 +54,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   return (
     <MessageScrollerProvider autoScroll>
       <MessageScroller>
-        <MessageScrollerViewport tabIndex={0} aria-label={t("sessions:history")} className="scroll-pt-4">
+        <MessageScrollerViewport ref={viewportRef} tabIndex={0} aria-label={t("sessions:history")} className="scroll-pt-4">
           <MessageScrollerContent role="list" aria-label={t("sessions:messages")} className="mx-auto w-full max-w-[744px] gap-6 px-5 py-7 sm:px-8">
             {items.map((item) => (
               <MessageScrollerItem key={item.id} messageId={item.id} role="listitem">
@@ -59,6 +74,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
             </MessageScrollerItem>}
           </MessageScrollerContent>
         </MessageScrollerViewport>
+        <SessionOutline sessionId={session.id} entries={outlineEntries} viewportRef={viewportRef} />
         <MessageScrollerButton generating={busy && connected && phase !== "stopping" && phase !== "saving"} aria-label={t("sessions:scrollBottom")} className="size-8 rounded-full border border-border bg-background text-foreground shadow-sm hover:bg-muted dark:bg-card" />
       </MessageScroller>
     </MessageScrollerProvider>

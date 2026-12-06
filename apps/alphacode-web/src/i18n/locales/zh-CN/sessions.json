@@ -122,6 +122,13 @@
   "userMessage": "你的消息",
   "assistantMessage": "AlphaCode 的回复",
   "scrollBottom": "滚动到底部",
+  "outline": {
+    "label": "对话大纲",
+    "jumpToTurn": "第 {{index}} 轮：{{title}}",
+    "jumpToBookmarkedTurn": "第 {{index}} 轮（已加书签）：{{title}}",
+    "addBookmark": "添加书签",
+    "removeBookmark": "取消书签"
+  },
   "summary": "会话摘要",
   "closeSummary": "关闭会话摘要",
   "messageHistory": "消息记录",

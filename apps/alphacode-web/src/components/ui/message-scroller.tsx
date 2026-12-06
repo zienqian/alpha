@@ -25,7 +25,7 @@ function MessageScroller({
     <MessageScrollerPrimitive.Root
       data-slot="message-scroller"
       className={cn(
-        "group/message-scroller relative flex size-full min-h-0 flex-col overflow-hidden",
+        "group/message-scroller @container relative flex size-full min-h-0 flex-col overflow-hidden",
         className
       )}
       {...props}

@@ -162,6 +162,13 @@ export default interface Resources {
     "none": "No sessions",
     "notLoaded": "Not loaded",
     "openAttachment": "Open attachment {{name}}",
+    "outline": {
+      "addBookmark": "Bookmark turn",
+      "jumpToBookmarkedTurn": "Turn {{index}} (bookmarked): {{title}}",
+      "jumpToTurn": "Turn {{index}}: {{title}}",
+      "label": "Conversation outline",
+      "removeBookmark": "Remove bookmark"
+    },
     "placeholder": "Build with Alpha Code",
     "previewImage": "Preview image {{name}}",
     "queueCount_one": "{{count}} message queued · Will send after the current reply",

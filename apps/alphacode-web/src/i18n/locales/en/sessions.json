@@ -124,6 +124,13 @@
   "userMessage": "Your message",
   "assistantMessage": "AlphaCode reply",
   "scrollBottom": "Scroll to bottom",
+  "outline": {
+    "label": "Conversation outline",
+    "jumpToTurn": "Turn {{index}}: {{title}}",
+    "jumpToBookmarkedTurn": "Turn {{index}} (bookmarked): {{title}}",
+    "addBookmark": "Bookmark turn",
+    "removeBookmark": "Remove bookmark"
+  },
   "summary": "Session summary",
   "closeSummary": "Close session summary",
   "messageHistory": "Messages",
