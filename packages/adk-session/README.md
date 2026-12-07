@@ -103,7 +103,7 @@ bun run --filter @alpha/adk-session example
 bun run --filter @alpha/adk-session example --sqlite
 ```
 
-显式真实模型验证：`bun --env-file=.env.local apps/example-agent/integration/session-live.js`。它使用临时 SQLite，验证工具结果、关闭重开后的历史与重复请求去重，不在默认离线测试里执行。
+显式真实模型验证：`bun apps/example-agent/integration/session-live.js`（默认读取 `~/.alphacode/config.yaml`，也支持 `--config <path>`）。它使用临时 SQLite，验证工具结果、关闭重开后的历史与重复请求去重，不在默认离线测试里执行。
 
 [S2 Spec](../../docs/adk-session-s2-spec.md) · [S2 示例](../../docs/adk-session-example-s2.ts) · [S2 验收](../../docs/adk-session-s2-validation.md) · [Coding Agent 设计](../../docs/coding-agent-design-c1.html)
 

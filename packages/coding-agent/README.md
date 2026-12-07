@@ -157,6 +157,6 @@ AlphaCode 保留既有 Windows `local:<sha256(canonical cwd lowercase)>` 会话�
 
 ## 验证
 
-仓库根目录运行 `bun run build`、`bun run typecheck`、`bun run lint`、`bun run test`。测试使用临时目录、真实子进程和离线模型；真实模型探针为显式执行的 `bun --env-file=.env.local packages/coding-agent/integration/live.js`。
+仓库根目录运行 `bun run build`、`bun run typecheck`、`bun run lint`、`bun run test`。测试使用临时目录、真实子进程和离线模型；真实模型探针为显式执行的 `bun packages/coding-agent/integration/live.js`（默认读取 `~/.alphacode/config.yaml`，也支持 `--config <path>`）。
 
 [完整组合示例](../../docs/coding-agent-example-c1.ts) · [API 快照](../../docs/coding-agent-api-c1.d.ts) · [R3 评审](../../docs/coding-agent-refactor-review.html) · [本轮验证](../../docs/coding-agent-r3-validation.md)

@@ -1,3 +1,6 @@
+# Never auto-load .env files; use explicit YAML config files instead.
+env = false
+
 [run]
 # Run Node-shebang tools (Nx, ESLint, compiler launchers) with Bun too.
 bun = true

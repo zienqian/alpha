@@ -14,7 +14,7 @@ const forwardedArgs = doubleDashIndex === -1
 // Linked development commands must also work before any dist files exist.
 const child = Bun.spawn([
   process.execPath,
-  "--no-env-file", `--env-file=${path("../../../.env.local")}`,
+  "--no-env-file",
   `--config=${path("../../../bunfig.toml")}`,
   `--tsconfig-override=${path("../tsconfig.json")}`,
   "--conditions=alpha-source",

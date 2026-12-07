@@ -10,12 +10,10 @@ OpenTUI + React 终端编程 Agent。当前提供用户输入、Markdown 流式�
 
 ```powershell
 bun install --frozen-lockfile
-# 首次使用且尚无 .env.local 时：
-Copy-Item .env.example .env.local
 bun run dev
 ```
 
-`bun run dev` 直接运行应用和基础包源码，并监听 TUI 变化自动重启，无需预先 build。构建产物仍可通过 `bun run build` 后执行 `bun run start` 体验。启动器通过绝对路径读取仓库的 `.env.local` 和 TUI 配置，保持调用者当前目录。终端环境变量优先于 `.env.local`，两者都覆盖全局 YAML 默认配置。
+`bun run dev` 直接运行应用和基础包源码，并监听 TUI 变化自动重启，无需预先 build。构建产物仍可通过 `bun run build` 后执行 `bun run start` 体验。模型与服务配置统一读取 `~/.alphacode/config.yaml`（不会读取 `.env` 文件），终端环境变量仍可显式覆盖全局 YAML 默认配置。
 
 ## 本地 Server 与 Web
 

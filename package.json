@@ -21,7 +21,7 @@
     "start:server": "bun --no-env-file ./apps/alphacode-app-server/dist/main.js",
     "build:web": "bun run --cwd apps/alphacode-web build",
     "link:dev": "bun link --cwd apps/alphacode",
-    "start": "bun --env-file=.env.local ./apps/alphacode/dist/index.js",
+    "start": "bun --no-env-file ./apps/alphacode/dist/index.js",
     "build": "bun --bun run nx run-many -t build",
     "typecheck": "bun --bun run nx run-many -t typecheck",
     "lint": "bun --bun run nx run-many -t lint",

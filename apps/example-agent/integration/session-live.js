@@ -1,16 +1,36 @@
-// Explicit live probe, outside cached/offline tests. Run from the repo with --env-file=.env.local.
+// Explicit live probe, outside cached/offline tests. Reads ~/.alphacode/config.yaml (or --config <path>) by default.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createAgent, createTool } from '@alpha/adk/core';
 import { createSessionManager, createSessionPlugin } from '@alpha/adk-session';
 import { createSqliteSessionStore } from '@alpha/adk-session/sqlite';
 import { createProvider } from '@alpha/provider';
 
-const modelId = process.env.ADK_MODEL, baseURL = process.env.ADK_BASE_URL;
-const noAuth = process.env.ADK_AUTH === 'none', keyEnv = process.env.ADK_API_KEY_ENV ?? 'OPENAI_API_KEY';
+async function loadYamlDefaults() {
+  const idx = process.argv.indexOf('--config');
+  const file = idx !== -1 ? process.argv[idx + 1] : join(process.env.ALPHACODE_HOME || join(homedir(), '.alphacode'), 'config.yaml');
+  try {
+    const parsed = Bun.YAML.parse(await readFile(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return {};
+    return {
+      modelId: parsed.model?.id,
+      baseURL: parsed.provider?.options?.baseURL,
+      noAuth: parsed.provider?.options?.apiKey?.none === true,
+      keyEnv: parsed.provider?.options?.apiKey?.env,
+    };
+  } catch (err) {
+    if (idx === -1 && err?.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+const yaml = await loadYamlDefaults();
+const modelId = process.env.ADK_MODEL ?? yaml.modelId, baseURL = process.env.ADK_BASE_URL ?? yaml.baseURL;
+const noAuth = process.env.ADK_AUTH !== undefined ? process.env.ADK_AUTH === 'none' : Boolean(yaml.noAuth);
+const keyEnv = process.env.ADK_API_KEY_ENV ?? yaml.keyEnv ?? 'OPENAI_API_KEY';
 if (!modelId || !baseURL || (!noAuth && !process.env[keyEnv])) {
   console.log(JSON.stringify({ status: 'not_configured', verified: false })); process.exitCode = 2;
 } else {

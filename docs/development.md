@@ -24,7 +24,7 @@ bun run dev
 bun run link:dev
 ```
 
-随后在任意目标项目目录执行 `alphacode` 即可直接链接到当前仓库源码；更新代码后退出重开生效，`alphacode --watch` 支持源码变更自动重启。模型配置默认沿用仓库 `.env.local`（首次使用可参考 [`.env.example`](../.env.example)）。完整命令见 [AlphaCode CLI 文档](../apps/alphacode/README.md)。
+随后在任意目标项目目录执行 `alphacode` 即可直接链接到当前仓库源码；更新代码后退出重开生效，`alphacode --watch` 支持源码变更自动重启。模型与服务配置统一使用 `~/.alphacode/config.yaml`（项目禁用 `.env` 自动加载）。完整命令见 [AlphaCode CLI 文档](../apps/alphacode/README.md)。
 
 ### 桌面应用与 Web 工作区
 
@@ -109,16 +109,16 @@ bun run graph
 
 ## 模块联调与真实模型探针
 
-真实模型联调需单独配置并显式运行，不在默认测试或 Nx 缓存中执行。可在本地 `.env.local`（已忽略提交，模板见 [`.env.example`](../.env.example)）中配置端点、模型与认证方式：
+真实模型联调需单独配置并显式运行，不在默认测试或 Nx 缓存中执行。默认读取 `~/.alphacode/config.yaml`（或通过 `--config <path>` 指定 YAML 配置文件）：
 
 - **ADK**：[使用说明](../packages/adk/README.md) · [P0 Spec](./adk-p0-spec.md) · [P0 TODO](./adk-p0-todo.md) · [验收记录](./adk-p0-validation.md)
   - 离线示例：`bun run --filter @alpha/example-agent start`
-  - 真实闭环探针：`bun --env-file=.env.local packages/adk/integration/live.js`
+  - 真实闭环探针：`bun packages/adk/integration/live.js`
 - **Session**：[使用说明](../packages/adk-session/README.md) · [S2 Spec](./adk-session-s2-spec.md) · [S2 示例](./adk-session-example-s2.ts) · [验收记录](./adk-session-s2-validation.md)
   - 离线示例：`bun run --filter @alpha/adk-session example`（可追加 `--sqlite`）
-  - 真实模型验证：`bun --env-file=.env.local apps/example-agent/integration/session-live.js`
+  - 真实模型验证：`bun apps/example-agent/integration/session-live.js`
 - **Coding Agent**：[使用说明](../packages/coding-agent/README.md) · [R3 重构评审](./coding-agent-refactor-review.html) · [API 类型](./coding-agent-api-c1.d.ts) · [组合用例](./coding-agent-example-c1.ts) · [实现规格](./coding-agent-c1-spec.md) · [验收记录](./coding-agent-c1-validation.md)
-  - 真实修复探针：`bun --env-file=.env.local packages/coding-agent/integration/live.js`
+  - 真实修复探针：`bun packages/coding-agent/integration/live.js`
 - **Provider**：[使用说明](../packages/provider/README.md)
 - **Memory / Context / Artifact / Trace**：[Memory](../packages/adk-memory/README.md) · [Context](../packages/adk-context/README.md) · [Artifact](../packages/adk-artifact/README.md) · [Trace](../packages/adk-trace/README.md)
 

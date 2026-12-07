@@ -1,14 +1,37 @@
 // Opt-in live probe. Creates and changes only a validated temporary fixture.
+// Reads provider/model settings from --config <path> or ~/.alphacode/config.yaml by default.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createProvider } from '@alpha/provider';
 import { createSession, createSessionPlugin, createMemorySessionStore } from '@alpha/adk-session';
 import { createCodingAgent } from '../dist/index';
 
-const baseURL = process.env.ADK_BASE_URL, modelId = process.env.ADK_MODEL;
-if (!baseURL || !modelId) throw Error('Set ADK_BASE_URL and ADK_MODEL (or load .env.local).');
+async function loadYamlDefaults() {
+  const idx = process.argv.indexOf('--config');
+  const file = idx !== -1 ? process.argv[idx + 1] : join(process.env.ALPHACODE_HOME || join(homedir(), '.alphacode'), 'config.yaml');
+  try {
+    const parsed = Bun.YAML.parse(await readFile(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return {};
+    return {
+      modelId: parsed.model?.id,
+      baseURL: parsed.provider?.options?.baseURL,
+      noAuth: parsed.provider?.options?.apiKey?.none === true,
+      keyEnv: parsed.provider?.options?.apiKey?.env,
+    };
+  } catch (err) {
+    if (idx === -1 && err?.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+const yaml = await loadYamlDefaults();
+const baseURL = process.env.ADK_BASE_URL ?? yaml.baseURL;
+const modelId = process.env.ADK_MODEL ?? yaml.modelId;
+const noAuth = process.env.ADK_AUTH !== undefined ? process.env.ADK_AUTH === 'none' : Boolean(yaml.noAuth);
+const keyEnv = process.env.ADK_API_KEY_ENV ?? yaml.keyEnv ?? 'OPENAI_API_KEY';
+if (!baseURL || !modelId) throw Error('Configure ~/.alphacode/config.yaml (or pass --config / set ADK_BASE_URL and ADK_MODEL).');
 const started = Date.now(), root = await mkdtemp(join(tmpdir(), 'alpha-coding-live-'));
 const source = `exports.nextCursor = function nextCursor(items, limit, offset = 0) {\n  if (items.length <= limit) return undefined;\n  return offset + items.length;\n};\n`;
 const tests = `const test = require('bun:test').test;\nconst assert = require('node:assert/strict');\nconst {nextCursor} = require('./pagination.cjs');\ntest('empty page ends pagination', () => assert.equal(nextCursor([], 2, 0), undefined));\ntest('short page ends pagination', () => assert.equal(nextCursor(['a'], 2, 4), undefined));\ntest('full page advances the cursor', () => assert.equal(nextCursor(['a','b'], 2, 4), 6));\n`;
@@ -19,7 +42,7 @@ try {
   await writeFile(join(root, 'AGENTS.md'), 'Use bun:test. Preserve the tests. Make the smallest source fix.');
   const before = Bun.spawnSync([process.execPath, 'test', './pagination.test.cjs'], { cwd: root, windowsHide: true }); assert.equal(before.exitCode, 1);
   const model = createProvider({ providers: { local: {
-    adapter: 'openai-completions', options: { baseURL, apiKey: process.env.ADK_AUTH === 'none' ? { none: true } : { env: process.env.ADK_API_KEY_ENV ?? 'OPENAI_API_KEY' } },
+    adapter: 'openai-completions', options: { baseURL, apiKey: noAuth ? { none: true } : { env: keyEnv } },
     models: { coding: { id: modelId } },
   } } }).use('local', 'coding');
   session = await createSession({ store, namespace: 'coding-live', agentKey: `coding-c1:${root}` });

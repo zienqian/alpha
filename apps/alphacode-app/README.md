@@ -57,7 +57,7 @@ Electron 固定为 45.3.1，Electron Packager 固定为 20.3.0。
 - 如果 `PATH` 中已有用户安装的 CLI，安装入口保留现有命令，不覆盖文件或修改 PATH。
 - 没有独立 CLI 时，在用户的 `~/.alphacode/bin` 创建 App 启动器，并将此目录追加到用户 PATH。Windows 更新当前用户的 PATH；macOS/Linux 为 Bash、Zsh 或 Fish 添加启动配置，保留已有内容。
 - 启动器每次运行都会重新查找独立 CLI。即使后来安装 CLI，或 App 启动器排在 PATH 前面，也会优先调用用户的 CLI，并保留参数、工作目录和退出码；该 CLI 报错时直接返回错误。
-- 找不到独立 CLI 时，使用 App 自带 Bun、CLI 和依赖。CLI 与 App 使用相同的全局配置和会话数据库。发行版不会加载项目 `.env` 或仓库 `.env.local`。
+- 找不到独立 CLI 时，使用 App 自带 Bun、CLI 和依赖。CLI 与 App 使用相同的全局配置和会话数据库。发行版不会加载任何 `.env` 文件。
 
 也可以直接运行包内的 `resources/runtime/cli/alphacode.cmd`（Windows）或 `resources/runtime/cli/alphacode`（Linux）；macOS 位于 `AlphaCode.app/Contents/Resources/runtime/cli/alphacode`。移动 App 后重新执行菜单中的安装命令，可更新已有 App 启动器。删除 App 前可删除 `~/.alphacode/bin/alphacode.cmd` 或 `~/.alphacode/bin/alphacode`，并移除相应 PATH 项或带 `AlphaCode App terminal command` 注释的 Shell 配置段。
 

@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "bun --no-env-file ./bin/alphacode.ts --watch",
     "build": "bun run scripts/build.ts",
-    "start": "bun --env-file=../../.env.local run dist/index.js",
+    "start": "bun --no-env-file run dist/index.js",
     "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit",
     "lint": "bun --bun run eslint src scripts bin test",
     "test": "bun test ./test --timeout 30000",
