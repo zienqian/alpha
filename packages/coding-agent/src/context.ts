@@ -1,5 +1,6 @@
 import type { ToolContext } from '@alpha/adk/core';
 import type { CodingContext, CodingContextOptions, CodingEvent } from './contracts';
+import { createLocalHandsBackend } from './hands';
 import { selectShell } from './process/shell';
 import { failure, positive } from './internal';
 import { validateSkillMetadata } from './skills/read';
@@ -21,11 +22,15 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
   const commandTimeoutMs = options.commandTimeoutMs === null ? null : positive(options.commandTimeoutMs ?? 60000, 'COMMAND_TIMEOUT', 2_147_483_647);
   const artifacts = options.artifacts ? Object.freeze({ store: options.artifacts.store, scope: Object.freeze({ ...options.artifacts.scope }),
     maxOutputBytes: positive(options.artifacts.maxOutputBytes ?? maxArtifactBytes, 'ARTIFACT_LIMIT', maxArtifactBytes) }) : undefined;
+  const shell = options.hands
+    ? (options.hands.shell ?? null)
+    : selectShell({ configured: options.shell });
+  const hands = options.hands ?? createLocalHandsBackend(options.cwd, shell, fileAccess, commandTimeoutMs);
   return Object.freeze({
     artifacts, readContext: options.readContext ?? (artifacts ? request => artifacts.store.read(artifacts.scope, request) : undefined),
     skills,
     fileAccess, commandTimeoutMs,
-    cwd: options.cwd, shell: selectShell({ configured: options.shell }), data: options.appContext as C,
+    cwd: options.cwd, shell, hands, data: options.appContext as C,
     controls: Object.freeze({ policy: options.policy, approve: options.approve, onEvent: options.onEvent }),
     state: { budget, plans: new Map(), observations: new Map(), skillReads: new Map(), used: false },
   });

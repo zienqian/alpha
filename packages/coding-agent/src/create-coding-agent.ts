@@ -10,11 +10,11 @@ import { createSkillsPlugin } from './skills/plugin';
 import { buildCodingInstructions } from './instructions';
 
 export async function createCodingAgent<C = undefined>(options: CodingAgentOptions<C>): Promise<Agent<CodingContext<C>>> {
-  const { cwd: directory, shell, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, projectInstructions, plugins = [], instructions: extra, ...core } = options;
+  const { cwd: directory, shell, hands, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, projectInstructions, plugins = [], instructions: extra, ...core } = options;
   const tools = selectedTools ?? [...codingTools, readSkillTool, ...(readContext || artifacts ? [readContextTool] : [])];
   const hasReadSkillTool = tools.includes(readSkillTool);
-  const cwd = await canonicalCwd(directory);
-  const context = createCodingContext<C>({ cwd, shell, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, maxResultBytes: core.limits?.maxToolResultBytes } as CodingContextOptions<C>);
+  const cwd = hands ? directory : await canonicalCwd(directory);
+  const context = createCodingContext<C>({ cwd, shell, hands, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, maxResultBytes: core.limits?.maxToolResultBytes } as CodingContextOptions<C>);
   return createAgent<CodingContext<C>>({
     ...core,
     appContext: context,
@@ -24,7 +24,7 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
     plugins: [
       createCodingPlugin(context, hasReadSkillTool, tools.includes(readContextTool)),
       ...(hasReadSkillTool ? [createSkillsPlugin(context)] : []),
-      ...(projectInstructions === false ? [] : [createProjectInstructionsPlugin<CodingContext<C>>({ cwd, fileAccess: context.fileAccess, ...projectInstructions })]),
+      ...(projectInstructions === false || hands ? [] : [createProjectInstructionsPlugin<CodingContext<C>>({ cwd, fileAccess: context.fileAccess, ...projectInstructions })]),
       ...plugins,
     ],
   });

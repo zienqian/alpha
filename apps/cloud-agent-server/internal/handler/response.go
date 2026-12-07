@@ -8,6 +8,18 @@ import (
 	"cloud-agent-server/internal/middleware"
 )
 
+// Standard API error codes frozen in M0.
+const (
+	CodeInvalidArgument = "INVALID_ARGUMENT"
+	CodeUnauthorized    = "UNAUTHORIZED"
+	CodeForbidden       = "FORBIDDEN"
+	CodeNotFound        = "NOT_FOUND"
+	CodeConflict        = "CONFLICT"
+	CodeRateLimited     = "RATE_LIMITED"
+	CodeDBUnavailable   = "DB_UNAVAILABLE"
+	CodeInternalError   = "INTERNAL_ERROR"
+)
+
 type apiError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`

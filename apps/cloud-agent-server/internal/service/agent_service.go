@@ -9,18 +9,22 @@ import (
 )
 
 type CreateAgentInput struct {
-	Name         string
-	Description  string
-	Model        string
-	SystemPrompt string
+	Name           string
+	Description    string
+	Model          string
+	SystemPrompt   string
+	MaxSteps       int
+	ToolPolicyJSON string
 }
 
 type UpdateAgentInput struct {
-	Name         *string
-	Description  *string
-	Model        *string
-	SystemPrompt *string
-	Status       *model.AgentStatus
+	Name           *string
+	Description    *string
+	Model          *string
+	SystemPrompt   *string
+	MaxSteps       *int
+	ToolPolicyJSON *string
+	Status         *model.AgentStatus
 }
 
 type ListAgentsResult struct {
@@ -31,11 +35,11 @@ type ListAgentsResult struct {
 }
 
 type AgentService interface {
-	Create(ctx context.Context, input CreateAgentInput) (*model.Agent, error)
-	GetByID(ctx context.Context, id string) (*model.Agent, error)
-	List(ctx context.Context, limit, offset int) (*ListAgentsResult, error)
-	Update(ctx context.Context, id string, input UpdateAgentInput) (*model.Agent, error)
-	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, ownerID string, input CreateAgentInput) (*model.Agent, error)
+	GetByID(ctx context.Context, ownerID, id string) (*model.Agent, error)
+	List(ctx context.Context, ownerID string, limit, offset int) (*ListAgentsResult, error)
+	Update(ctx context.Context, ownerID, id string, input UpdateAgentInput) (*model.Agent, error)
+	Delete(ctx context.Context, ownerID, id string) error
 }
 
 type agentService struct {
@@ -46,13 +50,25 @@ func NewAgentService(repo repository.AgentRepository) AgentService {
 	return &agentService{repo: repo}
 }
 
-func (s *agentService) Create(ctx context.Context, input CreateAgentInput) (*model.Agent, error) {
+func (s *agentService) Create(ctx context.Context, ownerID string, input CreateAgentInput) (*model.Agent, error) {
+	maxSteps := input.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = 24
+	}
+	policyJSON := strings.TrimSpace(input.ToolPolicyJSON)
+	if policyJSON == "" {
+		policyJSON = "{}"
+	}
+
 	agent := &model.Agent{
-		Name:         strings.TrimSpace(input.Name),
-		Description:  strings.TrimSpace(input.Description),
-		Model:        strings.TrimSpace(input.Model),
-		SystemPrompt: input.SystemPrompt,
-		Status:       model.AgentStatusIdle,
+		OwnerID:        ownerID,
+		Name:           strings.TrimSpace(input.Name),
+		Description:    strings.TrimSpace(input.Description),
+		Model:          strings.TrimSpace(input.Model),
+		SystemPrompt:   input.SystemPrompt,
+		MaxSteps:       maxSteps,
+		ToolPolicyJSON: policyJSON,
+		Status:         model.AgentStatusIdle,
 	}
 	if err := s.repo.Create(ctx, agent); err != nil {
 		return nil, err
@@ -60,11 +76,11 @@ func (s *agentService) Create(ctx context.Context, input CreateAgentInput) (*mod
 	return agent, nil
 }
 
-func (s *agentService) GetByID(ctx context.Context, id string) (*model.Agent, error) {
-	return s.repo.GetByID(ctx, id)
+func (s *agentService) GetByID(ctx context.Context, ownerID, id string) (*model.Agent, error) {
+	return s.repo.GetByID(ctx, ownerID, id)
 }
 
-func (s *agentService) List(ctx context.Context, limit, offset int) (*ListAgentsResult, error) {
+func (s *agentService) List(ctx context.Context, ownerID string, limit, offset int) (*ListAgentsResult, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -75,7 +91,7 @@ func (s *agentService) List(ctx context.Context, limit, offset int) (*ListAgents
 		offset = 0
 	}
 
-	items, total, err := s.repo.List(ctx, limit, offset)
+	items, total, err := s.repo.List(ctx, ownerID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +104,8 @@ func (s *agentService) List(ctx context.Context, limit, offset int) (*ListAgents
 	}, nil
 }
 
-func (s *agentService) Update(ctx context.Context, id string, input UpdateAgentInput) (*model.Agent, error) {
-	agent, err := s.repo.GetByID(ctx, id)
+func (s *agentService) Update(ctx context.Context, ownerID, id string, input UpdateAgentInput) (*model.Agent, error) {
+	agent, err := s.repo.GetByID(ctx, ownerID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +122,16 @@ func (s *agentService) Update(ctx context.Context, id string, input UpdateAgentI
 	if input.SystemPrompt != nil {
 		agent.SystemPrompt = *input.SystemPrompt
 	}
+	if input.MaxSteps != nil && *input.MaxSteps > 0 {
+		agent.MaxSteps = *input.MaxSteps
+	}
+	if input.ToolPolicyJSON != nil {
+		policyJSON := strings.TrimSpace(*input.ToolPolicyJSON)
+		if policyJSON == "" {
+			policyJSON = "{}"
+		}
+		agent.ToolPolicyJSON = policyJSON
+	}
 	if input.Status != nil {
 		agent.Status = *input.Status
 	}
@@ -116,6 +142,6 @@ func (s *agentService) Update(ctx context.Context, id string, input UpdateAgentI
 	return agent, nil
 }
 
-func (s *agentService) Delete(ctx context.Context, id string) error {
-	return s.repo.Delete(ctx, id)
+func (s *agentService) Delete(ctx context.Context, ownerID, id string) error {
+	return s.repo.Delete(ctx, ownerID, id)
 }

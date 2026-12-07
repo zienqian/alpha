@@ -10,4 +10,6 @@ export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
+  ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
+  HandsCommandOptions, HandsBackend,
 } from './contracts';

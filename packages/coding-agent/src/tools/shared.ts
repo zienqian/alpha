@@ -2,7 +2,6 @@ import type { JsonObject, ToolContext } from '@alpha/adk/core';
 import type { CodingContext, CodingPlan, CodingToolResult } from '../contracts';
 import { callKey, emitCodingEvent } from '../context';
 import { codeOf, encode, failure, type OutputMode } from '../internal';
-import { writeFile } from '../files';
 import { saveFileArtifact } from '../file-artifacts';
 
 export type Prepare = (context: CodingContext, args: JsonObject, signal: AbortSignal) => Promise<CodingPlan> | CodingPlan;
@@ -22,7 +21,7 @@ export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'creat
   const plan = takePlan(ctx, kind);
   if (plan.rejected) return rejected(ctx, plan.rejected);
   if (!plan.write) throw failure('PLAN_MISSING');
-  const outcome = await writeFile(ctx.app.cwd, plan.write, ctx.signal, undefined, ctx.app.fileAccess);
+  const outcome = await ctx.app.hands.writeFile(plan.write, ctx.signal);
   if (outcome.status === 'unknown') throw failure(outcome.code);
   if (outcome.status === 'rejected') return rejected(ctx, outcome.code);
   ctx.app.state.observations.delete(plan.write.path);

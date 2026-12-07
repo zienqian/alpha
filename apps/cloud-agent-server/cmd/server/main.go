@@ -3,24 +3,35 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"cloud-agent-server/internal/auth"
+	"cloud-agent-server/internal/brainclient"
 	"cloud-agent-server/internal/config"
 	"cloud-agent-server/internal/database"
+	"cloud-agent-server/internal/eventbus"
 	"cloud-agent-server/internal/handler"
 	"cloud-agent-server/internal/logger"
-	"cloud-agent-server/internal/model"
+	"cloud-agent-server/internal/metrics"
+	"cloud-agent-server/internal/middleware"
+	"cloud-agent-server/internal/nodehub"
 	"cloud-agent-server/internal/repository"
 	"cloud-agent-server/internal/router"
 	"cloud-agent-server/internal/service"
 )
 
 func main() {
-	cfg, err := config.Load()
+	configPath := flag.String("config", "", "Path to YAML configuration file (defaults to config.yaml if present)")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		slog.Error("failed to load config", slog.Any("error", err))
 		os.Exit(1)
@@ -30,7 +41,8 @@ func main() {
 	log.Info("starting server",
 		slog.String("app", cfg.App.Name),
 		slog.String("env", cfg.App.Env),
-		slog.String("db_driver", cfg.Database.Driver),
+		slog.String("db", "postgres"),
+		slog.String("brain_url", cfg.Brain.URL),
 	)
 
 	db, err := database.New(cfg.Database, cfg.App.IsProduction())
@@ -45,20 +57,79 @@ func main() {
 	}()
 
 	if cfg.Database.AutoMigrate {
-		if err := db.AutoMigrate(&model.Agent{}); err != nil {
-			log.Error("failed to run auto-migrate", slog.Any("error", err))
+		migCtx, migCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := database.Migrate(migCtx, db)
+		migCancel()
+		if err != nil {
+			log.Error("failed to run database migrations", slog.Any("error", err))
 			os.Exit(1)
 		}
 	}
 
 	// Dependency wiring
-	agentRepo := repository.NewAgentRepository(db)
-	agentSvc := service.NewAgentService(agentRepo)
+	jwtMgr := auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTTTL)
+	reg := metrics.New()
+	limiter := middleware.NewRateLimiter(cfg.Limits.RateLimitRPS, cfg.Limits.RateLimitBurst)
 
-	engine := router.New(cfg, log, router.Handlers{
-		Health: handler.NewHealthHandler(db, cfg.App.Name),
-		Agent:  handler.NewAgentHandler(agentSvc),
+	userRepo := repository.NewUserRepository(db)
+	apiKeyRepo := repository.NewAPIKeyRepository(db)
+	agentRepo := repository.NewAgentRepository(db)
+	nodeRepo := repository.NewNodeRepository(db)
+	pairingRepo := repository.NewNodePairingRepository(db)
+	workspaceRepo := repository.NewWorkspaceRepository(db)
+	sessionRepo := repository.NewSessionRepository(db)
+	runRepo := repository.NewRunRepository(db)
+	msgRepo := repository.NewMessageRepository(db)
+	approvalRepo := repository.NewApprovalRepository(db)
+	eventRepo := repository.NewRunEventRepository(db)
+
+	hub := nodehub.New(log)
+	hub.AttachMetrics(reg)
+	bus := eventbus.New()
+	brain := brainclient.New(cfg.Brain.URL, cfg.Auth.InternalToken)
+
+	authSvc := service.NewAuthService(userRepo, apiKeyRepo, jwtMgr)
+	agentSvc := service.NewAgentService(agentRepo)
+	nodeSvc := service.NewNodeService(nodeRepo, pairingRepo, workspaceRepo, hub)
+	hub.AttachService(nodeSvc)
+
+	handsGatewayURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
+	sessionSvc := service.NewSessionService(service.SessionServiceDeps{
+		Log:              log,
+		Sessions:         sessionRepo,
+		Runs:             runRepo,
+		Messages:         msgRepo,
+		Approvals:        approvalRepo,
+		Events:           eventRepo,
+		Agents:           agentRepo,
+		Workspaces:       workspaceRepo,
+		Nodes:            nodeRepo,
+		NodeChecker:      hub,
+		Bus:              bus,
+		Brain:            brain,
+		Metrics:          reg,
+		HandsGatewayURL:  handsGatewayURL,
+		DailyTokenBudget: cfg.Limits.DailyTokenBudget,
 	})
+
+	engine := router.New(
+		cfg,
+		log,
+		router.Dependencies{
+			JWTManager:  jwtMgr,
+			AuthService: authSvc,
+			NodeHub:     hub,
+			Metrics:     reg,
+			RateLimiter: limiter,
+		},
+		router.Handlers{
+			Health:  handler.NewHealthHandler(db, cfg.App.Name),
+			Auth:    handler.NewAuthHandler(authSvc),
+			Agent:   handler.NewAgentHandler(agentSvc),
+			Node:    handler.NewNodeHandler(nodeSvc),
+			Session: handler.NewSessionHandler(sessionSvc),
+		},
+	)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Addr(),
@@ -87,6 +158,9 @@ func main() {
 	case sig := <-quit:
 		log.Info("shutdown signal received", slog.String("signal", sig.String()))
 	}
+
+	sessionSvc.Close()
+	hub.CloseAll()
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 	defer cancel()

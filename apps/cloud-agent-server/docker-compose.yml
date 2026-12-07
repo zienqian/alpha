@@ -1,0 +1,86 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-cloud_agent}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cloud_agent}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  cloud-brain:
+    build:
+      context: ../..
+      dockerfile: apps/cloud-brain/Dockerfile
+    restart: unless-stopped
+    environment:
+      BRAIN_HOST: 0.0.0.0
+      BRAIN_PORT: 8081
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-insecure-internal-token-change-me}
+      HANDS_GATEWAY_URL: http://cloud-agent-server:8080
+      ADK_PROVIDER_ADAPTER: ${ADK_PROVIDER_ADAPTER:-openai-completions}
+      ADK_BASE_URL: ${ADK_BASE_URL:-https://api.openai.com/v1}
+      ADK_API_KEY_ENV: ${ADK_API_KEY_ENV:-OPENAI_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+
+  cloud-agent-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cloud-brain:
+        condition: service_started
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    environment:
+      APP_NAME: cloud-agent-server
+      APP_ENV: ${APP_ENV:-development}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8080
+      SERVER_WRITE_TIMEOUT: 0s
+      DB_DSN: host=postgres user=${POSTGRES_USER:-postgres} password=${POSTGRES_PASSWORD:-postgres} dbname=${POSTGRES_DB:-cloud_agent} port=5432 sslmode=disable TimeZone=UTC
+      DB_AUTO_MIGRATE: "true"
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev-insecure-jwt-secret-change-me}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-insecure-internal-token-change-me}
+      BRAIN_URL: http://cloud-brain:8081
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-20}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-40}
+      DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-0}
+
+  # Optional cloud fallback sandbox node (start with: docker compose --profile sandbox up)
+  # Pair first or provide HANDSD_DEVICE_TOKEN from an approved node; add `runtime: runsc` on gVisor hosts.
+  cloud-sandbox:
+    profiles: ["sandbox"]
+    build:
+      context: .
+      dockerfile: Dockerfile.hands
+    restart: unless-stopped
+    depends_on:
+      - cloud-agent-server
+    environment:
+      HANDSD_SERVER_URL: http://cloud-agent-server:8080
+      HANDSD_DEVICE_TOKEN: ${HANDSD_DEVICE_TOKEN:-}
+      HANDSD_WORKSPACES: sandbox=/workspace
+    volumes:
+      - sandbox_workspace:/workspace
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  pg_data:
+  sandbox_workspace:

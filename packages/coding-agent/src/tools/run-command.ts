@@ -2,18 +2,17 @@ import { createTool, type ToolContext } from '@alpha/adk/core';
 import { z } from 'zod';
 import type { CodingContext, CommandInput } from '../contracts';
 import { emitCodingEvent } from '../context';
+import { resolveCodingPath } from '../hands';
 import { failure, relativePath } from '../internal';
-import { resolvePath } from '../files';
-import { runCommand } from '../process/run-command';
 import { captureCommandArtifacts } from '../command-artifacts';
 import { rejected, result, takePlan, type Prepare } from './shared';
 
 export const prepareCommand: Prepare = async (context, args) => {
   if (!context.shell) throw failure('SHELL_UNAVAILABLE');
   const cwd = context.fileAccess === 'host' ? (args.cwd as string | undefined) ?? '.' : relativePath((args.cwd as string | undefined) ?? '.', true);
-  const absoluteCwd = await resolvePath(context.cwd, cwd, false, true, context.fileAccess);
-  return { kind: 'command', args: { ...args, cwd: context.fileAccess === 'host' ? absoluteCwd : cwd },
-    preview: { type: 'command', command: args.command as string, cwd: absoluteCwd, shell: context.shell.path } };
+  const resolvedCwd = await resolveCodingPath(context, cwd, false, true);
+  return { kind: 'command', args: { ...args, cwd: context.fileAccess === 'host' ? resolvedCwd : cwd },
+    preview: { type: 'command', command: args.command as string, cwd: resolvedCwd, shell: context.shell.path } };
 };
 export const runCommandTool = createTool({
   name: 'run_command', effect: 'unknown',
@@ -28,11 +27,11 @@ export const runCommandTool = createTool({
     if (plan.rejected) return rejected(ctx, plan.rejected);
     const input: CommandInput = { command: plan.args.command as string, cwd: plan.args.cwd as string, timeoutMs: plan.args.timeoutMs as number | undefined };
     const artifacts = captureCommandArtifacts(ctx.app, ctx.runId, ctx.assistantId, ctx.callId);
-    const outcome = await runCommand(ctx.app.cwd, ctx.app.shell, input, {
+    const outcome = await ctx.app.hands.runCommand(input, {
       signal: ctx.signal, timeoutMs: ctx.app.commandTimeoutMs,
       captureOutput: artifacts.capture,
       onOutput: (channel, text) => emitCodingEvent(ctx.app, { type: 'command.output', runId: ctx.runId, callId: ctx.callId, channel, text }),
-    }, ctx.app.fileAccess);
+    });
     if (outcome.status !== 'not_started') ctx.app.state.observations.clear();
     const evidence = await artifacts.save(outcome);
     if (outcome.status === 'unknown') throw failure(outcome.code);

@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+# Unified Go handsd image for Cloud Sandbox fallback nodes (compatible with Docker + gVisor runsc).
+
+FROM golang:1.26-alpine AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/handsd ./cmd/handsd
+
+FROM alpine:3.21
+
+RUN apk add --no-cache bash ca-certificates git ripgrep \
+ && adduser -D -u 10001 sandbox \
+ && mkdir -p /workspace \
+ && chown -R sandbox:sandbox /workspace
+
+COPY --from=builder /out/handsd /usr/local/bin/handsd
+
+USER sandbox
+WORKDIR /workspace
+
+ENV HANDSD_WORKSPACES=sandbox=/workspace
+
+ENTRYPOINT ["/usr/local/bin/handsd", "run"]

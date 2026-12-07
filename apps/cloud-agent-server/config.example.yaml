@@ -1,0 +1,51 @@
+# Copy to config.yaml for local configuration (config.yaml is gitignored).
+# Run with: go run ./cmd/server --config config.yaml
+
+app:
+  name: cloud-agent-server
+  env: development # development | production
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  read_header_timeout: 10s
+  read_timeout: 30s
+  # 0s keeps long-lived SSE streams open
+  write_timeout: 0s
+  idle_timeout: 60s
+  shutdown_timeout: 10s
+
+# Auth & internal Brain/HandsGateway communication.
+# In production (app.env: production), both secrets must be >= 32 chars and non-default.
+auth:
+  jwt_secret: dev-insecure-jwt-secret-change-me
+  jwt_issuer: cloud-agent-server
+  jwt_ttl: 24h
+  internal_token: dev-insecure-internal-token-change-me
+
+# Shared Bun Cloud Brain (127.0.0.1 localhost)
+brain:
+  url: http://127.0.0.1:8081
+
+# Multi-tenant limits (0 disables a limit)
+limits:
+  rate_limit_rps: 20
+  rate_limit_burst: 40
+  daily_token_budget: 0
+
+# Logging (debug | info | warn | error)
+log:
+  level: info
+
+# CORS allowed origins (or ["*"])
+cors:
+  allow_origins:
+    - "*"
+
+# Database (PostgreSQL)
+database:
+  dsn: postgres://postgres:postgres@localhost:5432/cloud_agent?sslmode=disable
+  max_idle_conns: 10
+  max_open_conns: 50
+  conn_max_lifetime: 1h
+  auto_migrate: true

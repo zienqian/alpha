@@ -1,0 +1,15 @@
+# Copy to config.yaml for local configuration (config.yaml is gitignored).
+# Run with: bun run --cwd apps/cloud-brain dev -- --config config.yaml
+
+server:
+  host: 127.0.0.1
+  port: 8081
+
+internal_token: dev-insecure-internal-token-change-me
+hands_gateway_url: http://127.0.0.1:8080
+
+provider:
+  adapter: openai-completions # openai-completions | openai-responses | anthropic
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  no_auth: false

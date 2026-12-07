@@ -60,6 +60,7 @@ export interface CodingContext<C = unknown> {
   readonly fileAccess: FileAccess;
   readonly commandTimeoutMs: number | null;
   readonly shell: Shell | null;
+  readonly hands: HandsBackend;
   /** Caller-owned application data, separate from coding execution state. */
   readonly data: C;
   readonly controls: CodingControls;
@@ -84,6 +85,8 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly cwd: string;
   /** Host-selected executable, false disables commands; omitted selects a supported shell. */
   readonly shell?: string | false;
+  /** Optional pluggable execution backend (defaults to local filesystem + shell). */
+  readonly hands?: HandsBackend;
   readonly maxResultBytes?: number;
 };
 export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<C>>, 'model' | 'instructions' | 'appContext'> & AppOption<C> & CodingControls & CodingExecutionOptions & {
@@ -91,6 +94,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly cwd: string;
   /** Host-selected executable, false disables commands; omitted selects a supported shell. */
   readonly shell?: string | false;
+  /** Optional pluggable execution backend (e.g. remote HandsGateway client for cloud-brain). */
+  readonly hands?: HandsBackend;
   readonly model: LanguageModel;
   /** Appended to the coding preset's system instructions. */
   readonly instructions?: string;
@@ -127,3 +132,43 @@ export type CommandOutcome =
 export type CodingToolResult =
   | { readonly ok: true; readonly data: JsonObject }
   | { readonly ok: false; readonly code: string; readonly detail?: JsonObject };
+export interface ListFilesInput {
+  readonly path?: string;
+  readonly glob?: string;
+  readonly limit?: number;
+}
+export type ListFilesOutcome = {
+  readonly paths: readonly string[];
+  readonly truncated: boolean;
+};
+export interface SearchFilesInput {
+  readonly path?: string;
+  readonly query: string;
+  readonly glob?: string;
+  readonly limit?: number;
+}
+export type SearchFilesMatch = {
+  readonly path: string;
+  readonly line: number;
+  readonly text: string;
+};
+export type SearchFilesOutcome = {
+  readonly matches: readonly SearchFilesMatch[];
+  readonly truncated: boolean;
+};
+export interface HandsCommandOptions {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number | null;
+  readonly onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
+  readonly captureOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
+}
+/** Pluggable execution layer separating the Agent Brain from local or remote Hands. */
+export interface HandsBackend {
+  readonly shell?: Shell | null;
+  resolvePath?(path: string, missingLeaf?: boolean, directory?: boolean): Promise<string>;
+  readFile(path: string, signal?: AbortSignal, maxBytes?: number): Promise<FileSnapshot | undefined>;
+  writeFile(write: FileWrite, signal?: AbortSignal): Promise<FileWriteOutcome>;
+  listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<ListFilesOutcome>;
+  searchFiles(input: SearchFilesInput, signal?: AbortSignal): Promise<SearchFilesOutcome>;
+  runCommand(input: CommandInput, options: HandsCommandOptions): Promise<CommandOutcome>;
+}

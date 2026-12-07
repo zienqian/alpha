@@ -6,4 +6,7 @@ tmp/
 *.db-shm
 *.db-wal
 .env
+.env.*
+config.yaml
+config.local.yaml
 coverage.out

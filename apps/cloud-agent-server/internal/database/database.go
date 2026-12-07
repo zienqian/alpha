@@ -3,19 +3,17 @@ package database
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
-	"github.com/ncruces/go-sqlite3/gormlite"
+	"github.com/pressly/goose/v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
 	"cloud-agent-server/internal/config"
+	"cloud-agent-server/migrations"
 )
 
-// New opens a GORM database connection using the configured driver (sqlite or postgres).
+// New opens a GORM PostgreSQL connection pool using the configured DSN.
 func New(cfg config.DatabaseConfig, isProd bool) (*gorm.DB, error) {
 	logLevel := gormlogger.Warn
 	if !isProd {
@@ -26,24 +24,9 @@ func New(cfg config.DatabaseConfig, isProd bool) (*gorm.DB, error) {
 		Logger: gormlogger.Default.LogMode(logLevel),
 	}
 
-	var dialector gorm.Dialector
-	driver := strings.ToLower(cfg.Driver)
-
-	switch driver {
-	case "sqlite":
-		if err := ensureSQLiteDir(cfg.DSN); err != nil {
-			return nil, err
-		}
-		dialector = gormlite.Open(cfg.DSN)
-	case "postgres":
-		dialector = postgres.Open(cfg.DSN)
-	default:
-		return nil, fmt.Errorf("unsupported database driver: %s", cfg.Driver)
-	}
-
-	db, err := gorm.Open(dialector, gormCfg)
+	db, err := gorm.Open(postgres.Open(cfg.DSN), gormCfg)
 	if err != nil {
-		return nil, fmt.Errorf("open %s database: %w", driver, err)
+		return nil, fmt.Errorf("open postgres database: %w", err)
 	}
 
 	sqlDB, err := db.DB()
@@ -51,17 +34,40 @@ func New(cfg config.DatabaseConfig, isProd bool) (*gorm.DB, error) {
 		return nil, fmt.Errorf("get underlying sql.DB: %w", err)
 	}
 
-	if driver == "sqlite" {
-		// Single writer connection prevents SQLITE_BUSY lock errors in local dev/testing.
-		sqlDB.SetMaxOpenConns(1)
-		sqlDB.SetMaxIdleConns(1)
-	} else {
+	if cfg.MaxIdleConns > 0 {
 		sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	}
+	if cfg.MaxOpenConns > 0 {
 		sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	}
+	if cfg.ConnMaxLifetime > 0 {
 		sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	}
 
 	return db, nil
+}
+
+// Migrate applies all pending embedded goose PostgreSQL migrations.
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("get underlying sql.DB: %w", err)
+	}
+
+	fsys, err := migrations.FS()
+	if err != nil {
+		return fmt.Errorf("load embedded postgres migrations: %w", err)
+	}
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, fsys)
+	if err != nil {
+		return fmt.Errorf("init goose provider: %w", err)
+	}
+
+	if _, err := provider.Up(ctx); err != nil {
+		return fmt.Errorf("run goose migrations: %w", err)
+	}
+	return nil
 }
 
 // Ping verifies database connectivity.
@@ -83,20 +89,4 @@ func Close(db *gorm.DB) error {
 		return err
 	}
 	return sqlDB.Close()
-}
-
-func ensureSQLiteDir(dsn string) error {
-	if dsn == "" || dsn == ":memory:" || strings.HasPrefix(dsn, "file::memory:") {
-		return nil
-	}
-	path := strings.SplitN(dsn, "?", 2)[0]
-	path = strings.TrimPrefix(path, "file:")
-	dir := filepath.Dir(path)
-	if dir == "" || dir == "." {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create sqlite directory %q: %w", dir, err)
-	}
-	return nil
 }

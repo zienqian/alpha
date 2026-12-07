@@ -1,0 +1,27 @@
+{
+  "name": "@alpha/cloud-brain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@alpha/adk": "workspace:*",
+    "@alpha/coding-agent": "workspace:*",
+    "@alpha/provider": "workspace:*"
+  },
+  "scripts": {
+    "build": "bun --bun run tsrs -p tsconfig.json",
+    "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit",
+    "lint": "bun --bun run eslint src",
+    "test": "bun test ./test --timeout 30000",
+    "dev": "bun --no-env-file --conditions=alpha-source src/index.ts",
+    "start": "bun --no-env-file dist/index.js"
+  },
+  "nx": {
+    "tags": [
+      "layer:app"
+    ]
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

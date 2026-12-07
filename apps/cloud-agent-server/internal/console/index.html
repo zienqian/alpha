@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alpha Cloud Agent Console (MVP v0.1)</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #171a23;
+      --surface-2: #1f2430;
+      --border: #2a3040;
+      --text: #e6eaf2;
+      --muted: #8b95a7;
+      --primary: #4f8cff;
+      --primary-hover: #3b7bff;
+      --success: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --radius: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+    }
+    .badge.online { color: var(--success); border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.1); }
+    .badge.offline { color: var(--muted); }
+    .layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      height: calc(100vh - 53px);
+    }
+    aside {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      overflow: hidden;
+    }
+    .card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+    }
+    .card h2 {
+      margin: 0 0 10px 0;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    input, select, textarea, button {
+      font-family: inherit;
+      font-size: 13px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 7px 10px;
+    }
+    input, select, textarea { width: 100%; margin-bottom: 8px; }
+    button {
+      cursor: pointer;
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+      font-weight: 500;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: var(--surface); border-color: var(--border); color: var(--text); }
+    button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.5); color: #fca5a5; }
+    button.success { background: rgba(34,197,94,.2); border-color: rgba(34,197,94,.5); color: #86efac; }
+    button.sm { padding: 4px 8px; font-size: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > * { flex: 1; }
+    .list-item {
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .list-item.active { border-color: var(--primary); }
+    .stream-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg {
+      padding: 12px 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user { background: rgba(79,140,255,.12); border-color: rgba(79,140,255,.35); align-self: flex-end; max-width: 80%; }
+    .msg.tool { font-family: var(--mono); font-size: 12px; background: #0b0d12; color: #a5b4fc; }
+    .approval-box {
+      border: 1px solid var(--warn);
+      background: rgba(245,158,11,.1);
+      border-radius: var(--radius);
+      padding: 12px;
+    }
+    .approval-box pre {
+      margin: 8px 0;
+      padding: 8px;
+      background: var(--bg);
+      border-radius: 6px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .composer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 12px 20px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .composer textarea { margin: 0; resize: vertical; min-height: 44px; max-height: 160px; flex: 1; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Alpha Cloud Agent <span class="badge">Brain &amp; Hands · MVP v0.1</span></h1>
+    <div class="row" style="flex: 0 0 auto; gap: 12px;">
+      <span id="usageBadge" class="badge hidden">Tokens today: 0</span>
+      <span id="userLabel" class="muted">未登录</span>
+      <button id="logoutBtn" class="secondary sm hidden" onclick="logout()">退出</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <!-- Auth Panel -->
+      <div id="authCard" class="card">
+        <h2>账号登录 / 注册</h2>
+        <input id="emailInput" type="email" placeholder="email@example.com" />
+        <input id="passInput" type="password" placeholder="密码（至少 8 位）" />
+        <div class="row">
+          <button onclick="authAction('login')">登录</button>
+          <button class="secondary" onclick="authAction('register')">注册</button>
+        </div>
+        <div id="authError" class="muted" style="color: var(--danger); margin-top: 6px;"></div>
+      </div>
+
+      <!-- Device Pairing & Nodes -->
+      <div id="nodesCard" class="card hidden">
+        <h2>本地守护进程节点 (handsd)</h2>
+        <div class="row">
+          <input id="pairCodeInput" placeholder="输入配对码如 K7M2-9PXQ" style="margin:0" />
+          <button class="sm" style="flex:0 0 auto" onclick="approvePairing()">绑定</button>
+        </div>
+        <div id="nodesList" style="margin-top: 10px;"></div>
+        <button class="secondary sm" style="width:100%; margin-top:6px;" onclick="refreshAll()">刷新节点与会话</button>
+      </div>
+
+      <!-- Agents & Sessions -->
+      <div id="sessionsCard" class="card hidden">
+        <h2>Agent 与会话</h2>
+        <input id="agentNameInput" placeholder="Agent 名称 (如 cloud-coder)" value="cloud-coder" />
+        <input id="agentModelInput" placeholder="模型 ID (如 gpt-4o-mini)" value="gpt-4o-mini" />
+        <button class="secondary sm" style="width:100%; margin-bottom:10px;" onclick="createAgent()">+ 新建 Agent</button>
+
+        <select id="agentSelect"></select>
+        <select id="workspaceSelect"></select>
+        <button class="sm" style="width:100%; margin-bottom:10px;" onclick="createSession()">+ 新建会话</button>
+
+        <div id="sessionsList"></div>
+      </div>
+    </aside>
+
+    <main>
+      <div id="streamArea" class="stream-area">
+        <div class="muted">请先在左侧登录并选择/创建一个会话（可不选工作区做纯云端对话，或绑定已配对的本机 <code>handsd</code> 工作区）。</div>
+      </div>
+      <div class="composer">
+        <textarea id="promptInput" placeholder="输入指令（Ctrl+Enter 发送）..."></textarea>
+        <button id="sendBtn" style="flex:0 0 auto; height:44px; padding:0 18px;" onclick="sendRun()">发送</button>
+        <button id="cancelBtn" class="danger hidden" style="flex:0 0 auto; height:44px; padding:0 14px;" onclick="cancelRun()">停止</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    let token = localStorage.getItem('alpha_cloud_token') || '';
+    let activeSessionId = '';
+    let activeRunId = '';
+    let activeAssistantEl = null;
+
+    async function api(method, path, body) {
+      const headers = {};
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const resp = await fetch(path, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      if (resp.status === 204) return null;
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(json?.error?.message || ('HTTP ' + resp.status));
+      return json.data;
+    }
+
+    async function authAction(mode) {
+      const email = document.getElementById('emailInput').value.trim();
+      const password = document.getElementById('passInput').value;
+      document.getElementById('authError').textContent = '';
+      try {
+        const data = await api('POST', '/api/v1/auth/' + mode, { email, password });
+        token = data.access_token;
+        localStorage.setItem('alpha_cloud_token', token);
+        await initAuthed();
+      } catch (e) {
+        document.getElementById('authError').textContent = e.message;
+      }
+    }
+
+    function logout() {
+      token = '';
+      activeSessionId = '';
+      localStorage.removeItem('alpha_cloud_token');
+      location.reload();
+    }
+
+    async function initAuthed() {
+      if (!token) return;
+      try {
+        const me = await api('GET', '/api/v1/auth/me');
+        document.getElementById('userLabel').textContent = me.user.email;
+        document.getElementById('authCard').classList.add('hidden');
+        document.getElementById('logoutBtn').classList.remove('hidden');
+        document.getElementById('nodesCard').classList.remove('hidden');
+        document.getElementById('sessionsCard').classList.remove('hidden');
+        document.getElementById('usageBadge').classList.remove('hidden');
+        await refreshAll();
+      } catch {
+        logout();
+      }
+    }
+
+    async function refreshAll() {
+      const [nodesData, agentsData, sessionsData, usage] = await Promise.all([
+        api('GET', '/api/v1/nodes'),
+        api('GET', '/api/v1/agents'),
+        api('GET', '/api/v1/sessions'),
+        api('GET', '/api/v1/usage/summary'),
+      ]);
+
+      document.getElementById('usageBadge').textContent =
+        `今日 Token: ${usage.total_tokens}` + (usage.daily_token_budget > 0 ? ` / ${usage.daily_token_budget}` : '');
+
+      // Nodes & workspaces
+      const nodesEl = document.getElementById('nodesList');
+      const wsSelect = document.getElementById('workspaceSelect');
+      nodesEl.innerHTML = '';
+      wsSelect.innerHTML = '<option value="">纯云端对话（不绑定本地工作区）</option>';
+      for (const n of (nodesData.items || [])) {
+        const div = document.createElement('div');
+        div.className = 'list-item';
+        const statusCls = n.status === 'online' ? 'online' : 'offline';
+        div.innerHTML = `
+          <div class="row" style="justify-content:space-between; margin-bottom:4px;">
+            <strong>${escapeHtml(n.name)}</strong>
+            <span class="badge ${statusCls}">${escapeHtml(n.status)}</span>
+          </div>
+          <div class="muted">${escapeHtml(n.os || '?')}/${escapeHtml(n.arch || '?')} · ${n.workspaces.length} 个工作区</div>
+          <div style="margin-top:6px;">
+            <button class="danger sm" onclick="revokeNode('${n.id}')">吊销设备</button>
+          </div>
+        `;
+        nodesEl.appendChild(div);
+        for (const ws of (n.workspaces || [])) {
+          const opt = document.createElement('option');
+          opt.value = ws.id;
+          opt.textContent = `[${n.name}] ${ws.alias} (${ws.permission_mode})`;
+          wsSelect.appendChild(opt);
+        }
+      }
+
+      // Agents
+      const agentSelect = document.getElementById('agentSelect');
+      agentSelect.innerHTML = '';
+      for (const a of (agentsData.items || [])) {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = `${a.name} (${a.model})`;
+        agentSelect.appendChild(opt);
+      }
+
+      // Sessions
+      const sessEl = document.getElementById('sessionsList');
+      sessEl.innerHTML = '';
+      for (const s of (sessionsData.items || [])) {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (s.id === activeSessionId ? ' active' : '');
+        div.style.cursor = 'pointer';
+        div.onclick = () => selectSession(s.id);
+        div.innerHTML = `<strong>${escapeHtml(s.title || '未命名会话')}</strong><div class="muted">${s.workspace_id ? '已绑定工作区' : '纯云端'} · ${s.id.slice(0, 8)}</div>`;
+        sessEl.appendChild(div);
+      }
+    }
+
+    async function approvePairing() {
+      const code = document.getElementById('pairCodeInput').value.trim();
+      if (!code) return;
+      try {
+        await api('POST', '/api/v1/nodes/pair/approve', { user_code: code });
+        document.getElementById('pairCodeInput').value = '';
+        await refreshAll();
+      } catch (e) {
+        alert('配对失败: ' + e.message);
+      }
+    }
+
+    async function revokeNode(id) {
+      if (!confirm('确认吊销并断开该设备？')) return;
+      await api('DELETE', '/api/v1/nodes/' + id);
+      await refreshAll();
+    }
+
+    async function createAgent() {
+      const name = document.getElementById('agentNameInput').value.trim();
+      const model = document.getElementById('agentModelInput').value.trim();
+      await api('POST', '/api/v1/agents', { name, model });
+      await refreshAll();
+    }
+
+    async function createSession() {
+      const agentId = document.getElementById('agentSelect').value;
+      if (!agentId) return alert('请先创建一个 Agent');
+      const wsId = document.getElementById('workspaceSelect').value || undefined;
+      const s = await api('POST', '/api/v1/sessions', {
+        agent_id: agentId,
+        workspace_id: wsId,
+        title: wsId ? '远程工作区任务' : '云端对话',
+      });
+      await selectSession(s.id);
+      await refreshAll();
+    }
+
+    async function selectSession(id) {
+      activeSessionId = id;
+      const area = document.getElementById('streamArea');
+      area.innerHTML = '';
+      const data = await api('GET', '/api/v1/sessions/' + id + '/messages');
+      for (const m of (data.items || [])) {
+        let parsed = {};
+        try { parsed = JSON.parse(m.content_json); } catch {}
+        const text = parsed.content || parsed.text || m.content_json;
+        appendMessage(m.role === 'user' ? 'user' : (m.role === 'toolResult' ? 'tool' : 'assistant'), text);
+      }
+      if (!data.items || data.items.length === 0) {
+        area.innerHTML = '<div class="muted">会话已就绪，输入消息开始对话。</div>';
+      }
+    }
+
+    function appendMessage(cls, text) {
+      const area = document.getElementById('streamArea');
+      const div = document.createElement('div');
+      div.className = 'msg ' + cls;
+      div.textContent = text;
+      area.appendChild(div);
+      area.scrollTop = area.scrollHeight;
+      return div;
+    }
+
+    async function sendRun() {
+      if (!activeSessionId) return alert('请先选择或创建一个会话');
+      const input = document.getElementById('promptInput').value.trim();
+      if (!input) return;
+      document.getElementById('promptInput').value = '';
+      appendMessage('user', input);
+      activeAssistantEl = null;
+
+      try {
+        const res = await api('POST', `/api/v1/sessions/${activeSessionId}/runs`, {
+          request_id: crypto.randomUUID(),
+          input,
+        });
+        activeRunId = res.run.id;
+        document.getElementById('cancelBtn').classList.remove('hidden');
+        await streamRun(activeRunId);
+      } catch (e) {
+        appendMessage('tool', '启动失败: ' + e.message);
+      } finally {
+        document.getElementById('cancelBtn').classList.add('hidden');
+        activeRunId = '';
+        await refreshAll();
+      }
+    }
+
+    async function cancelRun() {
+      if (!activeRunId) return;
+      await api('POST', `/api/v1/runs/${activeRunId}/cancel`);
+    }
+
+    async function decideApproval(runId, callId, allow, boxEl) {
+      try {
+        await api('POST', `/api/v1/runs/${runId}/approvals/${callId}`, { allow });
+        boxEl.querySelectorAll('button').forEach(b => (b.disabled = true));
+      } catch (e) {
+        alert('审批提交失败: ' + e.message);
+      }
+    }
+
+    async function streamRun(runId) {
+      const resp = await fetch(`/api/v1/runs/${runId}/events`, {
+        headers: { 'Authorization': 'Bearer ' + token },
+      });
+      if (!resp.ok || !resp.body) throw new Error('SSE 连接失败 (' + resp.status + ')');
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let sep = buf.indexOf('\n\n');
+        while (sep >= 0) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          handleSSEBlock(block);
+          sep = buf.indexOf('\n\n');
+        }
+      }
+    }
+
+    function handleSSEBlock(block) {
+      const dataLine = block.split('\n').find(l => l.startsWith('data: '));
+      if (!dataLine) return;
+      let evt = {};
+      try { evt = JSON.parse(dataLine.slice(6)); } catch { return; }
+
+      const area = document.getElementById('streamArea');
+      if (evt.type === 'model.delta') {
+        if (!activeAssistantEl) activeAssistantEl = appendMessage('assistant', '');
+        activeAssistantEl.textContent += evt.text || '';
+      } else if (evt.type === 'tool.started') {
+        activeAssistantEl = null;
+        appendMessage('tool', `[tool.started] ${evt.name} (${evt.call_id})`);
+      } else if (evt.type === 'tool.output') {
+        appendMessage('tool', `[${evt.channel}] ${evt.text}`);
+      } else if (evt.type === 'approval.required') {
+        activeAssistantEl = null;
+        const box = document.createElement('div');
+        box.className = 'approval-box';
+        box.innerHTML = `
+          <div><strong>⚠️ 需要审批：${escapeHtml(evt.name)}</strong></div>
+          <pre>${escapeHtml(JSON.stringify(evt.preview, null, 2))}</pre>
+          <div class="row" style="max-width:260px;">
+            <button class="success sm">允许执行</button>
+            <button class="danger sm">拒绝</button>
+          </div>
+        `;
+        const [allowBtn, denyBtn] = box.querySelectorAll('button');
+        allowBtn.onclick = () => decideApproval(evt.run_id, evt.call_id, true, box);
+        denyBtn.onclick = () => decideApproval(evt.run_id, evt.call_id, false, box);
+        area.appendChild(box);
+      } else if (evt.type === 'run.failed') {
+        appendMessage('tool', `[run.failed] ${evt.error_code}: ${evt.message}`);
+      } else if (evt.type === 'run.cancelled') {
+        appendMessage('tool', '[run.cancelled]');
+      }
+      area.scrollTop = area.scrollHeight;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    document.getElementById('promptInput').addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') sendRun();
+    });
+
+    initAuthed();
+  </script>
+</body>
+</html>

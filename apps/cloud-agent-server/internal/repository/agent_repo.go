@@ -9,14 +9,12 @@ import (
 	"cloud-agent-server/internal/model"
 )
 
-var ErrNotFound = errors.New("record not found")
-
 type AgentRepository interface {
 	Create(ctx context.Context, agent *model.Agent) error
-	GetByID(ctx context.Context, id string) (*model.Agent, error)
-	List(ctx context.Context, limit, offset int) ([]model.Agent, int64, error)
+	GetByID(ctx context.Context, ownerID, id string) (*model.Agent, error)
+	List(ctx context.Context, ownerID string, limit, offset int) ([]model.Agent, int64, error)
 	Update(ctx context.Context, agent *model.Agent) error
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, ownerID, id string) error
 }
 
 type gormAgentRepository struct {
@@ -31,9 +29,9 @@ func (r *gormAgentRepository) Create(ctx context.Context, agent *model.Agent) er
 	return r.db.WithContext(ctx).Create(agent).Error
 }
 
-func (r *gormAgentRepository) GetByID(ctx context.Context, id string) (*model.Agent, error) {
+func (r *gormAgentRepository) GetByID(ctx context.Context, ownerID, id string) (*model.Agent, error) {
 	var agent model.Agent
-	err := r.db.WithContext(ctx).First(&agent, "id = ?", id).Error
+	err := r.db.WithContext(ctx).First(&agent, "id = ? AND owner_id = ?", id, ownerID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -43,13 +41,13 @@ func (r *gormAgentRepository) GetByID(ctx context.Context, id string) (*model.Ag
 	return &agent, nil
 }
 
-func (r *gormAgentRepository) List(ctx context.Context, limit, offset int) ([]model.Agent, int64, error) {
+func (r *gormAgentRepository) List(ctx context.Context, ownerID string, limit, offset int) ([]model.Agent, int64, error) {
 	var (
 		agents []model.Agent
 		total  int64
 	)
 
-	query := r.db.WithContext(ctx).Model(&model.Agent{})
+	query := r.db.WithContext(ctx).Model(&model.Agent{}).Where("owner_id = ?", ownerID)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -65,8 +63,8 @@ func (r *gormAgentRepository) Update(ctx context.Context, agent *model.Agent) er
 	return r.db.WithContext(ctx).Save(agent).Error
 }
 
-func (r *gormAgentRepository) Delete(ctx context.Context, id string) error {
-	res := r.db.WithContext(ctx).Delete(&model.Agent{}, "id = ?", id)
+func (r *gormAgentRepository) Delete(ctx context.Context, ownerID, id string) error {
+	res := r.db.WithContext(ctx).Delete(&model.Agent{}, "id = ? AND owner_id = ?", id, ownerID)
 	if res.Error != nil {
 		return res.Error
 	}
