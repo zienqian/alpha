@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { createCodingAgent, type CodingContext, type LoadSkillsResult } from "@alpha/coding-agent";
+import { createCodingAgent, type CodingAction, type CodingContext, type CodingDecision, type LoadSkillsResult, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionUsage } from "../chat/contracts";
@@ -77,6 +77,14 @@ export interface RuntimeMemoryOptions {
   readonly proposedBy?: string;
 }
 
+export interface RuntimeTeamOptions {
+  readonly extraSkillRoots?: readonly SkillRoot[];
+  readonly allowedSkillNames?: readonly string[];
+  readonly extraInstructions?: string;
+  readonly policyGuard?: (action: CodingAction) => CodingDecision | undefined;
+  readonly extraPlugins?: readonly Plugin<CodingContext<undefined>>[];
+}
+
 export async function createRuntime(config: AppConfig, options: {
   approve?: RequestApproval;
   provider?: CreateProviderOptions;
@@ -84,6 +92,7 @@ export async function createRuntime(config: AppConfig, options: {
   trace?: RuntimeTrace;
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
+  team?: RuntimeTeamOptions;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -238,7 +247,10 @@ export async function createRuntime(config: AppConfig, options: {
     if (saved) await contextManager.load();
     const agentKey = saved?.data.agentKey === `alphacode-v1:${settings.modelId}`
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
-    loadedSkills = await loadRuntimeSkills(config, cwd);
+    loadedSkills = await loadRuntimeSkills(config, cwd, options.team ? {
+      extraRoots: options.team.extraSkillRoots,
+      allowedNames: options.team.allowedSkillNames,
+    } : undefined);
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
@@ -338,6 +350,8 @@ export async function createRuntime(config: AppConfig, options: {
           // A second process may have changed metadata before this run's admission.
           const current = readSessionSettings((await policySession.getSnapshot()).data);
           if (!sameSettings(current, settings)) return "deny";
+          const guarded = options.team?.policyGuard?.(action);
+          if (guarded) return guarded;
           return permissionDecision(settings.permissionMode, action, settings.interactionMode ?? "default");
         } },
         approve: approve ? async (action, ctx) => {
@@ -355,13 +369,16 @@ export async function createRuntime(config: AppConfig, options: {
             options.trace?.service.recordApproval(scope, ctx.runId, action.call.assistantId, action.call.callId, 'end', allowed);
           }
         } : undefined,
-        instructions: "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
+        instructions: options.team?.extraInstructions
+          ? `You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.\n\n${options.team.extraInstructions}`
+          : "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
         plugins: [
           ...(config.globalInstructions ? [globalInstructionsPlugin<CodingContext<undefined>>(config.globalInstructions, config.globalInstructionsPath ?? "~/.alphacode/AGENTS.md")] : []),
           createPlanModePlugin(() => (settings.interactionMode ?? "default") === "plan"),
           ...(memoryHandle ? [memoryHandle.plugin] : []),
           createSessionPlugin({ session }),
           contextManager.plugin<CodingContext<undefined>>(),
+          ...(options.team?.extraPlugins ?? []),
           ...(options.trace ? [createTracePlugin<CodingContext<undefined>>({ service: options.trace.service, scope: { namespace, sessionId } })] : []),
         ],
       });

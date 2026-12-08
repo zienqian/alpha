@@ -45,9 +45,32 @@ export async function runtimeSkillRoots(config: Pick<AppConfig, "configDirectory
   return roots;
 }
 
-export async function loadRuntimeSkills(config: AppConfig, cwd: string): Promise<LoadSkillsResult> {
-  return loadSkills({ roots: (await runtimeSkillRoots(config, cwd)).filter(root => root.enabled),
-    disabledNames: (config.skills ?? defaultSkillsSettings).disabledNames, reservedNames: [...RESERVED_SKILL_NAMES] });
+export async function loadRuntimeSkills(
+  config: AppConfig,
+  cwd: string,
+  extra?: {
+    readonly extraRoots?: readonly SkillRoot[];
+    readonly allowedNames?: readonly string[];
+  },
+): Promise<LoadSkillsResult> {
+  const baseRoots = (await runtimeSkillRoots(config, cwd)).filter(root => root.enabled);
+  const extraRoots = extra?.extraRoots ?? [];
+  const loaded = await loadSkills({
+    roots: [...extraRoots, ...baseRoots],
+    disabledNames: (config.skills ?? defaultSkillsSettings).disabledNames,
+    reservedNames: [...RESERVED_SKILL_NAMES],
+  });
+  if (!extra?.allowedNames) return loaded;
+  const allow = new Set(extra.allowedNames);
+  const extraBaseDirs = extraRoots.map(root => root.path.replace(/[\\/]+$/, "").toLowerCase());
+  const isFromExtra = (baseDir: string) => {
+    const normalized = baseDir.toLowerCase();
+    return extraBaseDirs.some(prefix => normalized === prefix || normalized.startsWith(`${prefix}/`) || normalized.startsWith(`${prefix}\\`));
+  };
+  return {
+    skills: loaded.skills.filter(skill => allow.has(skill.name) || isFromExtra(skill.baseDir)),
+    diagnostics: loaded.diagnostics,
+  };
 }
 
 export function skillStatus(loaded: LoadSkillsResult): string {
