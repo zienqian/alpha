@@ -5,7 +5,7 @@ import { createAgent, type JsonObject, type Plugin, type Tool, type ToolInfo } f
 import type { CodingAction, CodingContext, CodingDecision } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
-import type { ChatRuntime, ProviderAdapterKind } from "../chat/contracts";
+import type { ChatRuntime, ProviderAdapterKind, ToolRecord } from "../chat/contracts";
 import type { AppConfig } from "../config";
 import { defaultWorkspacePath, globalConfigDirectory, readGlobalDefaults } from "../global-config";
 import type { MemoryService } from "../memory/service";
@@ -42,6 +42,7 @@ import type {
   TeamsStateView,
   TeamToolPolicy,
 } from "./contracts";
+import { QA_ACCEPTANCE_INSTRUCTIONS, qaBlockReason, verifiedDocumentArtifacts, type QaEvidence } from "./delivery";
 import { createGhBridge, type GhBridge } from "./gh-bridge";
 import { createHrService, type HrService } from "./hr";
 import { createTeamsStore, type TeamsStore } from "./store";
@@ -639,6 +640,7 @@ export function createTeamsService(options: {
     opts?: { readonly cwd?: string; readonly trackRoomActive?: boolean },
   ): Promise<{
     text: string;
+    evidence: QaEvidence;
     sideChatRoomId?: string;
     launchedChannel?: { id: string; title: string; mode: TeamChannelMode };
   }> {
@@ -704,6 +706,8 @@ export function createTeamsService(options: {
     notify();
 
     let latestText = "";
+    const checks: ToolRecord[] = [];
+    let runStatus: QaEvidence["status"];
     const timer = setTimeout(() => {
       runtime.cancel();
     }, DEFAULT_STALL_TIMEOUT_MS);
@@ -713,11 +717,15 @@ export function createTeamsService(options: {
         latestText += event.text;
       } else if (event.type === "assistant.commit" && event.text) {
         latestText = event.text;
+      } else if (event.type === "tool.end") {
+        checks.push(event.tool);
       }
     });
 
     try {
-      await runtime.send(prompt);
+      const result = await runtime.send(prompt);
+      runStatus = result.status;
+      if (result.status !== "completed") throw new Error(`员工 ${emp.name} 执行未完成：${result.status}${result.error ? `（${result.error}）` : ""}`);
     } finally {
       clearTimeout(timer);
       unsub();
@@ -729,7 +737,8 @@ export function createTeamsService(options: {
     }
 
     return {
-      text: latestText.trim() || "已完成本阶段检查与处理。",
+      text: latestText.trim(),
+      evidence: { text: latestText.trim(), status: runStatus, checks },
       ...(capturedSideChatId ? { sideChatRoomId: capturedSideChatId } : {}),
       ...(capturedLaunchedChannel ? { launchedChannel: capturedLaunchedChannel } : {}),
     };
@@ -1033,7 +1042,7 @@ export function createTeamsService(options: {
   async function finalizeDelivery(input: {
     room: TeamRoomRecord;
     qa: TeamEmployeeRecord;
-    qaApproved: boolean;
+    qaEvidence: QaEvidence;
     ghReady: boolean;
     ghRepo?: string;
     raceCandidates?: readonly TeamRaceCandidateSummary[];
@@ -1043,9 +1052,25 @@ export function createTeamsService(options: {
     const wtBranch = room.worktreeBranch;
     const changed = finalWtPath ? await hasWorktreeChanges(finalWtPath, room.baseCommit) : false;
 
+    const filesBeforeDelivery = finalWtPath ? await listWorktreeChangedFiles(finalWtPath, room.baseCommit) : [];
+    const documentsOnly = filesBeforeDelivery.length > 0 && filesBeforeDelivery.every(file => /\.(?:md|txt|svg|html)$/i.test(file));
+    const qaBlock = qaBlockReason(input.qaEvidence, changed && !documentsOnly);
+    if (qaBlock) throw new Error(`交付被阻塞：${qaBlock}`);
+    if (!changed) {
+      const documents = !finalWtPath ? await verifiedDocumentArtifacts(room.artifacts) : [];
+      if (!documents.length) throw new Error("交付被阻塞：没有符合当前任务的实际改动或已验收文档产物，不能以阶段承诺或 PM 草案代替交付");
+    }
+
     if (changed && finalWtPath && wtBranch) {
-      await runGit(finalWtPath, ["add", "-A"]);
-      await runGit(finalWtPath, ["commit", "-m", `feat: ${room.title}`]);
+      const added = await runGit(finalWtPath, ["add", "-A"]);
+      if (added.exitCode !== 0) throw new Error(`无法暂存交付：${added.stderr}`);
+      const staged = await runGit(finalWtPath, ["diff", "--cached", "--quiet"]);
+      if (staged.exitCode === 1) {
+        const committed = await runGit(finalWtPath, ["commit", "-m", `feat: ${room.title}`]);
+        if (committed.exitCode !== 0) throw new Error(`无法提交交付：${committed.stderr}`);
+      } else if (staged.exitCode !== 0) {
+        throw new Error(`无法检查交付暂存区：${staged.stderr}`);
+      }
       const files = await listWorktreeChangedFiles(finalWtPath, room.baseCommit);
 
       const diffArtifact: TeamRoomArtifact = {
@@ -1068,7 +1093,7 @@ export function createTeamsService(options: {
           room.goal ?? room.title,
           "",
           `## QA 验收`,
-          input.qaApproved ? `已由 ${input.qa.name} 独立复测通过。` : `已由 ${input.qa.name} 完成检查，请审阅细节。`,
+          `已由 ${input.qa.name} 独立验收通过。\n${input.qaEvidence.text}`,
         ].filter(Boolean).join("\n");
         const labels = room.origin === "employee_proposal"
           ? ["agent-team", "proposal"]
@@ -1085,7 +1110,7 @@ export function createTeamsService(options: {
         if (pr) {
           const deliverMeta: TeamDeliverMeta = {
             title: `PR #${pr.number} · ${room.worktreeBranch}`,
-            meta: `${files.length || 1} files · ${input.qaApproved ? "QA passed" : "ready for review"}`,
+            meta: `${files.length || 1} files · QA passed`,
             tag: room.ghIssueNumber ? `Closes #${room.ghIssueNumber}` : "Open PR",
             ...(input.raceCandidates ? { raceCandidates: input.raceCandidates } : {}),
           };
@@ -1117,7 +1142,7 @@ export function createTeamsService(options: {
       // Offline / no-remote clean local worktree delivery fallback.
       const localDeliverMeta: TeamDeliverMeta = {
         title: `分支 ${room.worktreeBranch}`,
-        meta: `${files.length || 1} files · ${input.qaApproved ? "QA passed" : "local ready"}`,
+        meta: `${files.length || 1} files · QA passed`,
         tag: "本地待审",
         ...(input.raceCandidates ? { raceCandidates: input.raceCandidates } : {}),
       };
@@ -1320,10 +1345,15 @@ export function createTeamsService(options: {
     });
     notify();
 
+    const winnerQa = await runEmployeeTurn(room, qa,
+      `请独立验收胜出方案。原始需求：${room.goal ?? room.title}\n${QA_ACCEPTANCE_INSTRUCTIONS}`,
+      { cwd: winAlloc.worktreePath });
+    store.appendMessage({ id: randomUUID(), roomId: room.id, authorKind: "employee", authorId: qa.id,
+      content: winnerQa.text, createdAt: new Date().toISOString() });
     await finalizeDelivery({
       room,
       qa,
-      qaApproved: true,
+      qaEvidence: winnerQa.evidence,
       ghReady,
       ghRepo,
       raceCandidates,
@@ -1439,6 +1469,7 @@ export function createTeamsService(options: {
         // 3) QA independent adversarial verification (+ 1 automatic fix loop if [REJECT] + Phase 2 Skill Distillation!).
         if (qa) {
           let qaApproved = false;
+          let qaEvidence: QaEvidence = { text: "", status: "unknown", checks: [] };
           let lastQaMsgId: string | undefined;
           let rejectionNoteForSkill: string | undefined;
           let fixSummaryForSkill: string | undefined;
@@ -1450,10 +1481,12 @@ export function createTeamsService(options: {
             const qaRes = await runEmployeeTurn(
               room,
               qa,
-              `请独立对抗验收当前 Worktree 改动。\n原始需求：${room.goal ?? room.title}\n改动文件：${diffFiles.join(", ") || "（请用 git status / diff 核查）"}\n请检查边界条件并跑相关单测。若发现真实 Bug 必须修复，请在回复最开头写 [REJECT] 并指出具体复现和位置；若确认通过，请简短给出验收结论。`,
+              `请独立对抗验收当前 Worktree 改动。\n原始需求：${room.goal ?? room.title}\n改动文件：${diffFiles.join(", ") || "（请用 git status / diff 核查）"}\n请检查边界条件并跑相关单测。${QA_ACCEPTANCE_INSTRUCTIONS}`,
               { cwd: wtPath },
             );
-            const rejected = /^\s*\[REJECT\]/i.test(qaRes.text);
+            qaEvidence = qaRes.evidence;
+            const documentsOnly = diffFiles.length > 0 && diffFiles.every(file => /\.(?:md|txt|svg|html)$/i.test(file));
+            const rejected = qaBlockReason(qaEvidence, !documentsOnly) !== undefined;
             const cleanQaText = qaRes.text.replace(/^\s*\[REJECT\]\s*/i, "").trim();
             const qaMsg = store.appendMessage({
               id: randomUUID(),
@@ -1523,7 +1556,7 @@ export function createTeamsService(options: {
           await finalizeDelivery({
             room,
             qa,
-            qaApproved,
+            qaEvidence,
             ghReady,
             ghRepo,
           });
@@ -1531,14 +1564,17 @@ export function createTeamsService(options: {
         }
       }
 
-      // Fallback completion (pure doc/research).
-      room = store.updateRoom(room.id, { status: "waiting_pr" }) ?? room;
-      notify();
-      options.onChannelNotice?.({
-        kind: "completed",
-        room,
-        message: `「${room.title}」已经跑完了，产物整理在频道右侧「产物」栏里。`,
-      });
+      // Document-only tasks still require a readable deliverable and independent acceptance.
+      if (room.worktreePath) throw new Error("交付被阻塞：缺少研发或 QA 实际执行与验收结果");
+      if (!qa) throw new Error("交付被阻塞：缺少独立 QA 验收成员");
+      const documents = await verifiedDocumentArtifacts(room.artifacts);
+      if (!documents.length) throw new Error("交付被阻塞：没有可读取的文档产物");
+      const docQa = await runEmployeeTurn(room, qa,
+        `请按原始需求验收文档产物，不能将后续研发计划当作已经完成的实现。\n原始需求：${room.goal ?? room.title}\n产物：${documents.map(doc => doc.path).join(", ")}\n${QA_ACCEPTANCE_INSTRUCTIONS}`,
+        { cwd: room.workspaceRoot });
+      store.appendMessage({ id: randomUUID(), roomId: room.id, authorKind: "employee", authorId: qa.id,
+        content: docQa.text, createdAt: new Date().toISOString() });
+      await finalizeDelivery({ room, qa, qaEvidence: docQa.evidence, ghReady, ghRepo });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       room = store.updateRoom(room.id, { status: "failed", writeLockOwner: undefined }) ?? room;
@@ -1779,7 +1815,7 @@ export function createTeamsService(options: {
   // Recover channels left in "running" state across a server restart so they never spin forever.
   for (const ch of store.listRooms({ kind: "channel", activeOnly: true })) {
     if (ch.status !== "running") continue;
-    store.updateRoom(ch.id, { status: "waiting_pr", writeLockOwner: undefined });
+    store.updateRoom(ch.id, { status: "failed", writeLockOwner: undefined });
     store.appendMessage({
       id: randomUUID(),
       roomId: ch.id,
