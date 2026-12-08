@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { ciFingerprint, ciSourceMarker, findCiWork, rememberCiRuns, serializePatrol } from "./ci-dispatch";
 import { runGit } from "../personal/worktree";
 import type { TeamAutonomyConfig, TeamRoomOrigin, TeamRoomRecord } from "./contracts";
 import type { GhBridge } from "./gh-bridge";
@@ -153,7 +154,7 @@ export function createAutonomyEngine(options: {
       .map(([file, count]) => `${file} (${count} commits)`);
   }
 
-  return {
+  const engine: AutonomyEngine = {
     getConfig(now) {
       return toPublicConfig(readState(now));
     },
@@ -178,8 +179,14 @@ export function createAutonomyEngine(options: {
     async runPatrol(opts) {
       const now = opts?.now ?? new Date();
       const state = readState(now);
+      // Recover quota if a process stopped after creating a room but before saving config.
+      const receiptsToday = options.store.listRooms({ kind: "channel", limit: -1 }).filter(room =>
+        room.origin !== "user" && room.createdAt.slice(0, 10) === dateKey(now)).length;
+      state.todayProposalCount = Math.max(state.todayProposalCount, receiptsToday);
       if (!opts?.force) {
-        const budget = hasBudget(now);
+        const budget = state.todayProposalCount >= state.dailyMaxProposals
+          ? { ok: false, reason: "daily_quota_reached" }
+          : hasBudget(now);
         if (!budget.ok) {
           return {
             ran: false,
@@ -206,6 +213,15 @@ export function createAutonomyEngine(options: {
         ? Math.max(1, state.dailyMaxProposals - state.todayProposalCount)
         : Math.max(0, state.dailyMaxProposals - state.todayProposalCount);
 
+      function recordLaunch(room: TeamRoomRecord, key: string): void {
+        launched.push({ roomId: room.id, title: room.title, origin: room.origin, sourceKey: key });
+        remaining--;
+        state.todayProposalCount++;
+        state.lastPatrolAt = now.toISOString();
+        saveProcessedKeys(processed);
+        saveState({ ...readState(now), todayProposalCount: state.todayProposalCount, lastPatrolAt: state.lastPatrolAt });
+      }
+
       for (const proj of projects) {
         if (remaining <= 0) break;
         const projName = basename(proj.workspaceRoot);
@@ -227,28 +243,38 @@ export function createAutonomyEngine(options: {
               origin: "external_event",
               proposerId: "qa",
             });
-            launched.push({ roomId: room.id, title: room.title, origin: "external_event", sourceKey: key });
-            remaining--;
+            recordLaunch(room, key);
           }
         }
 
-        // 2) External GitHub Failed CI Runs -> Auto-rescue channel
+        // Keep distinct failures pending while one CI repair occupies this project.
         if (ghReady && repo && options.gh.listFailedCiRuns && remaining > 0) {
-          const runs = await options.gh.listFailedCiRuns(proj.workspaceRoot, 3).catch(() => []);
+          const observed = await options.gh.listFailedCiRuns(proj.workspaceRoot, 3).catch(() => []);
+          const runs = rememberCiRuns(options.store, proj.projectId, repo, observed);
           for (const run of runs) {
             if (remaining <= 0) break;
             const key = `ci:${repo}#${run.id}`;
-            if (processed.has(key)) continue;
-            processed.add(key);
+            // Reuse exact-event receipts without fetching old logs again.
+            if (findCiWork(options.store, proj.projectId, repo, run, ciFingerprint(repo, run)).duplicate) continue;
+            const log = await options.gh.getFailedCiLog?.(proj.workspaceRoot, run.id, run.attempt).catch(() => undefined);
+            const fingerprint = ciFingerprint(repo, run, log);
+            const work = findCiWork(options.store, proj.projectId, repo, run, fingerprint);
+            const marker = ciSourceMarker(repo, run.id, fingerprint, run.attempt);
+            if (work.duplicate) {
+              if (!work.duplicate.goal?.includes(marker)) {
+                options.store.updateRoom(work.duplicate.id, { goal: `${work.duplicate.goal ?? ""}\n${marker}` });
+              }
+              continue;
+            }
+            if (work.busy) continue;
             const room = await options.launchChannel({
               title: `急救 CI: ${run.workflowName.slice(0, 40)}`,
-              goal: `检测到分支 \`${run.headBranch}\` 的 CI 失败（${run.title}，${run.url}）。请定位失败原因、在隔离分支完成修复并确认本地测试全绿后提交 PR。`,
+              goal: `检测到分支 \`${run.headBranch}\` 的 CI 失败（${run.title}，${run.url}）。请定位失败原因、在隔离分支完成修复并确认本地测试全绿后提交 PR。\n${marker}`,
               projectId: proj.projectId,
               origin: "external_event",
               proposerId: "qa",
             });
-            launched.push({ roomId: room.id, title: room.title, origin: "external_event", sourceKey: key });
-            remaining--;
+            recordLaunch(room, key);
           }
         }
 
@@ -273,8 +299,7 @@ export function createAutonomyEngine(options: {
                   origin: "employee_proposal",
                   proposerId: "pm",
                 });
-                launched.push({ roomId: room.id, title: room.title, origin: "employee_proposal", sourceKey: key });
-                remaining--;
+                recordLaunch(room, key);
               }
             }
           }
@@ -283,8 +308,8 @@ export function createAutonomyEngine(options: {
 
       saveProcessedKeys(processed);
       const nextState: PersistedAutonomyState = {
-        ...state,
-        todayProposalCount: state.todayProposalCount + launched.length,
+        ...readState(now),
+        todayProposalCount: state.todayProposalCount,
         lastPatrolAt: now.toISOString(),
       };
       saveState(nextState);
@@ -295,5 +320,9 @@ export function createAutonomyEngine(options: {
         config: toPublicConfig(nextState),
       };
     },
+  };
+  return {
+    ...engine,
+    runPatrol: opts => serializePatrol(options.store, () => engine.getConfig(opts?.now), () => engine.runPatrol(opts)),
   };
 }

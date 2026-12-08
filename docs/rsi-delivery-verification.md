@@ -27,6 +27,25 @@ bun --bun run eslint apps/alphacode-app-server/src/teams/coordinator.ts apps/alp
 
 当前回归：18 pass，0 fail；构建 8 个工作区依赖后标准服务端和测试 typecheck 通过。ESLint 发现原样引入的 coordinator 中 8 处既有空 catch 回调错误（另有既有非空断言警告），新增门禁文件与测试不产生 lint 错误；不以关闭规则掩盖既有问题。
 
+## 独立后续提交：CI 重复派工
+
+- 以仓库、分支、工作流、完整提交 SHA 和失败日志正文的 SHA-256 指纹归并；只移除 gh 输出中 job/step 前缀之后的传输时间戳，保留错误正文中的时间、路径与测试差异。没有提交或日志证据时退回 run ID + attempt，绝不因同标题或同工作流推断同根因。
+- 房间创建时就在原始目标里持久记录事件与指纹，重启后从房间凭据复用诊断，不依赖最多 200 项的旧 processed 缓存。旧频道仅凭精确 run URL 复用，不猜测根因。
+- 每项目同时保留一个活跃 CI 修复任务；其他独立事件持久排队，即使退出最近三条查询窗口也保留。不同错误、不同提交或同 run 新 attempt 的独立错误可分别派工。
+- 房间 failed/closed 后允许再次巡检重试，仍受原每日预算约束；派工前失败不消费预算，房间已落盘但配置未保存时从当天房间凭据恢复预算。成功派工即时保存配额，后续失败不丢失已经完成的派工记录。
+- 同一服务进程内的不同引擎实例共享巡检防重入；异常释放锁，重启用持久房间恢复，不自动修改其他频道。保存最终状态时重新读取用户配置，避免覆盖巡检过程中用户的暂停操作。
+
+```powershell
+bun test --conditions=alpha-source apps/alphacode-app-server/test/teams-delivery.test.ts apps/alphacode-app-server/test/teams-autonomy-ci.test.ts apps/alphacode-app-server/test/personal.test.ts apps/alphacode-app-server/test/skills.test.ts apps/alphacode-app-server/test/tool-records.test.ts
+bun run --cwd apps/alphacode-app-server typecheck
+```
+
+联合验收实际结果：53 pass、0 fail、324 次断言；其中完成门禁 18 项、CI 调度 10 项，其余为既有 worktree、技能策略和工具结果回归。CI 样本按原方案的“三次告警”模式构造，明确注入相同/不同错误、提交与 attempt；不冒称拿到了原线上日志。样本派工对照：三条相同证据从原逻辑的三单降为一单；三条证据不足的失败仍分别三单。
+
+环境记录：基础提交的 bun.lock 缺少已存在的 cloud-brain 工作区条目，`bun install --frozen-lockfile` 失败；本地 `bun install --ignore-scripts` 安装后构建 8 个依赖包成功，安装造成的无关 lockfile 漂移不纳入修复。ESLint 对 coordinator 与 gh-bridge 的检查仍被基础快照内 9 处既有空 catch 回调错误阻塞，新增助手与调度代码无 lint 错误。
+
+CI 范围限制：防重入适用于当前单服务进程，不是跨进程分布式锁；独立故障在活跃 CI 任务释放后再派工，连续失败会按既有每日预算重试；已观察事件账本暂未做历史压缩。只保留和验证本地状态，不开启真实自主巡检。
+
 ## 限制
 
 此实现核实程序可观察的产物、运行状态与验收调用，不能证明模型对所有语义需求的判断永远正确；最终仍保留人工审阅。原线上三次 CI 的 run ID、日志与根因证据未包含在 RSI spec 中，不能据此宣称三次失败已确认同根因。整个分支供审阅，未合并或部署；主工作区既有团队 API 接入不在这次隔离基础快照中。

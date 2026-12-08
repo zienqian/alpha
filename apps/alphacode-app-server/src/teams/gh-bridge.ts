@@ -43,6 +43,8 @@ export interface GhExternalIssue {
 }
 
 export interface GhFailedRun {
+  readonly headSha?: string;
+  readonly attempt?: number;
   readonly id: number;
   readonly workflowName: string;
   readonly headBranch: string;
@@ -79,6 +81,7 @@ export interface GhBridge {
   }): Promise<{ ok: boolean; conflict?: boolean; detail: string }>;
   listOpenBugIssues?(cwd: string, limit?: number): Promise<readonly GhExternalIssue[]>;
   listFailedCiRuns?(cwd: string, limit?: number): Promise<readonly GhFailedRun[]>;
+  getFailedCiLog?(cwd: string, runId: number, attempt?: number): Promise<string | undefined>;
 }
 
 async function defaultGhRunner(cwd: string, args: readonly string[]): Promise<GhCommandResult> {
@@ -329,6 +332,11 @@ export function createGhBridge(options?: {
       }
     },
 
+    async getFailedCiLog(cwd, runId, attempt) {
+      const res = await runGh(cwd, ["run", "view", String(runId), "--log-failed", ...(attempt ? ["--attempt", String(attempt)] : [])]);
+      return res.exitCode === 0 && res.stdout.trim() ? res.stdout : undefined;
+    },
+
     async listFailedCiRuns(cwd, limit = 3) {
       const res = await runGh(cwd, [
         "run",
@@ -338,11 +346,13 @@ export function createGhBridge(options?: {
         "--limit",
         String(limit),
         "--json",
-        "databaseId,workflowName,headBranch,displayTitle,url,createdAt",
+        "databaseId,attempt,workflowName,headBranch,headSha,displayTitle,url,createdAt",
       ]);
       if (res.exitCode !== 0 || !res.stdout.trim()) return [];
       try {
         const rows = JSON.parse(res.stdout) as Array<{
+          attempt?: number;
+          headSha?: string;
           databaseId?: number;
           workflowName?: string;
           headBranch?: string;
@@ -353,6 +363,8 @@ export function createGhBridge(options?: {
         return rows
           .filter(r => typeof r.databaseId === "number")
           .map(r => ({
+            ...(r.headSha ? { headSha: r.headSha } : {}),
+            ...(r.attempt ? { attempt: r.attempt } : {}),
             id: r.databaseId!,
             workflowName: r.workflowName ?? "CI",
             headBranch: r.headBranch ?? "main",
