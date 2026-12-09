@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { getProviderApiKey, maskApiKey, parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
+import { loadRuntimeHooks } from "@alpha/alphacode-app-server/hooks";
 import { parseCliArgs } from "./cli-args";
 import { createI18n, namespaces, type Translate } from "./i18n/instance";
 import type { Locale } from "./i18n/locale";
@@ -186,6 +187,36 @@ export async function runDoctor(options: {
     label: t("cli:doctor.instructionsLabel"),
     status: "ok",
     detail: agentsParts.length ? agentsParts.join(" + ") : t("cli:doctor.instructionsNone"),
+  });
+
+  const hooksResult = await loadRuntimeHooks(
+    { configDirectory: configDir, skills: defaults.skills },
+    workspaceExists ? workspaceRoot : undefined,
+  );
+  const preCount = hooksResult.hooks.filter(hook => hook.event === "PreToolUse").length;
+  const postCount = hooksResult.hooks.filter(hook => hook.event === "PostToolUse").length;
+  const stopCount = hooksResult.hooks.filter(hook => hook.event === "Stop").length;
+  const firstDiag = hooksResult.diagnostics[0];
+  const hooksStatus: DoctorCheck["status"] = hooksResult.diagnostics.length > 0 ? "warn" : "ok";
+  const hooksDetail = hooksResult.diagnostics.length > 0
+    ? t("cli:doctor.hooksWarning", {
+      count: hooksResult.hooks.length,
+      warnings: hooksResult.diagnostics.length,
+      detail: firstDiag ? `${firstDiag.code}${firstDiag.detail ? ` (${firstDiag.detail})` : ""}` : "",
+    })
+    : hooksResult.hooks.length > 0
+      ? t("cli:doctor.hooksConfigured", {
+        count: hooksResult.hooks.length,
+        pre: preCount,
+        post: postCount,
+        stop: stopCount,
+      })
+      : t("cli:doctor.hooksNone", { file: join(configDir, "hooks.json") });
+  checks.push({
+    id: "hooks",
+    label: t("cli:doctor.hooksLabel"),
+    status: hooksStatus,
+    detail: hooksDetail,
   });
 
   const databasePath = env.ALPHACODE_DB !== undefined

@@ -1,5 +1,6 @@
 import type { Shell } from './process/shell';
 import type { SkillMetadata } from './skills/contracts';
+import type { LifecycleHooksOptions } from './hooks/contracts';
 import type { AgentOptions, AppOption, Awaitable, JsonObject, ToolContext, ValidatedCall } from '@alpha/adk/core';
 import type { LanguageModel } from '@alpha/provider';
 import type { ArtifactStore, ContextReader, ContextScope } from '@alpha/adk-artifact';
@@ -138,6 +139,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly projectInstructions?: false | { readonly file?: string; readonly maxBytes?: number };
   /** Runtime doom-loop detection, error-streak recovery, and turn-budget meter. false disables it. */
   readonly loopGuard?: false | LoopGuardOptions;
+  /** Explicit deterministic lifecycle hooks (PreToolUse / PostToolUse / Stop). Never auto-discovered from untrusted workspaces. */
+  readonly lifecycleHooks?: false | Omit<LifecycleHooksOptions, 'cwd'>;
 };
 export interface FileSnapshot {
   readonly path: string;

@@ -319,6 +319,7 @@ export default interface Resources {
         "compactHint": "[focus]",
         "diff": "Inspect workspace Git diff",
         "fork": "Fork current session into a new branch",
+        "hooks": "Inspect configured lifecycle hooks and session activity",
         "init": "Generate or update AGENTS.md",
         "memory": "Inspect, search, review, or consolidate workspace memory",
         "memoryHint": "[list|search|pending|dream]",

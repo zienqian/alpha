@@ -67,6 +67,7 @@
     "web": "Open this live session in your browser",
     "permission": "Choose how tools and commands are approved",
     "skills": "List available skills and loading diagnostics",
+    "hooks": "Inspect configured lifecycle hooks, trust status, and session activity",
     "compact": "Compact earlier context",
     "help": "Show available commands and keyboard shortcuts",
     "exit": "Save and exit AlphaCode"

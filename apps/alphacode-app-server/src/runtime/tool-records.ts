@@ -128,6 +128,22 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
 export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMessage, "content" | "execution">): ToolRecord {
   const record: ToolRecord = { ...tool, status: result.execution };
   let output = result.content;
+  if (result.execution === "denied") {
+    let value: unknown;
+    try { value = JSON.parse(result.content); } catch { /* Non-JSON denial reason. */ }
+    if (isObject(value) && value.ok === false && typeof value.code === "string") {
+      const code = displayText(value.code, 64);
+      const detail = isObject(value.detail) ? value.detail : undefined;
+      const reason = typeof detail?.reason === "string"
+        ? displayText(detail.reason, 240)
+        : typeof detail?.guidance === "string"
+          ? displayText(detail.guidance, 240)
+          : undefined;
+      record.errorCode = code;
+      record.error = reason ? `${code}: ${reason}` : code;
+      output = reason || code;
+    }
+  }
   if (codingTools.has(tool.name) && result.execution === "succeeded") {
     let value: unknown;
     try { value = JSON.parse(result.content); } catch { /* Invalid known-tool results cannot imply success. */ }
@@ -154,6 +170,14 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
         record.status = "outcome_unknown";
         record.error = "Command exit code unavailable";
         record.errorCode = "COMMAND_EXIT_UNAVAILABLE";
+      }
+      if (Array.isArray(value.hookFeedback)) {
+        const feedbackLines = value.hookFeedback
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map(item => `hook: ${displayText(item, 240)}`);
+        if (feedbackLines.length > 0) {
+          output = output ? `${output}\n${feedbackLines.join("\n")}` : feedbackLines.join("\n");
+        }
       }
     }
   }

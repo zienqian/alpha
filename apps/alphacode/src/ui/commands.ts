@@ -23,6 +23,7 @@ export const commands = [
   { name: "/memory", description: "chat:commands.memory", argumentHintKey: "chat:commands.argMemory", allowWhileBusy: false },
   { name: "/remember", description: "chat:commands.remember", argumentHintKey: "chat:commands.argNote", requiresArgument: true, allowWhileBusy: false },
   { name: "/skills", description: "chat:commands.skills", allowWhileBusy: false },
+  { name: "/hooks", description: "chat:commands.hooks", allowWhileBusy: false },
   { name: "/web", description: "chat:commands.web", allowWhileBusy: true },
   { name: "/exit", description: "chat:commands.exit", aliases: ["/quit"], allowWhileBusy: true },
 ] as const;

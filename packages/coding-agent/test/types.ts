@@ -1,5 +1,5 @@
-import { createCodingAgent, createLoopGuardPlugin, codingTools, readFileTool, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions } from '@alpha/coding-agent';
+import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, readFileTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
+import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -32,6 +32,15 @@ const guardOpts: LoopGuardOptions = {
 void createLoopGuardPlugin(guardOpts);
 void createCodingAgent({ model, cwd, loopGuard: guardOpts });
 void createCodingAgent({ model, cwd, loopGuard: false });
+const hookOpts: LifecycleHooksOptions = {
+  cwd,
+  hooks: [{ event: 'PreToolUse', matcher: 'edit_file|create_file', command: 'echo ok' }],
+  onHookEvent: (event: LifecycleHookExecution) => { event.event satisfies string; event.outcome satisfies string; },
+};
+const loadedHooks: Promise<LoadHooksResult> = loadHooks({ roots: [{ path: cwd, source: 'user', trusted: true }] });
+void [loadedHooks, createLifecycleHooksPlugin(hookOpts)];
+void createCodingAgent({ model, cwd, lifecycleHooks: { hooks: hookOpts.hooks, onHookEvent: hookOpts.onHookEvent } });
+void createCodingAgent({ model, cwd, lifecycleHooks: false });
 // @ts-expect-error Static coding tools require a CodingContext, not raw application data.
 void createAgent({ model, instructions: '', appContext: { tenant: 'a' }, tools: codingTools });
 // @ts-expect-error Custom tools must agree with caller application data.

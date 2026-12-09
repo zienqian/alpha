@@ -244,6 +244,7 @@
       "rememberHint": "[note]",
       "models": "Configure models and custom providers",
       "skills": "Open Skills management",
+      "hooks": "Inspect configured lifecycle hooks and session activity",
       "settings": "Open application settings"
     }
   },

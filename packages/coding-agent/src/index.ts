@@ -6,6 +6,12 @@ export { readSkill } from './skills/read';
 export type { SkillRoot, SkillMetadata, SkillDiagnostic, LoadSkillsOptions, LoadSkillsResult, SkillContent, ReadSkillOptions } from './skills/contracts';
 export { createProjectInstructionsPlugin } from './instructions-plugin';
 export { createLoopGuardPlugin } from './loop-guard-plugin';
+export { createLifecycleHooksPlugin, loadHooks, parseHooksConfig, matchesHookTool } from './hooks/index';
+export type {
+  LifecycleHookEvent, LifecycleHookSource, LifecycleHookRule, HookSourceRoot, HookDiagnostic,
+  HookSourceSummary, LoadHooksOptions, LoadHooksResult, LifecycleHookOutcome, LifecycleHookExecution,
+  LifecycleHooksOptions,
+} from './hooks/index';
 export type { Shell } from './process/shell';
 export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,

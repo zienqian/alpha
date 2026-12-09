@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { createCodingAgent, type CodingAction, type CodingContext, type CodingDecision, type LoadSkillsResult, type SkillRoot } from "@alpha/coding-agent";
+import { createCodingAgent, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionUsage } from "../chat/contracts";
@@ -24,6 +24,7 @@ import { restoreMessages } from "./history";
 import { globalInstructionsPlugin } from "./global-instructions";
 import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
 import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
+import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
 import { parseInput, encodeAttachmentInput } from "../input";
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
@@ -220,6 +221,8 @@ export async function createRuntime(config: AppConfig, options: {
   let titleWork: Promise<void> | undefined;
   let titleSaving: Promise<void> | undefined;
   let loadedSkills: LoadSkillsResult = { skills: [], diagnostics: [] };
+  let loadedHooks: LoadHooksResult = { hooks: [], diagnostics: [], sources: [] };
+  const hookStats = createHookSessionStats();
   let settings: SessionSettings = {
     version: 1,
     modelId: config.modelId,
@@ -299,6 +302,7 @@ export async function createRuntime(config: AppConfig, options: {
       extraRoots: options.team.extraSkillRoots,
       allowedNames: options.team.allowedSkillNames,
     } : undefined);
+    loadedHooks = await loadRuntimeHooks(config, cwd);
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
@@ -388,6 +392,12 @@ export async function createRuntime(config: AppConfig, options: {
           onStreamStart: () => startTitle(model),
         }), cwd,
         skills: loadedSkills.skills,
+        lifecycleHooks: loadedHooks.hooks.length > 0
+          ? {
+            hooks: loadedHooks.hooks,
+            onHookEvent: execution => recordHookExecution(hookStats, execution),
+          }
+          : undefined,
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         fileAccess: "host", commandTimeoutMs: null,
         limits: {
@@ -747,6 +757,9 @@ export async function createRuntime(config: AppConfig, options: {
             skills: loadedSkills.skills.map(skill => ({ name: skill.name, description: displayText(skill.description, 1024),
               argumentHint: displayText(skill.argumentHint, 256), userInvocable: skill.userInvocable, disableModelInvocation: skill.disableModelInvocation })),
             diagnostics: loadedSkills.diagnostics.map(d => ({ severity: d.severity, code: d.code, path: displayText(d.path, 1024), field: displayText(d.field) })) } };
+        }
+        if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {
+          return { status: "completed", localText: formatHooksStatus(loadedHooks, hookStats) };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "permission") {
           return { status: "completed", localText: "Use the /permission picker to change session permissions.", localResult: { kind: "permission" } };

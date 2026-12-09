@@ -14,6 +14,7 @@ interface ProcessOptions {
   maxOutputBytes?: number;
   outputMode?: 'prefix' | 'head-tail';
   env?: NodeJS.ProcessEnv;
+  stdin?: string;
   windowsVerbatimArguments?: boolean;
   onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
   /** Every decoded chunk, before preview clipping. Capture failures must not alter process facts. */
@@ -83,6 +84,7 @@ export async function runProcess(executable: string, args: readonly string[], op
       clearTimeout(timeout); clearTimeout(closeTimer); clearTimeout(forceTimer);
       options.signal?.removeEventListener('abort', abort);
       // We attached readers immediately, including on Bun, and drained past the cap.
+      child.stdin?.destroy();
       child.stdout?.destroy(); child.stderr?.destroy();
     };
     const finish = async () => {
@@ -117,9 +119,13 @@ export async function runProcess(executable: string, args: readonly string[], op
         cwd: options.cwd, env: options.env ?? commandEnv(), windowsHide: true,
         windowsVerbatimArguments: options.windowsVerbatimArguments,
         detached: process.platform !== 'win32',
-        stdio: ['ignore', process.platform === 'win32' ? 'overlapped' : 'pipe', process.platform === 'win32' ? 'overlapped' : 'pipe'],
+        stdio: [options.stdin !== undefined ? 'pipe' : 'ignore', process.platform === 'win32' ? 'overlapped' : 'pipe', process.platform === 'win32' ? 'overlapped' : 'pipe'],
       });
     } catch { resolve({ status: 'not_started', code: 'COMMAND_SPAWN_FAILED' }); return; }
+    if (options.stdin !== undefined && child.stdin) {
+      child.stdin.on('error', () => { /* Ignore EPIPE if the child exits without reading stdin. */ });
+      child.stdin.end(options.stdin, 'utf8');
+    }
     child.stdout?.on('data', (chunk: Buffer) => capture('stdout', decoders.stdout.write(chunk)));
     child.stderr?.on('data', (chunk: Buffer) => capture('stderr', decoders.stderr.write(chunk)));
     child.stdout?.on('error', () => { outputIncomplete = true; });

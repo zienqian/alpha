@@ -39,6 +39,11 @@
       "types": "./dist/global-config.d.ts",
       "import": "./dist/global-config.js"
     },
+    "./hooks": {
+      "alpha-source": "./src/runtime/hooks.ts",
+      "types": "./dist/runtime/hooks.d.ts",
+      "import": "./dist/runtime/hooks.js"
+    },
     "./errors": {
       "alpha-source": "./src/errors.ts",
       "types": "./dist/errors.d.ts",
