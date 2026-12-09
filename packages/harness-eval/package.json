@@ -1,0 +1,43 @@
+{
+  "name": "@alpha/harness-eval",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "alpha-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "bun --bun run tsrs -p tsconfig.json",
+    "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit",
+    "lint": "bun --bun run eslint src",
+    "test": "bun test ./test --timeout 30000",
+    "eval": "bun --no-env-file --conditions=alpha-source ./src/cli.ts"
+  },
+  "nx": {
+    "tags": [
+      "layer:eval"
+    ],
+    "targets": {
+      "typecheck": {
+        "dependsOn": [
+          "^build"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@alpha/adk": "workspace:*",
+    "@alpha/adk-artifact": "workspace:*",
+    "@alpha/adk-context": "workspace:*",
+    "@alpha/adk-trace": "workspace:*",
+    "@alpha/coding-agent": "workspace:*",
+    "@alpha/provider": "workspace:*"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

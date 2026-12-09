@@ -24,6 +24,7 @@ export default [
           { sourceTag: 'layer:app', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace'] },
           { sourceTag: 'layer:alphacode-cli', onlyDependOnLibsWithTags: ['layer:app-server', 'layer:provider', 'layer:session'] },
           { sourceTag: 'layer:app-server', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact', 'layer:memory'] },
+          { sourceTag: 'layer:eval', onlyDependOnLibsWithTags: ['layer:eval', 'layer:adk', 'layer:provider', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact'] },
           { sourceTag: 'layer:web', onlyDependOnLibsWithTags: ['layer:trace'] }
         ]
       }]

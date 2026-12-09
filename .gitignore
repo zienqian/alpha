@@ -7,3 +7,4 @@ skills-lock.json
 .env
 .env.*
 *.tsbuildinfo
+.eval-results/
