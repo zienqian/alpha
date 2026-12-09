@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { createCodingAgent, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type SkillRoot } from "@alpha/coding-agent";
+import { createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionPlan, SessionUsage } from "../chat/contracts";
@@ -38,6 +38,7 @@ import { globalInstructionsPlugin } from "./global-instructions";
 import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
 import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
+import { formatInstructionsStatus, inspectGlobalInstructions } from "./instructions";
 import { parseInput, encodeAttachmentInput } from "../input";
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
@@ -240,6 +241,7 @@ export async function createRuntime(config: AppConfig, options: {
   let titleSaving: Promise<void> | undefined;
   let loadedSkills: LoadSkillsResult = { skills: [], diagnostics: [] };
   let loadedHooks: LoadHooksResult = { hooks: [], diagnostics: [], sources: [] };
+  let instructionsSnapshot: ProjectInstructionsSnapshot | undefined;
   let loadedPermissions: LoadedPermissionRules = {
     user: defaultPermissionsSettings,
     project: defaultPermissionsSettings,
@@ -454,6 +456,11 @@ export async function createRuntime(config: AppConfig, options: {
           onStreamStart: () => startTitle(model),
         }), cwd,
         skills: loadedSkills.skills,
+        projectInstructions: {
+          onSnapshot: snapshot => {
+            instructionsSnapshot = snapshot;
+          },
+        },
         lifecycleHooks: loadedHooks.hooks.length > 0
           ? {
             hooks: loadedHooks.hooks,
@@ -962,6 +969,25 @@ export async function createRuntime(config: AppConfig, options: {
         }
         if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {
           return { status: "completed", localText: formatHooksStatus(loadedHooks, hookStats) };
+        }
+        if (!hasAttachments && command.kind === "command" && command.name === "instructions" && !command.arguments.trim()) {
+          const snapshot = instructionsSnapshot ?? await inspectProjectInstructions({ cwd });
+          const globalInfo = config.globalInstructionsPath
+            ? {
+                path: config.globalInstructionsPath,
+                exists: Boolean(config.globalInstructions !== undefined),
+                bytes: config.globalInstructions ? Buffer.byteLength(config.globalInstructions, "utf8") : 0,
+              }
+            : await inspectGlobalInstructions(configDir);
+          return {
+            status: "completed",
+            localText: formatInstructionsStatus({
+              globalPath: globalInfo.path,
+              globalBytes: globalInfo.bytes,
+              globalExists: globalInfo.exists,
+              snapshot,
+            }),
+          };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "permissions") {
           const rawArgs = command.arguments.trim();

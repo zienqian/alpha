@@ -1,5 +1,5 @@
-import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats } from '@alpha/coding-agent';
+import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets } from '@alpha/coding-agent';
+import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats, ProjectInstructionsOptions, ProjectInstructionsSnapshot } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -50,6 +50,18 @@ const loadedHooks: Promise<LoadHooksResult> = loadHooks({ roots: [{ path: cwd, s
 void [loadedHooks, createLifecycleHooksPlugin(hookOpts)];
 void createCodingAgent({ model, cwd, lifecycleHooks: { hooks: hookOpts.hooks, onHookEvent: hookOpts.onHookEvent } });
 void createCodingAgent({ model, cwd, lifecycleHooks: false });
+const instOpts: ProjectInstructionsOptions = {
+  maxBytes: 16384,
+  maxDynamicBytes: 8192,
+  discoverLocal: true,
+  discoverRules: true,
+  discoverNested: true,
+  resolveImports: true,
+  onSnapshot: (snap: ProjectInstructionsSnapshot) => { snap.totalActiveBytes satisfies number; },
+};
+const inspected: Promise<ProjectInstructionsSnapshot> = inspectProjectInstructions({ cwd, ...instOpts });
+void [inspected, parseRuleMarkdown(''), matchesRulePaths('a/b.ts', ['a/**']), extractImportTargets('@docs/a.md')];
+void createCodingAgent({ model, cwd, projectInstructions: instOpts });
 // @ts-expect-error Static coding tools require a CodingContext, not raw application data.
 void createAgent({ model, instructions: '', appContext: { tenant: 'a' }, tools: codingTools });
 // @ts-expect-error Custom tools must agree with caller application data.

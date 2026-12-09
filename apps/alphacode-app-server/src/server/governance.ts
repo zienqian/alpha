@@ -1,5 +1,10 @@
 import { basename, join } from "node:path";
-import type { CodingAction, LifecycleHookEvent } from "@alpha/coding-agent";
+import {
+  type CodingAction,
+  type LifecycleHookEvent,
+  type ProjectInstructionDiagnostic,
+  type ProjectInstructionSource,
+} from "@alpha/coding-agent";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
 import type { AppConfig } from "../config";
 import {
@@ -12,6 +17,7 @@ import {
   type PermissionsSettings,
 } from "../global-config";
 import { loadRuntimeHooks } from "../runtime/hooks";
+import { loadRuntimeInstructionsInfo, type GlobalInstructionsInfo } from "../runtime/instructions";
 import { evaluatePermissionPolicy } from "../runtime/permission-policy";
 import {
   loadRuntimePermissionRules,
@@ -102,6 +108,22 @@ export interface HooksSettingsView {
   readonly hooks: readonly HooksSettingsRule[];
   readonly sources: readonly HooksSettingsSource[];
   readonly diagnostics: readonly HooksSettingsDiagnostic[];
+}
+
+export interface InstructionsSettingsView {
+  readonly projectId?: string;
+  readonly projects: readonly GovernanceProjectSummary[];
+  readonly global: GlobalInstructionsInfo;
+  readonly project?: {
+    readonly id: string;
+    readonly name: string;
+    readonly workspaceRoot: string;
+    readonly sources: readonly ProjectInstructionSource[];
+    readonly diagnostics: readonly ProjectInstructionDiagnostic[];
+    readonly totalActiveBytes: number;
+    readonly maxBytes: number;
+    readonly maxDynamicBytes: number;
+  };
 }
 
 export interface GovernanceRouteOptions {
@@ -285,6 +307,36 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
+  async function buildInstructionsView(requestedProjectId: string | null): Promise<InstructionsSettingsView> {
+    const ctx = await resolveContext(requestedProjectId);
+    const info = await loadRuntimeInstructionsInfo(
+      { configDirectory: ctx.configDirectory },
+      ctx.projectConfig?.workspaceRoot,
+    );
+    const selectedProject = ctx.projectId && ctx.projectConfig
+      ? ctx.projects.find(item => item.id === ctx.projectId)
+      : undefined;
+    return {
+      ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
+      projects: ctx.projects,
+      global: info.global,
+      ...(selectedProject && ctx.projectConfig && info.project
+        ? {
+            project: {
+              id: selectedProject.id,
+              name: selectedProject.name,
+              workspaceRoot: ctx.projectConfig.workspaceRoot,
+              sources: info.project.sources,
+              diagnostics: info.project.diagnostics,
+              totalActiveBytes: info.project.totalActiveBytes,
+              maxBytes: info.project.maxBytes,
+              maxDynamicBytes: info.project.maxDynamicBytes,
+            },
+          }
+        : {}),
+    };
+  }
+
   return async (request: Request, url: URL): Promise<Response> => {
     const path = url.pathname;
     const requestedProjectId = url.searchParams.get("projectId");
@@ -414,6 +466,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     if (path === "/api/settings/hooks") {
       if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
       return Response.json(await buildHooksView(requestedProjectId));
+    }
+
+    if (path === "/api/settings/instructions") {
+      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+      return Response.json(await buildInstructionsView(requestedProjectId));
     }
 
     return fail(404, "NOT_FOUND");

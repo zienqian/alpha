@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { getProviderApiKey, maskApiKey, parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
 import { loadRuntimeHooks } from "@alpha/alphacode-app-server/hooks";
+import { loadRuntimeInstructionsInfo } from "@alpha/alphacode-app-server/instructions";
 import { parseCliArgs } from "./cli-args";
 import { createI18n, namespaces, type Translate } from "./i18n/instance";
 import type { Locale } from "./i18n/locale";
@@ -176,17 +177,36 @@ export async function runDoctor(options: {
     detail: authDetail,
   });
 
-  const globalAgents = join(configDir, "AGENTS.md");
-  const projectAgents = join(workspaceRoot, "AGENTS.md");
+  const instructionsInfo = await loadRuntimeInstructionsInfo(
+    { configDirectory: configDir },
+    workspaceExists ? workspaceRoot : undefined,
+  );
+  const projectSources = instructionsInfo.project?.sources ?? [];
+  const projectDiagnostics = instructionsInfo.project?.diagnostics ?? [];
+  const rootFiles = projectSources.filter(s => s.kind === "root" || s.kind === "local").map(s => s.path);
+  const importCount = projectSources.filter(s => s.kind === "import").length;
+  const ruleCount = projectSources.filter(s => s.kind === "rule").length;
   const agentsParts = [
-    existsSync(globalAgents) ? t("cli:doctor.instructionsGlobal") : undefined,
-    existsSync(projectAgents) ? t("cli:doctor.instructionsProject") : undefined,
+    instructionsInfo.global.exists ? t("cli:doctor.instructionsGlobal") : undefined,
+    rootFiles.length > 0 ? rootFiles.join(" + ") : undefined,
+    importCount > 0 ? t("cli:doctor.instructionsImports", { count: importCount }) : undefined,
+    ruleCount > 0 ? t("cli:doctor.instructionsRules", { count: ruleCount }) : undefined,
   ].filter(Boolean);
+  const firstInstructionDiag = projectDiagnostics[0];
+  const instructionsBase = agentsParts.length ? agentsParts.join(" · ") : t("cli:doctor.instructionsNone");
   checks.push({
     id: "instructions",
     label: t("cli:doctor.instructionsLabel"),
-    status: "ok",
-    detail: agentsParts.length ? agentsParts.join(" + ") : t("cli:doctor.instructionsNone"),
+    status: projectDiagnostics.length > 0 ? "warn" : "ok",
+    detail: projectDiagnostics.length > 0
+      ? t("cli:doctor.instructionsWarning", {
+          summary: instructionsBase,
+          warnings: projectDiagnostics.length,
+          detail: firstInstructionDiag
+            ? `${firstInstructionDiag.code} (${firstInstructionDiag.path})`
+            : "",
+        })
+      : instructionsBase,
   });
 
   const hooksResult = await loadRuntimeHooks(

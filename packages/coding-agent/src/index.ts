@@ -5,6 +5,7 @@ export { formatSkillsForPrompt } from './skills/format';
 export { readSkill } from './skills/read';
 export type { SkillRoot, SkillMetadata, SkillDiagnostic, LoadSkillsOptions, LoadSkillsResult, SkillContent, ReadSkillOptions } from './skills/contracts';
 export { createProjectInstructionsPlugin } from './instructions-plugin';
+export { inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets } from './instructions-loader';
 export { createLoopGuardPlugin } from './loop-guard-plugin';
 export { createLifecycleHooksPlugin, loadHooks, parseHooksConfig, matchesHookTool } from './hooks/index';
 export type {
@@ -19,6 +20,8 @@ export type {
   PlanItemStatus, PlanItem, SessionPlan,
   SubagentProfile, SubagentStatus, SubagentUsage, SubagentStats, SubagentOptions, SubagentRunInput, SubagentRunResult, SubagentRunner,
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
+  ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
+  ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
   HandsCommandOptions, HandsBackend,

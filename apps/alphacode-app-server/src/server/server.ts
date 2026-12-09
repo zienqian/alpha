@@ -642,7 +642,12 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
       if (path === "/api/settings/memory") return memoryRoutes(request, url);
-      if (path === "/api/settings/permissions" || path.startsWith("/api/settings/permissions/") || path === "/api/settings/hooks") {
+      if (
+        path === "/api/settings/permissions"
+        || path.startsWith("/api/settings/permissions/")
+        || path === "/api/settings/hooks"
+        || path === "/api/settings/instructions"
+      ) {
         return governanceRoutes(request, url);
       }
       if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {

@@ -101,6 +101,46 @@ export interface HooksSettingsView {
   diagnostics: HooksSettingsDiagnostic[];
 }
 
+export type ProjectInstructionLayerKind = "root" | "local" | "import" | "rule" | "nested";
+
+export interface ProjectInstructionSourceView {
+  path: string;
+  kind: ProjectInstructionLayerKind;
+  bytes: number;
+  active: boolean;
+  paths?: string[];
+  description?: string;
+  importedFrom?: string;
+  activatedBy?: string;
+}
+
+export interface ProjectInstructionDiagnosticView {
+  severity: "warning" | "error";
+  code: string;
+  path: string;
+  detail?: string;
+}
+
+export interface InstructionsSettingsView {
+  projectId?: string;
+  projects: GovernanceProjectSummary[];
+  global: {
+    path: string;
+    exists: boolean;
+    bytes: number;
+  };
+  project?: {
+    id: string;
+    name: string;
+    workspaceRoot: string;
+    sources: ProjectInstructionSourceView[];
+    diagnostics: ProjectInstructionDiagnosticView[];
+    totalActiveBytes: number;
+    maxBytes: number;
+    maxDynamicBytes: number;
+  };
+}
+
 async function requestJson<T>(
   path: string,
   signal: AbortSignal,
@@ -134,6 +174,9 @@ export const permissionsSettingsQueryKey = (projectId?: string) =>
 
 export const hooksSettingsQueryKey = (projectId?: string) =>
   ["settings", "hooks", projectId ?? ""] as const;
+
+export const instructionsSettingsQueryKey = (projectId?: string) =>
+  ["settings", "instructions", projectId ?? ""] as const;
 
 export function getPermissionsSettings(
   signal: AbortSignal,
@@ -186,4 +229,12 @@ export function getHooksSettings(
 ): Promise<HooksSettingsView> {
   const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
   return requestJson<HooksSettingsView>(`/api/settings/hooks${query}`, signal);
+}
+
+export function getInstructionsSettings(
+  signal: AbortSignal,
+  projectId?: string,
+): Promise<InstructionsSettingsView> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return requestJson<InstructionsSettingsView>(`/api/settings/instructions${query}`, signal);
 }

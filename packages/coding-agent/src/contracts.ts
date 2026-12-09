@@ -206,6 +206,58 @@ export interface LoopGuardOptions {
   /** Observation callback for telemetry/UI. Callback exceptions are swallowed and never alter execution. */
   readonly onIntervention?: (event: LoopGuardIntervention) => void;
 }
+export type ProjectInstructionLayerKind = 'root' | 'local' | 'import' | 'rule' | 'nested';
+export type ProjectInstructionDiagnosticCode =
+  | 'IMPORT_NOT_FOUND'
+  | 'IMPORT_CYCLE'
+  | 'IMPORT_OUTSIDE_WORKSPACE'
+  | 'IMPORT_DEPTH_EXCEEDED'
+  | 'IMPORT_BUDGET_EXCEEDED'
+  | 'RULE_INVALID_FRONTMATTER'
+  | 'RULE_BUDGET_EXCEEDED'
+  | 'NESTED_BUDGET_EXCEEDED';
+export interface ProjectInstructionSource {
+  readonly path: string;
+  readonly kind: ProjectInstructionLayerKind;
+  readonly bytes: number;
+  readonly active: boolean;
+  readonly paths?: readonly string[];
+  readonly description?: string;
+  readonly importedFrom?: string;
+  readonly activatedBy?: string;
+}
+export interface ProjectInstructionDiagnostic {
+  readonly severity: 'warning' | 'error';
+  readonly code: ProjectInstructionDiagnosticCode;
+  readonly path: string;
+  readonly detail?: string;
+}
+export interface ProjectInstructionsSnapshot {
+  readonly cwd: string;
+  readonly sources: readonly ProjectInstructionSource[];
+  readonly diagnostics: readonly ProjectInstructionDiagnostic[];
+  readonly totalActiveBytes: number;
+  readonly maxBytes: number;
+  readonly maxDynamicBytes: number;
+}
+export interface ProjectInstructionsOptions {
+  /** Explicit root file override. When omitted, discovers AGENTS.md -> CLAUDE.md. */
+  readonly file?: string;
+  /** Maximum total bytes for static root/local/always-active instructions. Default: 32768. */
+  readonly maxBytes?: number;
+  /** Maximum total bytes for dynamically activated nested/path-scoped instructions. Default: 24576. */
+  readonly maxDynamicBytes?: number;
+  /** Discover AGENTS.local.md / CLAUDE.local.md overrides. Default: true unless explicit file is set. */
+  readonly discoverLocal?: boolean;
+  /** Discover modular Markdown rules under .alphacode/rules and .agents/rules. Default: true unless explicit file is set. */
+  readonly discoverRules?: boolean;
+  /** Lazily discover subdirectory AGENTS.md / CLAUDE.md when tools touch nested paths. Default: true unless explicit file is set. */
+  readonly discoverNested?: boolean;
+  /** Expand @path/to/file.md imports inside instructions. Default: true. */
+  readonly resolveImports?: boolean;
+  /** Observation callback invoked on startup and whenever scoped instructions activate dynamically. */
+  readonly onSnapshot?: (snapshot: ProjectInstructionsSnapshot) => void;
+}
 export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<C>>, 'model' | 'instructions' | 'appContext'> & AppOption<C> & CodingControls & CodingExecutionOptions & {
   readonly skills?: readonly SkillMetadata[];
   readonly cwd: string;
@@ -216,8 +268,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly model: LanguageModel;
   /** Appended to the coding preset's system instructions. */
   readonly instructions?: string;
-  /** Root AGENTS.md only in C1. false disables loading; no executable auto-discovery. */
-  readonly projectInstructions?: false | { readonly file?: string; readonly maxBytes?: number };
+  /** Hierarchical AGENTS.md / CLAUDE.md, local overrides, @imports, and path-scoped rules. false disables loading. */
+  readonly projectInstructions?: false | ProjectInstructionsOptions;
   /** Runtime doom-loop detection, error-streak recovery, and turn-budget meter. false disables it. */
   readonly loopGuard?: false | LoopGuardOptions;
   /** Explicit deterministic lifecycle hooks (PreToolUse / PostToolUse / Stop). Never auto-discovered from untrusted workspaces. */

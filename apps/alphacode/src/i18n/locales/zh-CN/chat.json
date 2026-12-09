@@ -69,6 +69,7 @@
     "permissions": "查看或编辑权限 allow/ask/deny 规则",
     "skills": "列出可用技能和加载诊断",
     "hooks": "查看已配置的生命周期钩子、信任状态与会话执行记录",
+    "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
     "compact": "压缩较早的上下文",
     "help": "查看全部命令与快捷键",
     "exit": "保存并退出 AlphaCode"

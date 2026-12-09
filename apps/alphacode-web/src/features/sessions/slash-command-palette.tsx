@@ -40,6 +40,7 @@ export type SlashPaletteAction =
   | { kind: "fork" }
   | { kind: "memory" }
   | { kind: "hooks" }
+  | { kind: "instructions" }
   | { kind: "permissions" }
   | { kind: "insert"; text: string }
   | { kind: "navigate"; path: "/settings" | "/skills" };
@@ -229,6 +230,15 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         action: { kind: "hooks" },
       },
       {
+        id: "cmd:instructions",
+        group: "command",
+        name: "instructions",
+        description: t("sessions:slash.commands.instructions"),
+        disabled: options.busy || !options.canSendCommand,
+        tabFill: "/instructions",
+        action: { kind: "instructions" },
+      },
+      {
         id: "cmd:permissions",
         group: "command",
         name: "permissions",
@@ -414,7 +424,8 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "build": return <Hammer className={iconClass} aria-hidden="true" />;
     case "diff": return <GitBranch className={iconClass} aria-hidden="true" />;
     case "review": return <FileCode2 className={iconClass} aria-hidden="true" />;
-    case "init": return <FileText className={iconClass} aria-hidden="true" />;
+    case "init":
+    case "instructions": return <FileText className={iconClass} aria-hidden="true" />;
     case "compact": return <Minimize2 className={iconClass} aria-hidden="true" />;
     case "new": return <Plus className={iconClass} aria-hidden="true" />;
     case "worktree": return <GitBranchPlus className={iconClass} aria-hidden="true" />;

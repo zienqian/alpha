@@ -44,6 +44,11 @@
       "types": "./dist/runtime/hooks.d.ts",
       "import": "./dist/runtime/hooks.js"
     },
+    "./instructions": {
+      "alpha-source": "./src/runtime/instructions.ts",
+      "types": "./dist/runtime/instructions.d.ts",
+      "import": "./dist/runtime/instructions.js"
+    },
     "./permissions": {
       "alpha-source": "./src/runtime/permission-rules.ts",
       "types": "./dist/runtime/permission-rules.d.ts",

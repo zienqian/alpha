@@ -282,6 +282,7 @@
       "models": "配置模型与自定义服务商",
       "skills": "打开技能市场与管理",
       "hooks": "查看已配置的生命周期钩子与会话执行记录",
+      "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
       "permissions": "查看或管理权限 allow/ask/deny 规则",
       "permissionsHint": "[allow|ask|deny|test|clear]",
       "settings": "打开应用设置"

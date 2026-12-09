@@ -65,6 +65,32 @@ export function mockSessionApi() {
     ],
     diagnostics: [],
   });
+  const buildInstructionsView = () => ({
+    projectId: projects[0]?.projectId,
+    projects: projects.map(item => ({
+      id: item.projectId,
+      name: item.name ?? item.workspaceRoot,
+      path: item.workspaceRoot,
+      trusted: true,
+    })),
+    global: {
+      path: "/home/test/.alphacode/AGENTS.md",
+      exists: false,
+      bytes: 0,
+    },
+    ...(projects[0] ? {
+      project: {
+        id: projects[0].projectId,
+        name: projects[0].name ?? projects[0].workspaceRoot,
+        workspaceRoot: projects[0].workspaceRoot,
+        sources: [],
+        diagnostics: [],
+        totalActiveBytes: 0,
+        maxBytes: 32768,
+        maxDynamicBytes: 24576,
+      },
+    } : {}),
+  });
   let providerCatalog: {
     defaultModelId?: string;
     defaultProviderId?: string;
@@ -406,6 +432,9 @@ export function mockSessionApi() {
     }
     if (pathname === "/api/settings/hooks" && (init.method ?? "GET") === "GET") {
       return Response.json(buildHooksView());
+    }
+    if (pathname === "/api/settings/instructions" && (init.method ?? "GET") === "GET") {
+      return Response.json(buildInstructionsView());
     }
     if (path === "/api/projects" && init.method === "POST") {
       const body = JSON.parse(String(init.body));

@@ -148,4 +148,65 @@ describe("Settings Governance Workbench (Memory sub-toggles, Permission Rules, S
     expect(screen.getByRole("heading", { name: "权限与安全规则" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "生命周期钩子" })).toBeNull();
   });
+
+  it("displays hierarchical project instructions, @imports, path-scoped rules, diagnostics, and filters via Settings search", async () => {
+    const fetchInstructions = vi.fn(() =>
+      Response.json({
+        projectId: "proj-1",
+        projects: [{ id: "proj-1", name: "alpha", path: "/repo/alpha", trusted: true }],
+        global: {
+          path: "/home/test/.alphacode/AGENTS.md",
+          exists: true,
+          bytes: 512,
+        },
+        project: {
+          id: "proj-1",
+          name: "alpha",
+          workspaceRoot: "/repo/alpha",
+          sources: [
+            { path: "AGENTS.md", kind: "root", bytes: 1024, active: true },
+            { path: "docs/style.md", kind: "import", bytes: 400, active: true, importedFrom: "AGENTS.md" },
+            {
+              path: ".alphacode/rules/web.md",
+              kind: "rule",
+              bytes: 320,
+              active: false,
+              paths: ["apps/web/**/*.tsx"],
+              description: "React accessibility rules",
+            },
+          ],
+          diagnostics: [
+            {
+              severity: "warning",
+              code: "IMPORT_NOT_FOUND",
+              path: "docs/missing.md",
+              detail: "Referenced from AGENTS.md.",
+            },
+          ],
+          totalActiveBytes: 1424,
+          maxBytes: 32768,
+          maxDynamicBytes: 24576,
+        },
+      }),
+    );
+    apiMock.overrides.set("/api/settings/instructions", fetchInstructions);
+
+    renderApp();
+
+    expect(await screen.findByRole("heading", { name: "项目指令与分层规则" })).toBeTruthy();
+    expect(await screen.findByText("docs/style.md")).toBeTruthy();
+    expect(screen.getByText(".alphacode/rules/web.md")).toBeTruthy();
+    expect(screen.getByText("apps/web/**/*.tsx")).toBeTruthy();
+    expect(screen.getByText("React accessibility rules")).toBeTruthy();
+    expect(screen.getByText("按路径激活")).toBeTruthy();
+    expect(screen.getByText(/IMPORT_NOT_FOUND/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新项目指令" }));
+    await waitFor(() => expect(fetchInstructions.mock.calls.length).toBeGreaterThanOrEqual(2));
+
+    const search = screen.getByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: "AGENTS.md" } });
+    expect(screen.getByRole("heading", { name: "项目指令与分层规则" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "生命周期钩子" })).toBeNull();
+  });
 });

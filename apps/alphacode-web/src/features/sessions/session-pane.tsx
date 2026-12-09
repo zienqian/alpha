@@ -84,6 +84,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         workspace.updateDraft({ text: "" });
         void workspace.send("/hooks");
         break;
+      case "instructions":
+        workspace.updateDraft({ text: "" });
+        void workspace.send("/instructions");
+        break;
       case "permissions":
         workspace.updateDraft({ text: "" });
         void workspace.send("/permissions");

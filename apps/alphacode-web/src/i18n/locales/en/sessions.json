@@ -294,6 +294,7 @@
       "models": "Configure models and custom providers",
       "skills": "Open Skills management",
       "hooks": "Inspect configured lifecycle hooks and session activity",
+      "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
       "permissions": "Inspect or manage permission allow/ask/deny rules",
       "permissionsHint": "[allow|ask|deny|test|clear]",
       "settings": "Open application settings"

@@ -45,7 +45,9 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
         fileAccess,
         commandTimeoutMs,
         skills,
-        projectInstructions,
+        projectInstructions: projectInstructions && typeof projectInstructions === 'object'
+          ? { ...projectInstructions, onSnapshot: undefined }
+          : projectInstructions,
         loopGuard,
         lifecycleHooks: params.profile === 'general' ? lifecycleHooks : false,
         subagents: false,
