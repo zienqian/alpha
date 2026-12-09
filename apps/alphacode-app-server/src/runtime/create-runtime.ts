@@ -17,9 +17,22 @@ import { createProvider, type CreateProviderOptions, type Credential, type Langu
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionUsage } from "../chat/contracts";
 import { getProviderApiKey } from "../auth-store";
-import { globalConfigDirectory, readGlobalDefaults } from "../global-config";
+import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
-import { permissionDecision } from "./permission-policy";
+import { evaluatePermissionPolicy } from "./permission-policy";
+import {
+  createPermissionSessionStats,
+  formatPermissionsStatus,
+  loadRuntimePermissionRules,
+  normalizePermissionToolName,
+  parsePermissionRule,
+  recordPermissionEvaluation,
+  suggestCommandApprovalRule,
+  type LoadedPermissionRules,
+  type PermissionRuleBucket,
+  type PermissionRuleSource,
+  type ScopedPermissionRules,
+} from "./permission-rules";
 import { restoreMessages } from "./history";
 import { globalInstructionsPlugin } from "./global-instructions";
 import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
@@ -222,7 +235,22 @@ export async function createRuntime(config: AppConfig, options: {
   let titleSaving: Promise<void> | undefined;
   let loadedSkills: LoadSkillsResult = { skills: [], diagnostics: [] };
   let loadedHooks: LoadHooksResult = { hooks: [], diagnostics: [], sources: [] };
+  let loadedPermissions: LoadedPermissionRules = {
+    user: defaultPermissionsSettings,
+    project: defaultPermissionsSettings,
+    projectExists: false,
+    projectTrusted: false,
+    diagnostics: [],
+  };
   const hookStats = createHookSessionStats();
+  const permissionStats = createPermissionSessionStats();
+  const sessionPermissions: { allow: string[]; ask: string[]; deny: string[] } = { allow: [], ask: [], deny: [] };
+  const policyDenials = new Map<string, { rule: string; origin?: PermissionRuleSource; reason: string }>();
+  const activePermissionRules = (): ScopedPermissionRules => ({
+    user: loadedPermissions.user,
+    project: loadedPermissions.project,
+    session: sessionPermissions,
+  });
   let settings: SessionSettings = {
     version: 1,
     modelId: config.modelId,
@@ -318,6 +346,7 @@ export async function createRuntime(config: AppConfig, options: {
       allowedNames: options.team.allowedSkillNames,
     } : undefined);
     loadedHooks = await loadRuntimeHooks(config, cwd);
+    loadedPermissions = await loadRuntimePermissionRules(config, cwd);
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
@@ -421,23 +450,41 @@ export async function createRuntime(config: AppConfig, options: {
           maxToolCalls: null,
           maxHistoryMessages: null, maxHistoryBytes: null,
         },
-        policy: { decide: async action => {
+        policy: { decide: async (action, ctx) => {
           // A second process may have changed metadata before this run's admission.
           const current = readSessionSettings((await policySession.getSnapshot()).data);
           if (!sameSettings(current, settings)) return "deny";
           const guarded = options.team?.policyGuard?.(action);
           if (guarded) return guarded;
-          return permissionDecision(settings.permissionMode, action, settings.interactionMode ?? "default");
+          const evaluation = evaluatePermissionPolicy(
+            settings.permissionMode,
+            action,
+            settings.interactionMode ?? "default",
+            activePermissionRules(),
+          );
+          recordPermissionEvaluation(permissionStats, action, evaluation);
+          if (evaluation.decision === "deny" && evaluation.source === "deny" && evaluation.matchedRule) {
+            policyDenials.set(`${ctx.assistantId}:${ctx.callId}`, {
+              rule: evaluation.matchedRule,
+              origin: evaluation.ruleOrigin,
+              reason: evaluation.reason ?? `Blocked by deny rule "${evaluation.matchedRule}".`,
+            });
+          }
+          return evaluation.decision;
         } },
         approve: approve ? async (action, ctx) => {
           const scope = { namespace, sessionId };
           options.trace?.service.recordApproval(scope, ctx.runId, action.call.assistantId, action.call.callId, 'start');
           let allowed: boolean | undefined;
           try {
+            const suggestedRule = action.preview.type === "command"
+              ? suggestCommandApprovalRule(action.preview.command)
+              : undefined;
             allowed = await approve({
-            name: action.call.name,
-            assistantId: action.call.assistantId, callId: action.call.callId,
-            preview: action.preview.type === "command" ? action.preview : { type: "tool" },
+              name: action.call.name,
+              assistantId: action.call.assistantId, callId: action.call.callId,
+              ...(suggestedRule ? { suggestedRule } : {}),
+              preview: action.preview.type === "command" ? action.preview : { type: "tool" },
             }, ctx.signal);
             return allowed ? "allow" : "deny";
           } finally {
@@ -449,6 +496,31 @@ export async function createRuntime(config: AppConfig, options: {
           : "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
         plugins: [
           ...(config.globalInstructions ? [globalInstructionsPlugin<CodingContext<undefined>>(config.globalInstructions, config.globalInstructionsPath ?? "~/.alphacode/AGENTS.md")] : []),
+          {
+            id: "alphacode/permission-denials",
+            apiVersion: 1,
+            setup(api) {
+              api.hook("mapToolResult", result => {
+                if (result.execution !== "denied") return result.content;
+                const key = `${result.assistantId}:${result.callId}`;
+                const denial = policyDenials.get(key);
+                if (!denial) return result.content;
+                policyDenials.delete(key);
+                return JSON.stringify({
+                  ok: false,
+                  code: "PERMISSION_RULE_DENIED",
+                  detail: {
+                    rule: denial.rule,
+                    ...(denial.origin ? { origin: denial.origin } : {}),
+                    reason: denial.reason,
+                  },
+                });
+              });
+              api.observe(event => {
+                if (event.type === "run.end") policyDenials.clear();
+              });
+            },
+          },
           createPlanModePlugin(() => (settings.interactionMode ?? "default") === "plan"),
           ...(memoryHandle ? [memoryHandle.plugin] : []),
           createSessionPlugin({ session }),
@@ -713,6 +785,19 @@ export async function createRuntime(config: AppConfig, options: {
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
     },
+    async rememberApprovalRule(rule, scope) {
+      const parsed = parsePermissionRule(rule);
+      if (!parsed) return;
+      if (!sessionPermissions.allow.includes(parsed.canonical)) {
+        sessionPermissions.allow.push(parsed.canonical);
+      }
+      if (scope === "always") {
+        const updated = await updatePermissionsSettings(configDir, {
+          allow: [...loadedPermissions.user.allow, parsed.canonical],
+        });
+        loadedPermissions = { ...loadedPermissions, user: updated };
+      }
+    },
     get unsaved() { return session?.state.persistence?.status === "pending"; },
     get blocked() {
       if (!session) return false;
@@ -777,6 +862,174 @@ export async function createRuntime(config: AppConfig, options: {
         }
         if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {
           return { status: "completed", localText: formatHooksStatus(loadedHooks, hookStats) };
+        }
+        if (!hasAttachments && command.kind === "command" && command.name === "permissions") {
+          const rawArgs = command.arguments.trim();
+          if (!rawArgs) {
+            return {
+              status: "completed",
+              localText: formatPermissionsStatus({
+                permissionMode: settings.permissionMode,
+                interactionMode: settings.interactionMode ?? "default",
+                loaded: loadedPermissions,
+                session: sessionPermissions,
+                stats: permissionStats,
+              }),
+            };
+          }
+          const [subRaw = ""] = rawArgs.split(/\s+/);
+          const sub = subRaw.toLowerCase();
+          const restRaw = rawArgs.slice(subRaw.length).trim();
+
+          if (sub === "clear") {
+            const count = sessionPermissions.allow.length + sessionPermissions.ask.length + sessionPermissions.deny.length;
+            sessionPermissions.allow.length = 0;
+            sessionPermissions.ask.length = 0;
+            sessionPermissions.deny.length = 0;
+            return {
+              status: "completed",
+              localText: count > 0
+                ? `Cleared ${count} session permission rule(s). User and trusted project rules remain active.`
+                : "No session permission rules to clear.",
+            };
+          }
+
+          if (sub === "allow" || sub === "ask" || sub === "deny") {
+            const isGlobal = /(?:^|\s)--global(?:\s|$)/.test(restRaw);
+            const ruleArg = restRaw.replace(/(?:^|\s)--global(?=\s|$)/g, " ").trim();
+            const parsed = parsePermissionRule(ruleArg);
+            if (!parsed) {
+              return {
+                status: "completed",
+                localText: `Invalid permission rule. Usage: /permissions ${sub} <rule> [--global] (e.g. run_command(bun test *), write(.env*))`,
+              };
+            }
+            const bucket: PermissionRuleBucket = sub;
+            if (isGlobal) {
+              const updated = await updatePermissionsSettings(configDir, {
+                [bucket]: [...loadedPermissions.user[bucket], parsed.canonical],
+              });
+              loadedPermissions = { ...loadedPermissions, user: updated };
+              return {
+                status: "completed",
+                localText: `Saved user ${bucket} rule "${parsed.canonical}" to ~/.alphacode/config.yaml.`,
+              };
+            }
+            if (!sessionPermissions[bucket].includes(parsed.canonical)) {
+              sessionPermissions[bucket].push(parsed.canonical);
+            }
+            return {
+              status: "completed",
+              localText: `Added session ${bucket} rule "${parsed.canonical}".`,
+            };
+          }
+
+          if (sub === "remove" || sub === "rm") {
+            const isGlobal = /(?:^|\s)--global(?:\s|$)/.test(restRaw);
+            const ruleArg = restRaw.replace(/(?:^|\s)--global(?=\s|$)/g, " ").trim();
+            const parsed = parsePermissionRule(ruleArg);
+            if (!parsed) {
+              return {
+                status: "completed",
+                localText: "Usage: /permissions remove <rule> [--global]",
+              };
+            }
+            let removedSession = 0;
+            for (const bucket of ["allow", "ask", "deny"] as const) {
+              const before = sessionPermissions[bucket].length;
+              sessionPermissions[bucket] = sessionPermissions[bucket].filter(entry => {
+                const entryParsed = parsePermissionRule(entry);
+                return (entryParsed?.canonical ?? entry) !== parsed.canonical;
+              });
+              removedSession += before - sessionPermissions[bucket].length;
+            }
+            let removedGlobal = 0;
+            if (isGlobal) {
+              const nextAllow = loadedPermissions.user.allow.filter(entry => (parsePermissionRule(entry)?.canonical ?? entry) !== parsed.canonical);
+              const nextAsk = loadedPermissions.user.ask.filter(entry => (parsePermissionRule(entry)?.canonical ?? entry) !== parsed.canonical);
+              const nextDeny = loadedPermissions.user.deny.filter(entry => (parsePermissionRule(entry)?.canonical ?? entry) !== parsed.canonical);
+              removedGlobal = (loadedPermissions.user.allow.length - nextAllow.length)
+                + (loadedPermissions.user.ask.length - nextAsk.length)
+                + (loadedPermissions.user.deny.length - nextDeny.length);
+              if (removedGlobal > 0) {
+                const updated = await updatePermissionsSettings(configDir, {
+                  allow: nextAllow,
+                  ask: nextAsk,
+                  deny: nextDeny,
+                });
+                loadedPermissions = { ...loadedPermissions, user: updated };
+              }
+            }
+            const totalRemoved = removedSession + removedGlobal;
+            return {
+              status: "completed",
+              localText: totalRemoved > 0
+                ? `Removed rule "${parsed.canonical}" (${removedSession} session, ${removedGlobal} user).`
+                : `No matching rule found for "${parsed.canonical}".`,
+            };
+          }
+
+          if (sub === "test") {
+            const [toolRaw = ""] = restRaw.split(/\s+/);
+            const targetArg = restRaw.slice(toolRaw.length).trim();
+            const normalizedTool = normalizePermissionToolName(toolRaw);
+            if (!normalizedTool || normalizedTool === "*") {
+              return {
+                status: "completed",
+                localText: "Usage: /permissions test <tool> [command-or-path] (e.g. /permissions test run_command bun test, /permissions test edit_file .env)",
+              };
+            }
+            const toolName = normalizedTool === "write" ? "edit_file" : normalizedTool;
+            const syntheticKind: CodingAction["kind"] = toolName === "run_command"
+              ? "command"
+              : toolName === "edit_file"
+                ? "edit"
+                : toolName === "create_file"
+                  ? "create"
+                  : toolName === "read_file" || toolName === "list_files" || toolName === "readSkill" || toolName === "read_context"
+                    ? "read"
+                    : toolName === "search"
+                      ? "search"
+                      : "custom";
+            const syntheticPreview: CodingAction["preview"] = toolName === "run_command"
+              ? { type: "command", command: targetArg || "echo test", cwd, shell: "shell" }
+              : (toolName === "edit_file" || toolName === "create_file" || toolName === "read_file" || toolName === "list_files")
+                ? { type: "path", path: targetArg || "." }
+                : { type: "custom", description: targetArg || toolName };
+            const syntheticAction: CodingAction = {
+              kind: syntheticKind,
+              cwd,
+              call: {
+                assistantId: "test",
+                callId: "test",
+                name: toolName,
+                effect: "unknown",
+                arguments: toolName === "run_command"
+                  ? { command: targetArg || "echo test" }
+                  : targetArg ? { path: targetArg } : {},
+              },
+              preview: syntheticPreview,
+              digest: "test",
+            };
+            const evaluation = evaluatePermissionPolicy(
+              settings.permissionMode,
+              syntheticAction,
+              settings.interactionMode ?? "default",
+              activePermissionRules(),
+            );
+            const lines = [
+              `Permission test: ${toolName}${targetArg ? ` ${displayText(targetArg, 160)}` : ""}`,
+              `Decision: ${evaluation.decision} (source: ${evaluation.source}${evaluation.ruleOrigin ? `/${evaluation.ruleOrigin}` : ""})`,
+              ...(evaluation.matchedRule ? [`Matched rule: ${evaluation.matchedRule}`] : []),
+              ...(evaluation.reason ? [`Reason: ${evaluation.reason}`] : []),
+            ];
+            return { status: "completed", localText: lines.join("\n") };
+          }
+
+          return {
+            status: "completed",
+            localText: "Usage: /permissions [allow|ask|deny <rule> [--global] | remove <rule> [--global] | clear | test <tool> [arg]]",
+          };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "permission") {
           return { status: "completed", localText: "Use the /permission picker to change session permissions.", localResult: { kind: "permission" } };

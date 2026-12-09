@@ -1,4 +1,4 @@
-import type { InteractionMode, PermissionMode, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { isUncertainSubmission, type SessionActionError } from "@/features/sessions/domain/errors";
 import { hasAdvanced, type PendingRequest } from "@/features/sessions/domain/request";
 import type { SessionGateway } from "./session-gateway";
@@ -218,14 +218,24 @@ export class SessionCommands {
     }
   }
 
-  async control(id: string, view: SessionView | undefined, kind: "cancel" | "approval", allow = false) {
+  async control(
+    id: string,
+    view: SessionView | undefined,
+    kind: "cancel" | "approval",
+    allow = false,
+    approvalOptions?: ApprovalAnswerOptions,
+  ) {
     if (view?.session.id !== id || !view.requestId || this.controlling.has(id)) return;
     if (kind === "approval" && !view.approvalId) return;
     this.controlling.add(id);
     this.update(id, { controlling: true, error: undefined });
     try {
       if (kind === "approval" && view.approvalId) {
-        await this.gateway.answerApproval(id, view.requestId, view.approvalId, allow);
+        if (approvalOptions) {
+          await this.gateway.answerApproval(id, view.requestId, view.approvalId, allow, approvalOptions);
+        } else {
+          await this.gateway.answerApproval(id, view.requestId, view.approvalId, allow);
+        }
       } else {
         await this.gateway.cancel(id, view.requestId);
       }

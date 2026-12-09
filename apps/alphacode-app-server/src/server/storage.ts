@@ -51,7 +51,7 @@ export async function createRegistry(databasePath: string, directory: string) {
         reasoningEffort: input.reasoningEffort, interactionMode: input.interactionMode,
         contextWindow: input.contextWindow,
         maxOutputTokens: input.maxOutputTokens, autoCompact: input.autoCompact,
-        permissionMode: input.permissionMode, skills: input.skills, memory: input.memory,
+        permissionMode: input.permissionMode, skills: input.skills, permissions: input.permissions, memory: input.memory,
         traceEnabled: input.traceEnabled,
         globalInstructions: input.globalInstructions, globalInstructionsPath: input.globalInstructionsPath,
       };

@@ -327,6 +327,8 @@ export default interface Resources {
         "memoryHint": "[list|search|pending|dream]",
         "models": "Configure models and custom providers",
         "new": "Start a new session",
+        "permissions": "Inspect or manage permission allow/ask/deny rules",
+        "permissionsHint": "[allow|ask|deny|test|clear]",
         "plan": "Switch to read-only Plan mode",
         "remember": "Save a note to persistent memory",
         "rememberHint": "[note]",
@@ -619,6 +621,7 @@ export default interface Resources {
     "allow": "Allow {{toolName}} to run?",
     "allowAndAuto": "Allow & Auto",
     "allowOnce": "Allow once",
+    "allowRuleForSession": "Allow {{pattern}} for session",
     "approval": "Tool execution approval",
     "call": "Tool call",
     "counts": {
@@ -663,6 +666,7 @@ export default interface Resources {
       "created": "File created.",
       "updated": "File updated."
     },
+    "sessionRuleHint": "Session allow rule: {{rule}}",
     "status": {
       "awaiting_approval": "Awaiting approval",
       "denied": "Denied",

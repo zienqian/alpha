@@ -7,6 +7,7 @@ import { createApplication } from "../application";
 import type { AppConfig } from "../config";
 import { modelContext } from "../runtime/context-usage";
 import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runtime/session-settings";
+import { isValidPermissionRule } from "../runtime/permission-rules";
 import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
@@ -715,8 +716,14 @@ export async function startServer(options: ServerOptions) {
           if (action === "cancel") entry.chat.cancel();
           else {
             if (!entry.approvalId || body.approvalId !== entry.approvalId || typeof body.allow !== "boolean") fail(409, "STALE_APPROVAL");
+            const rawScope = body.scope;
+            if (rawScope !== undefined && rawScope !== "once" && rawScope !== "session" && rawScope !== "always") fail(400, "INVALID_CONFIG");
+            const rawRule = body.rule;
+            if (rawRule !== undefined && (typeof rawRule !== "string" || !isValidPermissionRule(rawRule))) fail(400, "INVALID_CONFIG");
+            const scope = rawScope as "once" | "session" | "always" | undefined;
+            const rule = rawRule as string | undefined;
             entry.approvalId = undefined;
-            entry.chat.answerApproval(body.allow as boolean);
+            entry.chat.answerApproval(body.allow as boolean, scope !== undefined || rule !== undefined ? { scope, rule } : undefined);
           }
           return Response.json({ ok: true });
         }

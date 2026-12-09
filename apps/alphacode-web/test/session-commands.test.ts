@@ -192,6 +192,11 @@ describe("session commands", () => {
     expect(commands.getState("one").controlling).toBe(false);
     await commands.control("one", { ...snapshot, approvalId: undefined }, "approval", true);
     expect(gateway.answerApproval).toHaveBeenCalledTimes(1);
+    await commands.control("one", snapshot, "approval", true, { scope: "session", rule: "run_command(bun test *)" });
+    expect(gateway.answerApproval).toHaveBeenLastCalledWith("one", "request-1", "approval-1", true, {
+      scope: "session",
+      rule: "run_command(bun test *)",
+    });
   });
 
   it("releases failed controls even when refreshing also fails", async () => {

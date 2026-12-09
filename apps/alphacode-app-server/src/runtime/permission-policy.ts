@@ -1,5 +1,13 @@
 import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
+import {
+  matchesPermissionRule,
+  parsePermissionRule,
+  type PermissionEvaluation,
+  type PermissionRuleBucket,
+  type PermissionRuleSource,
+  type ScopedPermissionRules,
+} from "./permission-rules";
 
 // Complete commands only: never approve a prefix that could hide another command,
 // shell expansion, redirection, a script, or arbitrary arguments. Unknowns ask.
@@ -17,23 +25,98 @@ function isSafeRoutineCommand(command: string): boolean {
   return !hasControl && routineCommands.some(pattern => pattern.test(command.trim()));
 }
 
+const RULE_ORIGIN_ORDER: readonly PermissionRuleSource[] = ["session", "project", "user"];
+
+function findMatchingRule(
+  rules: ScopedPermissionRules | undefined,
+  bucket: PermissionRuleBucket,
+  action: CodingAction,
+): { rule: string; origin: PermissionRuleSource } | undefined {
+  if (!rules) return undefined;
+  for (const origin of RULE_ORIGIN_ORDER) {
+    const entries = rules[origin]?.[bucket];
+    if (!entries?.length) continue;
+    for (const raw of entries) {
+      const parsed = parsePermissionRule(raw);
+      if (!parsed) continue;
+      if (matchesPermissionRule(parsed, action, bucket)) {
+        return { rule: parsed.canonical, origin };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Evaluates a coding action against explicit permission rules and runtime modes.
+ *
+ * Precedence:
+ * 1. Explicit `deny` rules (always block, even in `full` or `plan` mode)
+ * 2. `plan` interaction mode (read-only tools and safe routine commands only)
+ * 3. Explicit `ask` rules (force interactive confirmation, even in `auto` / `full`)
+ * 4. Explicit `allow` rules (session / trusted project / user allowlists)
+ * 5. Coarse `permissionMode` fallback (`full` / `auto` / `ask`)
+ */
+export function evaluatePermissionPolicy(
+  mode: PermissionMode,
+  action: CodingAction,
+  interactionMode: InteractionMode = "default",
+  rules?: ScopedPermissionRules,
+): PermissionEvaluation {
+  const denied = findMatchingRule(rules, "deny", action);
+  if (denied) {
+    return {
+      decision: "deny",
+      source: "deny",
+      matchedRule: denied.rule,
+      ruleOrigin: denied.origin,
+      reason: `Blocked by ${denied.origin} deny rule "${denied.rule}".`,
+    };
+  }
+
+  if (interactionMode === "plan") {
+    if (action.kind === "read") return { decision: "allow", source: "plan" };
+    if (action.kind === "command" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
+      return { decision: "allow", source: "plan" };
+    }
+    return { decision: "deny", source: "plan", reason: "Plan mode is read-only." };
+  }
+
+  const asked = findMatchingRule(rules, "ask", action);
+  if (asked) {
+    return {
+      decision: "ask",
+      source: "ask",
+      matchedRule: asked.rule,
+      ruleOrigin: asked.origin,
+      reason: `Requires confirmation per ${asked.origin} ask rule "${asked.rule}".`,
+    };
+  }
+
+  const allowed = findMatchingRule(rules, "allow", action);
+  if (allowed) {
+    return {
+      decision: "allow",
+      source: "allow",
+      matchedRule: allowed.rule,
+      ruleOrigin: allowed.origin,
+    };
+  }
+
+  if (mode === "full") return { decision: "allow", source: "mode" };
+  if (action.kind === "custom") return { decision: "deny", source: "mode" };
+  if (action.kind !== "command") return { decision: "allow", source: "mode" };
+  if (mode === "auto" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
+    return { decision: "allow", source: "mode" };
+  }
+  return { decision: "ask", source: "mode" };
+}
+
 export function permissionDecision(
   mode: PermissionMode,
   action: CodingAction,
   interactionMode: InteractionMode = "default",
+  rules?: ScopedPermissionRules,
 ): CodingDecision {
-  if (interactionMode === "plan") {
-    if (action.kind === "read") return "allow";
-    if (action.kind === "command" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
-      return "allow";
-    }
-    return "deny";
-  }
-  if (mode === "full") return "allow";
-  if (action.kind === "custom") return "deny";
-  if (action.kind !== "command") return "allow";
-  if (mode === "auto" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
-    return "allow";
-  }
-  return "ask";
+  return evaluatePermissionPolicy(mode, action, interactionMode, rules).decision;
 }

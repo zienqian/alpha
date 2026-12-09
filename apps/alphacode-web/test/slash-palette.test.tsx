@@ -46,6 +46,7 @@ describe("Phase 3: Composer slash command & skills palette", () => {
     expect(within(listbox).getByRole("option", { name: /\/plan/ })).toBeTruthy();
     expect(within(listbox).getByRole("option", { name: /\/compact/ })).toBeTruthy();
     expect(within(listbox).getByRole("option", { name: /\/hooks/ })).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: /\/permissions/ })).toBeTruthy();
 
     // Escape closes the palette
     fireEvent.keyDown(editorInput(), { key: "Escape" });

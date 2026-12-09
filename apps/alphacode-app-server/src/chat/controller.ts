@@ -87,7 +87,19 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       approvals.answer(false);
       runtime.cancel();
     },
-    answerApproval(allow) { approvals.answer(allow); },
+    answerApproval(allow, options) {
+      const current = approvals.pending;
+      if (allow && current && options?.scope && options.scope !== "once") {
+        const rule = options.rule?.trim() || current.suggestedRule;
+        if (rule && runtime.rememberApprovalRule) {
+          void Promise.resolve(runtime.rememberApprovalRule(rule, options.scope))
+            .catch(() => undefined)
+            .finally(() => { approvals.answer(allow); });
+          return;
+        }
+      }
+      approvals.answer(allow);
+    },
     async setTitle(title) {
       if (state.busy || state.closing || state.settingsSaving || !runtime.setTitle) throw Object.assign(new Error("SESSION_BUSY"), { code: "SESSION_BUSY" });
       update({ settingsSaving: true, canSend: false });

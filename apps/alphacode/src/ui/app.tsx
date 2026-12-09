@@ -234,13 +234,17 @@ export function App(props: {
   }, [appendLocal, t]);
 
   const handleApprovalDecide = useCallback((decision: ApprovalDecision) => {
-    if (decision === "allow-auto") {
+    if (decision === "allow-session") {
+      const rule = state.approval?.suggestedRule;
+      chat.answerApproval(true, rule ? { scope: "session", rule } : { scope: "session" });
+      if (rule) appendLocal({ kind: "notice", text: t("permissions:allowedForSession", { rule }), tone: "success" });
+    } else if (decision === "allow-auto") {
       pendingAutoPermissionRef.current = true;
       chat.answerApproval(true);
     } else {
       chat.answerApproval(decision === "allow");
     }
-  }, [chat]);
+  }, [appendLocal, chat, state.approval?.suggestedRule, t]);
 
   const handleOpenEditor = useCallback((currentDraft: string) => {
     const editFn = props.onEditExternal ?? (draft => openExternalEditor(draft));

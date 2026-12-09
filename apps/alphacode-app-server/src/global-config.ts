@@ -80,6 +80,7 @@ export const defaultMemorySettings: MemoryGlobalDefaults = Object.freeze({
 export interface GlobalDefaults {
   language?: LanguagePreference;
   skills?: SkillsSettings;
+  permissions?: PermissionsSettings;
   memory?: MemoryGlobalDefaults;
   modelId?: string;
   defaultProviderId?: string;
@@ -133,6 +134,40 @@ export const defaultSkillsSettings: SkillsSettings = Object.freeze({
   sharedDirectories: true, claudeDirectories: false,
   trustedProjects: Object.freeze([]), disabledNames: Object.freeze([]),
 });
+
+export interface PermissionsSettings {
+  readonly allow: readonly string[];
+  readonly ask: readonly string[];
+  readonly deny: readonly string[];
+}
+
+export interface PermissionsSettingsPatch {
+  readonly allow?: readonly string[];
+  readonly ask?: readonly string[];
+  readonly deny?: readonly string[];
+}
+
+export const defaultPermissionsSettings: PermissionsSettings = Object.freeze({
+  allow: Object.freeze([]),
+  ask: Object.freeze([]),
+  deny: Object.freeze([]),
+});
+
+function isSafePermissionRuleString(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 32 || code === 127) return false;
+  }
+  const open = trimmed.indexOf("(");
+  if (open === -1) return !trimmed.includes(")") && (trimmed === "*" || /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(trimmed));
+  if (!trimmed.endsWith(")")) return false;
+  const tool = trimmed.slice(0, open).trim();
+  const spec = trimmed.slice(open + 1, -1).trim();
+  return Boolean(spec) && (tool === "*" || /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tool));
+}
 
 const template = `# AlphaCode global defaults. Environment variables override these settings.
 # model:
@@ -372,7 +407,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
+  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
   const defaults: GlobalDefaults = {};
   if (root.context !== undefined) {
     const context = object(root.context, file, "context", ["autoCompact"]);
@@ -401,6 +436,19 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
       settings[field] = [...entries];
     }
     defaults.skills = settings;
+  }
+  if (root.permissions !== undefined) {
+    const permissions = object(root.permissions, file, "permissions", ["allow", "ask", "deny"]);
+    const settings: { allow: string[]; ask: string[]; deny: string[] } = { allow: [], ask: [], deny: [] };
+    for (const field of ["allow", "ask", "deny"] as const) {
+      const entries = permissions[field];
+      if (entries === undefined) continue;
+      if (!Array.isArray(entries) || entries.length > 256 || entries.some(entry => !isSafePermissionRuleString(entry))) {
+        invalid(file, `permissions.${field}`);
+      }
+      settings[field] = [...new Set(entries.map(entry => (entry as string).trim()))];
+    }
+    defaults.permissions = settings;
   }
   if (root.model !== undefined) Object.assign(defaults, parseModelSection(root.model, file, "model"));
   if (root.models !== undefined) defaults.models = parseModelPresets(root.models, file);
@@ -536,6 +584,34 @@ export async function updateSkillsSettings(directory: string, patch: SkillsSetti
   const updated = doc.toString();
   // Validate the serialized output before touching config.yaml.
   const verified = parseGlobalConfig(updated, configPath).skills ?? defaultSkillsSettings;
+  const temporary = `${configPath}.${randomUUID()}.tmp`;
+  await writeFile(temporary, updated, { mode: 0o600 });
+  await rename(temporary, configPath);
+  return verified;
+}
+
+export async function updatePermissionsSettings(directory: string, patch: PermissionsSettingsPatch): Promise<PermissionsSettings> {
+  const configPath = join(directory, "config.yaml");
+  await mkdir(directory, { recursive: true });
+  try { await writeFile(configPath, template, { flag: "wx" }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const source = await readBounded(configPath, 64 * 1024);
+  const current = parseGlobalConfig(source, configPath).permissions ?? defaultPermissionsSettings;
+  const next: PermissionsSettings = {
+    allow: [...new Set((patch.allow ?? current.allow).map(entry => entry.trim()).filter(Boolean))],
+    ask: [...new Set((patch.ask ?? current.ask).map(entry => entry.trim()).filter(Boolean))],
+    deny: [...new Set((patch.deny ?? current.deny).map(entry => entry.trim()).filter(Boolean))],
+  };
+  const doc = parseDocument(source || template, { prettyErrors: false, uniqueKeys: true, stringKeys: true, merge: false });
+  if (doc.errors.length || doc.warnings.length) {
+    throw new ConfigurationError(`${configPath}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file: configPath } });
+  }
+  if (!doc.contents) doc.contents = parseDocument("{}").contents;
+  doc.setIn(["permissions", "allow"], [...next.allow]);
+  doc.setIn(["permissions", "ask"], [...next.ask]);
+  doc.setIn(["permissions", "deny"], [...next.deny]);
+  const updated = doc.toString();
+  const verified = parseGlobalConfig(updated, configPath).permissions ?? defaultPermissionsSettings;
   const temporary = `${configPath}.${randomUUID()}.tmp`;
   await writeFile(temporary, updated, { mode: 0o600 });
   await rename(temporary, configPath);

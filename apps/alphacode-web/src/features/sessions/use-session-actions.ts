@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "@/i18n/react";
-import type { InteractionMode, PermissionMode, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, InteractionMode, PermissionMode, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { useSharedWorkspace } from "./workspace-state";
 import { presentActionError } from "@/features/sessions/presentation/errors";
 
@@ -30,6 +30,6 @@ export function useSessionActions(view: SessionView | undefined, selectedId: str
     editQueued: (requestId: string, input: string, expectedInput: string) => commands.updateQueue(selectedId, { action: "edit", requestId, input, expectedInput }),
     moveQueued: (requestId: string, beforeRequestId: string | null) => commands.updateQueue(selectedId, { action: "move", requestId, beforeRequestId }),
     steerQueued: (requestId: string) => commands.updateQueue(selectedId, { action: "steer", requestId }),
-    approve: (allow: boolean) => { void commands.control(selectedId, view, "approval", allow); },
+    approve: (allow: boolean, options?: ApprovalAnswerOptions) => { void commands.control(selectedId, view, "approval", allow, options); },
   };
 }

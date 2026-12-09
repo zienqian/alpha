@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useKeyboard } from "@opentui/react";
 import type { ApprovalRequest } from "@alpha/alphacode-app-server/contracts";
 import { colors } from "../theme";
 import { formatWorkspacePath } from "../workspace-path";
 import { useTranslation } from "../../i18n/react";
 
-export type ApprovalDecision = "allow" | "allow-auto" | "deny";
+export type ApprovalDecision = "allow" | "allow-session" | "allow-auto" | "deny";
 
-const choices: readonly { readonly decision: ApprovalDecision; readonly key: string; readonly labelKey: "permissions:choiceAllow" | "permissions:choiceAuto" | "permissions:choiceDeny" }[] = [
-  { decision: "allow", key: "y", labelKey: "permissions:choiceAllow" },
-  { decision: "allow-auto", key: "a", labelKey: "permissions:choiceAuto" },
-  { decision: "deny", key: "n", labelKey: "permissions:choiceDeny" },
-];
+function extractRulePattern(rule: string): string {
+  const open = rule.indexOf("(");
+  if (open !== -1 && rule.endsWith(")")) {
+    const inner = rule.slice(open + 1, -1).trim();
+    if (inner) return inner;
+  }
+  return rule;
+}
 
 export function ApprovalPanel(props: {
   request: ApprovalRequest;
@@ -19,6 +22,27 @@ export function ApprovalPanel(props: {
   onDecide?: (decision: ApprovalDecision) => void;
 }) {
   const { t } = useTranslation();
+  const suggestedRule = props.request.suggestedRule?.trim() || undefined;
+  const suggestedPattern = suggestedRule ? extractRulePattern(suggestedRule) : undefined;
+
+  const choices = useMemo(() => {
+    const list: { readonly decision: ApprovalDecision; readonly key: string; readonly label: string }[] = [
+      { decision: "allow", key: "y", label: t("permissions:choiceAllow") },
+    ];
+    if (suggestedPattern) {
+      list.push({
+        decision: "allow-session",
+        key: "s",
+        label: t("permissions:choiceAllowSession", { pattern: suggestedPattern }),
+      });
+    }
+    list.push(
+      { decision: "allow-auto", key: "a", label: t("permissions:choiceAuto") },
+      { decision: "deny", key: "n", label: t("permissions:choiceDeny") },
+    );
+    return list;
+  }, [suggestedPattern, t]);
+
   const [selected, setSelected] = useState(0);
   const selectedRef = useRef(0);
   selectedRef.current = selected;
@@ -32,6 +56,9 @@ export function ApprovalPanel(props: {
     if (key.name === "y") {
       key.preventDefault();
       props.onDecide?.("allow");
+    } else if (key.name === "s" && suggestedPattern) {
+      key.preventDefault();
+      props.onDecide?.("allow-session");
     } else if (key.name === "a") {
       key.preventDefault();
       props.onDecide?.("allow-auto");
@@ -51,8 +78,8 @@ export function ApprovalPanel(props: {
   const preview = props.request.preview;
   const commandText = preview.type === "command" ? preview.command.trim() : props.request.name;
   const commandLines = Math.max(1, commandText.split(/\r?\n/).length);
-  const compact = props.maxHeight < 8;
-  const reservedRows = compact ? 4 : 6;
+  const compact = props.maxHeight < (choices.length + 5);
+  const reservedRows = compact ? 4 : choices.length + 3;
   const scrollHeight = Math.max(1, Math.min(commandLines, props.maxHeight - reservedRows));
 
   return (
@@ -73,7 +100,7 @@ export function ApprovalPanel(props: {
       </scrollbox>
       {compact ? (
         <text fg={colors.muted} flexShrink={0} height={1} truncate wrapMode="none">
-          {t("permissions:compactHint")}
+          {t(suggestedPattern ? "permissions:compactHintWithSession" : "permissions:compactHint")}
         </text>
       ) : (
         <box flexDirection="column" flexShrink={0}>
@@ -82,7 +109,7 @@ export function ApprovalPanel(props: {
               backgroundColor={index === selected ? colors.selection : colors.background}>
               <text width={2} flexShrink={0} fg={colors.accent}>{index === selected ? "›" : " "}</text>
               <text fg={choice.decision === "deny" ? colors.error : colors.foreground} flexGrow={1} minWidth={0} truncate wrapMode="none">
-                [{choice.key}] {t(choice.labelKey)}
+                [{choice.key}] {choice.label}
               </text>
             </box>
           ))}

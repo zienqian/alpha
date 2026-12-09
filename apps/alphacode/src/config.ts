@@ -98,6 +98,7 @@ function buildConfig(
     traceEnabled: env.ALPHACODE_TRACE !== "0",
     permissionMode,
     skills: defaults.skills,
+    permissions: defaults.permissions,
     memory: defaults.memory,
     configDirectory: directory,
     ...(sessionId ? { sessionId } : {}),

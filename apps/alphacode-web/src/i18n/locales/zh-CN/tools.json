@@ -1,6 +1,8 @@
 {
   "approval": "工具执行审批",
   "allowOnce": "允许一次",
+  "allowRuleForSession": "本次会话允许 {{pattern}}",
+  "sessionRuleHint": "会话允许规则：{{rule}}",
   "allowAndAuto": "允许并切自动",
   "deny": "拒绝",
   "activity": "工具活动",

@@ -1,9 +1,10 @@
-import type { LanguagePreference, MemoryGlobalDefaults, ModelPreset, SkillsSettings } from "./global-config";
+import type { LanguagePreference, MemoryGlobalDefaults, ModelPreset, PermissionsSettings, SkillsSettings } from "./global-config";
 import type { InteractionMode, PermissionMode, ProviderAdapterKind, ReasoningEffort } from "./chat/contracts";
 
 export interface AppConfig {
   language?: LanguagePreference;
   skills?: SkillsSettings;
+  permissions?: PermissionsSettings;
   memory?: MemoryGlobalDefaults;
   workspaceRoot: string;
   projectName?: string;

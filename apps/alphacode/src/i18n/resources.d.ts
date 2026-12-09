@@ -37,6 +37,7 @@ export default interface Resources {
       "argMemory": "[on|off|list|search|pending|dream]",
       "argModel": "[MODEL]",
       "argNote": "NOTE",
+      "argPermissions": "[allow|ask|deny|remove|clear|test]",
       "argPlan": "[on|off]",
       "argQuery": "[query]",
       "argScope": "[scope]",
@@ -56,6 +57,7 @@ export default interface Resources {
       "model": "Switch models, manage custom providers, or change reasoning effort (/models)",
       "new": "Start a new session in this workspace",
       "permission": "Choose how tools and commands are approved",
+      "permissions": "Inspect or edit permission allow/ask/deny rules",
       "plan": "Toggle Plan mode (read-only planning vs Build)",
       "providers": "Connect, edit, or test custom model providers (/connect)",
       "remember": "Save a pinned note to persistent memory",
@@ -427,6 +429,7 @@ export default interface Resources {
     "unsaved": "Session not saved. Saving will be retried on exit."
   },
   "permissions": {
+    "allowedForSession": "Allowed {{rule}} for this session.",
     "approveCommand": "Run this command?",
     "approveTool": "Run this tool?",
     "ask": {
@@ -441,9 +444,11 @@ export default interface Resources {
     },
     "busy": "/permission · Available after this task",
     "choiceAllow": "Allow once",
+    "choiceAllowSession": "Allow \"{{pattern}}\" for this session",
     "choiceAuto": "Allow and switch session to Auto approval",
     "choiceDeny": "Deny",
     "compactHint": "[y] Allow · [a] Allow + Auto · [n] Deny",
+    "compactHintWithSession": "[y] Allow · [s] Allow prefix · [a] Auto · [n] Deny",
     "full": {
       "description": "Allow all tools and commands with current process permissions",
       "name": "Full access",

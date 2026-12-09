@@ -120,7 +120,15 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
       } catch (error) { report(error); return false; }
     },
     cancel() { void action("cancel", { requestId: view.requestId }).catch(report); },
-    answerApproval(allow) { void action("approval", { requestId: view.requestId, approvalId: view.approvalId, allow }).catch(report); },
+    answerApproval(allow, options) {
+      void action("approval", {
+        requestId: view.requestId,
+        approvalId: view.approvalId,
+        allow,
+        ...(options?.scope ? { scope: options.scope } : {}),
+        ...(options?.rule ? { rule: options.rule } : {}),
+      }).catch(report);
+    },
     async setPermissionMode(mode) {
       try {
         const next = await action<SessionView>("permission", { mode });

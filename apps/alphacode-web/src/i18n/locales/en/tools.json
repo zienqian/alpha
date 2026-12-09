@@ -1,6 +1,8 @@
 {
   "approval": "Tool execution approval",
   "allowOnce": "Allow once",
+  "allowRuleForSession": "Allow {{pattern}} for session",
+  "sessionRuleHint": "Session allow rule: {{rule}}",
   "allowAndAuto": "Allow & Auto",
   "deny": "Deny",
   "activity": "Tool activity",

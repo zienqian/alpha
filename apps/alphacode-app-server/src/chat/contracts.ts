@@ -169,10 +169,18 @@ export interface ChatMessage {
   completion?: { durationMs: number; completedAt: number; status: ChatRunStatus };
 }
 
+export type ApprovalScope = "once" | "session" | "always";
+
+export interface ApprovalAnswerOptions {
+  readonly scope?: ApprovalScope;
+  readonly rule?: string;
+}
+
 export interface ApprovalRequest {
   name: string;
   assistantId?: string;
   callId?: string;
+  suggestedRule?: string;
   preview: { type: "command"; shell: string; cwd: string; command: string } | { type: "tool" };
 }
 
@@ -222,7 +230,7 @@ export interface Chat {
   subscribe(listener: (state: ChatState) => void): () => void;
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<void>;
   cancel(): void;
-  answerApproval(allow: boolean): void;
+  answerApproval(allow: boolean, options?: ApprovalAnswerOptions): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
   setInteractionMode?(mode: InteractionMode): Promise<boolean>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<boolean>;
@@ -311,6 +319,7 @@ export interface ChatRuntime {
   readonly unsaved: boolean;
   readonly blocked: boolean;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  rememberApprovalRule?(rule: string, scope: "session" | "always"): Promise<void> | void;
   setInteractionMode?(mode: InteractionMode): Promise<void>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<void>;
   setModelId?(modelId: string, providerId?: string): Promise<void>;

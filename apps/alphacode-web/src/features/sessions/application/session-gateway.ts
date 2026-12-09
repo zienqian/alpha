@@ -1,4 +1,4 @@
-import type { ChatAttachment, ForkSessionOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, RequestReceipt, RewindSessionOptions, SessionInfo, SessionSearchResult, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, ChatAttachment, ForkSessionOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, RequestReceipt, RewindSessionOptions, SessionInfo, SessionSearchResult, SessionView } from "@/features/sessions/api";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "error";
 export interface SessionIndexEvent { instanceId: string; sequence: number }
@@ -15,7 +15,7 @@ export interface SessionGateway {
   send(id: string, requestId: string, input: string, attachmentIds?: readonly string[]): Promise<RequestReceipt>;
   cancel(id: string, requestId: string, queuedOnly?: boolean): Promise<unknown>;
   updateQueue(id: string, action: QueueAction): Promise<SessionView>;
-  answerApproval(id: string, requestId: string, approvalId: string, allow: boolean): Promise<unknown>;
+  answerApproval(id: string, requestId: string, approvalId: string, allow: boolean, options?: ApprovalAnswerOptions): Promise<unknown>;
   setPermissionMode(id: string, mode: PermissionMode): Promise<SessionView>;
   setModel?(id: string, modelId: string, providerId?: string): Promise<SessionView>;
   setReasoningEffort?(id: string, effort: ReasoningEffort): Promise<SessionView>;

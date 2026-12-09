@@ -125,6 +125,7 @@ export interface SessionView {
     sessionUsage?: SessionUsage;
     approval?: {
       name: string;
+      suggestedRule?: string;
       preview: { type: "command"; shell: string; cwd: string; command: string } | { type: "tool" };
     };
     error?: string;
@@ -227,8 +228,23 @@ export const sendRequest = (id: string, requestId: string, input: string, attach
     attachmentIds?.length ? { requestId, input, attachmentIds } : { requestId, input });
 export const cancelRequest = (id: string, requestId: string, queuedOnly?: boolean) =>
   requestJson(`${sessionPath(id)}/cancel`, AbortSignal.timeout(15_000), { requestId, ...(queuedOnly ? { queuedOnly } : {}) });
-export const answerApproval = (id: string, requestId: string, approvalId: string, allow: boolean) =>
-  requestJson(`${sessionPath(id)}/approval`, AbortSignal.timeout(15_000), { requestId, approvalId, allow });
+export interface ApprovalAnswerOptions {
+  readonly scope?: "once" | "session" | "always";
+  readonly rule?: string;
+}
+export const answerApproval = (
+  id: string,
+  requestId: string,
+  approvalId: string,
+  allow: boolean,
+  options?: ApprovalAnswerOptions,
+) => requestJson(`${sessionPath(id)}/approval`, AbortSignal.timeout(15_000), {
+  requestId,
+  approvalId,
+  allow,
+  ...(options?.scope ? { scope: options.scope } : {}),
+  ...(options?.rule ? { rule: options.rule } : {}),
+});
 export const setPermissionMode = (id: string, mode: PermissionMode) =>
   requestJson<SessionView>(`${sessionPath(id)}/permission`, AbortSignal.timeout(15_000), { mode });
 export const setSessionModel = (id: string, modelId: string, providerId?: string) =>

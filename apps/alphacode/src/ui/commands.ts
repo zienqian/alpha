@@ -6,6 +6,7 @@ export const commands = [
   { name: "/resume", description: "chat:commands.resume", argumentHintKey: "chat:commands.argQuery", allowWhileBusy: true },
   { name: "/model", description: "chat:commands.model", aliases: ["/models"], argumentHintKey: "chat:commands.argModel", allowWhileBusy: true },
   { name: "/permission", description: "chat:commands.permission", allowWhileBusy: true },
+  { name: "/permissions", description: "chat:commands.permissions", argumentHintKey: "chat:commands.argPermissions", allowWhileBusy: false },
   { name: "/plan", description: "chat:commands.plan", argumentHintKey: "chat:commands.argPlan", allowWhileBusy: false },
   { name: "/status", description: "chat:commands.status", allowWhileBusy: true },
   { name: "/diff", description: "chat:commands.diff", argumentHintKey: "chat:commands.argFull", allowWhileBusy: true },

@@ -38,6 +38,7 @@ export type SlashPaletteAction =
   | { kind: "fork" }
   | { kind: "memory" }
   | { kind: "hooks" }
+  | { kind: "permissions" }
   | { kind: "insert"; text: string }
   | { kind: "navigate"; path: "/settings" | "/skills" };
 
@@ -214,6 +215,17 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         disabled: options.busy || !options.canSendCommand,
         tabFill: "/hooks",
         action: { kind: "hooks" },
+      },
+      {
+        id: "cmd:permissions",
+        group: "command",
+        name: "permissions",
+        aliases: ["permission"],
+        description: t("sessions:slash.commands.permissions"),
+        argumentHint: t("sessions:slash.commands.permissionsHint"),
+        disabled: options.busy || !options.canSendCommand,
+        tabFill: "/permissions ",
+        action: { kind: "permissions" },
       },
       {
         id: "cmd:settings",
@@ -398,7 +410,8 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "remember": return <Brain className={iconClass} aria-hidden="true" />;
     case "models": return <SlidersHorizontal className={iconClass} aria-hidden="true" />;
     case "skills": return <Sparkles className={iconClass} aria-hidden="true" />;
-    case "hooks": return <ShieldCheck className={iconClass} aria-hidden="true" />;
+    case "hooks":
+    case "permissions": return <ShieldCheck className={iconClass} aria-hidden="true" />;
     case "settings": return <Settings className={iconClass} aria-hidden="true" />;
     default: return <Sparkles className={iconClass} aria-hidden="true" />;
   }
