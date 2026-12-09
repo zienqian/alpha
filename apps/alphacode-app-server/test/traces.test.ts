@@ -12,6 +12,10 @@ import type { AppConfig } from "../src/config";
 import type { SessionView } from "../src/server/protocol";
 import { startServer } from "../src/server/server";
 import { createClient } from "../src/server/transport";
+import {
+  buildTraceDetail,
+  buildTraceView,
+} from "../src/server/trace-view";
 import { textResponse, toolResponse, waitFor } from "./helpers";
 function verifyCleanup(root: string) {
   if (
@@ -196,4 +200,118 @@ test("daemon Trace captures real tools, isolates sessions, redacts details and r
       retryDelay: 100,
     });
   }
+});
+
+test("buildTraceView computes cacheHitRate, avgFirstTextMs, retryCount, errorSteps and exposes model detail metrics", () => {
+  const snapshot: TraceSnapshot = {
+    summary: {
+      schemaVersion: 1,
+      traceId: "b".repeat(32),
+      rootSpanId: "root",
+      namespace: "ns",
+      sessionId: "s1",
+      agentId: "a1",
+      runId: "r1",
+      startedAtMs: 1000,
+      lastOffsetMs: 500,
+      durationMs: 500,
+      runStatus: "completed",
+      captureStatus: "complete",
+      sessionPersistence: "saved",
+      revision: 3,
+      droppedEvents: 0,
+      inputTokens: 1000,
+      outputTokens: 250,
+      cacheReadTokens: 750,
+      cacheWriteTokens: 100,
+      retryCount: 1,
+      totalModelCalls: 2,
+      meteredModelCalls: 2,
+    },
+    spans: [
+      {
+        spanId: "root",
+        parentSpanId: null,
+        kind: "run",
+        name: "Agent run",
+        seq: 0,
+        startOffsetMs: 0,
+        endOffsetMs: 500,
+        durationMs: 500,
+        observedOffsetMs: 0,
+        timingQuality: "source",
+        status: "ok",
+        links: [],
+      },
+      {
+        spanId: "m1",
+        parentSpanId: "root",
+        kind: "model",
+        name: "claude-sonnet",
+        seq: 1,
+        startOffsetMs: 10,
+        endOffsetMs: 120,
+        durationMs: 110,
+        observedOffsetMs: 10,
+        timingQuality: "source",
+        status: "error",
+        errorCode: "REQUEST_FAILED",
+        retryCount: 1,
+        provider: "anthropic",
+        modelId: "claude-sonnet",
+        links: [],
+      },
+      {
+        spanId: "m2",
+        parentSpanId: "root",
+        kind: "model",
+        name: "claude-sonnet",
+        seq: 2,
+        startOffsetMs: 150,
+        endOffsetMs: 480,
+        durationMs: 330,
+        observedOffsetMs: 150,
+        timingQuality: "source",
+        status: "ok",
+        provider: "anthropic",
+        modelId: "claude-sonnet",
+        inputTokens: 1000,
+        outputTokens: 250,
+        cacheReadTokens: 750,
+        cacheWriteTokens: 100,
+        firstTextMs: 90,
+        links: [],
+      },
+    ],
+    messages: [],
+  };
+  const view = buildTraceView(snapshot, [], {
+    persistence: "ready",
+    droppedEvents: 0,
+  });
+  expect(view.metrics).toEqual({
+    cacheHitRate: 0.75,
+    avgFirstTextMs: 90,
+    retryCount: 1,
+    errorSteps: 1,
+  });
+  expect(view.steps).toHaveLength(1);
+  expect(view.steps[0]).toMatchObject({
+    stepId: "m1",
+    kind: "error",
+    retryCount: 1,
+    summary: "REQUEST_FAILED · retry #1",
+  });
+  const detail = buildTraceDetail(snapshot, [], "m2");
+  expect(detail?.metrics).toEqual({
+    status: "ok",
+    provider: "anthropic",
+    modelId: "claude-sonnet",
+    inputTokens: 1000,
+    outputTokens: 250,
+    cacheReadTokens: 750,
+    cacheWriteTokens: 100,
+    firstTextMs: 90,
+    durationMs: 330,
+  });
 });

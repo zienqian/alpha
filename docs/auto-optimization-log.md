@@ -55,3 +55,34 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --bun run nx run @alpha/alphacode-app-server:test` — PASS (170/170 tests across 32 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/context-usage.test.tsx test/slash-palette.test.tsx test/session-chat.test.tsx test/session-phase2.test.tsx test/app.test.tsx` — PASS (49/49 tests across 5 files; full suite has 13 pre-existing failures in `prompt-input.test.tsx` and sidebar draft assertions unrelated to this change)
   - `bun --bun run --cwd apps/alphacode test ...` — 73/74 tests pass across 24 files (only pre-existing `launcher.test.ts` fails under Windows `zh-CN` locale expecting `"Set ADK_MODEL"`)
+
+
+---
+
+## 2026-12-09 23:53 (Asia/Shanghai) — Observability & Trace Telemetry: Prompt Cache, TTFT, Retry Tracking & Trace Inspector Upgrade
+
+- **Direction / Category**: Observability, Telemetry & Trace Inspector UX (`@alpha/adk-trace`, `@alpha/alphacode-app-server`, `@alpha/alphacode-web`) — rotated away from Agent Harness (`@alpha/coding-agent`) and Context Engineering (`/compact` & context meter).
+- **External Inspiration (X / Trending Open-Source Agents)**:
+  - **"If you aren't tracing, you are flying blind" / Prompt Cache & Trajectory Observability (Laminar / Langfuse / OpenCode OTLP / Coding Agent Index)**: Surfacing prompt cache hit rates, time-to-first-token (TTFT), and model retry behavior directly inside execution traces rather than hiding behind raw token sums.
+  - **Claude DevTools / OpenCode Trace Inspection**: One-click error isolation, structured per-step model metrics, keyboard step navigation, and portable Markdown/JSON trace export for debugging and sharing agent trajectories.
+- **Bundled Changes**:
+  - **ADK Trace Telemetry & Bugfix** ([`packages/adk-trace/src/sanitize.ts`](../packages/adk-trace/src/sanitize.ts), [`packages/adk-trace/src/reducer.ts`](../packages/adk-trace/src/reducer.ts), [`packages/adk-trace/src/contracts.ts`](../packages/adk-trace/src/contracts.ts)):
+    - Fixed `sanitizeEvent` stripping `cacheReadTokens` and `cacheWriteTokens` from `telemetry.usage` before reaching the trace reducer (validating finite non-negative numbers).
+    - Whitelisted and reduced `model.retry` events (`attempt`, `maxAttempts`, `delayMs`, `status`, `errorCode`) into `TraceSpan.retryCount` / `errorCode` and `TraceSummary.retryCount`.
+    - Extended contracts with `TraceRunMetrics`, `TraceModelStepMetrics`, and optional `firstTextMs` / `retryCount` step fields while preserving `schemaVersion: 1` compatibility.
+  - **App Server Trace View & Detail** ([`apps/alphacode-app-server/src/server/trace-view.ts`](../apps/alphacode-app-server/src/server/trace-view.ts)):
+    - Computed run-level `metrics` (`cacheHitRate`, `avgFirstTextMs`, `retryCount`, `errorSteps`) in `buildTraceView`.
+    - Included retried model spans in `steps` with retry/error summaries and exposed structured `metrics` (including `cacheReadTokens`, `cacheWriteTokens`, `firstTextMs`, `retryCount`, `durationMs`) in `buildTraceDetail`.
+  - **Web Trace Dialog, Inspector & i18n** ([`apps/alphacode-web/src/features/traces/trace-dialog.tsx`](../apps/alphacode-web/src/features/traces/trace-dialog.tsx), [`apps/alphacode-web/src/features/traces/step-inspector.tsx`](../apps/alphacode-web/src/features/traces/step-inspector.tsx), [`apps/alphacode-web/src/features/traces/transcript-rows.tsx`](../apps/alphacode-web/src/features/traces/transcript-rows.tsx), [`apps/alphacode-web/src/features/traces/format.ts`](../apps/alphacode-web/src/features/traces/format.ts), [`apps/alphacode-web/src/features/traces/icons.tsx`](../apps/alphacode-web/src/features/traces/icons.tsx), [`apps/alphacode-web/src/features/traces/trace.css`](../apps/alphacode-web/src/features/traces/trace.css)):
+    - Added cache-hit pill (`Zap` icon + percentage) in the header usage chip and expanded `Run details` popover with model calls, cache read/write, cache hit rate, average TTFT, and retry count.
+    - Added one-click `Errors only` toolbar toggle, retry badge on retried model steps, structured metrics grid in `StepInspector`, localized `Export Markdown` / `Export JSON` actions, `ArrowUp`/`ArrowDown` step navigation, and layered `Escape` handling (closes `StepInspector` first, then dialog).
+    - Updated `en` & `zh-CN` `traces.json` catalogs and regenerated `resources.d.ts` & `review.json`.
+  - **Tests**: Extended [`packages/adk-trace/test/trace.test.ts`](../packages/adk-trace/test/trace.test.ts), [`apps/alphacode-app-server/test/traces.test.ts`](../apps/alphacode-app-server/test/traces.test.ts), and [`apps/alphacode-web/test/traces.test.tsx`](../apps/alphacode-web/test/traces.test.tsx).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/adk-trace @alpha/alphacode-app-server @alpha/alphacode-web` — PASS (16/16 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode @alpha/alphacode-app alphacode-vscode @alpha/cloud-brain @alpha/harness-eval @alpha/coding-agent` — PASS (16/16 tasks)
+  - `bun --bun run nx run @alpha/adk-trace:test` — PASS (7/7 tests)
+  - `bun --bun run --cwd apps/alphacode-app-server test` — PASS (171/171 tests across 33 files)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/traces.test.tsx test/app.test.tsx test/session-chat.test.tsx` — PASS (41/41 tests across 3 files)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/traces.test.tsx test/i18n.test.tsx` — PASS (9/9 tests across 2 files)

@@ -4,7 +4,7 @@ import { useTranslation } from "@/i18n/react";
 import { useTraceDetail } from "./api";
 import { TraceIcon } from "./icons";
 import { IconButton } from "./primitives";
-import { offsetLabel, stepDuration, stepIcon } from "./format";
+import { offsetLabel, formatLatency, stepDuration, stepIcon } from "./format";
 import { DetailSurface, TextSurface } from "./detail-surfaces";
 import { traceEventDetail } from "./vendor/trace-event-presenter";
 
@@ -21,10 +21,53 @@ export function StepInspector({
   step: TraceViewStep;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const query = useTraceDetail(sessionId, traceId, step.stepId, revision);
   const [copied, setCopied] = useState(false);
   const detail = query.data;
+  const modelMetricItems = detail?.metrics
+    ? ([
+        [t("traces:details_status"), detail.metrics.status],
+        [t("traces:details_provider"), detail.metrics.provider],
+        [t("traces:details_mode"), detail.metrics.modelId],
+        [
+          t("traces:input_tokens"),
+          detail.metrics.inputTokens?.toLocaleString(i18n.language),
+        ],
+        [
+          t("traces:output_tokens"),
+          detail.metrics.outputTokens?.toLocaleString(i18n.language),
+        ],
+        [
+          t("traces:details_cache_read"),
+          detail.metrics.cacheReadTokens?.toLocaleString(i18n.language),
+        ],
+        [
+          t("traces:details_cache_write"),
+          detail.metrics.cacheWriteTokens?.toLocaleString(i18n.language),
+        ],
+        [
+          t("traces:first_text"),
+          detail.metrics.firstTextMs !== undefined
+            ? formatLatency(detail.metrics.firstTextMs)
+            : undefined,
+        ],
+        [
+          t("traces:details_retries"),
+          detail.metrics.retryCount !== undefined
+            ? detail.metrics.retryCount.toLocaleString(i18n.language)
+            : undefined,
+        ],
+        [
+          t("traces:details_duration"),
+          detail.metrics.durationMs !== undefined &&
+          detail.metrics.durationMs !== null
+            ? stepDuration(detail.metrics.durationMs)
+            : undefined,
+        ],
+        [t("traces:details_error_code"), detail.metrics.errorCode],
+      ].filter(([, value]) => value !== undefined) as [string, string][])
+    : [];
   async function copy() {
     if (!detail) return;
     try {
@@ -92,7 +135,20 @@ export function StepInspector({
           (detail.state === "missing" || detail.state === "not_captured") && (
             <p className="empty">{t(`traces:${detail.state}`)}</p>
           )}
-        {detail?.input && (
+        {modelMetricItems.length > 0 && (
+          <section className="detail-section">
+            <h3>{t("traces:step_metrics")}</h3>
+            <dl className="model-metrics">
+              {modelMetricItems.map(([label, value]) => (
+                <div className="model-metric" key={label}>
+                  <dt>{label}</dt>
+                  <dd className="mono">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {detail?.input && !detail.metrics && (
           <section className="detail-section">
             <h3>{t("traces:step_input")}</h3>
             <div className="detail-body">
@@ -106,7 +162,7 @@ export function StepInspector({
             </div>
           </section>
         )}
-        {detail?.output !== undefined && (
+        {detail?.output !== undefined && !detail.metrics && (
           <section className="detail-section">
             <h3>{t("traces:step_result")}</h3>
             <div className="detail-body">

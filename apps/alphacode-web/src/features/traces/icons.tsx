@@ -415,6 +415,23 @@ const glyphs = {
       },
     ],
   ],
+  Download: [
+    [
+      "path",
+      {
+        d: "M12 3.75v11.5M7.5 10.75L12 15.25l4.5-4.5M4.5 19.25h15",
+      },
+    ],
+  ],
+  Zap: [
+    [
+      "path",
+      {
+        d: "M13.25 2.75L4.75 13.25h6.5l-1 8 8.5-10.5h-6.5l1-8Z",
+        className: "icon-body",
+      },
+    ],
+  ],
 } as const;
 export type TraceIconName = keyof typeof glyphs;
 export function TraceIcon({

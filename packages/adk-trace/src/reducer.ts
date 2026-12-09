@@ -263,6 +263,20 @@ export function reduceEvent(
         }
       }
     }
+  } else if (event.type === "model.retry") {
+    let span = models.get(event.modelCallId);
+    if (!span) {
+      span = allocate("model", "Model");
+      if (span) {
+        span.modelCallId = event.modelCallId;
+        models.set(event.modelCallId, span);
+      }
+    }
+    if (span) {
+      span.retryCount = (span.retryCount ?? 0) + 1;
+      span.errorCode = clean(event.errorCode, 80);
+    }
+    summary.retryCount = (summary.retryCount ?? 0) + 1;
   } else if (event.type === "tool.start" || event.type === "tool.end") {
     const key = callKey(event.assistantId, event.callId);
     let span = tools.get(key);

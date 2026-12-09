@@ -125,6 +125,11 @@ export function TranscriptRow({
                 ? t("traces:kind_error")
                 : row.label}
           </span>
+          {row.retryCount !== undefined && row.retryCount > 0 && (
+            <span className="step-badge">
+              {t("traces:retry_badge", { count: row.retryCount })}
+            </span>
+          )}
           <span className="summary mono">{row.summary}</span>
         </span>
         <StepDuration step={row} />

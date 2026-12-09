@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor } from "./render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TraceView, TraceViewStep } from "@alpha/adk-trace/contracts";
 import { TraceSurface } from "@/features/traces/primitives";
+import { VirtuosoMockContext } from "react-virtuoso";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
+import { TraceDialog } from "@/features/traces/trace-dialog";
 import {TooltipProvider} from '@/components/ui/tooltip';
 import { TranscriptRow } from "@/features/traces/transcript-rows";
-import { groupRows } from "@/features/traces/format";
+import { buildTraceMarkdownReport, groupRows } from "@/features/traces/format";
 import { useTracePortal } from "@/features/traces/primitives";
 import {highlightBlock} from '@/features/traces/vendor/diff-highlight';
 
@@ -152,6 +154,178 @@ describe("Trace interactions", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     mounted.unmount();
     expect(streamSignal?.aborted).toBe(true);
+    client.clear();
+  });
+
+  it("displays cache hit badge, errors-only filter, model metrics inspector, and builds markdown report", async () => {
+    const traceId = "c".repeat(32);
+    const data: TraceView = {
+      summary: {
+        schemaVersion: 1,
+        traceId,
+        rootSpanId: "root",
+        namespace: "project",
+        sessionId: "session",
+        agentId: "a",
+        runId: "r",
+        startedAtMs: 1000,
+        lastOffsetMs: 500,
+        durationMs: 500,
+        runStatus: "completed",
+        captureStatus: "complete",
+        sessionPersistence: "saved",
+        revision: 2,
+        droppedEvents: 0,
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 800,
+        cacheWriteTokens: 100,
+        retryCount: 1,
+        totalModelCalls: 2,
+        meteredModelCalls: 1,
+      },
+      health: { persistence: "ready", droppedEvents: 0 },
+      agentName: "AlphaCode",
+      provider: "anthropic",
+      modelId: "claude-sonnet",
+      metrics: {
+        cacheHitRate: 0.8,
+        avgFirstTextMs: 120,
+        retryCount: 1,
+        errorSteps: 1,
+      },
+      steps: [
+        {
+          stepId: "s-ok",
+          seq: 1,
+          kind: "call",
+          label: "read_file",
+          summary: "a.ts",
+          offsetMs: 10,
+          durationMs: 15,
+          status: "ok",
+          shape: "read",
+          detailState: "available",
+        },
+        {
+          stepId: "s-err",
+          seq: 2,
+          kind: "error",
+          label: "claude-sonnet",
+          summary: "REQUEST_FAILED · retry #1",
+          offsetMs: 40,
+          durationMs: 100,
+          status: "error",
+          shape: "other",
+          retryCount: 1,
+          detailState: "available",
+        },
+      ],
+      lanes: null,
+      searchScope: "input_and_output_preview",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path.endsWith("/events")) {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    'data: {"instanceId":"test","revision":2}\n\n',
+                  ),
+                );
+              },
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        if (path.endsWith("/detail")) {
+          return Response.json({
+            stepId: "s-err",
+            state: "available",
+            metrics: {
+              status: "error",
+              provider: "anthropic",
+              modelId: "claude-sonnet",
+              inputTokens: 1000,
+              outputTokens: 200,
+              cacheReadTokens: 800,
+              firstTextMs: 120,
+              retryCount: 1,
+              errorCode: "REQUEST_FAILED",
+            },
+          });
+        }
+        return Response.json(data);
+      }),
+    );
+
+    const onClose = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const mounted = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <VirtuosoMockContext.Provider
+            value={{ viewportHeight: 600, itemHeight: 40 }}
+          >
+            <TraceDialog
+              sessionId="session"
+              traceId={traceId}
+              onClose={onClose}
+            />
+          </VirtuosoMockContext.Provider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("80% 缓存")).toBeTruthy();
+    const errorToggle = screen.getByRole("button", { name: "仅看错误" });
+    fireEvent.click(errorToggle);
+    expect(screen.queryByText("a.ts")).toBeNull();
+    expect(screen.getByText("REQUEST_FAILED · retry #1")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /REQUEST_FAILED/ }));
+    expect(await screen.findByText("120ms")).toBeTruthy();
+    expect(screen.getByText("800")).toBeTruthy();
+
+    // First Escape closes StepInspector without closing TraceDialog.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByText("指标")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Second Escape closes TraceDialog.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const report = buildTraceMarkdownReport(data, data.steps, {
+      title: "Report",
+      traceId: "Trace ID",
+      status: "Status",
+      provider: "Provider",
+      model: "Model",
+      duration: "Duration",
+      modelCalls: "Calls",
+      inputTokens: "Input",
+      outputTokens: "Output",
+      cacheRead: "Cache read",
+      cacheWrite: "Cache write",
+      cacheHit: "Cache hit",
+      ttft: "TTFT",
+      retries: "Retries",
+      trigger: "Trigger",
+      steps: "Steps",
+      details: "Details",
+    });
+    expect(report).toContain("**Cache hit**: 80%");
+    expect(report).toContain("**TTFT**: 120ms");
+    expect(report).toContain("**Retries**: 1");
+
+    mounted.unmount();
     client.clear();
   });
 });

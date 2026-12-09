@@ -38,6 +38,7 @@ export interface TraceSummary extends TraceScope {
   outputTokens: number | null;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  retryCount?: number;
   totalModelCalls: number;
   meteredModelCalls: number;
 }
@@ -73,6 +74,7 @@ export interface TraceSpan {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   firstTextMs?: number;
+  retryCount?: number;
   missingStart?: boolean;
   incomplete?: boolean;
   links: { spanId: string; relation: "caused_by" | "related" }[];
@@ -131,7 +133,15 @@ export interface TraceViewStep {
   status: TraceSpanStatus;
   shape: "command" | "write" | "read" | "search" | "other";
   content?: string;
+  firstTextMs?: number;
+  retryCount?: number;
   detailState: "available" | "not_captured" | "missing" | "truncated";
+}
+export interface TraceRunMetrics {
+  cacheHitRate: number | null;
+  avgFirstTextMs: number | null;
+  retryCount: number;
+  errorSteps: number;
 }
 export interface TraceView {
   summary: TraceSummary;
@@ -145,6 +155,20 @@ export interface TraceView {
   steps: TraceViewStep[];
   searchScope: "input_and_output_preview";
   outcome?: { files: number; added: number; removed: number; commands: number };
+  metrics?: TraceRunMetrics;
+}
+export interface TraceModelStepMetrics {
+  status: TraceSpanStatus;
+  provider?: string;
+  modelId?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  firstTextMs?: number;
+  retryCount?: number;
+  durationMs?: number | null;
+  errorCode?: string;
 }
 export interface TraceStepDetail {
   stepId: string;
@@ -152,6 +176,7 @@ export interface TraceStepDetail {
   input?: Record<string, unknown>;
   output?: string;
   content?: string;
+  metrics?: TraceModelStepMetrics;
 }
 export interface TraceStore {
   readonly durability: "memory" | "transactional";

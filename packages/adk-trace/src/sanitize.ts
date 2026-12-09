@@ -27,10 +27,17 @@ export function sanitizeEvent(event: AgentEvent): {
     "execution",
     "outcome",
     "status",
+    "errorCode",
   ] as const) {
     if (key in event) {
       const value = (event as unknown as Record<string, unknown>)[key];
       if (typeof value === "string") fields[key] = clip(value);
+    }
+  }
+  if (event.type === "model.retry") {
+    for (const key of ["attempt", "maxAttempts", "delayMs", "status"] as const) {
+      const value = event[key];
+      if (typeof value === "number" && Number.isFinite(value)) fields[key] = value;
     }
   }
   if (event.type === "model.delta") fields.text = event.text ? "1" : "";
@@ -58,11 +65,21 @@ export function sanitizeEvent(event: AgentEvent): {
       const value = source[key];
       if (value !== undefined) telemetry[key] = clip(value);
     }
-    if (source.usage)
-      telemetry.usage = {
-        inputTokens: source.usage.inputTokens,
-        outputTokens: source.usage.outputTokens,
-      };
+    if (source.usage) {
+      const usage: Record<string, number> = {};
+      for (const key of [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+      ] as const) {
+        const value = source.usage[key];
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+          usage[key] = value;
+        }
+      }
+      if (Object.keys(usage).length) telemetry.usage = usage;
+    }
     if (source.toolCalls) {
       truncated ||= source.toolCalls.length > 512;
       telemetry.toolCalls = source.toolCalls

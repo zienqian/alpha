@@ -1,5 +1,92 @@
-import type { TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceView, TraceViewStep } from "@alpha/adk-trace/contracts";
 import type { TraceIconName } from "./icons";
+
+/** Compact latency formatter preserving sub-second millisecond precision for TTFT. */
+export function formatLatency(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return stepDuration(ms);
+}
+
+export interface TraceMarkdownLabels {
+  title: string;
+  traceId: string;
+  status: string;
+  provider: string;
+  model: string;
+  duration: string;
+  modelCalls: string;
+  inputTokens: string;
+  outputTokens: string;
+  cacheRead: string;
+  cacheWrite: string;
+  cacheHit: string;
+  ttft: string;
+  retries: string;
+  trigger: string;
+  steps: string;
+  details: string;
+}
+
+/** Format a sanitized TraceView into a portable Markdown report. */
+export function buildTraceMarkdownReport(
+  view: TraceView,
+  steps: readonly TraceViewStep[],
+  labels: TraceMarkdownLabels,
+  detailsText?: string,
+): string {
+  const { summary, metrics } = view;
+  const bullet = (label: string, value: string | number) =>
+    ["- **", label, "**: ", String(value)].join("");
+  const lines: string[] = [
+    ["#", labels.title, view.agentName].join(" "),
+    "",
+    bullet(labels.traceId, ["`", summary.traceId, "`"].join("")),
+    bullet(labels.status, summary.runStatus),
+    ...(view.provider ? [bullet(labels.provider, view.provider)] : []),
+    ...(view.modelId ? [bullet(labels.model, view.modelId)] : []),
+    ...(summary.durationMs !== null
+      ? [bullet(labels.duration, laneTotal(summary.durationMs))]
+      : []),
+    bullet(labels.modelCalls, summary.totalModelCalls),
+    ...(summary.inputTokens !== null
+      ? [bullet(labels.inputTokens, summary.inputTokens)]
+      : []),
+    ...(summary.outputTokens !== null
+      ? [bullet(labels.outputTokens, summary.outputTokens)]
+      : []),
+    ...(summary.cacheReadTokens !== undefined
+      ? [bullet(labels.cacheRead, summary.cacheReadTokens)]
+      : []),
+    ...(summary.cacheWriteTokens !== undefined
+      ? [bullet(labels.cacheWrite, summary.cacheWriteTokens)]
+      : []),
+    ...(metrics?.cacheHitRate != null
+      ? [bullet(labels.cacheHit, [Math.round(metrics.cacheHitRate * 100), "%"].join(""))]
+      : []),
+    ...(metrics?.avgFirstTextMs != null
+      ? [bullet(labels.ttft, formatLatency(metrics.avgFirstTextMs))]
+      : []),
+    ...(metrics?.retryCount
+      ? [bullet(labels.retries, metrics.retryCount)]
+      : []),
+    ...(view.triggerSummary ? ["", ["##", labels.trigger].join(" "), "", view.triggerSummary] : []),
+    "",
+    ["##", labels.steps, ["(", steps.length, ")"].join("")].join(" "),
+    "",
+    ...steps.map((step) => {
+      const label = step.label || step.kind;
+      const dur = stepDuration(step.durationMs) || "—";
+      const summaryText = step.summary ? [" — ", step.summary].join("") : "";
+      const statusTag = step.status !== "ok" ? [" [", step.status, "]"].join("") : "";
+      return ["- `", offsetLabel(step.offsetMs), "` **", label, "**", statusTag, " (", dur, ")", summaryText].join("");
+    }),
+  ];
+  if (detailsText?.trim()) {
+    lines.push("", ["##", labels.details].join(" "), "", "```text", detailsText.trim(), "```");
+  }
+  return lines.join("\n") + "\n";
+}
 
 /** Matches Multica's compact step duration, offset and lane labels. */
 export function stepDuration(ms: number | null): string {

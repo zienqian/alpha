@@ -223,7 +223,7 @@
 }
 .trace-ui .usage {
   display: flex;
-  gap: 4px;
+  gap: 5px;
   align-items: center;
   flex-shrink: 0;
   border: 1px solid var(--border);
@@ -233,6 +233,15 @@
   font-size: 11px;
   line-height: 15px;
   font-variant-numeric: tabular-nums;
+}
+.trace-ui .usage-cache {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+  color: var(--success);
+  font-weight: 500;
 }
 .trace-ui .header-actions {
   display: flex;
@@ -521,6 +530,24 @@
   background: var(--brand);
   color: var(--brand-foreground);
 }
+.trace-ui .filter-button.error-toggle.active {
+  background: color-mix(in oklab, var(--destructive) 16%, transparent);
+  color: var(--destructive);
+  border: 1px solid color-mix(in oklab, var(--destructive) 35%, transparent);
+}
+.trace-ui .step-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 500;
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+  font-variant-numeric: tabular-nums;
+}
 .trace-ui .filter-number {
   border-radius: 999px;
   corner-shape: round;
@@ -760,6 +787,36 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.trace-ui .model-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 12px 4px;
+  margin: 0;
+}
+.trace-ui .model-metric {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 6px 8px;
+  min-width: 0;
+}
+.trace-ui .model-metric dt {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--muted-foreground);
+}
+.trace-ui .model-metric dd {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .trace-ui .detail-section {
   border-bottom: 1px solid var(--border);
@@ -892,7 +949,7 @@
   margin: 4px -4px;
 }
 .trace-ui .info-popup {
-  width: 320px;
+  width: 340px;
   padding: 12px;
   font-size: 12px;
   line-height: 16px;
@@ -904,12 +961,13 @@
 }
 .trace-ui .info-row {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: minmax(92px, auto) minmax(0, 1fr);
   gap: 12px;
   margin-top: 4px;
 }
 .trace-ui .info-row span:last-child {
   word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
 .trace-ui .info-row span:first-child {
   color: var(--muted-foreground);

@@ -1,5 +1,5 @@
 /* Layout and interaction adapted from Multica 10f0ab3. See third-party notice. */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog, DropdownMenu, Popover } from "radix-ui";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type {
@@ -11,7 +11,13 @@ import { useTranslation } from "@/i18n/react";
 import { copyTrace, useTraceSearch, useTraceView } from "./api";
 import { TraceIcon } from "./icons";
 import { Hint, IconButton, useTracePortal } from "./primitives";
-import { filterKey, groupRows, laneTotal } from "./format";
+import {
+  buildTraceMarkdownReport,
+  filterKey,
+  formatLatency,
+  groupRows,
+  laneTotal,
+} from "./format";
 import { RunTimeline } from "./run-timeline";
 import { TranscriptRow } from "./transcript-rows";
 import { StepInspector } from "./step-inspector";
@@ -56,6 +62,14 @@ function RunHeader({
     summary.inputTokens !== null && summary.outputTokens !== null
       ? summary.inputTokens + summary.outputTokens
       : null;
+  const cacheHitRate =
+    view.metrics?.cacheHitRate ??
+    (summary.cacheReadTokens !== undefined &&
+    summary.inputTokens !== null &&
+    summary.inputTokens > 0
+      ? Math.min(1, Math.max(0, summary.cacheReadTokens / summary.inputTokens))
+      : null);
+  const retryCount = view.metrics?.retryCount ?? summary.retryCount ?? 0;
   const facts = [
     [t("traces:details_runtime"), view.agentName],
     [t("traces:details_provider"), view.provider],
@@ -74,12 +88,44 @@ function RunHeader({
           ),
     ],
     [
+      t("traces:details_model_calls"),
+      summary.totalModelCalls > 0
+        ? summary.totalModelCalls.toLocaleString(i18n.language)
+        : undefined,
+    ],
+    [
       t("traces:input_tokens"),
       summary.inputTokens?.toLocaleString(i18n.language),
     ],
     [
       t("traces:output_tokens"),
       summary.outputTokens?.toLocaleString(i18n.language),
+    ],
+    [
+      t("traces:details_cache_read"),
+      summary.cacheReadTokens !== undefined
+        ? summary.cacheReadTokens.toLocaleString(i18n.language)
+        : undefined,
+    ],
+    [
+      t("traces:details_cache_write"),
+      summary.cacheWriteTokens !== undefined
+        ? summary.cacheWriteTokens.toLocaleString(i18n.language)
+        : undefined,
+    ],
+    [
+      t("traces:details_cache_hit_rate"),
+      cacheHitRate !== null ? `${Math.round(cacheHitRate * 100)}%` : undefined,
+    ],
+    [
+      t("traces:details_ttft"),
+      view.metrics?.avgFirstTextMs != null
+        ? formatLatency(view.metrics.avgFirstTextMs)
+        : undefined,
+    ],
+    [
+      t("traces:details_retries"),
+      retryCount > 0 ? retryCount.toLocaleString(i18n.language) : undefined,
     ],
   ];
   return (
@@ -120,10 +166,24 @@ function RunHeader({
           )}
         </div>
         {total !== null && (
-          <Hint label={t("traces:recorded_usage")}>
+          <Hint
+            label={t(
+              cacheHitRate !== null
+                ? "traces:usage_chip_title"
+                : "traces:recorded_usage",
+            )}
+          >
             <span className="usage">
               <TraceIcon name="Coins" />
               {total.toLocaleString(i18n.language)}
+              {cacheHitRate !== null && cacheHitRate > 0 && (
+                <span className="usage-cache">
+                  <TraceIcon name="Zap" />
+                  {t("traces:cache_hit_short", {
+                    percent: Math.round(cacheHitRate * 100),
+                  })}
+                </span>
+              )}
             </span>
           </Hint>
         )}
@@ -175,20 +235,33 @@ function RunHeader({
     </header>
   );
 }
+function downloadTextFile(filename: string, text: string, mimeType: string) {
+  const blob = new Blob([text], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function Transcript({
   sessionId,
   view,
+  selectedId,
+  onSelectId,
 }: {
   sessionId: string;
   view: TraceView;
+  selectedId?: string;
+  onSelectId: (id: string | undefined) => void;
 }) {
   const { t } = useTranslation();
   const container = useTracePortal();
   const list = useRef<VirtuosoHandle>(null);
   const [search, setSearch] = useState(""),
     [filters, setFilters] = useState<Set<string>>(() => new Set()),
+    [errorsOnly, setErrorsOnly] = useState(false),
     [newest, setNewest] = useState(false),
-    [selectedId, setSelectedId] = useState<string>(),
     [copied, setCopied] = useState(false);
   const [atLiveEnd, setAtLiveEnd] = useState(true);
   const searchResult = useTraceSearch(
@@ -197,18 +270,30 @@ function Transcript({
     search,
     view.summary.revision,
   );
+  const errorCount = useMemo(
+    () =>
+      view.metrics?.errorSteps ??
+      view.steps.filter((s) => s.status === "error" || s.status === "denied")
+        .length,
+    [view.metrics?.errorSteps, view.steps],
+  );
   const steps = useMemo(() => {
     const matches = new Set(searchResult.data?.stepIds);
     return view.steps.filter(
       (step) =>
+        (!errorsOnly || step.status === "error" || step.status === "denied") &&
         (!filters.size || filters.has(filterKey(step))) &&
         (!search.trim() || matches.has(step.stepId)),
     );
-  }, [view.steps, filters, search, searchResult.data]);
+  }, [view.steps, errorsOnly, filters, search, searchResult.data]);
   const rows = useMemo(() => {
     const grouped = groupRows(steps);
     return newest ? grouped.reverse() : grouped;
   }, [steps, newest]);
+  const orderedSteps = useMemo(
+    () => (newest ? [...steps].reverse() : steps),
+    [steps, newest],
+  );
   const selected = view.steps.find((s) => s.stepId === selectedId);
   const categories = useMemo(
     () => [...new Set(view.steps.map(filterKey))],
@@ -223,32 +308,108 @@ function Transcript({
           ? t("traces:kind_error")
           : t("traces:model_request");
   const choose = (step: TraceViewStep) =>
-    setSelectedId((current) =>
-      current === step.stepId ? undefined : step.stepId,
+    onSelectId(selectedId === step.stepId ? undefined : step.stepId);
+  function scrollToStep(stepId: string) {
+    const index = rows.findIndex((r) =>
+      r.kind === "group"
+        ? r.steps.some((s) => s.stepId === stepId)
+        : r.stepId === stepId,
     );
+    if (index >= 0) {
+      list.current?.scrollToIndex({ index, align: "center", behavior: "auto" });
+    }
+  }
   function seek(ms: number) {
     const step = steps.find((s) => s.offsetMs >= ms) ?? steps.at(-1);
     if (!step) return;
-    setSelectedId(step.stepId);
-    const index = rows.findIndex((r) =>
-      r.kind === "group"
-        ? r.steps.some((s) => s.stepId === step.stepId)
-        : r.stepId === step.stepId,
-    );
-    list.current?.scrollToIndex({ index, align: "center", behavior: "auto" });
+    onSelectId(step.stepId);
+    scrollToStep(step.stepId);
+  }
+  function handleListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (!orderedSteps.length) return;
+    event.preventDefault();
+    const currentIndex = selectedId
+      ? orderedSteps.findIndex((s) => s.stepId === selectedId)
+      : -1;
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex =
+      currentIndex === -1
+        ? event.key === "ArrowDown"
+          ? 0
+          : orderedSteps.length - 1
+        : Math.min(
+            orderedSteps.length - 1,
+            Math.max(0, currentIndex + delta),
+          );
+    const target = orderedSteps[nextIndex];
+    if (!target) return;
+    onSelectId(target.stepId);
+    scrollToStep(target.stepId);
   }
   async function copy() {
     try {
       const value = await copyTrace(
         sessionId,
         view.summary.traceId,
-        (newest ? [...steps].reverse() : steps).map((s) => s.stepId),
+        orderedSteps.map((s) => s.stepId),
       );
       await navigator.clipboard.writeText(value.text);
       setCopied(true);
     } catch {
       /* Ignore clipboard failures without showing an error banner. */
     }
+  }
+  async function exportMarkdown() {
+    let copiedText: string | undefined;
+    if (orderedSteps.length) {
+      try {
+        const value = await copyTrace(
+          sessionId,
+          view.summary.traceId,
+          orderedSteps.map((s) => s.stepId),
+        );
+        copiedText = value.text;
+      } catch {
+        /* Fallback to view metadata and steps when step detail copy fails. */
+      }
+    }
+    const markdown = buildTraceMarkdownReport(
+      view,
+      orderedSteps,
+      {
+        title: t("traces:dialog_title"),
+        traceId: t("traces:trace_id"),
+        status: t("traces:details_status"),
+        provider: t("traces:details_provider"),
+        model: t("traces:details_mode"),
+        duration: t("traces:details_duration"),
+        modelCalls: t("traces:details_model_calls"),
+        inputTokens: t("traces:input_tokens"),
+        outputTokens: t("traces:output_tokens"),
+        cacheRead: t("traces:details_cache_read"),
+        cacheWrite: t("traces:details_cache_write"),
+        cacheHit: t("traces:details_cache_hit_rate"),
+        ttft: t("traces:details_ttft"),
+        retries: t("traces:details_retries"),
+        trigger: t("traces:trigger_text"),
+        steps: t("traces:steps_section"),
+        details: t("traces:details_section"),
+      },
+      copiedText,
+    );
+    downloadTextFile(
+      `trace-${view.summary.traceId.slice(0, 8)}.md`,
+      markdown,
+      "text/markdown;charset=utf-8",
+    );
+  }
+  function exportJson() {
+    downloadTextFile(
+      `trace-${view.summary.traceId.slice(0, 8)}.json`,
+      JSON.stringify(view, null, 2),
+      "application/json;charset=utf-8",
+    );
   }
   return (
     <>
@@ -313,6 +474,18 @@ function Transcript({
                 total: view.steps.length,
               })}
         </span>
+        {(errorCount > 0 || errorsOnly) && (
+          <button
+            type="button"
+            aria-pressed={errorsOnly}
+            aria-label={t("traces:errors_only_label")}
+            className={["filter-button", "error-toggle", errorsOnly ? "active" : ""].filter(Boolean).join(" ")}
+            onClick={() => setErrorsOnly((current) => !current)}
+          >
+            <TraceIcon name="CircleAlert" />
+            <span>{t("traces:errors_only", { count: errorCount })}</span>
+          </button>
+        )}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button
@@ -400,10 +573,24 @@ function Transcript({
               >
                 <TraceIcon name="Copy" />
                 {t(
-                  search || filters.size
+                  search || filters.size || errorsOnly
                     ? "traces:copy_filtered"
                     : "traces:copy_all",
                 )}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="menu-item"
+                onSelect={() => void exportMarkdown()}
+              >
+                <TraceIcon name="Download" />
+                {t("traces:export_markdown")}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="menu-item"
+                onSelect={() => exportJson()}
+              >
+                <TraceIcon name="FileText" />
+                {t("traces:export_json")}
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
@@ -425,7 +612,7 @@ function Transcript({
         </p>
       )}
       <div className={`body ${selected ? "has-inspector" : ""}`}>
-        <div className="list">
+        <div className="list" onKeyDown={handleListKeyDown}>
           {rows.length ? (
             <Virtuoso
               ref={list}
@@ -457,7 +644,7 @@ function Transcript({
           ) : (
             <p className="empty">
               {t(
-                search || filters.size
+                search || filters.size || errorsOnly
                   ? "traces:no_matches"
                   : view.summary.runStatus === "running"
                     ? "traces:waiting_events"
@@ -473,7 +660,7 @@ function Transcript({
             traceId={view.summary.traceId}
             revision={view.summary.revision}
             step={selected}
-            onClose={() => setSelectedId(undefined)}
+            onClose={() => onSelectId(undefined)}
           />
         )}
       </div>
@@ -493,6 +680,7 @@ export function TraceDialog({
   const container = useTracePortal();
   const query = useTraceView(sessionId, traceId);
   const view = query.data;
+  const [selectedId, setSelectedId] = useState<string>();
   const notice =
     query.connection === "error" || query.connection === "reconnecting"
       ? "disconnected"
@@ -515,7 +703,16 @@ export function TraceDialog({
     >
       <Dialog.Portal container={container}>
         <Dialog.Overlay className="backdrop" />
-        <Dialog.Content className="dialog" aria-describedby={undefined}>
+        <Dialog.Content
+          className="dialog"
+          aria-describedby={undefined}
+          onEscapeKeyDown={(event) => {
+            if (selectedId) {
+              event.preventDefault();
+              setSelectedId(undefined);
+            }
+          }}
+        >
           <Dialog.Title className="sr-only">
             {t("traces:dialog_title")}
           </Dialog.Title>
@@ -548,7 +745,12 @@ export function TraceDialog({
             </p>
           )}
           {view ? (
-            <Transcript sessionId={sessionId} view={view} />
+            <Transcript
+              sessionId={sessionId}
+              view={view}
+              selectedId={selectedId}
+              onSelectId={setSelectedId}
+            />
           ) : (
             <div className="empty dialog-empty">
               {t(query.isPending ? "traces:loading" : "traces:no_data")}

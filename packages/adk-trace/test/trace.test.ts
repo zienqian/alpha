@@ -268,3 +268,107 @@ test("queue overflow before draining marks the owning trace partial and strips e
     await service.close();
   }
 });
+
+test("preserves prompt cache token usage and tracks model.retry telemetry", async () => {
+  const service = createTraceService();
+  try {
+    service.ingest(scope, event(1, { type: "run.start" }, 0));
+    service.ingest(
+      scope,
+      event(
+        2,
+        { type: "model.start", modelCallId: "m1" },
+        10,
+      ),
+    );
+    service.ingest(
+      scope,
+      event(
+        3,
+        { type: "model.end", modelCallId: "m1", outcome: "failed" },
+        20,
+      ),
+    );
+    service.ingest(
+      scope,
+      event(
+        4,
+        {
+          type: "model.retry",
+          modelCallId: "m1",
+          attempt: 1,
+          maxAttempts: 5,
+          delayMs: 1000,
+          errorCode: "REQUEST_FAILED",
+          status: 503,
+        },
+        25,
+      ),
+    );
+    service.ingest(
+      scope,
+      event(
+        5,
+        { type: "model.start", modelCallId: "m2" },
+        1025,
+      ),
+    );
+    service.ingest(
+      scope,
+      event(
+        6,
+        { type: "model.delta", modelCallId: "m2", text: "hi" },
+        1125,
+      ),
+    );
+    service.ingest(
+      scope,
+      {
+        agentId: "a",
+        runId: "r",
+        seq: 7,
+        type: "model.end",
+        modelCallId: "m2",
+        outcome: "completed",
+        telemetry: {
+          version: 1,
+          timestampMs: Date.now() + 1200,
+          elapsedMs: 1200,
+          provider: "anthropic",
+          modelId: "claude-sonnet",
+          usage: {
+            inputTokens: 1000,
+            outputTokens: 200,
+            cacheReadTokens: 800,
+            cacheWriteTokens: 100,
+          },
+        },
+      } as AgentEvent,
+    );
+    service.ingest(
+      scope,
+      event(8, { type: "run.end", status: "completed" }, 1250),
+    );
+    const page = await service.list(scope);
+    const snapshot = (await service.get(scope, page.items[0].traceId))!;
+    expect(snapshot.summary).toMatchObject({
+      inputTokens: 1000,
+      outputTokens: 200,
+      cacheReadTokens: 800,
+      cacheWriteTokens: 100,
+      retryCount: 1,
+      totalModelCalls: 2,
+      meteredModelCalls: 1,
+    });
+    const m1 = snapshot.spans.find((s) => s.modelCallId === "m1");
+    const m2 = snapshot.spans.find((s) => s.modelCallId === "m2");
+    expect(m1).toMatchObject({ retryCount: 1, errorCode: "REQUEST_FAILED" });
+    expect(m2).toMatchObject({
+      cacheReadTokens: 800,
+      cacheWriteTokens: 100,
+      firstTextMs: 100,
+    });
+  } finally {
+    await service.close();
+  }
+});

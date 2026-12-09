@@ -210,7 +210,9 @@ export function buildTraceView(
       span.kind !== "tool" &&
       !(
         span.kind === "model" &&
-        (span.status === "running" || span.status === "error")
+        (span.status === "running" ||
+          span.status === "error" ||
+          (span.retryCount ?? 0) > 0)
       )
     )
       continue;
@@ -227,6 +229,15 @@ export function buildTraceView(
           input.name,
         ].find((v) => typeof v === "string")
       : undefined;
+    const fallbackSummary =
+      span.kind === "model"
+        ? [
+            span.errorCode,
+            span.retryCount ? `retry #${span.retryCount}` : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : span.errorCode;
     steps.push({
       stepId: span.spanId,
       spanId: span.spanId,
@@ -238,13 +249,17 @@ export function buildTraceView(
             ? "error"
             : "model",
       label: span.name,
-      summary: content(typeof preview === "string" ? preview : span.errorCode)
+      summary: content(typeof preview === "string" ? preview : fallbackSummary)
         .replace(/\s+/g, " ")
         .slice(0, 512),
       offsetMs: span.startOffsetMs ?? span.observedOffsetMs,
       durationMs: span.durationMs,
       status: span.status,
       shape: form,
+      ...(span.firstTextMs !== undefined
+        ? { firstTextMs: span.firstTextMs }
+        : {}),
+      ...(span.retryCount ? { retryCount: span.retryCount } : {}),
       detailState: call || span.kind === "model" ? "available" : "not_captured",
     });
     if (form === "command") commands++;
@@ -307,6 +322,28 @@ export function buildTraceView(
   const first = spans.find((s) => s.kind === "model");
   const triggerRef = snapshot.messages.find((m) => m.role === "user"),
     trigger = messages.find((m) => m.id === triggerRef?.messageId);
+  const firstTextSamples = spans
+    .filter(
+      (s) => s.kind === "model" && typeof s.firstTextMs === "number",
+    )
+    .map((s) => s.firstTextMs!);
+  const cacheHitRate =
+    summary.cacheReadTokens !== undefined &&
+    summary.inputTokens !== null &&
+    summary.inputTokens > 0
+      ? Math.min(1, Math.max(0, summary.cacheReadTokens / summary.inputTokens))
+      : null;
+  const avgFirstTextMs = firstTextSamples.length
+    ? Math.round(
+        firstTextSamples.reduce((a, b) => a + b, 0) / firstTextSamples.length,
+      )
+    : null;
+  const retryCount =
+    summary.retryCount ??
+    spans.reduce((acc, s) => acc + (s.retryCount ?? 0), 0);
+  const errorSteps = steps.filter(
+    (s) => s.status === "error" || s.status === "denied",
+  ).length;
   return {
     summary,
     health,
@@ -334,6 +371,12 @@ export function buildTraceView(
       files.size || commands
         ? { files: files.size, added, removed, commands }
         : undefined,
+    metrics: {
+      cacheHitRate,
+      avgFirstTextMs,
+      retryCount,
+      errorSteps,
+    },
   };
 }
 
@@ -380,23 +423,40 @@ export function buildTraceDetail(
   }
   const span = snapshotIndex(snapshot).spans.get(stepId);
   if (!span) return;
-  if (span.kind === "model")
+  if (span.kind === "model") {
+    const metrics = {
+      status: span.status,
+      ...(span.provider !== undefined ? { provider: span.provider } : {}),
+      ...(span.modelId !== undefined ? { modelId: span.modelId } : {}),
+      ...(span.inputTokens !== undefined
+        ? { inputTokens: span.inputTokens }
+        : {}),
+      ...(span.outputTokens !== undefined
+        ? { outputTokens: span.outputTokens }
+        : {}),
+      ...(span.cacheReadTokens !== undefined
+        ? { cacheReadTokens: span.cacheReadTokens }
+        : {}),
+      ...(span.cacheWriteTokens !== undefined
+        ? { cacheWriteTokens: span.cacheWriteTokens }
+        : {}),
+      ...(span.firstTextMs !== undefined
+        ? { firstTextMs: span.firstTextMs }
+        : {}),
+      ...(span.retryCount !== undefined
+        ? { retryCount: span.retryCount }
+        : {}),
+      ...(span.durationMs !== undefined ? { durationMs: span.durationMs } : {}),
+      ...(span.errorCode !== undefined ? { errorCode: span.errorCode } : {}),
+    };
     return {
       stepId,
       state: "available",
       input: { provider: span.provider, model: span.modelId },
-      output: JSON.stringify(
-        {
-          status: span.status,
-          inputTokens: span.inputTokens,
-          outputTokens: span.outputTokens,
-          firstTextMs: span.firstTextMs,
-          errorCode: span.errorCode,
-        },
-        null,
-        2,
-      ),
+      output: JSON.stringify(metrics, null, 2),
+      metrics,
     };
+  }
   const call = callFor(span, messages),
     rawOutput = toolOutput(span, messages),
     input = call ? normalizedInput(call.arguments) : undefined;
