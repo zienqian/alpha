@@ -18,6 +18,7 @@
     "list": "列出文件：{{target}}",
     "skill": "读取技能：{{target}}",
     "plan": "更新任务计划",
+    "subagent": "委派子代理：{{target}}",
     "other": "调用工具：{{target}}"
   },
   "result": {
@@ -36,6 +37,7 @@
     "search": "已搜索",
     "list_files": "已列出",
     "update_plan": "已更新",
+    "delegate_task": "已委派",
     "other": "已调用"
   },
   "failedExit": "失败（退出码 {{code}}）",
@@ -43,5 +45,14 @@
   "preview": "输出预览（最多 8 行）",
   "truncated": "已截断",
   "incomplete": "输出不完整",
-  "cwd": "工作目录：{{path}}"
+  "cwd": "工作目录：{{path}}",
+  "subagent": {
+    "explore": "只读探索",
+    "general": "通用执行",
+    "tools_other": "{{count}} 次工具",
+    "turns_other": "{{count}} 轮模型",
+    "files_other": "修改 {{count}} 个文件",
+    "tokens": "{{value}} tokens",
+    "limited": "达到轮次上限"
+  }
 }

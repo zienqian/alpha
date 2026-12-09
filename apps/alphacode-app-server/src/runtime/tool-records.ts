@@ -1,9 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ToolResultMessage } from "@alpha/adk/core";
-import type { ToolDiffLine, ToolDiffPreview, ToolRecord } from "../chat/contracts";
+import type { ToolDiffLine, ToolDiffPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan"]);
+const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -80,8 +80,12 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     || (call.name === "search" ? displayText(args.query, 256)
       : call.name === "readSkill" ? displayText(args.name, 64)
       : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
+      : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
       : path)
     || name;
+  const subagentProfile = call.name === "delegate_task"
+    ? (args.profile === "general" ? "general" : "explore")
+    : undefined;
   const fallback = call.name === "run_command" ? `Run command: ${command || name}`
     : call.name === "read_file" ? `Read file: ${path || "file"}`
     : call.name === "readSkill" ? `Read skill: ${target}`
@@ -89,7 +93,8 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "create_file" ? `Create file: ${path || "file"}`
     : call.name === "search" ? `Search: ${target}`
     : call.name === "list_files" ? `List files: ${path || "."}`
-    : call.name === "update_plan" ? "Update task plan" : `Run tool: ${name}`;
+    : call.name === "update_plan" ? "Update task plan"
+    : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}` : `Run tool: ${name}`;
   const description = displayText(args.description);
   const diff = call.name === "edit_file" && typeof args.oldText === "string" && typeof args.newText === "string"
     ? buildEditDiff(args.oldText, args.newText)
@@ -101,6 +106,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     description: description || displayText(fallback), descriptionSource: description ? "model" : "fallback",
     command, path, cwd: displayText(args.cwd, 256) || undefined, status: "queued",
     ...(diff ? { diff } : {}),
+    ...(subagentProfile ? { subagent: { profile: subagentProfile, modelCalls: 0, toolCalls: 0 } } : {}),
   };
 }
 
@@ -143,7 +149,34 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
       : [];
     return [summary, ...items].filter(Boolean).join("\n");
   }
+  if (name === "delegate_task") {
+    const summary = typeof data.summary === "string" ? data.summary.trim() : "";
+    const warning = typeof data.warning === "string" ? data.warning.trim() : "";
+    return [summary, warning ? `Note: ${warning}` : ""].filter(Boolean).join("\n\n");
+  }
   return JSON.stringify(data, null, 2);
+}
+
+function parseSubagentSummary(data: Record<string, unknown>, fallbackProfile?: "explore" | "general"): ToolSubagentSummary | undefined {
+  const profile = data.profile === "general" ? "general" : data.profile === "explore" ? "explore" : fallbackProfile;
+  if (!profile) return undefined;
+  const stats = isObject(data.stats) ? data.stats : undefined;
+  const usage = stats && isObject(stats.usage) ? stats.usage : undefined;
+  const modelCalls = typeof stats?.modelCalls === "number" && Number.isFinite(stats.modelCalls) ? Math.max(0, Math.floor(stats.modelCalls)) : 0;
+  const toolCalls = typeof stats?.toolCalls === "number" && Number.isFinite(stats.toolCalls) ? Math.max(0, Math.floor(stats.toolCalls)) : 0;
+  const filesChanged = typeof stats?.filesChanged === "number" && Number.isFinite(stats.filesChanged) ? Math.max(0, Math.floor(stats.filesChanged)) : undefined;
+  const durationMs = typeof stats?.durationMs === "number" && Number.isFinite(stats.durationMs) ? Math.max(0, Math.round(stats.durationMs)) : undefined;
+  const totalTokens = typeof usage?.totalTokens === "number" && Number.isFinite(usage.totalTokens) ? Math.max(0, Math.floor(usage.totalTokens)) : undefined;
+  const status = typeof data.status === "string" ? displayText(data.status, 32) : undefined;
+  return {
+    profile,
+    ...(status ? { status } : {}),
+    modelCalls,
+    toolCalls,
+    ...(filesChanged !== undefined && filesChanged > 0 ? { filesChanged } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(totalTokens !== undefined && totalTokens > 0 ? { totalTokens } : {}),
+  };
 }
 
 export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMessage, "content" | "execution">): ToolRecord {
@@ -178,6 +211,10 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
       if (!value.ok) { record.error = displayText(value.code) || "Tool reported failure"; record.errorCode = displayText(value.code) || "TOOL_FAILED"; }
       if (isObject(data)) {
         output = codingOutput(tool.name, data);
+        if (tool.name === "delegate_task") {
+          const parsed = parseSubagentSummary(data, tool.subagent?.profile);
+          if (parsed) record.subagent = parsed;
+        }
         if (value.ok && tool.name === "edit_file" && data.changed === true) record.summaryCode = "FILE_UPDATED";
         if (value.ok && tool.name === "create_file" && data.created === true) record.summaryCode = "FILE_CREATED";
         record.truncated = data.truncated === true || (tool.name === "read_context" && data.hasMore === true);

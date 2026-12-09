@@ -102,6 +102,18 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
       if (previous && !pending(previous)) return state;
       return { ...state, phase: "running", status: event.tool.description, messages: upsertTools(state.messages, [event.tool]) };
     }
+    case "tool.update": {
+      let updated = false;
+      const messages = state.messages.map(message => {
+        if (message.id !== event.toolId || !message.tool || !pending(message.tool)) return message;
+        updated = true;
+        return toolMessage({
+          ...message.tool,
+          subagent: { ...message.tool.subagent, ...event.subagent },
+        });
+      });
+      return updated ? { ...state, messages } : state;
+    }
     case "tool.end": {
       const messages = upsertTools(state.messages, [event.tool]);
       const running = messages.find(message => message.tool?.status === "running")?.tool;

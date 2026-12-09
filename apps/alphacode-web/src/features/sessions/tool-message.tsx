@@ -1,16 +1,20 @@
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
 import { presentNote, presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "@/i18n/presentation";
-import { BookOpen, ChevronRight, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Wrench } from "lucide-react";
+import { AlertTriangle, BookOpen, Bot, ChevronRight, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Wrench } from "lucide-react";
 import { ChainOfThought } from "@/components/ai-elements/chain-of-thought";
 import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { MorphingSpinner } from "@/components/ui/morphing-spinner";
 import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { SessionMessage } from "@/features/sessions/types";
+import type { ToolSubagentSummary } from "@/features/sessions/api";
 import { hasActiveTools } from "@/features/sessions/domain/history";
 
-function toolIcon(name?: string) {
+function toolIcon(name?: string, subagent?: ToolSubagentSummary) {
+  if (name === "delegate_task" || subagent) {
+    return subagent?.profile === "general" ? Bot : Compass;
+  }
   switch (name) {
     case "read_file": return FileText;
     case "create_file": return FilePlus2;
@@ -22,6 +26,43 @@ function toolIcon(name?: string) {
     case "run_command": return Terminal;
     default: return Wrench;
   }
+}
+
+function formatSubagentDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rem = Math.round(seconds % 60);
+  return rem > 0 ? `${minutes}m ${rem}s` : `${minutes}m`;
+}
+
+function formatSubagentTokens(count: number): string {
+  if (count >= 1_000_000) return `${Number((count / 1_000_000).toFixed(2))}M`;
+  if (count >= 1_000) return `${Number((count / 1_000).toFixed(1))}K`;
+  return String(count);
+}
+
+function presentSubagentHeaderStatus(
+  t: Translate,
+  subagent: ToolSubagentSummary,
+  toolStatus: string,
+  running: boolean,
+): string {
+  if (running) {
+    const parts = [
+      subagent.currentTool || presentStatus(t, toolStatus),
+      subagent.toolCalls > 0 ? t("tools:subagent.tools", { count: subagent.toolCalls }) : undefined,
+    ].filter(Boolean);
+    return parts.join(" · ");
+  }
+  if (toolStatus !== "succeeded") return presentStatus(t, toolStatus);
+  const parts = [
+    subagent.toolCalls > 0 ? t("tools:subagent.tools", { count: subagent.toolCalls }) : undefined,
+    subagent.durationMs !== undefined ? formatSubagentDuration(subagent.durationMs) : undefined,
+    subagent.status === "limited" ? t("tools:subagent.limited") : undefined,
+  ].filter(Boolean);
+  return parts.join(" · ") || presentStatus(t, toolStatus);
 }
 
 function activityStatus(t: Translate, messages: SessionMessage[]) {
@@ -58,17 +99,29 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
   const { t } = useTranslation();
   const running = active && tool?.status === "running";
   const failed = tool?.status === "failed" || tool?.status === "outcome_unknown";
-  const Icon = toolIcon(tool?.name);
+  const subagent = tool?.subagent;
+  const Icon = toolIcon(tool?.name, subagent);
   const label = (tool ? presentToolDescription(t, tool) : message.content) || t("tools:call");
   const outputText = tool ? presentToolOutput(t, tool) || message.content : message.content;
   const errorText = tool?.error ? presentToolError(t, tool) : undefined;
+  const profileLabel = subagent
+    ? t(subagent.profile === "general" ? "tools:subagent.general" : "tools:subagent.explore")
+    : undefined;
+  const statusText = tool
+    ? (subagent ? presentSubagentHeaderStatus(t, subagent, tool.status, running) : presentStatus(t, tool.status))
+    : undefined;
   return (
     <details className="group/tool min-w-0 text-xs">
       <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
         <TraceLine className="w-full" status={failed ? "error" : running ? "running" : tool?.status === "queued" ? "pending" : undefined}>
           <TraceIcon className="h-4 w-5">{running ? <MorphingSpinner className="size-full" /> : <Icon />}</TraceIcon>
+          {profileLabel && (
+            <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[0.625rem] font-medium">
+              {profileLabel}
+            </Badge>
+          )}
           <TraceTitle className="flex-1" title={label}>{label}</TraceTitle>
-          {tool && <TraceDescription>{presentStatus(t, tool.status)}</TraceDescription>}
+          {statusText && <TraceDescription className="tabular-nums">{statusText}</TraceDescription>}
         </TraceLine>
         <ChevronRight className="size-icon shrink-0 transition-transform duration-150 ease-out group-open/tool:rotate-90 rtl:-scale-x-100" aria-hidden="true" />
       </summary>
@@ -76,22 +129,55 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
         {tool && (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="secondary" className="font-mono text-[0.6875rem] font-normal tabular-nums">{tool.name}{tool.exitCode !== undefined ? ` · ${t("tools:exit", { code: tool.exitCode })}` : ""}</Badge>
+            {subagent && (
+              <>
+                <Badge variant="outline" className="text-[0.6875rem] font-normal tabular-nums">
+                  {t("tools:subagent.tools", { count: subagent.toolCalls })}
+                </Badge>
+                {subagent.modelCalls > 0 && (
+                  <Badge variant="outline" className="text-[0.6875rem] font-normal tabular-nums">
+                    {t("tools:subagent.turns", { count: subagent.modelCalls })}
+                  </Badge>
+                )}
+                {subagent.filesChanged !== undefined && subagent.filesChanged > 0 && (
+                  <Badge variant="outline" className="text-[0.6875rem] font-normal tabular-nums">
+                    {t("tools:subagent.files", { count: subagent.filesChanged })}
+                  </Badge>
+                )}
+                {subagent.durationMs !== undefined && (
+                  <Badge variant="outline" className="font-mono text-[0.6875rem] font-normal tabular-nums">
+                    {formatSubagentDuration(subagent.durationMs)}
+                  </Badge>
+                )}
+                {subagent.totalTokens !== undefined && subagent.totalTokens > 0 && (
+                  <Badge variant="outline" className="font-mono text-[0.6875rem] font-normal tabular-nums">
+                    {t("tools:subagent.tokens", { value: formatSubagentTokens(subagent.totalTokens) })}
+                  </Badge>
+                )}
+                {subagent.status === "limited" && (
+                  <Badge variant="outline" className="inline-flex items-center gap-1 border-amber-500/40 text-[0.6875rem] font-normal text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                    {t("tools:subagent.limited")}
+                  </Badge>
+                )}
+              </>
+            )}
             {(tool.cwd || tool.path) && <span className="min-w-0 font-mono text-[0.6875rem] break-all text-muted-foreground">{[tool.cwd, tool.path].filter(Boolean).join(" · ")}</span>}
           </div>
         )}
         {tool?.command && (
           <CodeBlock size="sm">
-            <CodeBlockContent wrap className="max-h-32">{tool.command}</CodeBlockContent>
+            <CodeBlockContent wrap className="max-h-32 overscroll-contain">{tool.command}</CodeBlockContent>
           </CodeBlock>
         )}
         {outputText && (
           <CodeBlock size="sm" variant={failed ? "destructive" : "default"}>
-            <CodeBlockContent wrap className="max-h-64">{outputText}</CodeBlockContent>
+            <CodeBlockContent wrap className="max-h-64 overscroll-contain">{outputText}</CodeBlockContent>
           </CodeBlock>
         )}
         {errorText && (
           <CodeBlock size="sm" variant="destructive">
-            <CodeBlockContent wrap className="max-h-48">{errorText}</CodeBlockContent>
+            <CodeBlockContent wrap className="max-h-48 overscroll-contain">{errorText}</CodeBlockContent>
           </CodeBlock>
         )}
         {(tool?.truncated || tool?.outputIncomplete || Boolean(tool?.omittedLines)) && <p className="text-muted-foreground">{tool?.omittedLines ? t("tools:omitted", { count: tool.omittedLines }) : t("tools:incomplete")}</p>}

@@ -35,6 +35,7 @@
     "list": "List files: {{target}}",
     "skill": "Read skill: {{target}}",
     "plan": "Update task plan",
+    "subagent": "Delegate task: {{target}}",
     "other": "Run tool: {{target}}"
   },
   "result": {
@@ -61,5 +62,17 @@
     "outcome_unknown_other": "{{count}} actions with unconfirmed outcomes",
     "not_executed_one": "{{count}} action not executed",
     "not_executed_other": "{{count}} actions not executed"
+  },
+  "subagent": {
+    "explore": "Explore",
+    "general": "General",
+    "tools_one": "{{count}} tool",
+    "tools_other": "{{count}} tools",
+    "turns_one": "{{count}} turn",
+    "turns_other": "{{count}} turns",
+    "files_one": "{{count}} file edited",
+    "files_other": "{{count}} files edited",
+    "tokens": "{{value}} tokens",
+    "limited": "Turn limit reached"
   }
 }

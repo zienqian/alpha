@@ -51,7 +51,8 @@ interface DisplayTool {
 }
 const descriptions = {
   run_command: "tools:description.command", read_file: "tools:description.read", edit_file: "tools:description.edit",
-  create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list", readSkill: "tools:description.skill", update_plan: "tools:description.plan",
+  create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list",
+  readSkill: "tools:description.skill", update_plan: "tools:description.plan", delegate_task: "tools:description.subagent",
 } as const;
 export function presentToolDescription(t: Translate, tool: DisplayTool) {
   if (tool.descriptionSource !== "fallback") return tool.description || tool.name;

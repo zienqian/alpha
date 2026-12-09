@@ -80,7 +80,7 @@ function createPlanModePlugin(isPlanMode: () => boolean): Plugin<CodingContext<u
           {
             id,
             role: "user",
-            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools, use update_plan to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
+            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools (including delegate_task with profile=\"explore\" for broad investigation), use update_plan to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
           },
           ...messages,
         ]
@@ -455,12 +455,61 @@ export async function createRuntime(config: AppConfig, options: {
           : undefined,
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         initialPlan: sessionPlan ?? null,
+        subagents: true,
         fileAccess: "host", commandTimeoutMs: null,
         onEvent: event => {
           if (event.type === "plan.updated") {
             sessionPlan = event.plan.items.length > 0 ? event.plan : undefined;
             planDirty = true;
             for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: sessionPlan });
+            return;
+          }
+          if (event.type === "subagent.start") {
+            const toolId = `${event.assistantId}:${event.callId}`;
+            for (const listener of subscriptions.keys()) {
+              listener({
+                type: "tool.update",
+                toolId,
+                subagent: { profile: event.profile, status: "running", modelCalls: 0, toolCalls: 0 },
+              });
+            }
+            return;
+          }
+          if (event.type === "subagent.progress") {
+            const toolId = `${event.assistantId}:${event.callId}`;
+            for (const listener of subscriptions.keys()) {
+              listener({
+                type: "tool.update",
+                toolId,
+                subagent: {
+                  profile: event.profile,
+                  status: "running",
+                  ...(event.currentTool ? { currentTool: event.currentTool } : {}),
+                  modelCalls: event.modelCalls,
+                  toolCalls: event.toolCalls,
+                  ...(event.filesChanged > 0 ? { filesChanged: event.filesChanged } : {}),
+                },
+              });
+            }
+            return;
+          }
+          if (event.type === "subagent.end") {
+            const toolId = `${event.assistantId}:${event.callId}`;
+            for (const listener of subscriptions.keys()) {
+              listener({
+                type: "tool.update",
+                toolId,
+                subagent: {
+                  profile: event.profile,
+                  status: event.status,
+                  modelCalls: event.stats.modelCalls,
+                  toolCalls: event.stats.toolCalls,
+                  ...(event.stats.filesChanged > 0 ? { filesChanged: event.stats.filesChanged } : {}),
+                  durationMs: event.stats.durationMs,
+                  ...(event.stats.usage?.totalTokens ? { totalTokens: event.stats.usage.totalTokens } : {}),
+                },
+              });
+            }
             return;
           }
           if (event.type === "file.changed" && checkpointStore && event.afterContent !== undefined) {

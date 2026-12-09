@@ -17,7 +17,7 @@ export function toolVerb(t: Translate, tool: ToolRecord): string {
     case "not_executed": return presentStatus(t, tool.status);
     case "outcome_unknown": return presentStatus(t, tool.status);
     case "succeeded": {
-      const verbs = { run_command: "tools:verb.run_command", read_file: "tools:verb.read_file", edit_file: "tools:verb.edit_file", create_file: "tools:verb.create_file", search: "tools:verb.search", list_files: "tools:verb.list_files", update_plan: "tools:verb.update_plan" } as const;
+      const verbs = { run_command: "tools:verb.run_command", read_file: "tools:verb.read_file", edit_file: "tools:verb.edit_file", create_file: "tools:verb.create_file", search: "tools:verb.search", list_files: "tools:verb.list_files", update_plan: "tools:verb.update_plan", delegate_task: "tools:verb.delegate_task" } as const;
       return t(Object.hasOwn(verbs, tool.name) ? verbs[tool.name as keyof typeof verbs] : "tools:verb.other");
     }
   }
@@ -26,13 +26,26 @@ export function toolVerb(t: Translate, tool: ToolRecord): string {
 export const ToolRecordView = memo(function ToolRecordView(props: { tool: ToolRecord; compact?: boolean }) {
   const { t } = useTranslation();
   const diff = props.tool.diff;
-  const duration = props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
-    ? formatDuration(props.tool.finishedAt - props.tool.startedAt) : undefined;
+  const subagent = props.tool.subagent;
+  const duration = subagent?.durationMs !== undefined
+    ? formatDuration(subagent.durationMs)
+    : props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
+      ? formatDuration(props.tool.finishedAt - props.tool.startedAt) : undefined;
   const diffSummary = diff ? `+${diff.added} -${diff.removed}` : undefined;
+  const profileLabel = subagent
+    ? t(subagent.profile === "general" ? "tools:subagent.general" : "tools:subagent.explore")
+    : undefined;
+  const formatTokens = (count: number) => count >= 1_000_000 ? `${Number((count / 1_000_000).toFixed(2))}M`
+    : count >= 1_000 ? `${Number((count / 1_000).toFixed(1))}K` : String(count);
+  const subagentLive = subagent && props.tool.status === "running"
+    ? [subagent.currentTool, subagent.toolCalls > 0 ? t("tools:subagent.tools", { count: subagent.toolCalls }) : undefined].filter(Boolean).join(" · ")
+    : undefined;
   const headerChunks = [
     bold(toolVerb(t, props.tool)),
+    ...(profileLabel ? [fg(colors.muted)(` [${profileLabel}]`)] : []),
     fg(colors.accent)(` ${props.tool.target}`),
     ...(diffSummary ? [fg(colors.muted)(` (${diffSummary})`)] : []),
+    ...(subagentLive ? [fg(colors.muted)(` · ${subagentLive}`)] : []),
     ...(props.compact && duration ? [fg(colors.muted)(` · ${duration}`)] : []),
   ];
   const header = new StyledText(headerChunks);
@@ -41,8 +54,13 @@ export const ToolRecordView = memo(function ToolRecordView(props: { tool: ToolRe
     : props.tool.status === "running" ? colors.accent : colors.muted;
   const footer = () => [
     props.tool.exitCode !== undefined ? t("tools:exit", { code: props.tool.exitCode }) : undefined,
+    subagent && subagent.toolCalls > 0 ? t("tools:subagent.tools", { count: subagent.toolCalls }) : undefined,
+    subagent && subagent.modelCalls > 0 ? t("tools:subagent.turns", { count: subagent.modelCalls }) : undefined,
+    subagent && subagent.filesChanged ? t("tools:subagent.files", { count: subagent.filesChanged }) : undefined,
+    subagent && subagent.totalTokens ? t("tools:subagent.tokens", { value: formatTokens(subagent.totalTokens) }) : undefined,
+    subagent && subagent.status === "limited" ? t("tools:subagent.limited") : undefined,
     duration,
-    props.tool.output && !diff ? t("tools:preview") : undefined,
+    props.tool.output && !diff && !subagent ? t("tools:preview") : undefined,
     props.tool.truncated || diff?.truncated ? t("tools:truncated") : undefined,
     props.tool.outputIncomplete ? t("tools:incomplete") : undefined,
   ].filter(Boolean).join(" · ");

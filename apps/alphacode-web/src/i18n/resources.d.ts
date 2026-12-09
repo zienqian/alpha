@@ -785,7 +785,8 @@ export default interface Resources {
       "plan": "Update task plan",
       "read": "Read file: {{target}}",
       "search": "Search: {{target}}",
-      "skill": "Read skill: {{target}}"
+      "skill": "Read skill: {{target}}",
+      "subagent": "Delegate task: {{target}}"
     },
     "details": "View details",
     "exit": "Exit code {{code}}",
@@ -814,7 +815,19 @@ export default interface Resources {
       "succeeded": "Completed"
     },
     "steps_one": "Execution · {{count}} step",
-    "steps_other": "Execution · {{count}} steps"
+    "steps_other": "Execution · {{count}} steps",
+    "subagent": {
+      "explore": "Explore",
+      "files_one": "{{count}} file edited",
+      "files_other": "{{count}} files edited",
+      "general": "General",
+      "limited": "Turn limit reached",
+      "tokens": "{{value}} tokens",
+      "tools_one": "{{count}} tool",
+      "tools_other": "{{count}} tools",
+      "turns_one": "{{count}} turn",
+      "turns_other": "{{count}} turns"
+    }
   },
   "traces": {
     "brand_name": "Multica",

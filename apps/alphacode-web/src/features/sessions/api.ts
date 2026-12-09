@@ -69,6 +69,17 @@ export interface ProjectInfo {
   defaultContext?: ContextUsage;
 }
 
+export interface ToolSubagentSummary {
+  profile: "explore" | "general";
+  status?: string;
+  currentTool?: string;
+  modelCalls: number;
+  toolCalls: number;
+  filesChanged?: number;
+  durationMs?: number;
+  totalTokens?: number;
+}
+
 export interface ToolRecord {
   name: string;
   description: string;
@@ -87,6 +98,7 @@ export interface ToolRecord {
   omittedLines?: number;
   truncated?: boolean;
   outputIncomplete?: boolean;
+  subagent?: ToolSubagentSummary;
 }
 
 export interface ChatAttachment {

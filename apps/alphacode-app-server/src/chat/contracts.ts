@@ -130,6 +130,17 @@ export interface ToolDiffPreview {
   readonly truncated?: boolean;
 }
 
+export interface ToolSubagentSummary {
+  readonly profile: "explore" | "general";
+  readonly status?: string;
+  readonly currentTool?: string;
+  readonly modelCalls: number;
+  readonly toolCalls: number;
+  readonly filesChanged?: number;
+  readonly durationMs?: number;
+  readonly totalTokens?: number;
+}
+
 export interface ToolRecord {
   id: string;
   assistantId: string;
@@ -145,6 +156,7 @@ export interface ToolRecord {
   output?: string;
   outputLines?: string[];
   diff?: ToolDiffPreview;
+  subagent?: ToolSubagentSummary;
   summaryCode?: "FILE_UPDATED" | "FILE_CREATED";
   errorCode?: string;
   error?: string;
@@ -355,6 +367,7 @@ export type ChatEvent =
   | { type: "assistant.commit"; id: string; sourceId?: string; text: string; tools?: readonly ToolRecord[] }
   | { type: "assistant.end"; id: string; outcome: ChatRunStatus | "tool_calls" | "steered" }
   | { type: "tool.start"; tool: ToolRecord }
+  | { type: "tool.update"; toolId: string; subagent: ToolSubagentSummary }
   | { type: "tool.end"; tool: ToolRecord }
   | { type: "run.end"; status: ChatRunStatus };
 

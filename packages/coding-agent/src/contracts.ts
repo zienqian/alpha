@@ -51,6 +51,58 @@ export interface SessionPlan {
   readonly items: readonly PlanItem[];
   readonly updatedAt: string;
 }
+export type SubagentProfile = 'explore' | 'general';
+export type SubagentStatus = 'completed' | 'limited' | 'cancelled' | 'failed' | 'refused' | 'incomplete' | 'unknown';
+export interface SubagentUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
+}
+export interface SubagentStats {
+  readonly durationMs: number;
+  readonly modelCalls: number;
+  readonly toolCalls: number;
+  readonly filesChanged: number;
+  readonly usage?: SubagentUsage;
+}
+export interface SubagentOptions {
+  /** Default model calls for explore subagents. Default: 8. */
+  readonly exploreMaxModelCalls?: number;
+  /** Default model calls for general subagents. Default: 12. */
+  readonly generalMaxModelCalls?: number;
+  /** Hard upper bound on model-requested maxTurns. Default: 20. */
+  readonly maxModelCallsLimit?: number;
+  /** Hard tool call budget per subagent run. Default: 40. */
+  readonly maxToolCalls?: number;
+  /** Optional wall-clock timeout per subagent run in ms. null disables. Default: 120000. */
+  readonly timeoutMs?: number | null;
+  /** Maximum concurrent subagents per parent agent. Default: 4. */
+  readonly maxConcurrent?: number;
+  /** Optional override model for all subagents. */
+  readonly model?: LanguageModel;
+  /** Optional fast/lightweight model override for read-only explore subagents. */
+  readonly exploreModel?: LanguageModel;
+}
+export interface SubagentRunInput {
+  readonly profile: SubagentProfile;
+  readonly description: string;
+  readonly prompt: string;
+  readonly maxTurns?: number;
+}
+export interface SubagentRunResult {
+  readonly ok: boolean;
+  readonly code?: string;
+  readonly status: SubagentStatus;
+  readonly summary: string;
+  readonly warning?: string;
+  readonly stats: SubagentStats;
+}
+export type SubagentRunner = (
+  input: SubagentRunInput,
+  context: CodingCallContext,
+) => Promise<SubagentRunResult>;
 export type CodingEvent =
   | { readonly type: 'command.output'; readonly runId: string; readonly callId: string;
       readonly channel: 'stdout' | 'stderr'; readonly text: string }
@@ -58,7 +110,15 @@ export type CodingEvent =
       readonly path: string; readonly beforeRevision: string | null; readonly afterRevision: string;
       readonly beforeContent?: string | null; readonly afterContent?: string }
   | { readonly type: 'plan.updated'; readonly runId: string; readonly callId: string;
-      readonly plan: SessionPlan };
+      readonly plan: SessionPlan }
+  | { readonly type: 'subagent.start'; readonly runId: string; readonly assistantId: string; readonly callId: string;
+      readonly profile: SubagentProfile; readonly description: string }
+  | { readonly type: 'subagent.progress'; readonly runId: string; readonly assistantId: string; readonly callId: string;
+      readonly profile: SubagentProfile; readonly description: string; readonly currentTool?: string;
+      readonly modelCalls: number; readonly toolCalls: number; readonly filesChanged: number }
+  | { readonly type: 'subagent.end'; readonly runId: string; readonly assistantId: string; readonly callId: string;
+      readonly profile: SubagentProfile; readonly description: string; readonly status: SubagentStatus;
+      readonly stats: SubagentStats };
 export interface CodingControls {
   /** Default: read/search/edit/create allow; command ask; custom deny. */
   readonly policy?: CodingPolicy;
@@ -76,6 +136,7 @@ export interface CodingContext<C = unknown> {
   readonly commandTimeoutMs: number | null;
   readonly shell: Shell | null;
   readonly hands: HandsBackend;
+  readonly subagentRunner?: SubagentRunner;
   /** Caller-owned application data, separate from coding execution state. */
   readonly data: C;
   readonly controls: CodingControls;
@@ -108,6 +169,8 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly maxResultBytes?: number;
   /** Optional restored session task plan for compaction-resilient tracking. */
   readonly initialPlan?: SessionPlan | null;
+  /** Internal subagent runner injected by createCodingAgent when subagents are enabled. */
+  readonly subagentRunner?: SubagentRunner;
 };
 export type LoopGuardInterventionKind =
   | 'repeated_call_nudge'
@@ -161,6 +224,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly lifecycleHooks?: false | Omit<LifecycleHooksOptions, 'cwd'>;
   /** Optional restored session task plan for compaction-resilient tracking. */
   readonly initialPlan?: SessionPlan | null;
+  /** Opt-in scoped subagent delegation (`delegate_task` tool with explore/general profiles and depth=1 guard). */
+  readonly subagents?: boolean | SubagentOptions;
 };
 export interface FileSnapshot {
   readonly path: string;

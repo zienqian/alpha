@@ -494,7 +494,8 @@ export default interface Resources {
       "plan": "Update task plan",
       "read": "Read file: {{target}}",
       "search": "Search: {{target}}",
-      "skill": "Read skill: {{target}}"
+      "skill": "Read skill: {{target}}",
+      "subagent": "Delegate task: {{target}}"
     },
     "exit": "Exit code {{code}}",
     "failedExit": "Failed (exit code {{code}})",
@@ -519,9 +520,22 @@ export default interface Resources {
       "running": "Running",
       "succeeded": "Completed"
     },
+    "subagent": {
+      "explore": "Explore",
+      "files_one": "{{count}} file edited",
+      "files_other": "{{count}} files edited",
+      "general": "General",
+      "limited": "Turn limit reached",
+      "tokens": "{{value}} tokens",
+      "tools_one": "{{count}} tool",
+      "tools_other": "{{count}} tools",
+      "turns_one": "{{count}} turn",
+      "turns_other": "{{count}} turns"
+    },
     "truncated": "Truncated",
     "verb": {
       "create_file": "Created",
+      "delegate_task": "Delegated",
       "edit_file": "Edited",
       "list_files": "Listed",
       "other": "Used",

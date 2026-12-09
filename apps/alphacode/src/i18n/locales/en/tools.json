@@ -18,6 +18,7 @@
     "list": "List files: {{target}}",
     "skill": "Read skill: {{target}}",
     "plan": "Update task plan",
+    "subagent": "Delegate task: {{target}}",
     "other": "Run tool: {{target}}"
   },
   "result": {
@@ -37,6 +38,7 @@
     "search": "Searched",
     "list_files": "Listed",
     "update_plan": "Updated",
+    "delegate_task": "Delegated",
     "other": "Used"
   },
   "failedExit": "Failed (exit code {{code}})",
@@ -44,5 +46,17 @@
   "preview": "Output preview (up to 8 lines)",
   "truncated": "Truncated",
   "incomplete": "Output incomplete",
-  "cwd": "Working directory: {{path}}"
+  "cwd": "Working directory: {{path}}",
+  "subagent": {
+    "explore": "Explore",
+    "general": "General",
+    "tools_one": "{{count}} tool",
+    "tools_other": "{{count}} tools",
+    "turns_one": "{{count}} turn",
+    "turns_other": "{{count}} turns",
+    "files_one": "{{count}} file edited",
+    "files_other": "{{count}} files edited",
+    "tokens": "{{value}} tokens",
+    "limited": "Turn limit reached"
+  }
 }

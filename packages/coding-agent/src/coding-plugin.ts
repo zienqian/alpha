@@ -29,6 +29,7 @@ export function createCodingPlugin<C>(
   hasReadSkillTool = false,
   hasReadContextTool = false,
   hasUpdatePlanTool = false,
+  hasDelegateTaskTool = false,
 ): Plugin<CodingContext<C>> {
   const { cwd, shell, controls, state } = context;
   return {
@@ -57,7 +58,7 @@ export function createCodingPlugin<C>(
       });
       api.hook('authorizeTool', async (call, ctx) => {
         if (ctx.app !== context) throw failure('CODING_CONTEXT_MISMATCH');
-        const plan = await prepareCodingCall(ctx.app, call, ctx.signal, hasReadSkillTool, hasReadContextTool, hasUpdatePlanTool);
+        const plan = await prepareCodingCall(ctx.app, call, ctx.signal, hasReadSkillTool, hasReadContextTool, hasUpdatePlanTool, hasDelegateTaskTool);
         const invocation = Object.freeze({ ...ctx, assistantId: call.assistantId, callId: call.callId });
         checkSignal(ctx.signal);
         const key = callKey(invocation);
