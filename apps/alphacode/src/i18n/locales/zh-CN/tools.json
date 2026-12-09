@@ -17,6 +17,7 @@
     "search": "搜索：{{target}}",
     "list": "列出文件：{{target}}",
     "skill": "读取技能：{{target}}",
+    "plan": "更新任务计划",
     "other": "调用工具：{{target}}"
   },
   "result": {
@@ -34,6 +35,7 @@
     "create_file": "已创建",
     "search": "已搜索",
     "list_files": "已列出",
+    "update_plan": "已更新",
     "other": "已调用"
   },
   "failedExit": "失败（退出码 {{code}}）",

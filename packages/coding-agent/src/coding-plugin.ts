@@ -1,11 +1,35 @@
-import type { Plugin } from '@alpha/adk/core';
-import type { CodingAction, CodingContext } from './contracts';
+import type { Message, Plugin } from '@alpha/adk/core';
+import type { CodingAction, CodingContext, SessionPlan } from './contracts';
 import { callKey } from './context';
 import { checkSignal, digest, failure } from './internal';
 import { prepareCodingCall } from './tools/index';
 
+function hasVisiblePlanCall(messages: readonly Message[]): boolean {
+  for (const message of messages) {
+    if (message.role === 'assistant' && message.toolCalls?.some(call => call.name === 'update_plan')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatActivePlanReminder(plan: SessionPlan): string {
+  const lines = plan.items.map((item, index) => `${index + 1}. [${item.status}] ${item.step}`);
+  return [
+    '[Active Task Plan]',
+    ...(plan.explanation ? [plan.explanation] : []),
+    ...lines,
+    'Keep this checklist current with update_plan as you progress or finish.',
+  ].join('\n');
+}
+
 /** Internal permission hook. Tools are registered explicitly by createCodingAgent. */
-export function createCodingPlugin<C>(context: CodingContext<C>, hasReadSkillTool = false, hasReadContextTool = false): Plugin<CodingContext<C>> {
+export function createCodingPlugin<C>(
+  context: CodingContext<C>,
+  hasReadSkillTool = false,
+  hasReadContextTool = false,
+  hasUpdatePlanTool = false,
+): Plugin<CodingContext<C>> {
   const { cwd, shell, controls, state } = context;
   return {
     id: 'coding/runtime', apiVersion: 1,
@@ -14,11 +38,26 @@ export function createCodingPlugin<C>(context: CodingContext<C>, hasReadSkillToo
       state.used = true;
       api.hook('beforeModel', (messages, ctx) => {
         if (ctx.app !== context) throw failure('CODING_CONTEXT_MISMATCH');
+        if (
+          hasUpdatePlanTool
+          && state.plan
+          && state.plan.items.some(item => item.status === 'pending' || item.status === 'in_progress')
+          && !hasVisiblePlanCall(messages)
+        ) {
+          return [
+            ...messages,
+            {
+              id: `coding-plan:${globalThis.crypto.randomUUID()}`,
+              role: 'user',
+              content: formatActivePlanReminder(state.plan),
+            },
+          ];
+        }
         return messages;
       });
       api.hook('authorizeTool', async (call, ctx) => {
         if (ctx.app !== context) throw failure('CODING_CONTEXT_MISMATCH');
-        const plan = await prepareCodingCall(ctx.app, call, ctx.signal, hasReadSkillTool, hasReadContextTool);
+        const plan = await prepareCodingCall(ctx.app, call, ctx.signal, hasReadSkillTool, hasReadContextTool, hasUpdatePlanTool);
         const invocation = Object.freeze({ ...ctx, assistantId: call.assistantId, callId: call.callId });
         checkSignal(ctx.signal);
         const key = callKey(invocation);

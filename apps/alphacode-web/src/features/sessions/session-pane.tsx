@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { sessionErrorMessage } from "./api";
 import { SessionApproval } from "./session-approval";
+import { SessionPlanBar } from "./session-plan";
 import { SessionQueue } from "./session-queue";
 import { SessionRetry } from "./session-retry";
 import { SlashCommandPalette, useSlashCommandPalette, type SlashPaletteAction } from "./slash-command-palette";
@@ -131,6 +132,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     {view?.state.approval && <SessionApproval approval={view.state.approval}
       disabled={!workspace.connected || workspace.actions.controlling || !view.approvalId} onAnswer={workspace.actions.approve}
       onAllowAuto={workspace.permissionMode === "ask" ? workspace.approveWithAuto : undefined} />}
+    <SessionPlanBar key={`plan-${selectedSessionId}`} plan={view?.state.plan} busy={workspace.busy} />
     <SessionQueue key={selectedSessionId} requests={view?.state.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling}
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />

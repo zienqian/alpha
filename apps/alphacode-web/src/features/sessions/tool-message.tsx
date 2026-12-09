@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
 import { presentNote, presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "@/i18n/presentation";
-import { BookOpen, ChevronRight, FilePenLine, FilePlus2, FileText, FolderOpen, Search, Terminal, Wrench } from "lucide-react";
+import { BookOpen, ChevronRight, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Wrench } from "lucide-react";
 import { ChainOfThought } from "@/components/ai-elements/chain-of-thought";
 import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -18,6 +18,7 @@ function toolIcon(name?: string) {
     case "list_files": return FolderOpen;
     case "search": return Search;
     case "readSkill": return BookOpen;
+    case "update_plan": return ListTodo;
     case "run_command": return Terminal;
     default: return Wrench;
   }

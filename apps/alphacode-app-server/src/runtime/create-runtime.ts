@@ -15,7 +15,7 @@ import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import { createCodingAgent, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionUsage } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionPlan, SessionUsage } from "../chat/contracts";
 import { getProviderApiKey } from "../auth-store";
 import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
@@ -46,6 +46,7 @@ import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
+import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
 
 function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
   let inputTokens = 0;
@@ -79,7 +80,7 @@ function createPlanModePlugin(isPlanMode: () => boolean): Plugin<CodingContext<u
           {
             id,
             role: "user",
-            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
+            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools, use update_plan to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
           },
           ...messages,
         ]
@@ -264,6 +265,8 @@ export async function createRuntime(config: AppConfig, options: {
   };
   let contextUsage = modelContext(config.modelId, config.contextWindow);
   let sessionUsage: SessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+  let sessionPlan: SessionPlan | undefined;
+  let planDirty = false;
   try {
     await mkdir(dirname(config.databasePath), { recursive: true });
     store = await createSqliteSessionStore({ filename: config.databasePath });
@@ -288,6 +291,8 @@ export async function createRuntime(config: AppConfig, options: {
     if (saved) settings = readSessionSettings(saved.data);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
       modelContext(settings.modelId, settings.modelId === config.modelId ? config.contextWindow : undefined));
+    sessionPlan = restoreSessionPlan(saved?.data.metadata.alphacodePlan)
+      ?? (saved ? extractPlanFromTurns(saved.data.turns) : undefined);
     try { contextStore = createSqliteContextStore(`${config.databasePath}.context.db`); } catch { /* Derived checkpoints may remain in memory. */ }
     contextManager = createContextManager({ namespace, sessionId, contextWindow: contextUsage.contextWindow,
       maxOutputTokens: config.maxOutputTokens, auto: config.autoCompact, store: contextStore,
@@ -449,8 +454,15 @@ export async function createRuntime(config: AppConfig, options: {
           }
           : undefined,
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
+        initialPlan: sessionPlan ?? null,
         fileAccess: "host", commandTimeoutMs: null,
         onEvent: event => {
+          if (event.type === "plan.updated") {
+            sessionPlan = event.plan.items.length > 0 ? event.plan : undefined;
+            planDirty = true;
+            for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: sessionPlan });
+            return;
+          }
           if (event.type === "file.changed" && checkpointStore && event.afterContent !== undefined) {
             try {
               checkpointStore.recordFileChange({
@@ -621,6 +633,7 @@ export async function createRuntime(config: AppConfig, options: {
   return {
     get contextUsage() { return contextUsage; },
     get sessionUsage() { return sessionUsage; },
+    get plan() { return sessionPlan; },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },
     get providerId() { return settings.providerId; },
@@ -854,9 +867,15 @@ export async function createRuntime(config: AppConfig, options: {
           await agent.compact({ messages: history, focus, signal: preparation.signal });
           await contextManager.persist(history);
           try {
-            await activeManager.updateSession(session.id, { metadata: { ...saved.data.metadata,
+            const nextMetadata: Record<string, unknown> = {
+              ...saved.data.metadata,
               alphacodeContext: JSON.parse(JSON.stringify(contextUsage)),
-            } }, { expectedRevision: saved.revision });
+            };
+            const serializedPlan = serializeSessionPlan(sessionPlan);
+            if (serializedPlan) nextMetadata.alphacodePlan = serializedPlan;
+            else if (planDirty) delete nextMetadata.alphacodePlan;
+            await activeManager.updateSession(session.id, { metadata: nextMetadata as typeof saved.data.metadata }, { expectedRevision: saved.revision });
+            planDirty = false;
           } catch { /* Optional display counts must not affect the checkpoint. */ }
           const before = contextUsage.compaction?.status === 'end' ? contextUsage.compaction.before : undefined;
           const after = contextUsage.compaction?.status === 'end' ? contextUsage.compaction.after : undefined;
@@ -1255,11 +1274,19 @@ export async function createRuntime(config: AppConfig, options: {
             if (turn?.durationMs !== undefined) completion = {
               durationMs: turn.durationMs, completedAt: Date.parse(turn.committedAt), status: turn.run.status,
             };
-            // Store only aggregate counts so reopen/restart retains the indicator.
+            // Store only aggregate counts and active plan so reopen/restart retains indicators.
             // Optional display metadata must never affect a successful turn.
-            if (!saved.data.pending && contextUsage.tokens) await activeManager.updateSession(activeSession.id, {
-              metadata: { ...saved.data.metadata, alphacodeContext: JSON.parse(JSON.stringify(contextUsage)) },
-            }, { expectedRevision: saved.revision });
+            if (!saved.data.pending && (contextUsage.tokens || planDirty)) {
+              const nextMetadata: Record<string, unknown> = { ...saved.data.metadata };
+              if (contextUsage.tokens) nextMetadata.alphacodeContext = JSON.parse(JSON.stringify(contextUsage));
+              const serializedPlan = serializeSessionPlan(sessionPlan);
+              if (serializedPlan) nextMetadata.alphacodePlan = serializedPlan;
+              else if (planDirty) delete nextMetadata.alphacodePlan;
+              await activeManager.updateSession(activeSession.id, {
+                metadata: nextMetadata as typeof saved.data.metadata,
+              }, { expectedRevision: saved.revision });
+              planDirty = false;
+            }
             if (options.memory?.service && memoryHandle && memoryWriteMode === "direct" && memoryPrimaryScope && activeModel && result.status === "completed") {
               const allMessages = saved.data.turns.flatMap(t => [...t.messages]);
               options.memory.service.scheduleStage1({

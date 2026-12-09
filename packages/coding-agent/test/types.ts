@@ -1,5 +1,5 @@
-import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, readFileTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult } from '@alpha/coding-agent';
+import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
+import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -10,7 +10,9 @@ const loaded: Promise<LoadSkillsResult> = loadSkills({ roots: [{ path: process.c
 const summary: string = formatSkillsForPrompt(skills);
 const content: Promise<SkillContent> = readSkill(skills[0]);
 void [loaded, summary, content];
-void createCodingAgent({ model, cwd: process.cwd(), skills, tools: [...codingTools, readSkillTool] });
+void createCodingAgent({ model, cwd: process.cwd(), skills, tools: [...codingTools, readSkillTool, updatePlanTool] });
+const restoredPlan: SessionPlan = { items: [{ id: 'step-1', step: 'Inspect code', status: 'in_progress' }], updatedAt: new Date().toISOString() };
+void createCodingAgent({ model, cwd: process.cwd(), initialPlan: restoredPlan });
 const cwd = process.cwd();
 const policy = { decide: () => 'ask' } satisfies CodingPolicy;
 const approve: CodingApproval = (action, context) => { action.digest satisfies string; action.cwd satisfies string; context.signal satisfies AbortSignal; return 'allow'; };

@@ -7,6 +7,20 @@ export type PermissionMode = "ask" | "auto" | "full";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+export type PlanItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
+
+export interface PlanItem {
+  id: string;
+  step: string;
+  status: PlanItemStatus;
+}
+
+export interface SessionPlan {
+  explanation?: string;
+  items: readonly PlanItem[];
+  updatedAt: string;
+}
+
 export interface SessionUsage {
   inputTokens: number;
   outputTokens: number;
@@ -123,6 +137,7 @@ export interface SessionView {
     reasoningEffort?: ReasoningEffort;
     providerId?: string;
     sessionUsage?: SessionUsage;
+    plan?: SessionPlan;
     approval?: {
       name: string;
       suggestedRule?: string;

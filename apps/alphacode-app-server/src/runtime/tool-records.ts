@@ -3,7 +3,7 @@ import type { ToolResultMessage } from "@alpha/adk/core";
 import type { ToolDiffLine, ToolDiffPreview, ToolRecord } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context"]);
+const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -76,14 +76,20 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const name = displayText(call.name, 80), args = call.arguments;
   const command = call.name === "run_command" ? displayText(args.command, 512) : undefined;
   const path = displayText(args.path, 256) || undefined;
-  const target = command || (call.name === "search" ? displayText(args.query, 256) : call.name === "readSkill" ? displayText(args.name, 64) : path) || name;
+  const target = command
+    || (call.name === "search" ? displayText(args.query, 256)
+      : call.name === "readSkill" ? displayText(args.name, 64)
+      : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
+      : path)
+    || name;
   const fallback = call.name === "run_command" ? `Run command: ${command || name}`
     : call.name === "read_file" ? `Read file: ${path || "file"}`
     : call.name === "readSkill" ? `Read skill: ${target}`
     : call.name === "edit_file" ? `Edit file: ${path || "file"}`
     : call.name === "create_file" ? `Create file: ${path || "file"}`
     : call.name === "search" ? `Search: ${target}`
-    : call.name === "list_files" ? `List files: ${path || "."}` : `Run tool: ${name}`;
+    : call.name === "list_files" ? `List files: ${path || "."}`
+    : call.name === "update_plan" ? "Update task plan" : `Run tool: ${name}`;
   const description = displayText(args.description);
   const diff = call.name === "edit_file" && typeof args.oldText === "string" && typeof args.newText === "string"
     ? buildEditDiff(args.oldText, args.newText)
@@ -122,6 +128,21 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
   if ((name === "read_file" || name === "read_context") && typeof data.content === "string") return data.content;
   if (name === "edit_file" && data.changed === true) return "File updated.";
   if (name === "create_file" && data.created === true) return "File created.";
+  if (name === "update_plan") {
+    if (data.cleared === true) return "Plan cleared.";
+    const summary = typeof data.summary === "string" ? data.summary : "";
+    const items = Array.isArray(data.items)
+      ? data.items.flatMap(entry => {
+        if (!isObject(entry) || typeof entry.step !== "string" || typeof entry.status !== "string") return [];
+        const marker = entry.status === "completed" ? "[x]"
+          : entry.status === "in_progress" ? "[>]"
+          : entry.status === "cancelled" ? "[-]"
+          : "[ ]";
+        return [`${marker} ${displayText(entry.step, 160)}`];
+      })
+      : [];
+    return [summary, ...items].filter(Boolean).join("\n");
+  }
   return JSON.stringify(data, null, 2);
 }
 

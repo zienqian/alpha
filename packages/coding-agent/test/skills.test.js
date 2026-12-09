@@ -122,7 +122,7 @@ test('agent adds only readSkill, injects one summary per model call, persists on
   const completed = await agent.prompt('review', { requestId: 'first' });
   await agent.prompt('again');
   assert.equal(codingTools.length, 6);
-  assert.equal(model.inputs[0].tools.length, 7);
+  assert.equal(model.inputs[0].tools.length, 8);
   assert.equal(actions[0].kind, 'read');
   assert.equal(actions[0].preview.path, skills[0].filePath);
   assert.equal(results(agent)[0].data.data.content, 'Full instructions\n');
@@ -147,7 +147,7 @@ test('skills are always available with an immutable empty registry when unconfig
     const agent = await createCodingAgent({ cwd: workspace.cwd, model, ...options });
     try {
       await agent.prompt('hi');
-      assert.equal(model.inputs[0].tools.length, options.tools ? 1 : 7);
+      assert.equal(model.inputs[0].tools.length, options.tools ? 1 : 8);
       assert.ok(model.inputs[0].tools.some(tool => tool.name === 'readSkill'));
       assert.ok(!JSON.stringify(model.inputs[0].messages).includes('Available skills are listed'));
       assert.equal(results(agent)[0].data.code, 'SKILL_NOT_FOUND');

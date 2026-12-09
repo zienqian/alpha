@@ -55,6 +55,20 @@ export interface DiscoverModelsInput {
 export type ChatPhase = "idle" | "thinking" | "queued" | "running" | "saving" | "stopping";
 export type ToolStatus = "queued" | "running" | "awaiting_approval" | "succeeded" | "failed" | "denied" | "not_executed" | "outcome_unknown";
 
+export type PlanItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
+
+export interface PlanItem {
+  readonly id: string;
+  readonly step: string;
+  readonly status: PlanItemStatus;
+}
+
+export interface SessionPlan {
+  readonly explanation?: string;
+  readonly items: readonly PlanItem[];
+  readonly updatedAt: string;
+}
+
 export interface SessionUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -190,6 +204,7 @@ export interface ChatState {
   modelActivity?: ModelActivity;
   contextUsage?: ContextUsage;
   sessionUsage?: SessionUsage;
+  plan?: SessionPlan;
   sessionTitle: string;
   titleStatus?: "pending" | "ready";
   messages: readonly ChatMessage[];
@@ -329,6 +344,7 @@ export interface SessionManager {
 export type ChatEvent =
   | { type: "context.usage"; usage: ContextUsage }
   | { type: "session.usage"; usage: SessionUsage }
+  | { type: "plan.updated"; plan?: SessionPlan }
   | { type: "user.commit"; sourceId: string }
   | { type: "user.message"; id: string; text: string; attachments?: readonly ChatAttachment[] }
   | { type: "session.title"; title: string; status: "pending" | "ready" }
@@ -345,6 +361,7 @@ export type ChatEvent =
 export interface ChatRuntime {
   readonly contextUsage?: ContextUsage;
   readonly sessionUsage?: SessionUsage;
+  readonly plan?: SessionPlan;
   readonly canSteer?: boolean;
   steer?(input: string, attachments?: readonly ChatAttachment[]): Promise<boolean>;
   readonly sessionTitle: string;

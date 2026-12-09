@@ -4,6 +4,7 @@ import { createLocalHandsBackend } from './hands';
 import { selectShell } from './process/shell';
 import { failure, positive } from './internal';
 import { validateSkillMetadata } from './skills/read';
+import { normalizeSessionPlan } from './tools/update-plan';
 import { maxArtifactBytes } from '@alpha/adk-artifact';
 
 export function createCodingContext<C = undefined>(options: CodingContextOptions<C>): CodingContext<C> {
@@ -32,7 +33,7 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
     fileAccess, commandTimeoutMs,
     cwd: options.cwd, shell, hands, data: options.appContext as C,
     controls: Object.freeze({ policy: options.policy, approve: options.approve, onEvent: options.onEvent }),
-    state: { budget, plans: new Map(), observations: new Map(), skillReads: new Map(), used: false },
+    state: { budget, plans: new Map(), observations: new Map(), skillReads: new Map(), plan: normalizeSessionPlan(options.initialPlan), used: false },
   });
 }
 

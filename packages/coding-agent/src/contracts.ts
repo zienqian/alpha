@@ -40,12 +40,25 @@ export interface CodingPolicy {
 export type CodingApproval = (
   action: CodingAction, context: CodingCallContext
 ) => Awaitable<'allow' | 'deny'>;
+export type PlanItemStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
+export interface PlanItem {
+  readonly id: string;
+  readonly step: string;
+  readonly status: PlanItemStatus;
+}
+export interface SessionPlan {
+  readonly explanation?: string;
+  readonly items: readonly PlanItem[];
+  readonly updatedAt: string;
+}
 export type CodingEvent =
   | { readonly type: 'command.output'; readonly runId: string; readonly callId: string;
       readonly channel: 'stdout' | 'stderr'; readonly text: string }
   | { readonly type: 'file.changed'; readonly runId: string; readonly callId: string;
       readonly path: string; readonly beforeRevision: string | null; readonly afterRevision: string;
-      readonly beforeContent?: string | null; readonly afterContent?: string };
+      readonly beforeContent?: string | null; readonly afterContent?: string }
+  | { readonly type: 'plan.updated'; readonly runId: string; readonly callId: string;
+      readonly plan: SessionPlan };
 export interface CodingControls {
   /** Default: read/search/edit/create allow; command ask; custom deny. */
   readonly policy?: CodingPolicy;
@@ -71,6 +84,7 @@ export interface CodingContext<C = unknown> {
     readonly plans: Map<string, CodingPlan>;
     readonly observations: Map<string, string>;
     readonly skillReads: Map<string, { calls: number; bytes: number }>;
+    plan: SessionPlan | null;
     used: boolean;
   };
 }
@@ -92,6 +106,8 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   /** Optional pluggable execution backend (defaults to local filesystem + shell). */
   readonly hands?: HandsBackend;
   readonly maxResultBytes?: number;
+  /** Optional restored session task plan for compaction-resilient tracking. */
+  readonly initialPlan?: SessionPlan | null;
 };
 export type LoopGuardInterventionKind =
   | 'repeated_call_nudge'
@@ -143,6 +159,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly loopGuard?: false | LoopGuardOptions;
   /** Explicit deterministic lifecycle hooks (PreToolUse / PostToolUse / Stop). Never auto-discovered from untrusted workspaces. */
   readonly lifecycleHooks?: false | Omit<LifecycleHooksOptions, 'cwd'>;
+  /** Optional restored session task plan for compaction-resilient tracking. */
+  readonly initialPlan?: SessionPlan | null;
 };
 export interface FileSnapshot {
   readonly path: string;

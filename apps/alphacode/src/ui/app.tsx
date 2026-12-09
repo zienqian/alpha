@@ -9,6 +9,7 @@ import { Composer, type ClipboardPasteResult } from "./components/composer";
 import { ComposerStatus } from "./components/composer-status";
 import { Conversation } from "./components/conversation";
 import { ModelPanel, REASONING_EFFORTS, type ModelOption } from "./components/model-panel";
+import { PlanStrip } from "./components/plan-strip";
 import { ResumePanel } from "./components/resume-panel";
 import { RewindPanel, type RewindTurnItem } from "./components/rewind-panel";
 import { StatusBar } from "./components/status-bar";
@@ -779,6 +780,7 @@ export function App(props: {
           </text>
         )}
         <ComposerStatus state={state} />
+        <PlanStrip plan={state.plan} />
         {queuedRequests.length > 0 && <box flexDirection="column" flexShrink={0} paddingX={1}>
           <text fg={colors.muted} height={1} truncate wrapMode="none">
             {t("chat:composer.queueCount", { count: queuedRequests.length })}{queueHint && dimensions.width >= 60 ? ` · ${queueHint}` : ""}

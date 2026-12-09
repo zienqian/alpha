@@ -343,5 +343,10 @@
     "completed": "运行了 {{duration}} · {{time}}",
     "other": "{{duration}} 后结束 · {{time}}"
   },
+  "taskPlan": {
+    "header": "任务计划 {{completed}}/{{total}}",
+    "allCompleted": "全部步骤已完成",
+    "more_other": "其余 {{count}} 项"
+  },
   "newConversation": "新会话"
 }

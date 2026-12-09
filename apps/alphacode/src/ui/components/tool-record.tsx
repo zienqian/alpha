@@ -17,7 +17,7 @@ export function toolVerb(t: Translate, tool: ToolRecord): string {
     case "not_executed": return presentStatus(t, tool.status);
     case "outcome_unknown": return presentStatus(t, tool.status);
     case "succeeded": {
-      const verbs = { run_command: "tools:verb.run_command", read_file: "tools:verb.read_file", edit_file: "tools:verb.edit_file", create_file: "tools:verb.create_file", search: "tools:verb.search", list_files: "tools:verb.list_files" } as const;
+      const verbs = { run_command: "tools:verb.run_command", read_file: "tools:verb.read_file", edit_file: "tools:verb.edit_file", create_file: "tools:verb.create_file", search: "tools:verb.search", list_files: "tools:verb.list_files", update_plan: "tools:verb.update_plan" } as const;
       return t(Object.hasOwn(verbs, tool.name) ? verbs[tool.name as keyof typeof verbs] : "tools:verb.other");
     }
   }

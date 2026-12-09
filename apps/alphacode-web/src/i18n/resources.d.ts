@@ -388,6 +388,23 @@ export default interface Resources {
     "submitting": "Submitting…",
     "summary": "Session summary",
     "taskCompleted": "Task finished. Click to view.",
+    "taskPlan": {
+      "allCompleted": "All steps completed",
+      "announcement": "Task plan updated: {{completed}} of {{total}} completed.",
+      "announcementActive": "Task plan updated: {{completed}} of {{total}} completed. In progress: {{step}}",
+      "collapse": "Hide task plan steps",
+      "expand": "Show task plan steps",
+      "progress": "{{completed}}/{{total}}",
+      "progressLabel": "Task plan progress: {{completed}} of {{total}} completed",
+      "regionLabel": "Session task plan",
+      "status": {
+        "cancelled": "Cancelled",
+        "completed": "Completed",
+        "in_progress": "In progress",
+        "pending": "Pending"
+      },
+      "title": "Task plan"
+    },
     "thinking": "Thinking",
     "titleLabel": "Session title",
     "tooManyAttachments": "You can attach up to {{limit}} files per message.",
@@ -675,6 +692,7 @@ export default interface Resources {
       "edit": "Edit file: {{target}}",
       "list": "List files: {{target}}",
       "other": "Run tool: {{target}}",
+      "plan": "Update task plan",
       "read": "Read file: {{target}}",
       "search": "Search: {{target}}",
       "skill": "Read skill: {{target}}"

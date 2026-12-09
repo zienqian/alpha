@@ -1,6 +1,6 @@
 import type { Tool } from '@alpha/adk/core';
 import type { CodingContext } from './contracts';
-import { codingTools, createFileTool, editFileTool, listFilesTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool } from './tools/index';
+import { codingTools, createFileTool, editFileTool, listFilesTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool, updatePlanTool } from './tools/index';
 
 const workflow = `You are a coding agent. Complete the user's requested work within the available tools and host policy.
 
@@ -25,8 +25,11 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
   const sections = [workflow];
   const hasFiles = [readFileTool, listFilesTool, searchTool, editFileTool, createFileTool].some(tool => tools.includes(tool));
   const hasCommands = tools.includes(runCommandTool);
-  if ([...codingTools, readSkillTool].some(tool => tools.includes(tool))) {
+  if ([...codingTools, readSkillTool, updatePlanTool].some(tool => tools.includes(tool))) {
     sections.push('Built-in coding tools return JSON: check ok, code, and data or detail before using a result. For truncated results or RESULT_TOO_LARGE, narrow the query or requested range; do not infer that omitted content is absent. Custom tools follow their own result contracts.');
+  }
+  if (tools.includes(updatePlanTool)) {
+    sections.push('Use update_plan on non-trivial multi-step tasks (3+ steps) to maintain a short, verifiable checklist (pending, in_progress, completed, cancelled). Keep at most one step in_progress at a time, mark steps completed immediately after verifying them, and pass an empty plan array to clear it when no longer needed. Skip update_plan for simple one-step questions or trivial single edits.');
   }
   if (tools.includes(listFilesTool)) sections.push('Use list_files to locate files by path or glob; keep searches scoped to relevant directories.');
   if (tools.includes(searchTool)) sections.push('Use search for literal text by default, or pass regex: true for regular expressions. Use filesOnly: true to list matching files compactly, or contextLines (0-10) for surrounding lines. Narrow by path (directory or single file) or glob before drawing conclusions.');

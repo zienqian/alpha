@@ -336,6 +336,12 @@ export default interface Resources {
     "statusBar": {
       "contextLeft": "{{percent}}% left"
     },
+    "taskPlan": {
+      "allCompleted": "All steps completed",
+      "header": "Plan {{completed}}/{{total}}",
+      "more_one": "+{{count}} more step",
+      "more_other": "+{{count}} more steps"
+    },
     "time": {
       "daysAgo_one": "{{count}}d ago",
       "daysAgo_other": "{{count}}d ago",
@@ -485,6 +491,7 @@ export default interface Resources {
       "edit": "Edit file: {{target}}",
       "list": "List files: {{target}}",
       "other": "Run tool: {{target}}",
+      "plan": "Update task plan",
       "read": "Read file: {{target}}",
       "search": "Search: {{target}}",
       "skill": "Read skill: {{target}}"
@@ -520,7 +527,8 @@ export default interface Resources {
       "other": "Used",
       "read_file": "Read",
       "run_command": "Ran",
-      "search": "Searched"
+      "search": "Searched",
+      "update_plan": "Updated"
     }
   }
 }

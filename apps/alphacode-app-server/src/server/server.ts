@@ -9,6 +9,7 @@ import { modelContext } from "../runtime/context-usage";
 import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runtime/session-settings";
 import { isValidPermissionRule } from "../runtime/permission-rules";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, isRewindMode } from "../runtime/file-checkpoints";
+import { extractPlanFromTurns, serializeSessionPlan } from "../runtime/session-plan";
 import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
@@ -824,6 +825,9 @@ export async function startServer(options: ServerOptions) {
       : (saved.data.title ? displayText(`${saved.data.title} (fork)`, 200) : "");
     const nextMetadata = { ...saved.data.metadata };
     delete nextMetadata.alphacodeContext;
+    const forkedPlan = serializeSessionPlan(extractPlanFromTurns(turns));
+    if (forkedPlan) nextMetadata.alphacodePlan = forkedPlan;
+    else delete nextMetadata.alphacodePlan;
     const key = { namespace: projectId, id: newId };
     const baseData = {
       ...saved.data,
@@ -947,13 +951,17 @@ export async function startServer(options: ServerOptions) {
       entries.delete(id);
 
       if (mode === "conversation" || mode === "both") {
+        const retainedTurns = saved.data.turns.slice(0, targetTurnIndex);
         const nextMetadata = { ...saved.data.metadata };
         delete nextMetadata.alphacodeContext;
+        const rewoundPlan = serializeSessionPlan(extractPlanFromTurns(retainedTurns));
+        if (rewoundPlan) nextMetadata.alphacodePlan = rewoundPlan;
+        else delete nextMetadata.alphacodePlan;
         const updatedAt = new Date().toISOString();
         const cas = await registry.store.compareAndSet(key, saved.revision, {
           ...saved.data,
           metadata: nextMetadata,
-          turns: saved.data.turns.slice(0, targetTurnIndex),
+          turns: retainedTurns,
           pending: null,
           updatedAt,
         });

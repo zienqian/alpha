@@ -1,5 +1,5 @@
 export { createCodingAgent } from './create-coding-agent';
-export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool } from './tools/index';
+export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool } from './tools/index';
 export { loadSkills } from './skills/load';
 export { formatSkillsForPrompt } from './skills/format';
 export { readSkill } from './skills/read';
@@ -16,6 +16,7 @@ export type { Shell } from './process/shell';
 export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
+  PlanItemStatus, PlanItem, SessionPlan,
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,

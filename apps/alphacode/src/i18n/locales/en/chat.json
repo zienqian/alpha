@@ -352,5 +352,11 @@
     "completed": "Ran for {{duration}} · {{time}}",
     "other": "Ended after {{duration}} · {{time}}"
   },
+  "taskPlan": {
+    "header": "Plan {{completed}}/{{total}}",
+    "allCompleted": "All steps completed",
+    "more_one": "+{{count}} more step",
+    "more_other": "+{{count}} more steps"
+  },
   "newConversation": "New session"
 }

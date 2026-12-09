@@ -17,6 +17,7 @@
     "search": "Search: {{target}}",
     "list": "List files: {{target}}",
     "skill": "Read skill: {{target}}",
+    "plan": "Update task plan",
     "other": "Run tool: {{target}}"
   },
   "result": {
@@ -35,6 +36,7 @@
     "create_file": "Created",
     "search": "Searched",
     "list_files": "Listed",
+    "update_plan": "Updated",
     "other": "Used"
   },
   "failedExit": "Failed (exit code {{code}})",

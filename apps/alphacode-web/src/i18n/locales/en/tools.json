@@ -34,6 +34,7 @@
     "search": "Search: {{target}}",
     "list": "List files: {{target}}",
     "skill": "Read skill: {{target}}",
+    "plan": "Update task plan",
     "other": "Run tool: {{target}}"
   },
   "result": {

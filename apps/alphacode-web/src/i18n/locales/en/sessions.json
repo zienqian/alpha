@@ -1,4 +1,21 @@
 {
+  "taskPlan": {
+    "regionLabel": "Session task plan",
+    "title": "Task plan",
+    "progress": "{{completed}}/{{total}}",
+    "progressLabel": "Task plan progress: {{completed}} of {{total}} completed",
+    "allCompleted": "All steps completed",
+    "expand": "Show task plan steps",
+    "collapse": "Hide task plan steps",
+    "status": {
+      "pending": "Pending",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "cancelled": "Cancelled"
+    },
+    "announcement": "Task plan updated: {{completed}} of {{total}} completed.",
+    "announcementActive": "Task plan updated: {{completed}} of {{total}} completed. In progress: {{step}}"
+  },
   "canvas": {
     "title": "Session canvas",
     "add": "Add to canvas",
