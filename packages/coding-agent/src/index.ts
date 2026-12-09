@@ -5,10 +5,12 @@ export { formatSkillsForPrompt } from './skills/format';
 export { readSkill } from './skills/read';
 export type { SkillRoot, SkillMetadata, SkillDiagnostic, LoadSkillsOptions, LoadSkillsResult, SkillContent, ReadSkillOptions } from './skills/contracts';
 export { createProjectInstructionsPlugin } from './instructions-plugin';
+export { createLoopGuardPlugin } from './loop-guard-plugin';
 export type { Shell } from './process/shell';
 export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
+  LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
   HandsCommandOptions, HandsBackend,

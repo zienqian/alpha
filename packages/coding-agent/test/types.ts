@@ -1,5 +1,5 @@
-import { createCodingAgent, codingTools, readFileTool, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent } from '@alpha/coding-agent';
+import { createCodingAgent, createLoopGuardPlugin, codingTools, readFileTool, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool } from '@alpha/coding-agent';
+import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -24,6 +24,14 @@ const custom = createTool({ name: 'tenant', description: 'Read caller data', inp
   execute: (_args, ctx: ToolContext<CodingContext<{ tenant: string }>>) => ctx.app.data.tenant,
 });
 void createCodingAgent({ model, cwd, appContext: { tenant: 'a' }, tools: [...codingTools, custom] });
+const guardOpts: LoopGuardOptions = {
+  nudgeRepeatThreshold: 2,
+  blockRepeatThreshold: 3,
+  onIntervention: (event: LoopGuardIntervention) => { event.kind satisfies string; event.message satisfies string; },
+};
+void createLoopGuardPlugin(guardOpts);
+void createCodingAgent({ model, cwd, loopGuard: guardOpts });
+void createCodingAgent({ model, cwd, loopGuard: false });
 // @ts-expect-error Static coding tools require a CodingContext, not raw application data.
 void createAgent({ model, instructions: '', appContext: { tenant: 'a' }, tools: codingTools });
 // @ts-expect-error Custom tools must agree with caller application data.

@@ -90,6 +90,40 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly hands?: HandsBackend;
   readonly maxResultBytes?: number;
 };
+export type LoopGuardInterventionKind =
+  | 'repeated_call_nudge'
+  | 'repeated_call_blocked'
+  | 'error_streak_nudge'
+  | 'budget_warning';
+export interface LoopGuardIntervention {
+  readonly kind: LoopGuardInterventionKind;
+  readonly runId: string;
+  readonly toolName?: string;
+  readonly repeatCount?: number;
+  readonly errorStreak?: number;
+  readonly errorCode?: string;
+  readonly modelCallsUsed?: number;
+  readonly maxModelCalls?: number;
+  readonly message: string;
+}
+export interface LoopGuardOptions {
+  /** Identical failing/denied calls before injecting a hypothesis-pivot nudge. Default: 2. */
+  readonly nudgeRepeatThreshold?: number;
+  /** Identical failing/denied calls before hard-blocking the duplicate call. null disables blocking. Default: 3. */
+  readonly blockRepeatThreshold?: number | null;
+  /** Consecutive failing/denied tool calls (any args/tools) before injecting a recovery nudge. null disables. Default: 3. */
+  readonly errorStreakThreshold?: number | null;
+  /** Sliding window size of recent tool calls tracked for loop detection. Default: 16. */
+  readonly windowSize?: number;
+  /** Known maxModelCalls limit for turn-budget awareness (wired automatically by createCodingAgent). */
+  readonly maxModelCalls?: number | null;
+  /** Fraction of maxModelCalls at which a wrap-up budget meter note is injected (0 < ratio < 1). Default: 0.8. */
+  readonly budgetWarningRatio?: number;
+  /** Minimum maxModelCalls required to enable turn-budget warnings. Default: 5. */
+  readonly minBudgetForWarning?: number;
+  /** Observation callback for telemetry/UI. Callback exceptions are swallowed and never alter execution. */
+  readonly onIntervention?: (event: LoopGuardIntervention) => void;
+}
 export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<C>>, 'model' | 'instructions' | 'appContext'> & AppOption<C> & CodingControls & CodingExecutionOptions & {
   readonly skills?: readonly SkillMetadata[];
   readonly cwd: string;
@@ -102,6 +136,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly instructions?: string;
   /** Root AGENTS.md only in C1. false disables loading; no executable auto-discovery. */
   readonly projectInstructions?: false | { readonly file?: string; readonly maxBytes?: number };
+  /** Runtime doom-loop detection, error-streak recovery, and turn-budget meter. false disables it. */
+  readonly loopGuard?: false | LoopGuardOptions;
 };
 export interface FileSnapshot {
   readonly path: string;
