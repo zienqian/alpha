@@ -749,7 +749,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);

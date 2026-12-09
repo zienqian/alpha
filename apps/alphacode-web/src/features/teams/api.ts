@@ -3,6 +3,26 @@ import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { ConnectionStatus } from "@/features/sessions/application/session-gateway";
 
 export type TeamAvatarTone = "hr" | "violet" | "sky" | "emerald" | "amber" | "rose";
+export type TeamChannelStage =
+  | "survey"
+  | "discuss"
+  | "implement"
+  | "qa"
+  | "fix"
+  | "race"
+  | "deliver"
+  | "reply"
+  | "conflict_fix"
+  | "pr_review";
+
+export interface TeamActiveActivity {
+  readonly employeeId: string;
+  readonly stage?: TeamChannelStage;
+  readonly toolName?: string;
+  readonly toolDetail?: string;
+  readonly toolCount: number;
+  readonly startedAt: string;
+}
 
 export interface TeamEmployeeRecord {
   readonly id: string;
@@ -108,6 +128,9 @@ export interface TeamRoomRecord {
   readonly status: "running" | "waiting_pr" | "merged" | "closed" | "failed";
   readonly memberIds: readonly string[];
   readonly artifacts: readonly TeamRoomArtifact[];
+  readonly writeLockOwner?: string;
+  readonly turnsUsed?: number;
+  readonly maxTurns?: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -190,6 +213,7 @@ export interface TeamRoomView {
   readonly ghLinks: readonly TeamGhLink[];
   readonly busy: boolean;
   readonly activeActorId?: string;
+  readonly activeActivity?: TeamActiveActivity;
   readonly lastMergeable?: string;
 }
 
@@ -262,6 +286,28 @@ export function syncChannelGh(roomId: string): Promise<{ room: TeamRoomRecord }>
   return requestJson<{ room: TeamRoomRecord }>(`/api/teams/channels/${encodeURIComponent(roomId)}/sync-gh`, {
     method: "POST",
   });
+}
+
+export function cancelTeamChannel(
+  roomId: string,
+): Promise<{ ok: boolean; message: string; room?: TeamRoomView }> {
+  return requestJson<{ ok: boolean; message: string; room?: TeamRoomView }>(
+    `/api/teams/channels/${encodeURIComponent(roomId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+export function resumeTeamChannel(
+  roomId: string,
+  directive?: string,
+): Promise<{ ok: boolean; message: string; room?: TeamRoomView }> {
+  return requestJson<{ ok: boolean; message: string; room?: TeamRoomView }>(
+    `/api/teams/channels/${encodeURIComponent(roomId)}/resume`,
+    {
+      method: "POST",
+      body: JSON.stringify(directive ? { directive } : {}),
+    },
+  );
 }
 
 export function settleTeamChannel(

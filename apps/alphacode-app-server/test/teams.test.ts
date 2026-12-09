@@ -9,7 +9,14 @@ import { startServer } from "../src/server/server";
 import { serverPaths } from "../src/server/storage";
 import { createClient } from "../src/server/transport";
 import type { TeamAutonomyConfig, TeamEmployeeProfileView, TeamRoomView, TeamsStateView } from "../src/teams/contracts";
-import { classifyChannelIntent, createTeamPolicyGuard, isSafeReadOnlyTeamCommand } from "../src/teams/coordinator";
+import {
+  classifyChannelIntent,
+  createTeamPolicyGuard,
+  formatTraceSummary,
+  hasTurnBudget,
+  isSafeReadOnlyTeamCommand,
+  summarizeToolDetail,
+} from "../src/teams/coordinator";
 import type { GhBridge, GhExternalIssue, GhFailedRun, GhPrComment, GhPrInspection } from "../src/teams/gh-bridge";
 import { createHrService } from "../src/teams/hr";
 import { createTeamsStore } from "../src/teams/store";
@@ -1219,3 +1226,118 @@ test("v2 HR DM Reliability: model error in HR DM surfaces honest system error in
     await fx.dispose();
   }
 }, 15_000);
+
+test("Team telemetry & turn-budget pure helpers format trace summaries, tool details, and enforce maxTurns", () => {
+  expect(hasTurnBudget({ turnsUsed: 0, maxTurns: 16 })).toBe(true);
+  expect(hasTurnBudget({ turnsUsed: 15, maxTurns: 16 })).toBe(true);
+  expect(hasTurnBudget({ turnsUsed: 16, maxTurns: 16 })).toBe(false);
+  expect(hasTurnBudget({ turnsUsed: 20, maxTurns: 16 })).toBe(false);
+  expect(hasTurnBudget({ turnsUsed: 5, maxTurns: 0 })).toBe(true);
+
+  expect(formatTraceSummary(0, 1250)).toBe("1.3s");
+  expect(formatTraceSummary(1, 2400)).toBe("1 tool · 2.4s");
+  expect(formatTraceSummary(4, 65_000)).toBe("4 tools · 1m5s");
+
+  expect(summarizeToolDetail({ path: "src/teams/coordinator.ts" })).toBe("src/teams/coordinator.ts");
+  expect(summarizeToolDetail({ command: "bun   test   apps/alphacode-app-server/test/teams.test.ts" })).toBe("bun test apps/alphacode-app-server/test/teams.test.ts");
+  const clipped = summarizeToolDetail({ target: "a".repeat(80) });
+  expect(clipped?.length).toBe(62);
+  expect(clipped?.endsWith("…")).toBe(true);
+});
+
+test("Channel cancel, resume, traceSummary telemetry, and live worktree preview diff artifact", async () => {
+  const ghBridge = createMockGhBridge();
+  let holdCoder = true;
+  let releaseCoder: (() => void) | undefined;
+  let wroteFile = false;
+
+  const fx = await teamsServerFixture(async body => {
+    const sys = String(body.messages.find(m => m.role === "system")?.content ?? "");
+    const user = String(body.messages.filter(m => m.role === "user").map(m => m.content).join("\n"));
+
+    if (sys.includes("团队中的成员：林策")) {
+      return textResponse("方案：在 telemetry-note.ts 追加团队状态说明并验证。");
+    }
+    if (sys.includes("团队中的成员：陈墨")) {
+      if (holdCoder) {
+        await new Promise<void>(resolve => {
+          releaseCoder = resolve;
+          setTimeout(resolve, 4000);
+        });
+        return textResponse("cancelled turn");
+      }
+      if (!wroteFile && !body.messages.some(m => m.role === "tool")) {
+        wroteFile = true;
+        return toolResponse("create_file", {
+          path: "telemetry-note.ts",
+          content: "export const telemetry = 'active';\n",
+        });
+      }
+      return textResponse("已在隔离 worktree 新增 telemetry-note.ts 并完成检查。");
+    }
+    if (sys.includes("团队中的成员：苏柠") && user.includes("验收")) {
+      return textResponse("独立核验通过，telemetry-note.ts 改动清晰。");
+    }
+    return textResponse("已完成。");
+  }, ghBridge);
+
+  try {
+    const client = fx.browser();
+    const launched = await client.request<{ room: { id: string } }>("/api/teams/channels", {
+      title: "补充团队遥测说明",
+      goal: "实现 README.md 团队遥测说明更新并提 PR",
+      projectId: fx.projectId,
+    });
+    const roomId = launched.room.id;
+
+    // Wait until coder is actively running (held) so we can verify live activeActivity & cancel!
+    await waitFor(async () => {
+      const view = await client.request<TeamRoomView>(`/api/teams/rooms/${encodeURIComponent(roomId)}`);
+      return view.busy && view.activeActivity?.employeeId === "coder" && view.activeActivity?.stage === "implement";
+    }, 10_000);
+
+    // Pause/stop active channel without destroying worktree
+    const cancelled = await client.request<{ ok: boolean; room?: TeamRoomView }>(
+      `/api/teams/channels/${encodeURIComponent(roomId)}/cancel`,
+      {},
+    );
+    expect(cancelled.ok).toBe(true);
+    expect(cancelled.room?.room.status).toBe("waiting_pr");
+    expect(cancelled.room?.room.worktreeBranch).toBeTruthy();
+    expect(cancelled.room?.messages.some(m => m.authorKind === "system" && m.content.includes("已手动暂停"))).toBe(true);
+
+    holdCoder = false;
+    releaseCoder?.();
+
+    // Resume channel and wait for full delivery!
+    const resumed = await client.request<{ ok: boolean; room?: TeamRoomView }>(
+      `/api/teams/channels/${encodeURIComponent(roomId)}/resume`,
+      { directive: "继续完成 README 更新与验收" },
+    );
+    expect(resumed.ok).toBe(true);
+
+    await waitFor(async () => {
+      const view = await client.request<TeamRoomView>(`/api/teams/rooms/${encodeURIComponent(roomId)}`);
+      return !view.busy && view.room.status === "waiting_pr" && Boolean(view.room.ghPrNumber);
+    }, 15_000);
+
+    const finalView = await client.request<TeamRoomView>(`/api/teams/rooms/${encodeURIComponent(roomId)}`);
+    // Verify per-turn traceSummary was persisted on employee messages
+    const employeeMsgs = finalView.messages.filter(m => m.authorKind === "employee" && m.traceSummary);
+    expect(employeeMsgs.length).toBeGreaterThanOrEqual(2);
+    expect(employeeMsgs.some(m => m.authorId === "coder" && m.traceSummary?.includes("tool"))).toBe(true);
+
+    // Verify live worktree diff preview artifact is readable via /artifacts/:artifactId
+    const previewArtifact = finalView.artifacts.find(a => a.kind === "preview");
+    expect(previewArtifact).toBeTruthy();
+    const diffLoaded = await client.request<{ artifact: { id: string }; content: string }>(
+      `/api/teams/channels/${encodeURIComponent(roomId)}/artifacts/${encodeURIComponent(previewArtifact!.id)}`,
+    );
+    expect(diffLoaded.content).toContain("telemetry-note.ts");
+    expect(diffLoaded.content).toContain("export const telemetry = 'active';");
+    expect(diffLoaded.content).toContain("```diff");
+  } finally {
+    releaseCoder?.();
+    await fx.dispose();
+  }
+}, 25_000);

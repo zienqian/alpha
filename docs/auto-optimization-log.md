@@ -234,3 +234,32 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 - **Verification**:
   - `bun --bun run nx run-many -t build,typecheck,lint,test -p alphacode-vscode --skip-nx-cache` — PASS (4/4 tasks; 21/21 tests, 53 assertions across 3 files)
   - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-app-server @alpha/alphacode-web @alpha/alphacode-app alphacode-vscode` — PASS (14/14 tasks)
+
+
+---
+
+## 2026-12-10 02:34 (Asia/Shanghai) — Multi-Agent Teams Control Plane: Live Activity Telemetry, Turn-Budget Enforcement, Pause/Resume Controls, Worktree Diff Preview & Channel UX Polish
+
+- **Direction / Category**: Multi-Agent Teams Orchestration, Observability & Web Channel UX (`@alpha/alphacode-app-server`, `@alpha/alphacode-web`, i18n) — rotated to an untouched full-stack domain away from Agent Harness (`@alpha/coding-agent`), Context Engineering (`/compact`), Observability/Trace Inspector, Eval (`@alpha/harness-eval`), Provider Transport, Memory Engine (`@alpha/adk-memory`), Web Git Diff Workbench, and VS Code Extension (`alphacode-vscode`).
+- **External Inspiration (X / Trending Multi-Agent Coding Systems)**:
+  - **Claude Code Agent Teams & Step-Budget / Handoff Governance**: Enforcing hard turn-budget limits (`maxTurns`) with clean human-escalation pauses instead of runaway loops, surfacing which teammate holds the worktree write lock and what tool they are currently running, and persisting per-turn execution telemetry (`traceSummary`) directly onto channel messages.
+  - **Codex / Cursor Background Agents & OpenCode Multi-Agent Control Plane**: Turning autonomous team channels into steerable workflows with non-destructive `Stop` / `Resume` controls (preserving isolated git worktrees), live in-channel worktree diff previews, keyboard-navigable `@mention` filtering, safe inline delete confirmation (`better-accessibility`, `better-ui`, `better-writing`), and SPA deep-link routing for `/teams/*`.
+- **Bundled Changes**:
+  - **Server Contracts, Live Activity Telemetry & Turn-Budget Guard** ([`apps/alphacode-app-server/src/teams/contracts.ts`](../apps/alphacode-app-server/src/teams/contracts.ts), [`apps/alphacode-app-server/src/teams/coordinator.ts`](../apps/alphacode-app-server/src/teams/coordinator.ts)):
+    - Added `TeamChannelStage` and `TeamActiveActivity` (`employeeId`, `stage`, `toolName`, `toolDetail`, `toolCount`, `startedAt`) exposed on `TeamRoomView.activeActivity`, wired into `runEmployeeTurn` and `runOneShotTextModel` via `tool.start`/`tool.end` runtime events.
+    - Exported `hasTurnBudget`, `formatTraceSummary`, and `summarizeToolDetail`; enforced `maxTurns` before each channel lifecycle turn (cleanly pausing to `waiting_pr` with an informative system notice and releasing `writeLockOwner`) and persisted per-turn `traceSummary` onto employee messages.
+    - Added `cancelChannel` (non-destructively aborts active turns, immediately clears `activeRuntimes` with identity-safe `finally` cleanup to prevent cancel→resume races, preserves the worktree branch) and `resumeChannel` (auto-expands `maxTurns` by `+8` when exhausted and relaunches the lifecycle with an optional directive).
+    - Upgraded `readChannelArtifact` to support `kind === "preview"` worktree artifacts, returning live `git diff --stat`, `git status --short`, and capped unified diff against `baseCommit`.
+  - **Server HTTP Routes & SPA Deep-Link Fix** ([`apps/alphacode-app-server/src/server/teams.ts`](../apps/alphacode-app-server/src/server/teams.ts), [`apps/alphacode-app-server/src/server/server.ts`](../apps/alphacode-app-server/src/server/server.ts)):
+    - Exposed `POST /api/teams/channels/:id/cancel` and `POST /api/teams/channels/:id/resume`.
+    - Fixed SPA route fallback in `server.ts` so refreshing `/teams/channels/:id` and `/teams/employees/:id` serves `index.html` instead of `404`.
+  - **Web Channel Workbench, Helpers & i18n** ([`apps/alphacode-web/src/features/teams/api.ts`](../apps/alphacode-web/src/features/teams/api.ts), [`apps/alphacode-web/src/features/teams/channel-helpers.ts`](../apps/alphacode-web/src/features/teams/channel-helpers.ts), [`apps/alphacode-web/src/features/teams/channel-page.tsx`](../apps/alphacode-web/src/features/teams/channel-page.tsx), [`apps/alphacode-web/src/i18n/locales/en/workspace.json`](../apps/alphacode-web/src/i18n/locales/en/workspace.json), [`apps/alphacode-web/src/i18n/locales/zh-CN/workspace.json`](../apps/alphacode-web/src/i18n/locales/zh-CN/workspace.json), [`apps/alphacode-web/src/i18n/resources.d.ts`](../apps/alphacode-web/src/i18n/resources.d.ts), [`apps/alphacode-web/src/i18n/review.json`](../apps/alphacode-web/src/i18n/review.json)):
+    - Added header turn-budget pill (`turnsUsed/maxTurns` with warning/exhausted icon+color tiers), `Stop run` / `Resume run` actions, and inline two-step `Delete channel` confirmation (`Escape` cancels; fixes accidental one-click deletion and misleading `common:close` aria-label).
+    - Upgraded the busy indicator with active stage badge, live tool name/detail, tool count, and ticking elapsed timer (`motion-safe:animate-pulse`), rendered per-message `traceSummary` pills, added a persistent `role="status"` live announcement region, enabled clickable worktree diff preview artifacts and `writeLockOwner` member badges in the Assets drawer, and upgraded `@mention` to a keyboard-navigable filtered listbox (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`).
+  - **Tests**: Extended [`apps/alphacode-app-server/test/teams.test.ts`](../apps/alphacode-app-server/test/teams.test.ts) and [`apps/alphacode-web/test/teams.test.tsx`](../apps/alphacode-web/test/teams.test.tsx), and added [`apps/alphacode-web/test/channel-helpers.test.ts`](../apps/alphacode-web/test/channel-helpers.test.ts).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server @alpha/alphacode-web --skip-nx-cache` — PASS (14/14 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-app alphacode-vscode @alpha/alphacode` — PASS (13/13 tasks)
+  - `bun --cwd apps/alphacode-app-server test` — PASS (178/178 tests, 1637 assertions across 32 files, including 16/16 in `teams.test.ts`)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/channel-helpers.test.ts test/teams.test.tsx test/i18n.test.tsx test/app.test.tsx test/session-chat.test.tsx` — PASS (50/50 tests across 5 files)

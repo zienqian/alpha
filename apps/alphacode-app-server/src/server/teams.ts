@@ -125,6 +125,24 @@ export function createTeamRoutes(options: {
       return Response.json({ room: updated });
     }
 
+    const cancelMatch = /^\/api\/teams\/channels\/([^/]+)\/cancel$/.exec(path);
+    if (cancelMatch?.[1]) {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const roomId = decodeURIComponent(cancelMatch[1]);
+      const result = options.service.cancelChannel(roomId);
+      return Response.json(result, { status: result.ok ? 200 : 400 });
+    }
+
+    const resumeMatch = /^\/api\/teams\/channels\/([^/]+)\/resume$/.exec(path);
+    if (resumeMatch?.[1]) {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const roomId = decodeURIComponent(resumeMatch[1]);
+      const body = await jsonBody(request).catch(() => ({} as Record<string, unknown>));
+      const directive = optionalString(body, "directive", 4000);
+      const result = await options.service.resumeChannel(roomId, directive);
+      return Response.json(result, { status: result.ok ? 202 : 400 });
+    }
+
     const settleMatch = /^\/api\/teams\/channels\/([^/]+)\/settle$/.exec(path);
     if (settleMatch?.[1]) {
       if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");

@@ -23,8 +23,10 @@ import type { RuntimeTrace } from "../runtime/trace-bridge";
 import type { createRegistry } from "../server/storage";
 import { createAutonomyEngine, type AutonomyPatrolResult } from "./autonomy";
 import type {
+  TeamActiveActivity,
   TeamAutonomyConfig,
   TeamChannelMode,
+  TeamChannelStage,
   TeamChannelSummary,
   TeamDeliverMeta,
   TeamEmployeeProfileView,
@@ -81,6 +83,30 @@ export function isSafeReadOnlyTeamCommand(command: string): boolean {
   const trimmed = command.trim();
   if (!trimmed || SHELL_CHAIN_OR_REDIRECT.test(trimmed)) return false;
   return SAFE_READONLY_COMMAND_PREFIX.test(trimmed);
+}
+
+export function hasTurnBudget(room: Pick<TeamRoomRecord, "turnsUsed" | "maxTurns">): boolean {
+  return room.maxTurns <= 0 || room.turnsUsed < room.maxTurns;
+}
+
+export function formatTraceSummary(toolCount: number, durationMs: number): string {
+  const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 100;
+  const secs = Math.max(0.1, safeDurationMs / 1000);
+  const timeStr = secs >= 60
+    ? `${Math.floor(secs / 60)}m${Math.round(secs % 60)}s`
+    : `${secs.toFixed(1)}s`;
+  const count = Math.max(0, Math.floor(toolCount));
+  return count > 0 ? `${count} ${count === 1 ? "tool" : "tools"} · ${timeStr}` : timeStr;
+}
+
+export function summarizeToolDetail(tool: {
+  readonly path?: string;
+  readonly command?: string;
+  readonly target?: string;
+}): string | undefined {
+  const raw = (tool.path || tool.command || tool.target || "").replace(/\s+/g, " ").trim();
+  if (!raw) return undefined;
+  return raw.length > 64 ? `${raw.slice(0, 61)}…` : raw;
 }
 
 const TEAM_COLLAB_TOOL_NAMES = new Set(["ask_colleague", "invite_colleague", "propose_channel"]);
@@ -264,6 +290,16 @@ export interface TeamsService {
   }>;
   askHrDirect(request: string): Promise<string>;
   syncChannelGh(roomId: string): Promise<TeamRoomRecord | undefined>;
+  cancelChannel(roomId: string): {
+    readonly ok: boolean;
+    readonly message: string;
+    readonly room?: TeamRoomView;
+  };
+  resumeChannel(roomId: string, directive?: string): Promise<{
+    readonly ok: boolean;
+    readonly message: string;
+    readonly room?: TeamRoomView;
+  }>;
   settleChannel(roomId: string, outcome: "merged" | "closed", reason?: string): Promise<{
     readonly ok: boolean;
     readonly message: string;
@@ -312,7 +348,15 @@ export function createTeamsService(options: {
   let sequence = 0;
   let ghAvailableCached = false;
   let closed = false;
-  const activeRuntimes = new Map<string, { employeeId: string; runtime?: ChatRuntime; startedAt: number }>();
+  const activeRuntimes = new Map<string, {
+    employeeId: string;
+    runtime?: ChatRuntime;
+    stage?: TeamChannelStage;
+    toolName?: string;
+    toolDetail?: string;
+    toolCount: number;
+    startedAt: number;
+  }>();
   const channelAborts = new Map<string, AbortController>();
   const inFlight = new Set<Promise<void>>();
 
@@ -322,7 +366,11 @@ export function createTeamsService(options: {
       controller.abort();
     }
     channelAborts.delete(roomId);
-    activeRuntimes.get(roomId)?.runtime?.cancel();
+    const live = activeRuntimes.get(roomId);
+    if (live) {
+      activeRuntimes.delete(roomId);
+      live.runtime?.cancel();
+    }
   }
 
   function isRoomTerminated(roomId: string, signal?: AbortSignal): boolean {
@@ -498,12 +546,29 @@ export function createTeamsService(options: {
     const executedTools: string[] = [];
     const trackRoom = room.kind === "dm";
     if (trackRoom) {
-      activeRuntimes.set(room.id, { employeeId: emp.id, startedAt: Date.now() });
+      activeRuntimes.set(room.id, { employeeId: emp.id, stage: "reply", toolCount: 0, startedAt: Date.now() });
       notify();
     }
     const unsub = agent.subscribe(event => {
       if (event.type === "model.delta") text += event.text;
-      if (event.type === "tool.start") executedTools.push(event.name);
+      if (event.type === "tool.start") {
+        executedTools.push(event.name);
+        if (trackRoom) {
+          const live = activeRuntimes.get(room.id);
+          if (live) {
+            live.toolName = event.name;
+            live.toolCount += 1;
+            notify();
+          }
+        }
+      }
+      if (event.type === "tool.end" && trackRoom) {
+        const live = activeRuntimes.get(room.id);
+        if (live && live.toolName) {
+          live.toolName = undefined;
+          notify();
+        }
+      }
     });
     try {
       const runResult = await agent.prompt(prompt);
@@ -758,6 +823,7 @@ export function createTeamsService(options: {
     opts?: {
       readonly cwd?: string;
       readonly trackRoomActive?: boolean;
+      readonly stage?: TeamChannelStage;
       readonly signal?: AbortSignal;
       readonly policyOverride?: TeamToolPolicy;
       readonly inactivityTimeoutMs?: number;
@@ -769,6 +835,8 @@ export function createTeamsService(options: {
     aborted?: boolean;
     error?: string;
     text: string;
+    traceSummary?: string;
+    toolCount?: number;
     sideChatRoomId?: string;
     launchedChannel?: { id: string; title: string; mode: TeamChannelMode };
   }> {
@@ -844,8 +912,19 @@ export function createTeamsService(options: {
       );
 
       const trackActive = opts?.trackRoomActive !== false;
+      const attemptStartedAt = Date.now();
+      let toolCount = 0;
+      const activeEntry = {
+        employeeId: emp.id,
+        runtime,
+        ...(opts?.stage ? { stage: opts.stage } : {}),
+        toolName: undefined as string | undefined,
+        toolDetail: undefined as string | undefined,
+        toolCount: 0,
+        startedAt: attemptStartedAt,
+      };
       if (trackActive) {
-        activeRuntimes.set(room.id, { employeeId: emp.id, runtime, startedAt: Date.now() });
+        activeRuntimes.set(room.id, activeEntry);
       }
       store.updateEmployee(emp.id, { lastActiveAt: new Date().toISOString() });
       notify();
@@ -881,10 +960,21 @@ export function createTeamsService(options: {
         } else if (event.type === "assistant.commit") {
           if (event.text.trim()) committedText = event.text.trim();
           streamDeltaText = "";
+        } else if (event.type === "tool.start") {
+          toolCount += 1;
+          activeEntry.toolCount = toolCount;
+          activeEntry.toolName = event.tool.name;
+          activeEntry.toolDetail = summarizeToolDetail(event.tool);
+          if (trackActive) notify();
+        } else if (event.type === "tool.end") {
+          if (activeEntry.toolName === event.tool.name) {
+            activeEntry.toolName = undefined;
+            activeEntry.toolDetail = undefined;
+            if (trackActive) notify();
+          }
         }
       });
 
-      const attemptStartedAt = Date.now();
       let sendResult: { status: string; error?: string };
       try {
         sendResult = await runtime.send(prompt);
@@ -895,7 +985,7 @@ export function createTeamsService(options: {
         clearTimeout(wallTimer);
         signal?.removeEventListener("abort", onAbort);
         unsub();
-        if (trackActive) {
+        if (trackActive && activeRuntimes.get(room.id) === activeEntry) {
           activeRuntimes.delete(room.id);
         }
         await runtime.close().catch(() => undefined);
@@ -908,9 +998,12 @@ export function createTeamsService(options: {
 
       if (sendResult.status === "completed") {
         const finalText = committedText || streamDeltaText.trim();
+        const traceSummary = formatTraceSummary(toolCount, Date.now() - attemptStartedAt);
         return {
           ok: true,
           text: finalText || "已完成本阶段检查与处理。",
+          traceSummary,
+          toolCount,
           ...(capturedSideChatId ? { sideChatRoomId: capturedSideChatId } : {}),
           ...(capturedLaunchedChannel ? { launchedChannel: capturedLaunchedChannel } : {}),
         };
@@ -1701,6 +1794,22 @@ export function createTeamsService(options: {
     channelAborts.set(room.id, controller);
 
     const abortIfTerminated = () => isRoomTerminated(room.id, signal);
+    const pauseOnTurnBudget = (): boolean => {
+      const latest = store.getRoom(room.id) ?? room;
+      room = latest;
+      if (hasTurnBudget(room)) return false;
+      room = store.updateRoom(room.id, { status: "waiting_pr", writeLockOwner: undefined }) ?? room;
+      store.appendMessage({
+        id: randomUUID(),
+        roomId: room.id,
+        authorKind: "system",
+        authorId: "system",
+        content: `已达到频道步数上限（${room.turnsUsed}/${room.maxTurns}），已暂停自动推进等待确认。你可以发送补充指示或点击继续推进以自动扩容并恢复。`,
+        createdAt: new Date().toISOString(),
+      });
+      notify();
+      return true;
+    };
     const failChannel = (reason: string) => {
       if (abortIfTerminated()) return;
       room = store.updateRoom(room.id, { status: "failed", writeLockOwner: undefined }) ?? room;
@@ -1757,6 +1866,7 @@ export function createTeamsService(options: {
       let specText = room.goal ?? room.title;
       const hasExistingSpec = Boolean(opts?.resumeDirective && room.artifacts.some(a => a.kind === "doc" && a.title.endsWith("-spec.md")));
       if (pm && !hasExistingSpec) {
+        if (pauseOnTurnBudget()) return;
         const membersNow = getRoomMembers().filter(e => e.id !== pm.id);
         const memberSummary = membersNow.map(e => `${e.name}（${e.role}）`).join("、");
         const pmPrompt = deliveryKind === "doc"
@@ -1764,6 +1874,7 @@ export function createTeamsService(options: {
           : `需求标题：${room.title}\n需求目标：${room.goal ?? room.title}\n请先只读快速勘察相关代码（如适用），给出极简方案与验收清单（不超过 200 字），方便研发直接开工。`;
         const pmRes = await runEmployeeTurn(room, pm, pmPrompt, {
           cwd: room.workspaceRoot,
+          stage: "survey",
           signal,
         });
         if (pmRes.aborted || abortIfTerminated()) return;
@@ -1825,6 +1936,7 @@ export function createTeamsService(options: {
             ? `已建好 Issue #${issueNumber}，方案如下，交 @${handoffTarget?.name ?? "研发"} 在独立分支推进：\n${specText}`
             : `${specText}${handoffTarget ? `\n交 @${handoffTarget.name} 继续推进。` : ""}`,
           ...(pmRes.sideChatRoomId ? { sideChatRoomId: pmRes.sideChatRoomId } : {}),
+          ...(pmRes.traceSummary ? { traceSummary: pmRes.traceSummary } : {}),
           createdAt: new Date().toISOString(),
         });
         notify();
@@ -1834,6 +1946,7 @@ export function createTeamsService(options: {
 
       // 2) Dual-path race mode (coding channels only).
       if (room.mode === "race" && deliveryKind === "code" && room.workspaceRoot && coder) {
+        if (pauseOnTurnBudget()) return;
         await runRaceLifecycle(room, specText, ghReady, ghRepo, signal);
         return;
       }
@@ -1845,7 +1958,7 @@ export function createTeamsService(options: {
         const maxDocSteps = 5;
 
         for (let step = 0; step < maxDocSteps; step++) {
-          if (abortIfTerminated()) return;
+          if (abortIfTerminated() || pauseOnTurnBudget()) return;
           const allMembers = getRoomMembers();
           const specialists = allMembers.filter(e => !e.isCore && e.toolPolicy !== "qa_verify");
           const unspokenSpecialists = specialists.filter(e => !spokenIds.has(e.id));
@@ -1885,6 +1998,7 @@ export function createTeamsService(options: {
           const res = await runEmployeeTurn(room, nextEmp, turnPrompt, {
             cwd: room.workspaceRoot,
             policyOverride: "readonly_doc",
+            stage: "discuss",
             signal,
           });
           if (res.aborted || abortIfTerminated()) return;
@@ -1904,6 +2018,7 @@ export function createTeamsService(options: {
             authorId: nextEmp.id,
             content: res.text,
             ...(res.sideChatRoomId ? { sideChatRoomId: res.sideChatRoomId } : {}),
+            ...(res.traceSummary ? { traceSummary: res.traceSummary } : {}),
             createdAt: new Date().toISOString(),
           });
           notify();
@@ -1949,6 +2064,7 @@ export function createTeamsService(options: {
         // Independent QA document & evidence audit (never demands git diff on a doc channel!).
         let qaApproved = true;
         if (qa && !abortIfTerminated()) {
+          if (pauseOnTurnBudget()) return;
           const qaPrompt = [
             `请独立审校这份纯方案/架构交付文档（注意：本频道明确为方案研讨，**不修改业务代码，请勿要求 git diff**）。`,
             `方案标题：${room.title}`,
@@ -1959,6 +2075,7 @@ export function createTeamsService(options: {
           const qaRes = await runEmployeeTurn(room, qa, qaPrompt, {
             cwd: room.workspaceRoot,
             policyOverride: "readonly_doc",
+            stage: "qa",
             signal,
           });
           if (qaRes.aborted || abortIfTerminated()) return;
@@ -1976,6 +2093,7 @@ export function createTeamsService(options: {
             authorId: qa.id,
             content: cleanQaText,
             ...(rejected ? { kind: "bug" as const } : {}),
+            ...(qaRes.traceSummary ? { traceSummary: qaRes.traceSummary } : {}),
             createdAt: new Date().toISOString(),
           });
           const latestAfterQa = store.getRoom(room.id) ?? room;
@@ -1983,14 +2101,14 @@ export function createTeamsService(options: {
           notify();
 
           // One revision pass if QA found concrete gaps in the proposal.
-          if (rejected && !abortIfTerminated()) {
+          if (rejected && !abortIfTerminated() && !pauseOnTurnBudget()) {
             const reviser = contributions[0]?.emp ?? pm;
             if (reviser) {
               const revRes = await runEmployeeTurn(
                 room,
                 reviser,
                 `评审 ${qa.name} 指出了方案中的以下问题：\n${cleanQaText}\n请针对性地补充修订方案（只读核查代码，不改业务代码）。`,
-                { cwd: room.workspaceRoot, policyOverride: "readonly_doc", signal },
+                { cwd: room.workspaceRoot, policyOverride: "readonly_doc", stage: "fix", signal },
               );
               if (revRes.aborted || abortIfTerminated()) return;
               if (revRes.ok) {
@@ -2006,6 +2124,7 @@ export function createTeamsService(options: {
                   authorId: reviser.id,
                   content: revRes.text,
                   replyToMessageId: qaMsg.id,
+                  ...(revRes.traceSummary ? { traceSummary: revRes.traceSummary } : {}),
                   createdAt: new Date().toISOString(),
                 });
                 const latestAfterRev = store.getRoom(room.id) ?? room;
@@ -2046,12 +2165,12 @@ export function createTeamsService(options: {
       const advisorySpecialists = membersForCode.filter(e => !e.isCore && e.toolPolicy === "readonly_doc");
       const specialistNotes: string[] = [];
       for (const specEmp of advisorySpecialists) {
-        if (abortIfTerminated()) return;
+        if (abortIfTerminated() || pauseOnTurnBudget()) return;
         const adviceRes = await runEmployeeTurn(
           room,
           specEmp,
           `需求标题：${room.title}\n需求目标：${room.goal ?? room.title}\nPM 方案：${specText}\n请先从「${specEmp.role}」角度只读核查相关代码，给研发一条简短关键的实现建议或避坑约束（不超过 200 字）。`,
-          { cwd: room.workspaceRoot, policyOverride: "readonly_doc", signal },
+          { cwd: room.workspaceRoot, policyOverride: "readonly_doc", stage: "discuss", signal },
         );
         if (adviceRes.aborted || abortIfTerminated()) return;
         if (!adviceRes.ok) {
@@ -2068,6 +2187,7 @@ export function createTeamsService(options: {
           authorId: specEmp.id,
           content: adviceRes.text,
           ...(adviceRes.sideChatRoomId ? { sideChatRoomId: adviceRes.sideChatRoomId } : {}),
+          ...(adviceRes.traceSummary ? { traceSummary: adviceRes.traceSummary } : {}),
           createdAt: new Date().toISOString(),
         });
         notify();
@@ -2078,7 +2198,7 @@ export function createTeamsService(options: {
 
       if (implementer && room.worktreePath) {
         const implWorktreePath = room.worktreePath;
-        if (abortIfTerminated()) return;
+        if (abortIfTerminated() || pauseOnTurnBudget()) return;
         room = store.updateRoom(room.id, { writeLockOwner: implementer.id }) ?? room;
         const adviceSection = specialistNotes.length > 0 ? `\n专家建议：\n${specialistNotes.join("\n")}\n` : "";
         const resumeSection = opts?.resumeDirective ? `\n最新追加指令：${opts.resumeDirective}\n` : "";
@@ -2086,7 +2206,7 @@ export function createTeamsService(options: {
           room,
           implementer,
           `请严格按照下面方案在当前隔离 Worktree 中完成最小、干净的代码实现，并运行相关测试验证：\n\n标题：${room.title}\n目标：${room.goal ?? room.title}\nPM 方案：${specText}${adviceSection}${resumeSection}\n注意：不要执行 git push 或 gh pr merge；改完后简短说明改了哪些文件与测试结果。`,
-          { cwd: implWorktreePath, signal },
+          { cwd: implWorktreePath, stage: "implement", signal },
         );
         if (coderRes.aborted || abortIfTerminated()) return;
         const latestAfterCoder = store.getRoom(room.id) ?? room;
@@ -2107,6 +2227,7 @@ export function createTeamsService(options: {
           authorId: implementer.id,
           content: hasChanges && qa ? `${coderRes.text}\n@${qa.name} 请独立验收。` : coderRes.text,
           ...(coderRes.sideChatRoomId ? { sideChatRoomId: coderRes.sideChatRoomId } : {}),
+          ...(coderRes.traceSummary ? { traceSummary: coderRes.traceSummary } : {}),
           createdAt: new Date().toISOString(),
         });
         notify();
@@ -2124,7 +2245,7 @@ export function createTeamsService(options: {
           let fixSummaryForSkill: string | undefined;
 
           for (let attempt = 0; attempt < 2; attempt++) {
-            if (abortIfTerminated()) return;
+            if (abortIfTerminated() || pauseOnTurnBudget()) return;
             const wtPath = room.worktreePath;
             if (!wtPath) break;
             const diffFiles = await listWorktreeChangedFiles(wtPath, room.baseCommit);
@@ -2132,7 +2253,7 @@ export function createTeamsService(options: {
               room,
               qa,
               `请独立对抗验收当前 Worktree 改动。\n原始需求：${room.goal ?? room.title}\n改动文件：${diffFiles.join(", ") || "（请用 git status / diff 核查）"}\n请检查边界条件并跑相关单测。若发现真实 Bug 必须修复，请在回复最开头写 [REJECT] 并指出具体复现和位置；若确认通过，请简短给出验收结论。`,
-              { cwd: wtPath, signal },
+              { cwd: wtPath, stage: "qa", signal },
             );
             if (qaRes.aborted || abortIfTerminated()) return;
             if (!qaRes.ok) {
@@ -2148,6 +2269,7 @@ export function createTeamsService(options: {
               authorId: qa.id,
               content: cleanQaText,
               ...(rejected ? { kind: "bug" as const } : {}),
+              ...(qaRes.traceSummary ? { traceSummary: qaRes.traceSummary } : {}),
               createdAt: new Date().toISOString(),
             });
             lastQaMsgId = qaMsg.id;
@@ -2160,7 +2282,7 @@ export function createTeamsService(options: {
               break;
             }
 
-            if (abortIfTerminated()) return;
+            if (abortIfTerminated() || pauseOnTurnBudget()) return;
 
             // Implementer fixes QA's rejected issue (quoting QA's message!).
             rejectionNoteForSkill = cleanQaText;
@@ -2169,7 +2291,7 @@ export function createTeamsService(options: {
               room,
               implementer,
               `QA ${qa.name} 发现了以下问题并打回：\n${cleanQaText}\n请在当前 Worktree 中直接修复并重新跑绿测试。`,
-              { cwd: wtPath, signal },
+              { cwd: wtPath, stage: "fix", signal },
             );
             if (fixRes.aborted || abortIfTerminated()) return;
             const latestAfterFix = store.getRoom(room.id) ?? room;
@@ -2186,6 +2308,7 @@ export function createTeamsService(options: {
               authorId: implementer.id,
               content: `${fixRes.text}\n@${qa.name} 已修复，请复测。`,
               replyToMessageId: lastQaMsgId,
+              ...(fixRes.traceSummary ? { traceSummary: fixRes.traceSummary } : {}),
               createdAt: new Date().toISOString(),
             });
             notify();
@@ -2314,7 +2437,7 @@ export function createTeamsService(options: {
               room,
               coder,
               `GitHub PR #${prNum} 与目标分支 \`${baseBranch}\` 存在合并冲突（${rebaseResult.detail}）。请在当前 Worktree 同步最新 \`origin/${baseBranch}\`、解决冲突并跑绿测试。`,
-              { cwd: wtPath, signal: controller.signal },
+              { cwd: wtPath, stage: "conflict_fix", signal: controller.signal },
             );
             if (res.aborted || isRoomTerminated(room.id, controller.signal)) return;
             if (!res.ok) {
@@ -2340,6 +2463,7 @@ export function createTeamsService(options: {
               authorKind: "employee",
               authorId: coder.id,
               content: `已处理 PR #${prNum} 冲突：${res.text}`,
+              ...(res.traceSummary ? { traceSummary: res.traceSummary } : {}),
               createdAt: new Date().toISOString(),
             });
             await gh.commentOnPr(wtPath, prNum, `已解决与 \`${baseBranch}\` 的冲突并更新分支：${res.text.slice(0, 260)}`).catch(() => undefined);
@@ -2389,7 +2513,7 @@ export function createTeamsService(options: {
               targetRole === "pm"
                 ? `老板在 GitHub PR #${room.ghPrNumber} 留了产品/方案评论：\n${newComments.map(c => `- ${c.body}`).join("\n")}\n请先给出清晰的产品结论或范围调整建议；如需研发改代码请明确说明改动点。`
                 : `老板在 GitHub PR #${room.ghPrNumber} 留了新评论：\n${newComments.map(c => `- ${c.body}`).join("\n")}\n请在当前 Worktree 修复并跑绿测试。`,
-              { cwd: targetRole === "pm" ? room.workspaceRoot : room.worktreePath, signal: controller.signal },
+              { cwd: targetRole === "pm" ? room.workspaceRoot : room.worktreePath, stage: "pr_review", signal: controller.signal },
             );
             if (res.aborted || isRoomTerminated(room.id, controller.signal)) return;
             if (!res.ok) {
@@ -2418,6 +2542,7 @@ export function createTeamsService(options: {
               authorKind: "employee",
               authorId: responder.id,
               content: res.text,
+              ...(res.traceSummary ? { traceSummary: res.traceSummary } : {}),
               createdAt: new Date().toISOString(),
             });
             notify();
@@ -2666,6 +2791,16 @@ export function createTeamsService(options: {
     }
 
     const active = activeRuntimes.get(room.id);
+    const activeActivity: TeamActiveActivity | undefined = active
+      ? {
+        employeeId: active.employeeId,
+        ...(active.stage ? { stage: active.stage } : {}),
+        ...(active.toolName ? { toolName: active.toolName } : {}),
+        ...(active.toolDetail ? { toolDetail: active.toolDetail } : {}),
+        toolCount: active.toolCount,
+        startedAt: new Date(active.startedAt).toISOString(),
+      }
+      : undefined;
     const syncState = store.getPrSyncState(room.id);
     return {
       instanceId: options.instanceId,
@@ -2677,6 +2812,7 @@ export function createTeamsService(options: {
       ghLinks,
       busy: Boolean(active),
       ...(active ? { activeActorId: active.employeeId } : {}),
+      ...(activeActivity ? { activeActivity } : {}),
       ...(syncState?.lastMergeable ? { lastMergeable: syncState.lastMergeable } : {}),
     };
   }
@@ -2865,6 +3001,7 @@ export function createTeamsService(options: {
           const res = await runEmployeeTurn(currentRoom, target, prompt, {
             cwd: isDoc ? currentRoom.workspaceRoot : (currentRoom.worktreePath ?? currentRoom.workspaceRoot),
             ...(isDoc ? { policyOverride: "readonly_doc" as const } : {}),
+            stage: "reply",
             signal: controller.signal,
           });
           if (res.aborted || isRoomTerminated(currentRoom.id, controller.signal)) return;
@@ -2895,6 +3032,7 @@ export function createTeamsService(options: {
             content: res.text,
             replyToMessageId: directiveMsg.id,
             ...(res.sideChatRoomId ? { sideChatRoomId: res.sideChatRoomId } : {}),
+            ...(res.traceSummary ? { traceSummary: res.traceSummary } : {}),
             createdAt: new Date().toISOString(),
           });
           notify();
@@ -3075,6 +3213,7 @@ export function createTeamsService(options: {
               const res = await runEmployeeTurn(currentRoom, target, prompt, {
                 cwd: isDoc ? currentRoom.workspaceRoot : (currentRoom.worktreePath ?? currentRoom.workspaceRoot),
                 ...(isDoc ? { policyOverride: "readonly_doc" as const } : {}),
+                stage: "reply",
                 signal: controller.signal,
               });
               if (res.aborted || isRoomTerminated(currentRoom.id, controller.signal)) return;
@@ -3107,6 +3246,7 @@ export function createTeamsService(options: {
                 content: res.text,
                 replyToMessageId: userMsg.id,
                 ...(res.sideChatRoomId ? { sideChatRoomId: res.sideChatRoomId } : {}),
+                ...(res.traceSummary ? { traceSummary: res.traceSummary } : {}),
                 createdAt: new Date().toISOString(),
               });
               notify();
@@ -3156,6 +3296,86 @@ export function createTeamsService(options: {
     },
 
     syncChannelGh,
+
+    cancelChannel(roomId) {
+      const room = store.getRoom(roomId);
+      if (!room || room.kind !== "channel") {
+        return { ok: false, message: `未找到频道 ${roomId}。` };
+      }
+      if (room.status === "merged" || room.status === "closed") {
+        return { ok: false, message: `频道「${room.title}」已归档（${room.status}），无需暂停。`, room: buildRoomView(room.id) };
+      }
+      const wasActive = activeRuntimes.has(room.id) || channelAborts.has(room.id) || room.status === "running";
+      abortChannel(room.id);
+      store.updateRoom(room.id, { status: "waiting_pr", writeLockOwner: undefined });
+      if (wasActive) {
+        store.appendMessage({
+          id: randomUUID(),
+          roomId: room.id,
+          authorKind: "system",
+          authorId: "system",
+          content: room.worktreeBranch
+            ? `已手动暂停自动推进，隔离分支 \`${room.worktreeBranch}\` 仍完整保留——你可以随时补充指示或点击继续推进。`
+            : "已手动暂停自动推进，你可以随时补充指示或点击继续推进。",
+          createdAt: new Date().toISOString(),
+        });
+      }
+      notify();
+      return {
+        ok: true,
+        message: wasActive ? `已暂停频道「${room.title}」的当前执行。` : `频道「${room.title}」当前未在执行。`,
+        room: buildRoomView(room.id),
+      };
+    },
+
+    async resumeChannel(roomId, directive) {
+      const room = store.getRoom(roomId);
+      if (!room || room.kind !== "channel") {
+        return { ok: false, message: `未找到频道 ${roomId}。` };
+      }
+      if (room.status === "merged" || room.status === "closed") {
+        return { ok: false, message: `频道「${room.title}」已归档（${room.status}），无法恢复。`, room: buildRoomView(room.id) };
+      }
+      if (activeRuntimes.has(room.id) || channelAborts.has(room.id)) {
+        return { ok: false, message: `频道「${room.title}」正在执行中。`, room: buildRoomView(room.id) };
+      }
+      const trimmed = directive?.trim();
+      if (trimmed) {
+        store.appendMessage({
+          id: randomUUID(),
+          roomId: room.id,
+          authorKind: "user",
+          authorId: "user",
+          content: trimmed,
+          createdAt: new Date().toISOString(),
+        });
+      } else {
+        store.appendMessage({
+          id: randomUUID(),
+          roomId: room.id,
+          authorKind: "system",
+          authorId: "system",
+          content: "已重新启动团队协作推进。",
+          createdAt: new Date().toISOString(),
+        });
+      }
+      const bumpedMaxTurns = !hasTurnBudget(room) ? room.turnsUsed + 8 : undefined;
+      const resumed = store.updateRoom(room.id, {
+        status: "running",
+        writeLockOwner: undefined,
+        ...(bumpedMaxTurns ? { maxTurns: bumpedMaxTurns } : {}),
+      }) ?? room;
+      notify();
+      const task = runChannelLifecycle(resumed, {
+        ...(trimmed ? { resumeDirective: trimmed } : { resumeDirective: "继续推进未完成的任务与验收。" }),
+      }).finally(() => { inFlight.delete(task); });
+      inFlight.add(task);
+      return {
+        ok: true,
+        message: `已恢复频道「${room.title}」的自动推进。`,
+        room: buildRoomView(room.id),
+      };
+    },
 
     async settleChannel(roomId, outcome, reason) {
       const room = store.getRoom(roomId);
@@ -3214,6 +3434,35 @@ export function createTeamsService(options: {
       if (!room || room.kind !== "channel") return undefined;
       const artifact = room.artifacts.find(a => a.id === artifactId);
       if (!artifact?.path) return undefined;
+      if (artifact.kind === "preview") {
+        if (!room.worktreePath || artifact.path !== room.worktreePath) return undefined;
+        const baseRef = room.baseCommit || "HEAD~1";
+        const [statRes, diffRes, statusRes] = await Promise.all([
+          runGit(room.worktreePath, ["diff", "--stat", baseRef]).catch(() => ({ exitCode: 1, stdout: "", stderr: "" })),
+          runGit(room.worktreePath, ["diff", "--no-color", baseRef]).catch(() => ({ exitCode: 1, stdout: "", stderr: "" })),
+          runGit(room.worktreePath, ["status", "--short"]).catch(() => ({ exitCode: 1, stdout: "", stderr: "" })),
+        ]);
+        if (statRes.exitCode !== 0 && diffRes.exitCode !== 0) {
+          return {
+            artifact,
+            content: `隔离分支 \`${room.worktreeBranch ?? artifact.title}\` 已归档或清理，暂无法读取工作区 Diff。`,
+          };
+        }
+        const statText = statRes.stdout.trim();
+        const statusText = statusRes.stdout.trim();
+        const rawDiff = diffRes.stdout.trim();
+        const MAX_DIFF_CHARS = 48_000;
+        const clippedDiff = rawDiff.length > MAX_DIFF_CHARS
+          ? `${rawDiff.slice(0, MAX_DIFF_CHARS)}\n\n... (diff truncated at ${MAX_DIFF_CHARS} chars)`
+          : rawDiff;
+        const sections = [
+          `### ${room.worktreeBranch ?? artifact.title}`,
+          statText ? `\`\`\`text\n${statText}\n\`\`\`` : "",
+          statusText ? `**Working tree**\n\`\`\`text\n${statusText}\n\`\`\`` : "",
+          clippedDiff ? `\`\`\`diff\n${clippedDiff}\n\`\`\`` : "_No diff against base commit._",
+        ].filter(Boolean);
+        return { artifact, content: sections.join("\n\n").slice(0, 64_000) };
+      }
       if (artifact.kind !== "doc" && artifact.kind !== "skill") return undefined;
       try {
         const content = await readFile(artifact.path, "utf8");

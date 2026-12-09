@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { MotionProvider } from "@/components/motion-provider";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChannelPage } from "@/features/teams/channel-page";
 import { EmployeeDmPage } from "@/features/teams/employee-dm-page";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
@@ -482,6 +483,143 @@ describe("Agent Teams UI", () => {
 
     await waitFor(() => {
       expect(settledCalls).toEqual([{ outcome: "merged" }]);
+    });
+  });
+
+  it("ChannelPage displays live activity telemetry, traceSummary, Stop/Resume controls, safe delete confirmation, keyboard @mention, and diff artifact preview", async () => {
+    let cancelCalled = false;
+    let resumeCalled = false;
+    let deleteCalled = false;
+
+    const activeRoom = makeRoomView({
+      busy: true,
+      activeActorId: "coder",
+      activeActivity: {
+        employeeId: "coder",
+        stage: "implement",
+        toolName: "run_command",
+        toolDetail: "bun test packages/coding-agent",
+        toolCount: 3,
+        startedAt: new Date(Date.now() - 12_000).toISOString(),
+      },
+      room: {
+        ...makeRoomView().room,
+        status: "running",
+        ghPrNumber: undefined,
+        ghPrUrl: undefined,
+        worktreeBranch: "alphacode/team/demo",
+        writeLockOwner: "coder",
+        turnsUsed: 12,
+        maxTurns: 16,
+      },
+      artifacts: [
+        { id: "diff-1", title: "alphacode/team/demo", kind: "preview", meta: "2 files", path: "/repo/.wt/demo", createdAt: "2026-12-10T00:00:00Z" },
+      ],
+      messages: [
+        {
+          ...makeRoomView().messages[0]!,
+          traceSummary: "2 tools · 3.4s",
+        },
+      ],
+    });
+
+    const pausedRoom: TeamRoomView = {
+      ...activeRoom,
+      busy: false,
+      activeActorId: undefined,
+      activeActivity: undefined,
+      room: {
+        ...activeRoom.room,
+        status: "waiting_pr",
+        writeLockOwner: undefined,
+      },
+    };
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/teams/rooms/ch-oauth") {
+        return new Response(JSON.stringify(activeRoom), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/teams/rooms/ch-oauth/events") {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(activeRoom)}\n\n`));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url === "/api/teams/channels/ch-oauth/cancel" && init?.method === "POST") {
+        cancelCalled = true;
+        return new Response(JSON.stringify({ ok: true, message: "paused", room: pausedRoom }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/teams/channels/ch-oauth/resume" && init?.method === "POST") {
+        resumeCalled = true;
+        return new Response(JSON.stringify({ ok: true, message: "resumed", room: activeRoom }), { status: 202, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/teams/channels/ch-oauth/artifacts/diff-1") {
+        return new Response(JSON.stringify({ artifact: activeRoom.artifacts[0], content: "```diff\n+export const ok = true;\n```" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/teams/channels/ch-oauth" && init?.method === "DELETE") {
+        deleteCalled = true;
+        return new Response(JSON.stringify({ ok: true, message: "deleted" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }));
+
+    render(
+      <TooltipProvider>
+        <MotionProvider>
+          <MemoryRouter initialEntries={["/teams/channels/ch-oauth"]}>
+            <Routes>
+              <Route path="/teams/channels/:roomId" element={<ChannelPage />} />
+              <Route path="/alfi" element={<div>Alfi Home</div>} />
+            </Routes>
+          </MemoryRouter>
+        </MotionProvider>
+      </TooltipProvider>,
+    );
+
+    // Live activity telemetry, stage badge, tool detail, turn budget, and traceSummary render
+    expect(await screen.findByText("实现")).toBeTruthy();
+    expect(screen.getByText(/run_command: bun test packages\/coding-agent/)).toBeTruthy();
+    expect(screen.getByText("3 次工具")).toBeTruthy();
+    expect(screen.getByText("2 tools · 3.4s")).toBeTruthy();
+    expect(screen.getByText("步数 12/16")).toBeTruthy();
+
+    // Open Assets drawer: check write-lock badge and readable preview diff artifact
+    fireEvent.click(screen.getByRole("button", { name: "切换频道产物与 GitHub 侧栏" }));
+    expect(screen.getByText("写入中")).toBeTruthy();
+    fireEvent.click(screen.getByText("alphacode/team/demo"));
+    expect(await screen.findByText(/\+export const ok = true;/)).toBeTruthy();
+
+    // Keyboard-navigable filtered @mention palette
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "请 @qa" } });
+    expect(screen.getByRole("listbox", { name: "提及频道成员" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect((input as HTMLInputElement).value).toBe("请 @苏柠 ");
+
+    // Stop active run -> transitions to paused state and reveals Resume button
+    fireEvent.click(screen.getByRole("button", { name: "暂停推进" }));
+    await waitFor(() => {
+      expect(cancelCalled).toBe(true);
+    });
+    const resumeBtn = await screen.findByRole("button", { name: "继续推进" });
+    fireEvent.click(resumeBtn);
+    await waitFor(() => {
+      expect(resumeCalled).toBe(true);
+    });
+
+    // Safe two-step delete confirmation (first click does NOT delete immediately)
+    fireEvent.click(screen.getByRole("button", { name: "删除频道" }));
+    expect(deleteCalled).toBe(false);
+    expect(screen.getByRole("button", { name: "确认删除频道" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(deleteCalled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "删除频道" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除频道" }));
+    await waitFor(() => {
+      expect(deleteCalled).toBe(true);
     });
   });
 });

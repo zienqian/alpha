@@ -8,6 +8,26 @@ export type TeamRoomOrigin = "user" | "employee_proposal" | "external_event";
 export type TeamRoomStatus = "running" | "waiting_pr" | "merged" | "closed" | "failed";
 export type TeamGhPrState = "open" | "merged" | "closed";
 export type TeamChannelMode = "standard" | "race";
+export type TeamChannelStage =
+  | "survey"
+  | "discuss"
+  | "implement"
+  | "qa"
+  | "fix"
+  | "race"
+  | "deliver"
+  | "reply"
+  | "conflict_fix"
+  | "pr_review";
+
+export interface TeamActiveActivity {
+  readonly employeeId: string;
+  readonly stage?: TeamChannelStage;
+  readonly toolName?: string;
+  readonly toolDetail?: string;
+  readonly toolCount: number;
+  readonly startedAt: string;
+}
 
 export interface TeamAutonomyConfig {
   readonly enabled: boolean;
@@ -211,5 +231,6 @@ export interface TeamRoomView {
   readonly ghLinks: readonly TeamGhLink[];
   readonly busy: boolean;
   readonly activeActorId?: string;
+  readonly activeActivity?: TeamActiveActivity;
   readonly lastMergeable?: string;
 }
