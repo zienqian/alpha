@@ -8,7 +8,7 @@ function resolveUserPath(baseDir: string, input: string): string {
 import { ConfigurationError, loadCliContext } from "./config";
 import { parseCliArgs } from "./cli-args";
 import { formatDoctorReport, runDoctor } from "./doctor";
-import { readStdinPrompt, runExec } from "./exec";
+import { composeExecPrompt, readStdinPrompt, runExec } from "./exec";
 import { buildReviewPrompt } from "./prompts";
 import { errorCode } from "@alpha/alphacode-app-server/errors";
 import { bootstrapTranslator, configurationMessage, startupLocale } from "./i18n/bootstrap";
@@ -30,15 +30,21 @@ try {
     const parsedArgs = parseCliArgs(rawArgs);
     if (parsedArgs.command === "doctor") {
       const report = await runDoctor({ env: process.env, args: rawArgs, cwd: process.cwd(), locale });
-      console.log(parsedArgs.json ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
+      console.log(parsedArgs.json || parsedArgs.outputFormat === "json" ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
       process.exitCode = report.ok ? 0 : 1;
     } else if (parsedArgs.command === "exec" || parsedArgs.command === "review") {
       const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);
       let prompt = initialPrompt;
       if (parsedArgs.command === "review") {
-        prompt = buildReviewPrompt({ base: parsedArgs.reviewBase, scope: initialPrompt });
-      } else if (!prompt || prompt === "-") {
-        prompt = await readStdinPrompt();
+        prompt = buildReviewPrompt({
+          base: parsedArgs.reviewBase,
+          commit: parsedArgs.reviewCommit,
+          staged: parsedArgs.reviewStaged,
+          scope: initialPrompt,
+        });
+      } else {
+        const stdinText = !process.stdin.isTTY ? await readStdinPrompt() : "";
+        prompt = composeExecPrompt(initialPrompt, stdinText);
       }
       if (!prompt?.trim()) {
         throw new ConfigurationError("Provide a prompt argument or pipe input via stdin for alphacode exec.", {
@@ -46,21 +52,33 @@ try {
         });
       }
       const { connectWorkspace } = await import("@alpha/alphacode-app-server/client");
-      const { chat } = await connectWorkspace(config);
+      const { chat: initialChat, manager } = await connectWorkspace(config);
+      let activeChat = initialChat;
       try {
+        if (parsedArgs.continueSession) {
+          const sessions = await manager.listSessions();
+          const candidate = sessions.find(item => item.id !== initialChat.sessionId
+            && (item.projectId === manager.projectId || item.workspaceRoot === manager.workspaceRoot));
+          if (candidate) {
+            activeChat = await manager.openSession(candidate.id);
+            await initialChat.close();
+          }
+        }
         const attachmentPaths = parsedArgs.attachments.map(item => resolveUserPath(process.cwd(), item));
-        const attachments = attachmentPaths.length && chat.uploadFiles
-          ? await chat.uploadFiles(attachmentPaths)
+        const attachments = attachmentPaths.length && activeChat.uploadFiles
+          ? await activeChat.uploadFiles(attachmentPaths)
           : undefined;
-        const result = await runExec(chat, prompt, {
-          json: parsedArgs.json,
+        const result = await runExec(activeChat, prompt, {
+          outputFormat: parsedArgs.outputFormat,
+          timeoutMs: parsedArgs.timeoutMs,
+          quiet: parsedArgs.quiet,
           outputLastMessage: parsedArgs.outputLastMessage,
           attachments,
           cwd: process.cwd(),
         });
         process.exitCode = result.exitCode;
       } finally {
-        await chat.close();
+        await activeChat.close();
       }
     } else {
       const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);

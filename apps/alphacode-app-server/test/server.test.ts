@@ -1192,3 +1192,45 @@ test("idle server keeps a disconnected running task alive, then exits once saved
     await expect(fixture.client().request("/api/info", undefined, AbortSignal.timeout(100))).rejects.toBeDefined();
   } finally { model.end(); await fixture.dispose(); }
 });
+
+test("/api/connect validates and applies per-session maxModelCalls without persisting it to project config", async () => {
+  const fixture = await serverFixture((_body, index) => index === 1
+    ? toolResponse("read_file", { path: "hello.txt" })
+    : textResponse("second model call completed"));
+  try {
+    await writeFile(join(fixture.config.workspaceRoot, "hello.txt"), "hi");
+    for (const invalid of [0, -1, 1.5, 1001]) {
+      await expect(fixture.client().request("/api/connect", {
+        config: { ...fixture.config, maxModelCalls: invalid },
+      })).rejects.toMatchObject({ status: 400, code: "INVALID_CONFIG" });
+    }
+
+    const capped = await fixture.client().request<SessionView>("/api/connect", {
+      config: { ...fixture.config, maxModelCalls: 1 },
+    });
+    await fixture.client().request(`/api/sessions/${capped.session.id}/requests`, {
+      input: "read hello.txt and reply",
+      requestId: "capped-turn",
+    });
+    await waitFor(async () => !(await fixture.client().request<SessionView>(`/api/sessions/${capped.session.id}`)).requestId);
+    const cappedFinal = await fixture.client().request<SessionView>(`/api/sessions/${capped.session.id}`);
+    expect(cappedFinal.state.lastRunStatus).toBe("limited");
+    expect(fixture.calls).toHaveLength(1);
+
+    // Persisted project config must not retain one-off maxModelCalls override.
+    const projectsJson = JSON.parse(await readFile(join(fixture.paths.directory, "projects.json"), "utf8")) as Record<string, { maxModelCalls?: number }>;
+    expect(projectsJson[capped.session.projectId]?.maxModelCalls).toBeUndefined();
+
+    // A normal session created on the same project completes multi-step turns cleanly.
+    fixture.calls.length = 0;
+    const normal = await fixture.client().request<SessionView>("/api/sessions", { projectId: capped.session.projectId });
+    await fixture.client().request(`/api/sessions/${normal.session.id}/requests`, {
+      input: "read hello.txt and reply",
+      requestId: "normal-turn",
+    });
+    await waitFor(async () => !(await fixture.client().request<SessionView>(`/api/sessions/${normal.session.id}`)).requestId);
+    const normalFinal = await fixture.client().request<SessionView>(`/api/sessions/${normal.session.id}`);
+    expect(normalFinal.state.lastRunStatus).toBe("completed");
+    expect(fixture.calls.length).toBeGreaterThanOrEqual(2);
+  } finally { await fixture.dispose(); }
+});

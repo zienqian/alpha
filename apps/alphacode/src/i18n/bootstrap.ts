@@ -48,6 +48,11 @@ export function configurationMessage(t: ReturnType<typeof bootstrapTranslator>, 
     case "UNKNOWN_OPTION": return t("unknownOption", { option });
     case "MISSING_OPTION_VALUE": return t("missingOptionValue", { option });
     case "EXEC_PROMPT_REQUIRED": return t("execPromptRequired");
+    case "INVALID_OUTPUT_FORMAT": return t("invalidOutputFormat");
+    case "INVALID_TIMEOUT": return t("invalidTimeout");
+    case "INVALID_MAX_TURNS": return t("invalidMaxTurns");
+    case "REVIEW_TARGET_CONFLICT": return t("reviewTargetConflict");
+    case "EXEC_CONTINUE_CONFLICT": return t("execContinueConflict");
     case "INVALID_CONFIG": return t("invalidConfig", { file, field });
     case "INVALID_YAML": return t("invalidYaml", { file });
     case "CONFIG_NOT_FILE": return t("notFile", { file });

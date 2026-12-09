@@ -212,10 +212,15 @@ export async function startServer(options: ServerOptions) {
     stream(request) { return stream(() => ({ instanceId, revision: sequence, health: traces.health }), request.signal); },
   });
 
-  async function createEntry(projectId: string, sessionId?: string, restore?: SessionHandoff): Promise<Entry> {
+  async function createEntry(
+    projectId: string,
+    sessionId?: string,
+    restore?: SessionHandoff,
+    runtimeOverrides?: { readonly maxModelCalls?: number },
+  ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
-    try { return await initializeEntry(projectId, sessionId, restore); }
+    try { return await initializeEntry(projectId, sessionId, restore, runtimeOverrides); }
     finally {
       const remaining = (creatingProjects.get(projectId) ?? 1) - 1;
       if (remaining) creatingProjects.set(projectId, remaining);
@@ -223,12 +228,18 @@ export async function startServer(options: ServerOptions) {
     }
   }
 
-  async function initializeEntry(projectId: string, sessionId?: string, restore?: SessionHandoff): Promise<Entry> {
+  async function initializeEntry(
+    projectId: string,
+    sessionId?: string,
+    restore?: SessionHandoff,
+    runtimeOverrides?: { readonly maxModelCalls?: number },
+  ): Promise<Entry> {
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
     const chat = await factory({ ...config, sessionId,
       ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
+      ...(runtimeOverrides?.maxModelCalls !== undefined ? { maxModelCalls: runtimeOverrides.maxModelCalls } : {}),
       permissionMode: restore?.state.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
     // Reading history or restoring a worker is not new conversation activity.
     const entry: Entry = { chat, projectId, queue: [],
@@ -246,7 +257,7 @@ export async function startServer(options: ServerOptions) {
     return entry;
   }
 
-  async function open(id: string): Promise<Entry> {
+  async function open(id: string, runtimeOverrides?: { readonly maxModelCalls?: number }): Promise<Entry> {
     if (managing.has(id)) return fail(409, "SESSION_BUSY");
     const existing = entries.get(id);
     if (existing) return existing;
@@ -255,7 +266,7 @@ export async function startServer(options: ServerOptions) {
     const work = (async () => {
       const saved = await registry.find(id);
       if (!saved) return fail(404, "SESSION_NOT_FOUND");
-      return createEntry(saved.projectId, id);
+      return createEntry(saved.projectId, id, undefined, runtimeOverrides);
     })();
     opening.set(id, work);
     try { return await work; } finally { opening.delete(id); }
@@ -646,6 +657,7 @@ export async function startServer(options: ServerOptions) {
         if (!config || typeof config.workspaceRoot !== "string" || typeof config.modelId !== "string" || typeof config.baseURL !== "string" || typeof config.apiKeyEnv !== "string" || typeof config.noAuth !== "boolean" || config.databasePath !== options.databasePath) return fail(400, "INVALID_CONFIG");
         if (config.contextWindow !== undefined && (!Number.isSafeInteger(config.contextWindow) || config.contextWindow <= 0)) return fail(400, "INVALID_CONFIG");
         if (config.maxOutputTokens !== undefined && (!Number.isSafeInteger(config.maxOutputTokens) || config.maxOutputTokens <= 0)) return fail(400, "INVALID_CONFIG");
+        if (config.maxModelCalls !== undefined && (!Number.isSafeInteger(config.maxModelCalls) || config.maxModelCalls <= 0 || config.maxModelCalls > 1000)) return fail(400, "INVALID_CONFIG");
         if (config.autoCompact !== undefined && typeof config.autoCompact !== 'boolean') return fail(400, "INVALID_CONFIG");
         if (body.credential !== undefined && typeof body.credential !== "string") fail(400, "INVALID_CREDENTIAL");
         const hasStoredProviderKey = Boolean(
@@ -654,7 +666,8 @@ export async function startServer(options: ServerOptions) {
         );
         if (!config.noAuth && !hasStoredProviderKey && (typeof body.credential !== "string" || !body.credential)) fail(400, "CREDENTIAL_REQUIRED");
         const projectId = await registry.register(config, body.credential as string | undefined);
-        const entry = config.sessionId ? await open(config.sessionId) : await createEntry(projectId);
+        const runtimeOverrides = config.maxModelCalls !== undefined ? { maxModelCalls: config.maxModelCalls } : undefined;
+        const entry = config.sessionId ? await open(config.sessionId, runtimeOverrides) : await createEntry(projectId, undefined, undefined, runtimeOverrides);
         if (entry.projectId !== projectId) fail(409, "SESSION_PROJECT_MISMATCH");
         return Response.json(snapshot(entry));
       }

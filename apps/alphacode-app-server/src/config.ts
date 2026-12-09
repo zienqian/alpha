@@ -16,6 +16,7 @@ export interface AppConfig {
   interactionMode?: InteractionMode;
   contextWindow?: number;
   maxOutputTokens?: number;
+  maxModelCalls?: number;
   autoCompact?: boolean;
   baseURL: string;
   apiKeyEnv: string;

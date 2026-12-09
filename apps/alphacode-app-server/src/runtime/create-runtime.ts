@@ -401,7 +401,9 @@ export async function createRuntime(config: AppConfig, options: {
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         fileAccess: "host", commandTimeoutMs: null,
         limits: {
-          timeoutMs: undefined, maxModelCalls: null, maxToolCalls: null,
+          timeoutMs: undefined,
+          maxModelCalls: config.maxModelCalls ?? null,
+          maxToolCalls: null,
           maxHistoryMessages: null, maxHistoryBytes: null,
         },
         policy: { decide: async action => {

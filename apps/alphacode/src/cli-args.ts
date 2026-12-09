@@ -6,6 +6,7 @@ import { ConfigurationError } from "@alpha/alphacode-app-server/errors";
 import { isLanguagePreference, type LanguagePreference } from "./i18n/locale";
 
 export type CliCommand = "chat" | "resume" | "exec" | "review" | "doctor";
+export type ExecOutputFormat = "text" | "json" | "stream-json";
 
 export interface ParsedCliArgs {
   readonly command: CliCommand;
@@ -21,8 +22,15 @@ export interface ParsedCliArgs {
   readonly baseURL?: string;
   readonly sessionId?: string;
   readonly json: boolean;
+  readonly outputFormat: ExecOutputFormat;
+  readonly timeoutMs?: number;
+  readonly maxTurns?: number;
+  readonly quiet: boolean;
+  readonly continueSession: boolean;
   readonly outputLastMessage?: string;
   readonly reviewBase?: string;
+  readonly reviewCommit?: string;
+  readonly reviewStaged: boolean;
   readonly attachments: readonly string[];
   readonly positional: readonly string[];
   readonly resume: {
@@ -100,6 +108,58 @@ function validateBaseUrl(value: string): string {
   }
 }
 
+export function parseDurationMs(value: string): number {
+  const trimmed = value.trim().toLowerCase();
+  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(trimmed);
+  if (!match?.[1]) {
+    throw new ConfigurationError("--timeout must be a positive duration such as 30s, 5m, 1500ms, or 90.", {
+      code: "INVALID_TIMEOUT",
+    });
+  }
+  const amount = Number(match[1]);
+  const unit = match[2] ?? "s";
+  const factor = unit === "ms" ? 1 : unit === "s" ? 1000 : unit === "m" ? 60_000 : 3_600_000;
+  const ms = Math.round(amount * factor);
+  if (!Number.isFinite(ms) || ms <= 0 || ms > 86_400_000) {
+    throw new ConfigurationError("--timeout must be between 1ms and 24h.", {
+      code: "INVALID_TIMEOUT",
+    });
+  }
+  return ms;
+}
+
+export function parseMaxTurns(value: string): number {
+  const trimmed = value.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    throw new ConfigurationError("--max-turns must be an integer between 1 and 1000.", {
+      code: "INVALID_MAX_TURNS",
+    });
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 1000) {
+    throw new ConfigurationError("--max-turns must be an integer between 1 and 1000.", {
+      code: "INVALID_MAX_TURNS",
+    });
+  }
+  return parsed;
+}
+
+function validateOutputFormat(value: string, command: CliCommand): ExecOutputFormat {
+  const normalized = value.trim().toLowerCase();
+  if (command === "doctor") {
+    if (normalized === "text" || normalized === "json") return normalized;
+    throw new ConfigurationError("--output-format for doctor must be text or json.", {
+      code: "INVALID_OUTPUT_FORMAT",
+    });
+  }
+  if (normalized === "text" || normalized === "json" || normalized === "stream-json") {
+    return normalized;
+  }
+  throw new ConfigurationError("--output-format must be text, json, or stream-json.", {
+    code: "INVALID_OUTPUT_FORMAT",
+  });
+}
+
 export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let command: CliCommand = "chat";
   let help = false;
@@ -113,9 +173,16 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let permission: PermissionMode | undefined;
   let baseURL: string | undefined;
   let sessionId: string | undefined;
-  let json = false;
+  let explicitJson = false;
+  let explicitOutputFormat: ExecOutputFormat | undefined;
+  let timeoutMs: number | undefined;
+  let maxTurns: number | undefined;
+  let quiet = false;
+  let continueSession = false;
   let outputLastMessage: string | undefined;
   let reviewBase: string | undefined;
+  let reviewCommit: string | undefined;
+  let reviewStaged = false;
   const attachments: string[] = [];
   let resumeLast = false;
   let resumeAll = false;
@@ -208,8 +275,31 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
       attachments.push(requireValue(flag, raw));
       continue;
     }
+    if (arg === "--max-turns" || arg.startsWith("--max-turns=")) {
+      const raw = arg.startsWith("--max-turns=") ? arg.slice(12) : args[++index];
+      maxTurns = parseMaxTurns(requireValue("--max-turns", raw));
+      continue;
+    }
     if ((command === "exec" || command === "review" || command === "doctor") && arg === "--json") {
-      json = true;
+      explicitJson = true;
+      continue;
+    }
+    if ((command === "exec" || command === "review" || command === "doctor") && (arg === "--output-format" || arg.startsWith("--output-format="))) {
+      const raw = arg.startsWith("--output-format=") ? arg.slice(16) : args[++index];
+      explicitOutputFormat = validateOutputFormat(requireValue("--output-format", raw), command);
+      continue;
+    }
+    if ((command === "exec" || command === "review") && (arg === "--timeout" || arg.startsWith("--timeout="))) {
+      const raw = arg.startsWith("--timeout=") ? arg.slice(10) : args[++index];
+      timeoutMs = parseDurationMs(requireValue("--timeout", raw));
+      continue;
+    }
+    if ((command === "exec" || command === "review") && (arg === "-q" || arg === "--quiet")) {
+      quiet = true;
+      continue;
+    }
+    if ((command === "exec" || command === "review") && (arg === "-c" || arg === "--continue")) {
+      continueSession = true;
       continue;
     }
     if ((command === "exec" || command === "review") && (arg === "-o" || arg === "--output-last-message" || arg.startsWith("--output-last-message="))) {
@@ -220,6 +310,15 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     if (command === "review" && (arg === "--base" || arg.startsWith("--base="))) {
       const raw = arg.startsWith("--base=") ? arg.slice(7) : args[++index];
       reviewBase = requireValue("--base", raw);
+      continue;
+    }
+    if (command === "review" && (arg === "--commit" || arg.startsWith("--commit="))) {
+      const raw = arg.startsWith("--commit=") ? arg.slice(9) : args[++index];
+      reviewCommit = requireValue("--commit", raw);
+      continue;
+    }
+    if (command === "review" && arg === "--staged") {
+      reviewStaged = true;
       continue;
     }
     if (command === "resume" && arg === "--last") {
@@ -254,6 +353,31 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     positional.push(arg);
   }
 
+  if (continueSession && sessionId) {
+    throw new ConfigurationError("Specify either --continue or --session, not both.", {
+      code: "EXEC_CONTINUE_CONFLICT",
+    });
+  }
+  if (command === "review") {
+    const targetCount = Number(Boolean(reviewBase)) + Number(Boolean(reviewCommit)) + Number(reviewStaged);
+    if (targetCount > 1) {
+      throw new ConfigurationError("Specify at most one review target flag (--base, --commit, or --staged).", {
+        code: "REVIEW_TARGET_CONFLICT",
+      });
+    }
+  }
+  if (explicitJson && explicitOutputFormat) {
+    const expected = command === "doctor" ? "json" : "stream-json";
+    if (explicitOutputFormat !== expected) {
+      throw new ConfigurationError("Do not combine --json with a conflicting --output-format value.", {
+        code: "INVALID_OUTPUT_FORMAT",
+      });
+    }
+  }
+  const outputFormat: ExecOutputFormat = explicitOutputFormat
+    ?? (explicitJson ? (command === "doctor" ? "json" : "stream-json") : "text");
+  const json = explicitJson || outputFormat === "stream-json" || (command === "doctor" && outputFormat === "json");
+
   let resumeSessionId: string | undefined;
   let remainingPositional = positional;
   if (command === "resume" && !resumeLast && positional.length > 0) {
@@ -275,8 +399,15 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     baseURL,
     sessionId,
     json,
+    outputFormat,
+    timeoutMs,
+    maxTurns,
+    quiet,
+    continueSession,
     outputLastMessage,
     reviewBase,
+    reviewCommit,
+    reviewStaged,
     attachments,
     positional: remainingPositional,
     resume: {

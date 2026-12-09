@@ -296,3 +296,33 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --cwd apps/alphacode-app-server test` — PASS (181/181 tests, 1658 assertions across 37 files)
   - `bun test apps/alphacode/test/cli-batch1.test.tsx apps/alphacode/test/hooks-doctor.test.ts apps/alphacode/test/i18n.test.tsx apps/alphacode/test/architecture.test.ts` — PASS (14/14 tests, 99 assertions across 4 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/slash-palette.test.tsx test/i18n.test.tsx` — PASS (7/7 tests across 2 files)
+
+
+---
+
+## 2026-12-10 03:35 (Asia/Shanghai) — Headless CLI Automation & CI Runner (`alphacode exec` & `alphacode review`)
+
+- **Direction / Category**: CLI Headless Automation, CI/CD Integration & Non-Interactive Ergonomics (`@alpha/alphacode`, `@alpha/alphacode-app-server`, i18n) — rotated to an untouched surface away from Lifecycle Hooks (Run 10), Multi-Agent Teams Control Plane (Run 9), VS Code Extension (Run 8), Web Git Diff Workbench (Run 7), Memory Engine (Run 6), Provider Transport (Run 5), Eval (Run 4), Trace Inspector (Run 3), Context Engineering (Run 2), and Loop Guard (Run 1).
+- **External Inspiration (X / Trending Open-Source Coding Agents)**:
+  - **Claude Code Headless Print Mode (`-p --output-format text|json|stream-json --max-turns`) & Unix Stdin Composition**: Supporting single-document machine-parseable `--output-format json` alongside streaming NDJSON (`--output-format stream-json` / `--json`), composing piped `stdin` together with prompt arguments (`git diff | alphacode exec "summarize risks"`), and enforcing deterministic `--max-turns` budgets.
+  - **Codex CLI `codex exec` & Automated PR Review Workflows**: Adding non-interactive execution timeout guards (`--timeout 30s|5m|90` exiting with POSIX code `124`), chained headless session continuation (`-c` / `--continue`), quiet stderr mode (`-q` / `--quiet`), and read-only-by-default `alphacode review` with `--base`, `--commit`, and `--staged` target selectors.
+- **Bundled Changes**:
+  - **Server & Runtime Turn-Budget Support** ([`apps/alphacode-app-server/src/config.ts`](../apps/alphacode-app-server/src/config.ts), [`apps/alphacode-app-server/src/runtime/create-runtime.ts`](../apps/alphacode-app-server/src/runtime/create-runtime.ts), [`apps/alphacode-app-server/src/server/server.ts`](../apps/alphacode-app-server/src/server/server.ts)):
+    - Added optional `maxModelCalls?: number` to `AppConfig` and wired it into `createCodingAgent`'s `limits.maxModelCalls`.
+    - Validated `config.maxModelCalls` (`1..1000` positive safe integer) in `POST /api/connect` and passed it as a per-session runtime override without persisting it into `projects.json`.
+  - **CLI Flag Parsing, Config & Review Prompts** ([`apps/alphacode/src/cli-args.ts`](../apps/alphacode/src/cli-args.ts), [`apps/alphacode/src/config.ts`](../apps/alphacode/src/config.ts), [`apps/alphacode/src/prompts.ts`](../apps/alphacode/src/prompts.ts)):
+    - Added `ExecOutputFormat` (`text | json | stream-json`), `parseDurationMs` (`ms`/`s`/`m`/`h`/bare seconds, bounded `1ms..24h`), `parseMaxTurns` (`1..1000`), `--output-format`, `--timeout`, `--max-turns` (plus `ALPHACODE_MAX_TURNS`), `-q`/`--quiet`, `-c`/`--continue`, and review target selectors `--commit <sha>` & `--staged` with conflict validation (`--continue` vs `--session`, `--base`/`--commit`/`--staged`, `--json` vs `--output-format`).
+    - Defaulted `alphacode review` to read-only `plan` interaction mode unless `--yolo` / `--permission full` is explicitly requested, and expanded `buildReviewPrompt` to support `--base`, `--commit`, `--staged`, and `scope`.
+  - **Headless Runner, Stdin Composition & Telemetry** ([`apps/alphacode/src/exec.ts`](../apps/alphacode/src/exec.ts), [`apps/alphacode/src/index.tsx`](../apps/alphacode/src/index.tsx)):
+    - Added `composeExecPrompt` and wired non-TTY stdin reading in `exec` so piped input composes cleanly with prompt arguments instead of being dropped.
+    - Wired `-c`/`--continue` in `exec` / `review` to resume the latest workspace session cleanly via `manager.listSessions()` + `manager.openSession(...)`.
+    - Upgraded `runExec` with single-document `ExecJsonReport` (`outputFormat: "json"`), enriched `stream-json` `turn.completed` telemetry (`durationMs`, `timedOut`, `toolSummary`, `approvalsDenied`, `usage` delta), `--timeout` cancellation with grace fallback and exit code `124`, `--quiet` stderr suppression, ordered `tool.start` -> `tool.end` emission for fast single-snapshot terminal tools, and clean `\n\n` separation between consecutive assistant messages in `text` mode.
+  - **Bilingual CLI i18n & Help** ([`apps/alphacode/src/i18n/bootstrap.ts`](../apps/alphacode/src/i18n/bootstrap.ts), [`apps/alphacode/src/i18n/locales/en/cli.json`](../apps/alphacode/src/i18n/locales/en/cli.json), [`apps/alphacode/src/i18n/locales/zh-CN/cli.json`](../apps/alphacode/src/i18n/locales/zh-CN/cli.json), [`apps/alphacode/src/i18n/hard-string-exceptions.json`](../apps/alphacode/src/i18n/hard-string-exceptions.json), [`apps/alphacode/src/i18n/resources.d.ts`](../apps/alphacode/src/i18n/resources.d.ts), [`apps/alphacode/src/i18n/review.json`](../apps/alphacode/src/i18n/review.json)):
+    - Localized all new error codes and updated `en` / `zh-CN` CLI help documentation, regenerated i18n types, and recorded catalog review hashes.
+  - **Tests**: Added [`apps/alphacode/test/exec-automation.test.ts`](../apps/alphacode/test/exec-automation.test.ts) and extended [`apps/alphacode-app-server/test/server.test.ts`](../apps/alphacode-app-server/test/server.test.ts).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server @alpha/alphacode --skip-nx-cache` — PASS (14/14 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-web @alpha/alphacode-app alphacode-vscode @alpha/cloud-brain @alpha/harness-eval` — PASS (15/15 tasks)
+  - `bun test apps/alphacode/test/exec-automation.test.ts apps/alphacode/test/cli-batch1.test.tsx ... apps/alphacode/test/hooks-doctor.test.ts` — PASS (49/49 tests, 402 assertions across 11 files, including 10/10 in `exec-automation.test.ts`)
+  - `bun --cwd apps/alphacode-app-server test` — PASS (182/182 tests, 1667 assertions across 33 files)
