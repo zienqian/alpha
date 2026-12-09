@@ -93,4 +93,19 @@ describe("context usage indicator", () => {
     expect(screen.getByText("压缩失败，已保留上一个可用检查点。")).toBeTruthy();
     expect((screen.getByRole("button", { name: "压缩上下文" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("displays microcompaction pruned tool outputs and saved tokens in the popover", () => {
+    render(
+      <ContextUsageIndicator
+        usage={{
+          ...usage,
+          contextWindow: 100_000,
+          tokens: { system: 1500, tools: 7600, messages: 40900, total: 50000 },
+          microcompaction: { prunedCount: 4, savedTokens: 12_400, before: 62_400, after: 50_000 },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看上下文用量：50%" }));
+    expect(screen.getByText("已折叠 4 条旧工具输出（节省 ~12.4K tokens）")).toBeTruthy();
+  });
 });

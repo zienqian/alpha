@@ -36,6 +36,7 @@
     "compactingAction": "正在压缩…",
     "compactAction": "压缩上下文",
     "compactedDelta": "上次压缩：{{before}} → {{after}}（减少 {{percent}}%）",
+    "microcompacted_other": "已折叠 {{count}} 条旧工具输出（节省 ~{{saved}} tokens）",
     "compactionFailed": "压缩失败，已保留上一个可用检查点。",
     "tierWarning": "接近上限",
     "tierCritical": "即将满载",

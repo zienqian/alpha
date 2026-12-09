@@ -1,7 +1,11 @@
 import { estimateContextTokens, projectContextMessages, projectContextHistory } from '@alpha/adk/core';
-import type { Awaitable, Message, ModelContextPlan, ModelContextRequest, ModelToolInputReference, Plugin } from '@alpha/adk/core';
+import type { Awaitable, Message, ModelContextPlan, ModelContextRequest, ModelToolInputReference, ModelToolResultReference, Plugin } from '@alpha/adk/core';
 import { referenceForMessage } from './references';
+import { resolveMicroPruneConfig, selectMicroPrunedToolResults } from './micro-prune';
+import type { MicroPruneOptions, StickyPrunedEntry } from './micro-prune';
 export { createContextReader, referenceForMessage } from './references';
+export { summarizeToolResultPreview } from './micro-prune';
+export type { MicroPruneOptions } from './micro-prune';
 
 export interface ContextCheckpoint {
   version: 1; id: string; namespace: string; sessionId: string; fingerprint: string;
@@ -13,7 +17,8 @@ export interface ContextStore {
   write(value: ContextCheckpoint, expectedId?: string): Promise<boolean>;
 }
 export type ContextEvent = {
-  type: 'start' | 'end' | 'skip' | 'failed' | 'usage'; reason?: string; before?: number; after?: number;
+  type: 'start' | 'end' | 'skip' | 'failed' | 'usage' | 'microcompact';
+  reason?: string; before?: number; after?: number; prunedCount?: number;
   tokens?: { system: number; tools: number; summary: number; messages: number; total: number };
   inputBudget?: number; maxOutputTokens?: number; automatic?: boolean;
 };
@@ -28,7 +33,10 @@ export interface ContextBeforeCompactEvent {
 }
 export interface ContextOptions {
   namespace: string; sessionId: string; contextWindow?: number; maxOutputTokens?: number;
-  auto?: boolean; store?: ContextStore; onEvent?: (event: ContextEvent) => void;
+  auto?: boolean;
+  /** Zero-cost tool-result microcompaction before invoking LLM summarization. Defaults to true when auto is enabled. */
+  microPrune?: boolean | MicroPruneOptions;
+  store?: ContextStore; onEvent?: (event: ContextEvent) => void;
   /** Invoked right before messages [covered, cutoff) are summarized; errors never block compaction. */
   onBeforeCompact?: (event: ContextBeforeCompactEvent) => Awaitable<void>;
   /** Only reference fields whose exact source is recoverable; failures should return no projections. */
@@ -74,19 +82,26 @@ function boundaries(messages: readonly Message[]): number[] {
 
 export function createContextManager(options: ContextOptions) {
   for (const number of [options.contextWindow, options.maxOutputTokens]) if (number !== undefined && (!Number.isSafeInteger(number) || number <= 0)) fail('CONTEXT_CONFIG_INVALID');
+  const microPruneConfig = resolveMicroPruneConfig(options.microPrune, options.auto);
   let checkpoint: ContextCheckpoint | undefined, persistedId: string | undefined;
+  let stickyPruned = new Map<string, StickyPrunedEntry>(), stickyFingerprint: string | undefined;
   let scale = 1, cooldown = 0;
   const emit = (event: ContextEvent) => { try { options.onEvent?.(event); } catch { /* Observation cannot change execution. */ } };
   async function prepare(request: ModelContextRequest): Promise<ModelContextPlan> {
     const check = () => request.signal.throwIfAborted();
     check();
     const { history, messages, protectedIds } = request;
+    const protectedSet = new Set(protectedIds);
     const inputReferences = await options.toolInputReferences?.(history, request.signal) ?? [];
     check();
     const projectedHistory = projectContextHistory(history, inputReferences);
-    const project = (selected: readonly Message[]) => {
+    const project = (selected: readonly Message[], resultRefs: readonly ModelToolResultReference[] = []) => {
       const ids = new Set(selected.map(message => message.id));
-      return projectContextMessages(selected, inputReferences.filter(input => ids.has(input.assistantId)));
+      return projectContextMessages(
+        selected,
+        inputReferences.filter(input => ids.has(input.assistantId)),
+        resultRefs.filter(output => ids.has(output.messageId) && !protectedSet.has(output.messageId)),
+      );
     };
     const maxOutputTokens = Math.min(options.maxOutputTokens ?? 8192, request.model.metadata?.maxTokens ?? Infinity);
     const knownWindows = [options.contextWindow, request.model.metadata?.contextWindow].filter((n): n is number => n !== undefined);
@@ -104,40 +119,116 @@ export function createContextManager(options: ContextOptions) {
     const valid = checkpoint && checkpoint.fingerprint === fingerprint && checkpoint.coverage <= history.length
       && checkpoint.sourceHash === await hash(history.slice(0, checkpoint.coverage));
     let active = valid ? checkpoint : undefined;
+    const activeSticky: ReadonlyMap<string, StickyPrunedEntry> = stickyFingerprint === fingerprint ? stickyPruned : new Map();
     const keep = (covered: number) => {
       const retained = new Set([...history.slice(covered).map(m => m.id), ...protectedIds]);
       return messages.filter(m => !originalIds.has(m.id) || retained.has(m.id));
     };
-    const count = (covered: number, summary?: string) => estimateContextTokens({ messages: [...system,
-      ...(summary ? [{ role: 'assistant' as const, content: summary }] : []),
-      ...project(keep(covered).filter(m => originalIds.has(m.id)))], tools }, scale);
-    const before = count(active?.coverage ?? 0, active?.summary);
-    const plan = (value: ContextCheckpoint | undefined): ModelContextPlan => {
+    const count = (covered: number, summary?: string, resultRefs: readonly ModelToolResultReference[] = []) => estimateContextTokens({
+      messages: [...system,
+        ...(summary ? [{ role: 'assistant' as const, content: summary }] : []),
+        ...project(keep(covered).filter(m => originalIds.has(m.id)), resultRefs)],
+      tools,
+    }, scale);
+
+    let resultReferences: readonly ModelToolResultReference[] = [];
+    let nextSticky: ReadonlyMap<string, StickyPrunedEntry> = activeSticky;
+    let newlyPrunedCount = 0;
+    let pruneBefore = count(active?.coverage ?? 0, active?.summary);
+    let pruneAfter = pruneBefore;
+
+    if (inputBudget !== undefined && !(request.mode === 'emergency' && options.auto === false)) {
+      const selection = await selectMicroPrunedToolResults({
+        history,
+        covered: active?.coverage ?? 0,
+        protectedIds: protectedSet,
+        stickyPruned: activeSticky,
+        config: microPruneConfig,
+        mode: request.mode,
+        inputBudget,
+        estimateWith: refs => count(active?.coverage ?? 0, active?.summary, refs),
+        referenceFor: message => referenceForMessage(options, message),
+        signal: request.signal,
+      });
+      check();
+      resultReferences = selection.references;
+      nextSticky = selection.nextSticky;
+      newlyPrunedCount = selection.newlyPrunedCount;
+      pruneBefore = selection.beforeTokens;
+      pruneAfter = selection.afterTokens;
+    }
+
+    const before = pruneAfter;
+    const plan = (
+      value: ContextCheckpoint | undefined,
+      planResultRefs: readonly ModelToolResultReference[] = resultReferences,
+      commitSticky: ReadonlyMap<string, StickyPrunedEntry> = nextSticky,
+      emitMicrocompact = false,
+    ): ModelContextPlan => {
       const retained = keep(value?.coverage ?? 0);
+      const retainedIds = new Set(retained.map(message => message.id));
+      const activeResultRefs = planResultRefs.filter(output => retainedIds.has(output.messageId) && !protectedSet.has(output.messageId));
       const summaryMessages = value ? [{ role: 'assistant' as const, content: value.summary }] : [];
       const systemTokens = estimateContextTokens({ messages: system }, scale);
       const toolTokens = estimateContextTokens({ messages: [], tools }, scale);
       const summaryTokens = estimateContextTokens({ messages: summaryMessages }, scale);
-      const messageTokens = estimateContextTokens({ messages: project(retained.filter(m => originalIds.has(m.id))) }, scale);
-      const retainedIds = new Set(retained.map(message => message.id));
-      return { messageIds: retained.map(m => m.id), summary: value?.summary, maxOutputTokens, inputBudget, tokenScale: scale,
+      const messageTokens = estimateContextTokens({ messages: project(retained.filter(m => originalIds.has(m.id)), activeResultRefs) }, scale);
+      return {
+        messageIds: retained.map(m => m.id),
+        summary: value?.summary,
+        maxOutputTokens,
+        inputBudget,
+        tokenScale: scale,
         toolInputReferences: inputReferences.filter(input => retainedIds.has(input.assistantId)),
+        ...(activeResultRefs.length ? { toolResultReferences: activeResultRefs } : {}),
         accept() {
-          check(); checkpoint = value;
-          emit({ type: 'usage', inputBudget, maxOutputTokens, automatic: options.auto !== false && window !== undefined,
-            tokens: { system: systemTokens, tools: toolTokens, summary: summaryTokens, messages: messageTokens,
-              total: systemTokens + toolTokens + summaryTokens + messageTokens } });
-        } };
+          check();
+          checkpoint = value;
+          const prunedSticky = new Map<string, StickyPrunedEntry>();
+          for (const ref of activeResultRefs) {
+            const entry = commitSticky.get(ref.messageId);
+            if (entry) prunedSticky.set(ref.messageId, entry);
+          }
+          stickyPruned = prunedSticky;
+          stickyFingerprint = fingerprint;
+          if (emitMicrocompact && newlyPrunedCount > 0 && pruneAfter < pruneBefore) {
+            emit({
+              type: 'microcompact',
+              reason: request.mode === 'emergency' ? 'emergency_tool_result_pruned' : 'tool_result_pruned',
+              before: pruneBefore,
+              after: pruneAfter,
+              prunedCount: activeResultRefs.length,
+            });
+          }
+          emit({
+            type: 'usage',
+            inputBudget,
+            maxOutputTokens,
+            automatic: options.auto !== false && window !== undefined,
+            prunedCount: activeResultRefs.length,
+            tokens: {
+              system: systemTokens,
+              tools: toolTokens,
+              summary: summaryTokens,
+              messages: messageTokens,
+              total: systemTokens + toolTokens + summaryTokens + messageTokens,
+            },
+          });
+        },
+      };
     };
     if (inputBudget === undefined) {
       if (request.mode !== 'auto') return fail('CONTEXT_WINDOW_UNKNOWN');
-      emit({ type: 'skip', reason: 'unknown_window' }); return plan(active);
+      emit({ type: 'skip', reason: 'unknown_window' }); return plan(active, [], new Map(), false);
     }
     if (request.mode === 'emergency' && options.auto === false) return fail('CONTEXT_LIMIT');
+    if (request.mode === 'emergency' && newlyPrunedCount > 0 && before <= inputBudget) {
+      return plan(active, resultReferences, nextSticky, true);
+    }
     const forced = request.mode !== 'auto';
     if (!forced && (options.auto === false || before < inputBudget * .8 || (cooldown-- > 0 && before <= inputBudget))) {
       if (before > inputBudget) return fail('CONTEXT_LIMIT');
-      return plan(active);
+      return plan(active, resultReferences, nextSticky, newlyPrunedCount > 0);
     }
     const ends = boundaries(history);
     // Keep the newest complete message, all protected anchors, and a soft recent tail.
@@ -146,17 +237,17 @@ export function createContextManager(options: ContextOptions) {
     let cutoff = lastEnd;
     for (const end of forced ? [] : [...ends].reverse()) {
       if (end > lastEnd) continue;
-      if (estimateContextTokens({ messages: project(history.slice(end)) }, scale) <= tailBudget) cutoff = end;
+      if (estimateContextTokens({ messages: project(history.slice(end), resultReferences) }, scale) <= tailBudget) cutoff = end;
       else break;
     }
     const summaryBudget = Math.max(1, Math.floor(Math.min(6000, inputBudget * .08)));
     // Relax only the soft tail if needed; protected groups remain in every projection.
-    while (cutoff < lastEnd && count(cutoff) + summaryBudget > inputBudget * .55) cutoff = ends[ends.indexOf(cutoff) + 1];
+    while (cutoff < lastEnd && count(cutoff, undefined, resultReferences) + summaryBudget > inputBudget * .55) cutoff = ends[ends.indexOf(cutoff) + 1];
     if (cutoff <= (active?.coverage ?? 0)) {
       emit({ type: 'skip', reason: 'nothing_to_compact', before });
       if (before > inputBudget || request.mode === 'emergency') return fail('CONTEXT_LIMIT');
       if (request.mode === 'manual') return fail('CONTEXT_NOTHING_TO_COMPACT');
-      return plan(active);
+      return plan(active, resultReferences, nextSticky, newlyPrunedCount > 0);
     }
     emit({ type: 'start', before });
     try {
@@ -206,20 +297,20 @@ export function createContextManager(options: ContextOptions) {
         summary = next; covered = end;
       }
       if (summary === undefined) return fail('CONTEXT_SUMMARY_INVALID');
-      const after = count(covered, summary);
+      const after = count(covered, summary, resultReferences);
       if (after >= before || after > inputBudget) return fail('CONTEXT_LIMIT');
       const candidate: ContextCheckpoint = { version: 1, id: '', namespace: options.namespace, sessionId: options.sessionId,
         fingerprint, coverage: covered, sourceHash: await hash(history.slice(0, covered)), summary, generation: (active?.generation ?? 0) + 1 };
       candidate.id = await hash(candidate);
       check();
       active = candidate;
-      const prepared = plan(candidate), accept = prepared.accept;
+      const prepared = plan(candidate, resultReferences, nextSticky, false), accept = prepared.accept;
       return { ...prepared, accept() { accept?.(); cooldown = 0; emit({ type: 'end', before, after }); } };
     } catch {
       emit({ type: 'failed', reason: request.signal.aborted ? 'cancelled' : 'compaction_failed', before });
       check(); cooldown = 2;
       if (forced || before > inputBudget) return fail('CONTEXT_COMPACTION_FAILED');
-      return plan(valid ? checkpoint : undefined);
+      return plan(valid ? checkpoint : undefined, resultReferences, nextSticky, newlyPrunedCount > 0);
     }
   }
   return {

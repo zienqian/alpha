@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { createRuntime, sessionNamespace } from '../src/runtime/create-runtime';
 import { createSqliteSessionStore } from '@alpha/adk-session/sqlite';
 import { createSqliteContextStore } from '@alpha/adk-context/sqlite';
 import type { AppConfig } from '../src/config';
-import { textResponse } from './helpers';
+import { textResponse, toolResponse } from './helpers';
 
 test('manual compaction adds no archive turn, survives restart and does not run on idempotent replay', async () => {
   const root = await mkdtemp(join(tmpdir(), 'alpha-context-'));
@@ -63,6 +63,63 @@ test('manual compaction adds no archive turn, survives restart and does not run 
     runtime = await createRuntime(config, { provider });
     await runtime.send('new task');
     expect(requests.findLast(r => r.stream)?.messages.some(m => m.content.includes('SESSION WORK STATE'))).toBe(false);
+  } finally {
+    await runtime.close();
+    expect(dirname(resolve(root))).toBe(resolve(tmpdir()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('runtime microcompaction prunes old large tool outputs and reports telemetry without LLM summarization', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'alpha-micro-'));
+  const cwd = join(root, 'work'); await mkdir(cwd);
+  for (let i = 0; i < 6; i++) {
+    await writeFile(join(cwd, `mod-${i}.txt`), `MODULE-${i}-CONTENT ` + 'abcdefghij'.repeat(650), 'utf8');
+  }
+  const config: AppConfig = {
+    workspaceRoot: cwd,
+    databasePath: join(root, 'session.db'),
+    configDirectory: join(root, 'config'),
+    modelId: 'test',
+    contextWindow: 30000,
+    maxOutputTokens: 1024,
+    baseURL: 'https://offline.invalid/v1',
+    apiKeyEnv: 'UNUSED',
+    noAuth: true,
+    skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+  };
+  const streamRequests: { messages: { role: string; content: string }[] }[] = [];
+  let summaries = 0;
+  let readIndex = 0;
+  const provider = {
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (!body.stream) {
+        if (body.messages[0]?.content?.startsWith('Summarize the session work state')) summaries++;
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'Micro test' } }] });
+      }
+      streamRequests.push(body);
+      const last = body.messages.at(-1);
+      if (last?.role === 'user' && readIndex < 6) {
+        const target = `mod-${readIndex++}.txt`;
+        return toolResponse('read_file', { path: target });
+      }
+      return textResponse('checked');
+    },
+  };
+  const runtime = await createRuntime(config, { provider });
+  try {
+    for (let i = 0; i < 6; i++) {
+      await runtime.send(`read mod-${i}.txt`);
+    }
+    expect(summaries).toBe(0);
+    expect(runtime.contextUsage?.microcompaction).toBeDefined();
+    expect(runtime.contextUsage!.microcompaction!.prunedCount).toBeGreaterThan(0);
+    expect(runtime.contextUsage!.microcompaction!.savedTokens).toBeGreaterThan(0);
+    const lastRequest = streamRequests.at(-1);
+    const toolMsgs = lastRequest?.messages.filter(m => m.role === 'tool') ?? [];
+    expect(toolMsgs.some(m => m.content.includes('[Cleared tool result ('))).toBe(true);
+    expect(toolMsgs.some(m => m.content.includes('MODULE-5-CONTENT'))).toBe(true);
   } finally {
     await runtime.close();
     expect(dirname(resolve(root))).toBe(resolve(tmpdir()));

@@ -47,6 +47,8 @@ export function ContextUsageIndicator({
   const critical = ratio !== undefined && ratio >= 0.9;
   const warning = ratio !== undefined && ratio >= 0.75 && !critical;
   const compaction = usage?.compaction;
+  const microcompaction = usage?.microcompaction;
+  const hasMicrocompaction = Boolean(microcompaction && microcompaction.prunedCount > 0);
   const isCompacting = compaction?.status === "start";
   const hasCompactionDelta = compaction?.status === "end"
     && compaction.before !== undefined
@@ -128,9 +130,17 @@ export function ContextUsageIndicator({
             </p>
           </div>
         )}
-        {(isCompacting || hasCompactionDelta || compaction?.status === "failed" || usage?.inputBudget !== undefined || onCompact) && (
+        {(isCompacting || hasCompactionDelta || hasMicrocompaction || compaction?.status === "failed" || usage?.inputBudget !== undefined || onCompact) && (
           <div className="mt-3 space-y-1.5 border-t border-separator pt-2.5 text-xs leading-[1.45] text-muted-foreground">
             {isCompacting && <p role="status">{t("sessions:context.compacting")}</p>}
+            {hasMicrocompaction && (
+              <p className="font-mono tabular-nums">
+                {t("sessions:context.microcompacted", {
+                  count: microcompaction!.prunedCount,
+                  saved: formatTokens(microcompaction!.savedTokens),
+                })}
+              </p>
+            )}
             {hasCompactionDelta && (
               <p className="font-mono tabular-nums">
                 {t("sessions:context.compactedDelta", {

@@ -112,6 +112,8 @@ export default interface Resources {
       "compactingAction": "Compacting…",
       "compactionFailed": "Compaction failed; previous checkpoint preserved.",
       "messages": "Messages",
+      "microcompacted_one": "Pruned {{count}} old tool output (-{{saved}} tokens)",
+      "microcompacted_other": "Pruned {{count}} old tool outputs (-{{saved}} tokens)",
       "open": "View context usage: {{percent}}",
       "sessionTokens": "{{input}} in · {{output}} out · {{total}} total",
       "sessionTurns_one": "{{count}} turn",

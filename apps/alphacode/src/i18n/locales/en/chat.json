@@ -122,6 +122,9 @@
     "usageSummary": "{{input}} in · {{output}} out · {{total}} total · {{turns}} turns",
     "compaction": "Compacted",
     "compactedDelta": "{{before}} → {{after}} (-{{percent}}%)",
+    "microcompaction": "Micro-pruned",
+    "microcompactedSummary_one": "{{count}} old tool output (-{{saved}} tokens)",
+    "microcompactedSummary_other": "{{count}} old tool outputs (-{{saved}} tokens)",
     "connection": "Server",
     "connected": "Connected",
     "reconnecting": "Reconnecting…"

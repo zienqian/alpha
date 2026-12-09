@@ -52,6 +52,19 @@ export function restoreContext(value: unknown, model: ContextUsage): ContextUsag
       ...(typeof reason === 'string' && reason ? { reason } : {}),
     };
   }
+  const micro = saved.microcompaction;
+  if (
+    micro && typeof micro === 'object'
+    && Number.isSafeInteger(micro.prunedCount) && micro.prunedCount >= 0
+    && Number.isSafeInteger(micro.savedTokens) && micro.savedTokens >= 0
+  ) {
+    extra.microcompaction = {
+      prunedCount: micro.prunedCount,
+      savedTokens: micro.savedTokens,
+      ...(typeof micro.before === 'number' && Number.isSafeInteger(micro.before) && micro.before >= 0 ? { before: micro.before } : {}),
+      ...(typeof micro.after === 'number' && Number.isSafeInteger(micro.after) && micro.after >= 0 ? { after: micro.after } : {}),
+    };
+  }
   return { ...model, ...extra, tokens: { system: tokens.system, tools: tokens.tools,
     ...(tokens.summary === undefined ? {} : { summary: tokens.summary }), messages: tokens.messages, total: tokens.total } };
 }

@@ -33,6 +33,7 @@ export interface ContextUsage {
   maxOutputTokens?: number;
   automatic?: boolean;
   compaction?: { status: 'start' | 'end' | 'skip' | 'failed'; reason?: string; before?: number; after?: number };
+  microcompaction?: { prunedCount: number; savedTokens: number; before?: number; after?: number };
 }
 
 export interface SessionInfo {

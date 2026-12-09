@@ -274,12 +274,27 @@ export async function createRuntime(config: AppConfig, options: {
       },
       onEvent(event) {
         if (event.type === 'usage') {
+          const micro = contextUsage.microcompaction && event.prunedCount !== undefined
+            ? { ...contextUsage.microcompaction, prunedCount: event.prunedCount }
+            : contextUsage.microcompaction;
           contextUsage = {
             ...contextUsage,
             tokens: event.tokens,
             inputBudget: event.inputBudget,
             maxOutputTokens: event.maxOutputTokens,
             automatic: event.automatic,
+            ...(micro ? { microcompaction: micro } : {}),
+          };
+        } else if (event.type === 'microcompact') {
+          const savedDelta = Math.max(0, (event.before ?? 0) - (event.after ?? 0));
+          contextUsage = {
+            ...contextUsage,
+            microcompaction: {
+              prunedCount: event.prunedCount ?? 0,
+              savedTokens: (contextUsage.microcompaction?.savedTokens ?? 0) + savedDelta,
+              ...(event.before !== undefined ? { before: event.before } : {}),
+              ...(event.after !== undefined ? { after: event.after } : {}),
+            },
           };
         } else if (event.type !== 'skip') {
           contextUsage = {

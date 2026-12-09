@@ -55,6 +55,18 @@ export function buildStatusCard(
     rows.push({ label: t("chat:status.breakdown"), value: parts, tone: "muted" });
   }
 
+  const micro = state.contextUsage?.microcompaction;
+  if (micro && micro.prunedCount > 0) {
+    rows.push({
+      label: t("chat:status.microcompaction"),
+      value: t("chat:status.microcompactedSummary", {
+        count: micro.prunedCount,
+        saved: formatTokens(micro.savedTokens),
+      }),
+      tone: "muted",
+    });
+  }
+
   const compaction = state.contextUsage?.compaction;
   if (compaction?.status === "end" && compaction.before !== undefined && compaction.after !== undefined) {
     const percent = compaction.before > 0

@@ -121,6 +121,8 @@
     "usageSummary": "输入 {{input}} · 输出 {{output}} · 合计 {{total}} · {{turns}} 轮",
     "compaction": "已压缩",
     "compactedDelta": "{{before}} → {{after}}（减少 {{percent}}%）",
+    "microcompaction": "微压缩",
+    "microcompactedSummary_other": "已折叠 {{count}} 条旧工具输出（-{{saved}} tokens）",
     "connection": "本地服务",
     "connected": "已连接",
     "reconnecting": "正在重连…"

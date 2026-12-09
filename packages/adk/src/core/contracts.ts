@@ -163,6 +163,13 @@ export interface ModelToolInputReference {
   readonly field: string;
   readonly reference: string;
 }
+/** Explicit model-only projection for large historical tool results. The host guarantees the reference can recover the exact result. */
+export interface ModelToolResultReference {
+  readonly messageId: string;
+  readonly reference: string;
+  /** Optional bounded single-line metadata summary (e.g. tool name, byte size, status). */
+  readonly preview?: string;
+}
 export interface ModelContextPlan {
   readonly messageIds: readonly string[];
   readonly summary?: string;
@@ -170,6 +177,7 @@ export interface ModelContextPlan {
   readonly inputBudget?: number;
   readonly tokenScale?: number;
   readonly toolInputReferences?: readonly ModelToolInputReference[];
+  readonly toolResultReferences?: readonly ModelToolResultReference[];
   /** Called only after kernel validation and cancellation checks. */
   readonly accept?: () => void;
 }

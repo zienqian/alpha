@@ -326,3 +326,36 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-web @alpha/alphacode-app alphacode-vscode @alpha/cloud-brain @alpha/harness-eval` — PASS (15/15 tasks)
   - `bun test apps/alphacode/test/exec-automation.test.ts apps/alphacode/test/cli-batch1.test.tsx ... apps/alphacode/test/hooks-doctor.test.ts` — PASS (49/49 tests, 402 assertions across 11 files, including 10/10 in `exec-automation.test.ts`)
   - `bun --cwd apps/alphacode-app-server test` — PASS (182/182 tests, 1667 assertions across 33 files)
+
+
+---
+
+## 2026-12-10 04:05 (Asia/Shanghai) — ADK Context Pipeline: Zero-Cost Tool-Result Microcompaction, Recoverable `context://` Pointers & Telemetry
+
+- **Direction / Category**: ADK Core Microkernel & Context Pipeline (`@alpha/adk`, `@alpha/adk-context`, `@alpha/alphacode-app-server`, `@alpha/alphacode-web`, `@alpha/alphacode`, i18n) — rotated away from Headless CLI Automation (Run 11), Lifecycle Hooks (Run 10), Multi-Agent Teams Control Plane (Run 9), VS Code Extension (Run 8), Web Git Diff Workbench (Run 7), Memory Engine (Run 6), Provider Transport (Run 5), and Eval (Run 4).
+- **External Inspiration (X / Trending Open-Source Coding Agents)**:
+  - **Claude Code Multi-Tier Context Pipeline & Microcompaction**: Pruning stale, oversized historical tool results (`read_file`, `run_command`, `search_files`) with zero LLM cost before invoking lossy full-session summarization, preserving recent working memory and avoiding premature context amnesia / context rot.
+  - **Prompt-Cache Prefix Stability & Lossless `context://` Offloading (OpenCode / Anthropic Context Engineering)**: Applying read-only, oldest-first, monotonically sticky tool-result projections with SHA-256-verified `context://.../message/<id>?sha256=...` pointers and structured single-line metadata previews so prompt-cache prefixes stay byte-stable and the agent can always recover exact content via `read_context`.
+- **Bundled Changes**:
+  - **ADK Core Read-Only Tool-Result Projection** ([`packages/adk/src/core/contracts.ts`](../packages/adk/src/core/contracts.ts), [`packages/adk/src/core/index.ts`](../packages/adk/src/core/index.ts), [`packages/adk/src/core/model-context.ts`](../packages/adk/src/core/model-context.ts), [`packages/adk/src/core/internal/prepare-context.ts`](../packages/adk/src/core/internal/prepare-context.ts)):
+    - Added `ModelToolResultReference` (`messageId`, `reference`, bounded single-line `preview`) and optional `ModelContextPlan.toolResultReferences` without expanding `@alpha/adk/core`'s runtime export surface.
+    - Extended `projectContextHistory` and `projectContextMessages` with strict kernel validation (verifying `toolResult` role, unique `messageId`, safe `reference` and control-char-free `preview`) while preserving canonical history and Anthropic `assistant.continuation` blocks untouched.
+    - Enforced in `prepareContext` that `toolResultReferences` can never prune kernel-protected messages (`protectedIds`, including the latest complete tool batch).
+  - **ADK Context Two-Stage Micro-Prune-First Pipeline** ([`packages/adk-context/src/micro-prune.ts`](../packages/adk-context/src/micro-prune.ts), [`packages/adk-context/src/index.ts`](../packages/adk-context/src/index.ts)):
+    - Implemented `MicroPruneOptions` (default enabled when `auto !== false`), `resolveMicroPruneConfig`, `summarizeToolResultPreview` (extracting safe single-line metadata for AlphaCode JSON tool envelopes and plain text), and `selectMicroPrunedToolResults`.
+    - Added prefix-stable sticky pruning (`triggerRatio: 0.6`, `targetRatio: 0.5`, `minBytes: 1024`, `keepRecentToolResults: 4`) committed strictly inside `plan.accept()`, generating recoverable `context://` message references verified against SHA-256.
+    - Upgraded `createContextManager` to run zero-cost micro-pruning before LLM summarization (skipping LLM summarization when context returns to the safe band) and added emergency `CONTEXT_LENGTH_EXCEEDED` lossless micro-prune recovery targeting a meaningful payload reduction before falling back to summarization.
+    - Emitted structured `microcompact` (`before`, `after`, `prunedCount`, `reason`) and `usage.prunedCount` events.
+  - **App Server Telemetry, Persistence & Web/CLI UX** ([`apps/alphacode-app-server/src/chat/contracts.ts`](../apps/alphacode-app-server/src/chat/contracts.ts), [`apps/alphacode-app-server/src/runtime/context-usage.ts`](../apps/alphacode-app-server/src/runtime/context-usage.ts), [`apps/alphacode-app-server/src/runtime/create-runtime.ts`](../apps/alphacode-app-server/src/runtime/create-runtime.ts), [`apps/alphacode-web/src/features/sessions/api.ts`](../apps/alphacode-web/src/features/sessions/api.ts), [`apps/alphacode-web/src/features/sessions/context-usage.tsx`](../apps/alphacode-web/src/features/sessions/context-usage.tsx), [`apps/alphacode/src/ui/local-cards.ts`](../apps/alphacode/src/ui/local-cards.ts), plus `en`/`zh-CN` catalogs, `resources.d.ts`, and `review.json`):
+    - Added `ContextUsage.microcompaction` (`prunedCount`, `savedTokens`, `before`, `after`), wired live event accumulation and `prunedCount` sync in `createRuntime`, and validated/restored it in `restoreContext`.
+    - Surfaced pruned tool output count and saved tokens in the Web Context Meter popover and CLI `/status` card with bilingual `en` & `zh-CN` pluralized copy.
+  - **Tests**: Added [`packages/adk/test/result-references.test.js`](../packages/adk/test/result-references.test.js) and [`packages/adk-context/test/micro-prune.test.js`](../packages/adk-context/test/micro-prune.test.js); extended [`apps/alphacode-app-server/test/context-management.test.ts`](../apps/alphacode-app-server/test/context-management.test.ts), [`apps/alphacode-app-server/test/context-usage.test.ts`](../apps/alphacode-app-server/test/context-usage.test.ts), [`apps/alphacode-web/test/context-usage.test.tsx`](../apps/alphacode-web/test/context-usage.test.tsx), and [`apps/alphacode/test/status-bar.test.tsx`](../apps/alphacode/test/status-bar.test.tsx).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/adk @alpha/adk-context @alpha/alphacode-app-server @alpha/alphacode-web @alpha/alphacode --skip-nx-cache` — PASS (21/21 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/coding-agent @alpha/harness-eval @alpha/cloud-brain @alpha/alphacode-app alphacode-vscode` — PASS (15/15 tasks)
+  - `bun --bun run nx run @alpha/adk:test --skip-nx-cache` — PASS (121/121 tests across 13 files)
+  - `bun --bun run nx run @alpha/adk-context:test --skip-nx-cache` — PASS (22/22 tests, 130 assertions across 3 files)
+  - `bun --cwd apps/alphacode-app-server test` — PASS (183/183 tests, 1676 assertions across 33 files)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/context-usage.test.tsx test/i18n.test.tsx test/app.test.tsx test/session-chat.test.tsx` — PASS (47/47 tests across 4 files)
+  - `bun test apps/alphacode/test/status-bar.test.tsx apps/alphacode/test/i18n.test.tsx apps/alphacode/test/cli-batch1.test.tsx` — PASS (13/13 tests, 146 assertions across 3 files)

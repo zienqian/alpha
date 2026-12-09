@@ -1,5 +1,5 @@
 import type { GenerateInput, Message as ProviderMessage } from '@alpha/provider';
-import type { Message, ModelToolInputReference } from './contracts';
+import type { Message, ModelToolInputReference, ModelToolResultReference } from './contracts';
 import { ensure } from './internal/errors';
 
 /** Conservative UTF-8 estimate, not a tokenizer. Scale only increases from observed usage. */
@@ -8,9 +8,20 @@ export function estimateContextTokens(input: Pick<GenerateInput, 'messages' | 't
   return Math.ceil((input.messages.reduce((n, m) => n + 16 + count(m), 0) + (input.tools?.length ? 32 + count(input.tools) : 0)) * scale);
 }
 
+/** Format the model-only placeholder used for micro-pruned historical tool results. */
+export function formatToolResultPlaceholder(reference: string, preview?: string): string {
+  return preview
+    ? `[Cleared tool result (${preview}). Use read_context with ${reference} to inspect exact content.]`
+    : `[Cleared tool result: ${reference}]`;
+}
+
 /** Does not validate history; the kernel validates before using this projection. */
-export function projectContextMessages(messages: readonly Message[], references?: readonly ModelToolInputReference[]): ProviderMessage[] {
-  return projectContextHistory(messages, references).flatMap((m): ProviderMessage[] => {
+export function projectContextMessages(
+  messages: readonly Message[],
+  references?: readonly ModelToolInputReference[],
+  resultReferences?: readonly ModelToolResultReference[],
+): ProviderMessage[] {
+  return projectContextHistory(messages, references, resultReferences).flatMap((m): ProviderMessage[] => {
     if (m.role === 'custom') return [];
     if (m.role === 'user') return [{ role: 'user', content: m.content }];
     if (m.role === 'toolResult') return [{ role: 'tool', toolCallId: m.callId, content: m.content }];
@@ -21,9 +32,13 @@ export function projectContextMessages(messages: readonly Message[], references?
 }
 
 /** Never edits canonical history, call identities, outcomes, or opaque provider continuations. */
-export function projectContextHistory(messages: readonly Message[], references: readonly ModelToolInputReference[] = []): readonly Message[] {
-  ensure(Array.isArray(references), 'MODEL_PROTOCOL');
-  if (!references.length) return messages;
+export function projectContextHistory(
+  messages: readonly Message[],
+  references: readonly ModelToolInputReference[] = [],
+  resultReferences: readonly ModelToolResultReference[] = [],
+): readonly Message[] {
+  ensure(Array.isArray(references) && Array.isArray(resultReferences), 'MODEL_PROTOCOL');
+  if (!references.length && !resultReferences.length) return messages;
   const originals = new Map(messages.map(message => [message.id, message]));
   const changes = new Map<string, Map<string, Map<string, string>>>();
   for (const input of references) {
@@ -40,7 +55,21 @@ export function projectContextHistory(messages: readonly Message[], references: 
     ensure(!fields.has(input.field), 'MODEL_PROTOCOL');
     fields.set(input.field, input.reference); calls.set(input.callId, fields); changes.set(input.assistantId, calls);
   }
+  const resultChanges = new Map<string, string>();
+  for (const output of resultReferences) {
+    ensure(output && typeof output.messageId === 'string'
+      && typeof output.reference === 'string' && output.reference.length > 0 && output.reference.length <= 4096 && !/[\s<>]/.test(output.reference), 'MODEL_PROTOCOL');
+    ensure(output.preview === undefined || (typeof output.preview === 'string' && output.preview.length <= 512 && !/[\p{Cc}\p{Cs}]/u.test(output.preview)), 'MODEL_PROTOCOL');
+    const target = originals.get(output.messageId);
+    ensure(target?.role === 'toolResult', 'MODEL_PROTOCOL');
+    ensure(!resultChanges.has(output.messageId), 'MODEL_PROTOCOL');
+    resultChanges.set(output.messageId, formatToolResultPlaceholder(output.reference, output.preview?.trim() || undefined));
+  }
   return messages.map(message => {
+    if (message.role === 'toolResult') {
+      const replacement = resultChanges.get(message.id);
+      return replacement === undefined ? message : { ...message, content: replacement };
+    }
     const calls = changes.get(message.id);
     if (!calls || message.role !== 'assistant') return message;
     return { ...message, toolCalls: message.toolCalls.map(call => {

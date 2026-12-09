@@ -71,11 +71,13 @@ test("buildStatusCard includes compaction savings row when context was compacted
         windowSource: "configuration",
         tokens: { system: 1000, tools: 2000, summary: 1500, messages: 5500, total: 10_000 },
         compaction: { status: "end", before: 50_000, after: 10_000 },
+        microcompaction: { prunedCount: 3, savedTokens: 14_200, before: 24_200, after: 10_000 },
       },
     } as never,
   );
   expect(card.kind).toBe("card");
   if (card.kind === "card") {
     expect(card.rows?.some(r => r.label === "Compacted" && r.value.includes("50K → 10K (-80%)"))).toBe(true);
+    expect(card.rows?.some(r => r.label === "Micro-pruned" && r.value.includes("3 old tool outputs (-14.2K tokens)"))).toBe(true);
   }
 });

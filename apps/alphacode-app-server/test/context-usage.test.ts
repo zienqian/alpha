@@ -22,8 +22,16 @@ test("validates window overrides and ignores invalid restored aggregates", () =>
     modelId: "custom",
     tokens: { system: 1, tools: 2, summary: 4, messages: 3, total: 10 },
     compaction: { status: "end", before: 1200, after: 400, reason: "manual" },
+    microcompaction: { prunedCount: 3, savedTokens: 8400, before: 12_000, after: 3600 },
   }, model);
   expect(restoredWithCompaction.compaction).toEqual({ status: "end", before: 1200, after: 400, reason: "manual" });
+  expect(restoredWithCompaction.microcompaction).toEqual({ prunedCount: 3, savedTokens: 8400, before: 12_000, after: 3600 });
+  const restoredWithInvalidMicro = restoreContext({
+    modelId: "custom",
+    tokens: { system: 1, tools: 2, messages: 3, total: 6 },
+    microcompaction: { prunedCount: -1, savedTokens: 100 },
+  }, model);
+  expect(restoredWithInvalidMicro.microcompaction).toBeUndefined();
 });
 
 test("counts raw tool definitions and results without retaining payload contents", () => {

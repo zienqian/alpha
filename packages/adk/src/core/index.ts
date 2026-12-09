@@ -8,5 +8,5 @@ export type {
   Plugin, PluginAPI, PreparedTool, PromptOptions, RunBoundary, RunHistory, RunPlan,
   RunRequest, RunSnapshot, RunContext, RunResult, RunStatus,
   Tool, ToolContext, ToolExecution, ToolInfo, ToolResultMessage, Usage, ValidatedCall,
-  ModelContextRequest, ModelContextPlan, ModelContextProvider, ModelToolInputReference,
+  ModelContextRequest, ModelContextPlan, ModelContextProvider, ModelToolInputReference, ModelToolResultReference,
 } from './contracts';

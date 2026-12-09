@@ -36,6 +36,8 @@
     "compactingAction": "Compacting…",
     "compactAction": "Compact context",
     "compactedDelta": "Last compaction: {{before}} → {{after}} (-{{percent}}%)",
+    "microcompacted_one": "Pruned {{count}} old tool output (-{{saved}} tokens)",
+    "microcompacted_other": "Pruned {{count}} old tool outputs (-{{saved}} tokens)",
     "compactionFailed": "Compaction failed; previous checkpoint preserved.",
     "tierWarning": "Approaching limit",
     "tierCritical": "Nearly full",
