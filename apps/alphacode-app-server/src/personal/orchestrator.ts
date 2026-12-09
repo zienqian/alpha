@@ -17,6 +17,7 @@ import {
   allocateTaskWorkspace,
   cleanupTaskWorktree,
   hasWorktreeChanges,
+  listWorktreeChangedFiles,
   mergeTaskWorktree,
 } from "./worktree";
 
@@ -157,6 +158,7 @@ export function createPersonalOrchestrator(options: {
     options.onChanged?.();
 
     let runtime: ChatRuntime | undefined;
+    let streamBuffer = "";
     let lastAssistantText = "";
     let lastOutputRef: string | undefined;
 
@@ -164,6 +166,9 @@ export function createPersonalOrchestrator(options: {
       const resolved = await options.resolveBaseConfig(initialTask.projectId);
       const executionConfig: AppConfig = {
         ...resolved.config,
+        // Keep background Worker sessions isolated from the user's main sessions.db
+        // so invisible Alfi workers never pollute the Projects sidebar with empty sessions.
+        databasePath: `${options.databasePath}.workers.db`,
         workspaceRoot: initialTask.worktreePath ?? initialTask.workspaceRoot,
         permissionMode: initialTask.isolationMode === "shared_readonly" ? "auto" : "full",
         interactionMode: initialTask.isolationMode === "shared_readonly" ? "plan" : "default",
@@ -233,9 +238,11 @@ export function createPersonalOrchestrator(options: {
       const unsubscribe = runtime.subscribe(event => {
         worker.lastActivityAt = Date.now();
         if (event.type === "assistant.delta") {
-          lastAssistantText += event.text;
+          streamBuffer += event.text;
         } else if (event.type === "assistant.commit") {
-          lastAssistantText = event.text;
+          const committed = event.text.trim();
+          if (committed) lastAssistantText = committed;
+          streamBuffer = "";
         }
         if (event.type === "tool.end" && event.tool.status === "succeeded" && event.tool.path) {
           lastOutputRef = event.tool.path;
@@ -256,10 +263,29 @@ export function createPersonalOrchestrator(options: {
 
       if (worker.aborted || closed) return;
 
-      const summary = lastAssistantText.trim().slice(0, 1200) || `已完成「${initialTask.title}」。`;
+      let capturedSummary = lastAssistantText.trim() || streamBuffer.trim();
+      if (!capturedSummary && runtime) {
+        const lastAssistantMessage = [...runtime.messages]
+          .reverse()
+          .find(msg => msg.role === "assistant" && msg.text.trim().length > 0);
+        if (lastAssistantMessage) capturedSummary = lastAssistantMessage.text.trim();
+      }
+
       if (initialTask.isolationMode === "git_worktree" && initialTask.worktreePath && initialTask.worktreeBranch) {
         const changed = await hasWorktreeChanges(initialTask.worktreePath, initialTask.baseCommit);
         if (changed) {
+          const changedFiles = await listWorktreeChangedFiles(initialTask.worktreePath, initialTask.baseCommit);
+          const fileListText = changedFiles.length > 0
+            ? changedFiles.slice(0, 5).map(file => `\`${file}\``).join("、") + (changedFiles.length > 5 ? ` 等 ${changedFiles.length} 个文件` : "")
+            : "";
+          const summary = capturedSummary
+            ? capturedSummary.slice(0, 1200)
+            : fileListText
+              ? `已完成「${initialTask.title}」，主要改动了 ${fileListText}。`
+              : `已完成「${initialTask.title}」。`;
+          const storedSummary = fileListText && !summary.includes(changedFiles[0] ?? "")
+            ? `${summary}\n改动文件：${changedFiles.join(", ")}`
+            : summary;
           const confirm: PersonalPendingConfirm = {
             id: randomUUID(),
             taskId: initialTask.id,
@@ -274,8 +300,8 @@ export function createPersonalOrchestrator(options: {
           const updated = options.store.updateTask(initialTask.id, {
             status: "waiting_confirm",
             pendingConfirm: confirm,
-            resultSummary: summary,
-            outputRef: lastOutputRef ?? null,
+            resultSummary: storedSummary.slice(0, 1600),
+            outputRef: lastOutputRef ?? changedFiles[0] ?? null,
           });
           options.onChanged?.();
           if (updated) {
@@ -294,6 +320,7 @@ export function createPersonalOrchestrator(options: {
         });
       }
 
+      const summary = capturedSummary.slice(0, 1200) || `已完成「${initialTask.title}」。`;
       const done = options.store.updateTask(initialTask.id, {
         status: "completed",
         pendingConfirm: null,
@@ -302,7 +329,8 @@ export function createPersonalOrchestrator(options: {
       });
       options.onChanged?.();
       if (done) {
-        const fileHint = done.outputRef ? `（文件：${basename(done.outputRef)}）` : "";
+        const outputName = done.outputRef ? basename(done.outputRef) : "";
+        const fileHint = outputName && !summary.includes(outputName) ? `（[${outputName}](${outputName})）` : "";
         options.onEvent?.({
           kind: "completed",
           task: done,

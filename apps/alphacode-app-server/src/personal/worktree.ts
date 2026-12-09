@@ -102,6 +102,29 @@ export async function hasWorktreeChanges(worktreePath: string, baseCommit?: stri
   return false;
 }
 
+export async function listWorktreeChangedFiles(worktreePath: string, baseCommit?: string): Promise<string[]> {
+  const files = new Set<string>();
+  const status = await runGit(worktreePath, ["status", "--porcelain"]);
+  if (status.exitCode === 0) {
+    for (const rawLine of status.stdout.split(/\r?\n/)) {
+      if (rawLine.length < 4) continue;
+      const entry = rawLine.slice(3).trim();
+      const target = entry.includes(" -> ") ? entry.split(" -> ").at(-1)?.trim() : entry;
+      if (target) files.add(target.replace(/^"|"$/g, ""));
+    }
+  }
+  if (baseCommit) {
+    const diff = await runGit(worktreePath, ["diff", "--name-only", baseCommit]);
+    if (diff.exitCode === 0) {
+      for (const line of diff.stdout.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed) files.add(trimmed);
+      }
+    }
+  }
+  return [...files].slice(0, 12);
+}
+
 export async function mergeTaskWorktree(input: {
   workspaceRoot: string;
   worktreePath: string;

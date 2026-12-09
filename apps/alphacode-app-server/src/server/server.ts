@@ -37,6 +37,9 @@ import { createMemoryRoutes } from "./memory";
 import { createProviderRoutes } from "./providers";
 import { createPersonalRoutes } from "./personal";
 import { createPersonalService } from "../personal/router";
+import { createTeamRoutes } from "./teams";
+import { createTeamsService, type TeamsService } from "../teams/coordinator";
+import type { GhBridge } from "../teams/gh-bridge";
 import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
 import { globalConfigDirectory } from "../global-config";
@@ -85,6 +88,8 @@ export interface ServerOptions {
   personalProvider?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   /** Optional fetch override for Personal Agent Connectors offline testing. */
   personalConnectorFetch?: typeof fetch;
+  /** Optional gh CLI bridge override for Agent Teams offline testing. */
+  teamsGhBridge?: GhBridge;
 }
 
 export async function startServer(options: ServerOptions) {
@@ -136,6 +141,7 @@ export async function startServer(options: ServerOptions) {
     service: memoryService,
     onChanged: changed,
   });
+  const teamsServiceRef: { current?: TeamsService } = {};
   const personalService = createPersonalService({
     instanceId,
     databasePath: options.databasePath,
@@ -146,7 +152,31 @@ export async function startServer(options: ServerOptions) {
     trace,
     providerOverride: options.personalProvider,
     connectorFetch: options.personalConnectorFetch,
+    teamsService: () => teamsServiceRef.current,
     onChanged: changed,
+  });
+  const teamsService = createTeamsService({
+    instanceId,
+    databasePath: options.databasePath,
+    directory: options.directory,
+    configDirectory: options.configDirectory,
+    registry,
+    memoryService,
+    trace,
+    providerOverride: options.personalProvider,
+    ghBridge: options.teamsGhBridge,
+    onChannelNotice: notice => {
+      personalService.pushNotice(
+        notice.message,
+        `团队频道「${notice.room.title}」(roomId=${notice.room.id}, kind=${notice.kind}${notice.room.ghPrNumber ? `, pr=#${notice.room.ghPrNumber}` : ""})`,
+      );
+    },
+    onChanged: changed,
+  });
+  teamsServiceRef.current = teamsService;
+  const teamRoutes = createTeamRoutes({
+    service: teamsService,
+    stream: (read, signal) => stream(read, signal),
   });
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
@@ -553,6 +583,10 @@ export async function startServer(options: ServerOptions) {
         if (path.endsWith("/events")) server.timeout(request, 0);
         return personalRoutes(request, url);
       }
+      if (path.startsWith("/api/teams/")) {
+        if (path.endsWith("/events")) server.timeout(request, 0);
+        return teamRoutes(request, url);
+      }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
         revision: options.revision, managed: Boolean(options.updateStatus), updateStatus: options.updateStatus?.() });
       if (path === "/api/server/update" && request.method === "POST" && options.onUpdateRequest) {
@@ -938,6 +972,7 @@ export async function startServer(options: ServerOptions) {
   } catch (error) {
     detachTrace();
     for (const entry of entries.values()) { entry.unsubscribe(); await entry.chat.close(); }
+    await teamsService.close();
     await personalService.close();
     await memoryService.close();
     await registry.close();
@@ -963,7 +998,7 @@ export async function startServer(options: ServerOptions) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
-  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && [...entries.values()].every(entry => {
+  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
@@ -982,6 +1017,7 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
       }
       await Promise.all([...running]);
+      await teamsService.close();
       await personalService.close();
       await memoryService.close();
       for (const entry of entries.values()) entry.unsubscribe();

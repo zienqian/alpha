@@ -1,8 +1,11 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Folder, Plus, Search, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { Folder, Hash, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
+import type { TeamsStateView } from "@/features/teams/api";
+import { TeamAvatar } from "@/features/teams/team-avatar";
+import { cn } from "@/lib/utils";
 import { useSessionCompletions } from "./use-session-completions";
 import { sessionErrorMessage } from "@/features/sessions/api";
 import { SessionSearch } from "@/features/sessions/session-search";
@@ -42,12 +45,20 @@ interface SessionSidebarProps {
   onOpenSettings: () => void;
   settingsActive: boolean;
   onAddToCanvas?: (id: string) => void;
+  teamsState?: TeamsStateView | null;
+  activeChannelId?: string;
+  activeEmployeeId?: string;
+  onActivateTeams?: () => void;
+  onOpenChannel?: (roomId: string) => void;
+  onDeleteChannel?: (roomId: string) => Promise<void> | void;
+  onOpenEmployee?: (employeeId: string) => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (activeChannelId || activeEmployeeId ? "channels" : "projects"));
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchReturnTarget = useRef<HTMLButtonElement | null>(null);
@@ -67,6 +78,10 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       folderFocusRequest.current = null;
     }
   }, [compact]);
+
+  useEffect(() => {
+    if (activeChannelId || activeEmployeeId) setSidebarTab("channels");
+  }, [activeChannelId, activeEmployeeId]);
 
   useEffect(() => {
     if (!activeFolderId) return;
@@ -144,11 +159,17 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         <SidebarContent className="items-center gap-1.5 px-1.5 py-2.5 group-data-[collapsible=icon]:overflow-y-auto" style={{ scrollbarGutter: "auto", scrollbarWidth: "none" }}>
           <div className="rail-divider" />
           <nav aria-label={t("workspace:folders")} className="flex flex-col gap-1.5">
+            {onOpenChannel && <Tooltip><TooltipTrigger asChild>
+              <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+                aria-label={t("workspace:teamsTabChannels")}
+                data-active={Boolean(activeChannelId || activeEmployeeId)}
+                onClick={() => { setSidebarTab("channels"); onActivateTeams?.(); setOpen(true); }}><Hash aria-hidden="true" /></Button>
+            </TooltipTrigger><TooltipContent side="right">{t("workspace:teamsTabChannels")}</TooltipContent></Tooltip>}
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {folders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:folder", { name: folder.name })} aria-expanded={false}
-                data-active={!alfiActive && !skillsActive && !settingsActive && activeFolderId === folder.id}
-                onClick={() => { folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
+                data-active={!alfiActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id}
+                onClick={() => { setSidebarTab("projects"); folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{folder.name}</TooltipContent></Tooltip>)}
             {error && <Tooltip><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("sessions:retryList")} disabled={refreshing} onClick={onRefresh}><RefreshCw aria-hidden="true" /></Button>
@@ -183,8 +204,123 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           </Button>}
         </div>
       </SidebarHeader>
-      <SidebarContent className="relative overflow-hidden pt-3">
+      <SidebarContent className="relative overflow-hidden pt-2.5">
+        {onOpenChannel && (
+          <div className="px-(--sidebar-inset) pb-2">
+            <div className="grid grid-cols-2 gap-0.5 rounded-[9px] bg-(--sidebar-hover) p-0.5" role="group">
+              <button
+                type="button"
+                aria-pressed={sidebarTab === "projects"}
+                onClick={() => setSidebarTab("projects")}
+                className={cn(
+                  "flex h-6.5 items-center justify-center rounded-[7px] text-xs font-medium transition-colors",
+                  sidebarTab === "projects"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-(--sidebar-muted) hover:text-sidebar-foreground",
+                )}
+              >
+                {t("workspace:teamsTabProjects")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={sidebarTab === "channels"}
+                onClick={() => { setSidebarTab("channels"); onActivateTeams?.(); }}
+                className={cn(
+                  "flex h-6.5 items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium transition-colors",
+                  sidebarTab === "channels"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-(--sidebar-muted) hover:text-sidebar-foreground",
+                )}
+              >
+                <span>{t("workspace:teamsTabChannels")}</span>
+                {(teamsState?.openPrCount ?? 0) > 0 && (
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
         <ScrollArea type="auto" className="sidebar-scroll-fade min-h-0 flex-1" viewportClassName="[&>div]:block!" scrollbarClassName="w-1.5 border-0">
+        {sidebarTab === "channels" && onOpenChannel ? (
+          <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
+            <SidebarGroupContent className="space-y-3">
+              {teamsState && teamsState.channelGroups.length > 0 ? (
+                teamsState.channelGroups.map(group => (
+                  <div key={group.projectId ?? group.name} className="space-y-0.5">
+                    <div className="px-2.5 py-1 text-[11px] font-medium text-(--sidebar-muted)">{group.name}</div>
+                    {group.channels.map(ch => (
+                      <div key={ch.id} className="group/channel relative flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => { onOpenChannel(ch.id); setOpenMobile(false); }}
+                          aria-current={activeChannelId === ch.id ? "page" : undefined}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground",
+                            onDeleteChannel && "pe-8",
+                          )}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <span className="text-(--sidebar-muted)">#</span>
+                            <span className="truncate">{ch.title}</span>
+                          </span>
+                          {ch.status === "running" ? (
+                            <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-(--sidebar-muted) group-hover/channel:opacity-0" />
+                          ) : ch.ghPrNumber ? (
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-emerald-600 group-hover/channel:opacity-0 dark:text-emerald-400">
+                              #{ch.ghPrNumber}
+                            </span>
+                          ) : null}
+                        </button>
+                        {onDeleteChannel && (
+                          <button
+                            type="button"
+                            aria-label={`${t("common:close")} ${ch.title}`}
+                            title={t("common:close")}
+                            onClick={event => {
+                              event.stopPropagation();
+                              void onDeleteChannel(ch.id);
+                            }}
+                            className="absolute end-1.5 top-1/2 flex size-5.5 -translate-y-1/2 items-center justify-center rounded-md text-(--sidebar-muted) opacity-0 transition-opacity hover:bg-(--sidebar-hover) hover:text-destructive focus-visible:opacity-100 group-hover/channel:opacity-100"
+                          >
+                            <Trash2 aria-hidden="true" className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))
+              ) : (
+                <p className="px-2.5 py-2 text-xs leading-relaxed text-(--sidebar-muted)">
+                  {t("workspace:teamsEmptyChannels")}
+                </p>
+              )}
+
+              {teamsState && teamsState.employees.length > 0 && onOpenEmployee && (
+                <div className="space-y-0.5 pt-1">
+                  <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-(--sidebar-muted)">
+                    <span>{t("workspace:teamsSectionLabel")}</span>
+                    <span className="tabular-nums opacity-75">{teamsState.employees.length}</span>
+                  </div>
+                  {teamsState.employees.map(emp => (
+                    <button
+                      key={emp.id}
+                      type="button"
+                      onClick={() => { onOpenEmployee(emp.id); setOpenMobile(false); }}
+                      aria-current={activeEmployeeId === emp.id ? "page" : undefined}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
+                        <TeamAvatar initial={emp.initial} tone={emp.avatarTone} size="xs" />
+                        <span className="truncate">{emp.name}</span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-(--sidebar-muted)">{emp.role}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : (
         <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
           <div className="mb-1 flex items-center justify-between gap-2">
             <SidebarGroupLabel className="h-7 px-2.5 text-[0.75rem] font-medium text-(--sidebar-muted)">{t("workspace:projects")}</SidebarGroupLabel>
@@ -217,7 +353,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                         <SidebarMenuSub className="mx-0 mt-0.5 translate-x-0 gap-0.5 border-0 p-0">
                           {folder.sessions.map((session) => (
                             <SidebarMenuSubItem key={session.id} className="relative">
-                              <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && selectedSessionId === session.id} disabled={creatingIds[session.id]}
+                              <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
                                 onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} />
@@ -241,6 +377,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             </nav>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         </ScrollArea>
       </SidebarContent>
       <SidebarFooter className="px-(--sidebar-inset) py-2">

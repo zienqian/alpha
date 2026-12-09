@@ -19,6 +19,7 @@ import { subscribeToAgent } from "../runtime/events";
 import { restoreMessages } from "../runtime/history";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
 import type { createRegistry } from "../server/storage";
+import type { TeamsService } from "../teams/coordinator";
 import type { AlfiMessage, AlfiStateView, PersonalConnectorView, PersonalPendingConfirm, PersonalTaskKind } from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
 import { createPersonalOrchestrator, type PersonalOrchestrator } from "./orchestrator";
@@ -162,7 +163,14 @@ function toolActivityLabel(name: string): string {
     case "steer_or_cancel_task": return "正在调整后台任务";
     case "recall_object":
     case "list_tasks": return "正在回查任务记录";
+    case "resolve_pending_action": return "正在执行确认操作";
     case "manage_schedule": return "正在处理定时安排";
+    case "launch_team_channel": return "正在拉起团队需求频道";
+    case "list_team_channels": return "正在查看团队频道列表";
+    case "read_team_channel": return "正在查看团队频道进展";
+    case "message_team_channel": return "正在向团队频道转达指令";
+    case "ask_hr": return "正在联系 HR 协调团队";
+    case "manage_team_pr": return "正在通过 gh 处理 PR";
     default: return "正在处理";
   }
 }
@@ -192,7 +200,9 @@ function buildAlfiInstructions(connectedConnectors: readonly string[]): string {
     "4. 当用户指定某个项目（或你不确定有哪些项目）时，先用 list_projects 查到准确 projectId 再派发。",
     "5. 用户插话改需求或要求停止某项后台工作时，用 steer_or_cancel_task 实时纠偏或中止。",
     "6. 需要回看先前任务结果或产出文件路径时，用 recall_object 按需查看。",
-    `7. ${connectorLine}`,
+    "7. 合并代码分支、执行红线命令、对外发消息等确认全部通过自然对话完成，绝不要让用户去「点按钮」；用户聊完后在消息里同意或拒绝时，直接调用 resolve_pending_action 执行对应选项。",
+    `8. ${connectorLine}`,
+    "9. 团队频道与人事协作：新建多角色协作频道用 launch_team_channel；查看已有频道进展/成员/产物先用 list_team_channels 和 read_team_channel；要往已有频道发指令、叫指定专家推进或恢复中断频道直接用 message_team_channel（切勿通过 ask_hr 转达频道消息）；当用户希望员工主动发现 idea、自己找活干或后台自驱巡检时，直接用 manage_team_autonomy 开启自驱（enabled=true）并立刻触发一次主动巡检（action='patrol', preferIdea=true）；ask_hr 仅用于招人、配技能、培训或归档闲置专家；合并/关闭团队 PR 或本地分支结项用 manage_team_pr。",
   ].join("\n");
 }
 
@@ -294,6 +304,7 @@ export interface PersonalService {
   peekState(): AlfiStateView;
   sendMessage(input: string, requestId?: string): Promise<{ requestId: string; status: "accepted" }>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
+  pushNotice(text: string, contextSummary?: string): void;
   cancel(): void;
   invalidateModel(): void;
   hasActiveWork(): boolean;
@@ -311,6 +322,7 @@ export function createPersonalService(options: {
   readonly trace?: RuntimeTrace;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly connectorFetch?: typeof fetch;
+  readonly teamsService?: () => TeamsService | undefined;
   readonly onChanged: () => void;
 }): PersonalService {
   const store = createPersonalStore(`${options.databasePath}.personal.db`);
@@ -556,9 +568,10 @@ export function createPersonalService(options: {
     memoryService: options.memoryService,
     onEvent(notice) {
       const outputNote = notice.task.outputRef ? `，产出：${basename(notice.task.outputRef)}` : "";
+      const summaryNote = notice.task.resultSummary ? `\n任务总结：${notice.task.resultSummary.slice(0, 800)}` : "";
       appendSystemNotice(
         notice.message,
-        `[后台任务「${notice.task.title}」状态更新为 ${notice.kind}${outputNote}；已通知用户：${notice.message.slice(0, 240)}]`,
+        `[后台任务「${notice.task.title}」状态更新为 ${notice.kind}${outputNote}；已通知用户：${notice.message.slice(0, 400)}${summaryNote}]`,
       );
     },
     onChanged: bump,
@@ -607,11 +620,24 @@ export function createPersonalService(options: {
         return { title, goal, kind, ...(projectId ? { projectId } : {}) };
       },
       async execute(args) {
+        const requestedProject = args.projectId as string | undefined;
+        if (requestedProject && !findRegisteredProject(requestedProject)) {
+          const available = [...options.registry.configs.entries()].map(([projectId, config]) => ({
+            projectId,
+            name: config.projectName || basename(config.workspaceRoot),
+          }));
+          return JSON.stringify({
+            ok: false,
+            error: "PROJECT_NOT_FOUND",
+            message: `未找到名为或 ID 为「${requestedProject}」的项目，请从以下已登记项目中选择准确 projectId，或省略 projectId 使用个人工作区。`,
+            projects: available,
+          });
+        }
         const task = await orchestrator.dispatchTask({
           title: args.title as string,
           goal: args.goal as string,
           kind: args.kind as PersonalTaskKind,
-          projectId: args.projectId as string | undefined,
+          projectId: requestedProject,
         });
         return JSON.stringify({
           ok: true,
@@ -821,15 +847,333 @@ export function createPersonalService(options: {
           return JSON.stringify({
             ok: true,
             pendingConfirm: true,
+            taskId,
+            confirmId,
             connector: targetConnector.name,
-            message: "已向用户展示行内确认按钮，请用一句简短的话告知将要发送的内容并等待用户点「发出去」。",
+            options: ["send", "cancel"],
+            message: "已暂存待发内容，请直接在对话里简短询问用户是否发出去；用户同意后调用 resolve_pending_action(taskId, confirmId, choice='send')，不同意则传 choice='cancel'。",
           });
         }
         return connectors.call(connectorId, operation, params);
       },
     });
 
-    return [listProjectsTool, dispatchTaskTool, steerOrCancelTool, recallObjectTool, listTasksTool, manageScheduleTool, useConnectorTool];
+    const resolvePendingActionTool = defineControlTool({
+      name: "resolve_pending_action",
+      description: "查看或执行用户在对话中已明确确认/拒绝的待确认事项（如合并代码分支、放行/拒绝红线命令、发送/取消外部 Webhook）。必须在用户明确表态后再执行。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "resolve"], description: "list 查看当前待确认事项，resolve 执行确认/拒绝" },
+          taskId: { type: "string", description: "待确认事项的 taskId（action=resolve 时必填）" },
+          confirmId: { type: "string", description: "待确认事项的 confirmId（可选，省略则匹配该 taskId 的当前确认项）" },
+          choice: { type: "string", description: "执行选项，如 merge / keep / allow / deny / send / cancel" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        const action = raw.action;
+        if (action !== "list" && action !== "resolve") {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        if (args.action === "list") {
+          return JSON.stringify({ pending: collectPendingConfirms() });
+        }
+        const taskId = asString(args.taskId, 120);
+        const choice = asString(args.choice, 64);
+        if (!taskId || !choice) {
+          return JSON.stringify({ ok: false, error: "TASK_ID_AND_CHOICE_REQUIRED" });
+        }
+        const pending = collectPendingConfirms();
+        const explicitConfirmId = asString(args.confirmId, 120);
+        const matched = pending.find(item => item.taskId === taskId && (!explicitConfirmId || item.id === explicitConfirmId));
+        if (!matched) {
+          return JSON.stringify({ ok: false, error: "PENDING_ACTION_NOT_FOUND", pending });
+        }
+        const outcome = await executePendingAction(matched.taskId, matched.id, choice);
+        return JSON.stringify(outcome);
+      },
+    });
+
+    const launchTeamChannelTool = defineControlTool({
+      name: "launch_team_channel",
+      description: "将需要产品设计、研发与 QA 协同闭环推进的需求交给 AI 团队，在独立需求频道与隔离 Worktree 中全自动跑完并提 GitHub Issue / PR；开放性分歧需求可指定 mode='race' 启动双路径赛马盲评。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "简短需求频道名（4~24 字）" },
+          goal: { type: "string", description: "清晰的目标、上下文与验收期待" },
+          projectId: { type: "string", description: "可选：通过 list_projects 查到的准确 projectId" },
+          mode: { type: "string", enum: ["standard", "race"], description: "可选：standard 标准闭环（默认）；race 双路径赛马盲评" },
+          memberIds: { type: "array", items: { type: "string" }, description: "可选：指定参与的同事 ID 列表" },
+        },
+        required: ["title", "goal"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        if (!asString(raw.title, 160) || !asString(raw.goal, 8000)) {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const title = asString(args.title, 160)!;
+        const goal = asString(args.goal, 8000)!;
+        const projectId = asString(args.projectId, 160);
+        const mode = args.mode === "race" ? "race" : "standard";
+        const memberIds = Array.isArray(args.memberIds)
+          ? args.memberIds.filter((item): item is string => typeof item === "string" && item.length <= 64)
+          : undefined;
+        const room = await teams.launchChannel({ title, goal, projectId, mode, memberIds });
+        return JSON.stringify({
+          ok: true,
+          channelId: room.id,
+          title: room.title,
+          mode: room.mode ?? "standard",
+          projectId: room.projectId,
+          members: room.memberIds,
+          message: mode === "race"
+            ? "已拉起双路径赛马频道，两路方案并行实现后将由 QA 盲评淘汰落选分支。"
+            : "已拉起需求频道并开始全自动闭环推进，完成后会自动通知你。",
+        });
+      },
+    });
+
+    const listTeamChannelsTool = defineControlTool({
+      name: "list_team_channels",
+      description: "列出团队现有需求频道（含状态、成员、产物数、关联 PR 与最新消息预览），用于查看团队正在忙什么或查找目标频道 ID。",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {
+          includeArchived: { type: "boolean", description: "可选：是否包含已合并/已关闭的历史频道，默认 false" },
+        },
+        additionalProperties: false,
+      },
+      validate: raw => raw,
+      execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const channels = teams.listChannels({ includeArchived: Boolean(args.includeArchived) });
+        return JSON.stringify({ ok: true, channels });
+      },
+    });
+
+    const readTeamChannelTool = defineControlTool({
+      name: "read_team_channel",
+      description: "读取指定团队需求频道的详细状态、成员列表、产物文档与近期讨论记录。",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {
+          roomId: { type: "string", description: "频道 ID（可先通过 list_team_channels 获取）" },
+          limit: { type: "number", description: "可选：返回最近多少条消息（1~50，默认 20）" },
+        },
+        required: ["roomId"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        if (!asString(raw.roomId, 120)) {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const roomId = asString(args.roomId, 120)!;
+        const limit = typeof args.limit === "number" && Number.isFinite(args.limit) ? Math.round(args.limit) : 20;
+        const detail = teams.readChannel(roomId, limit);
+        if (!detail) return JSON.stringify({ ok: false, error: "CHANNEL_NOT_FOUND" });
+        return JSON.stringify({ ok: true, channel: detail });
+      },
+    });
+
+    const messageTeamChannelTool = defineControlTool({
+      name: "message_team_channel",
+      description: "直接向已存在的团队需求频道发送指令、@指定专家推进、实时纠偏运行中的成员，或通过 resume=true 重新启动暂停/失败频道的协作推进。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          roomId: { type: "string", description: "目标频道 ID（可先通过 list_team_channels 获取）" },
+          content: { type: "string", description: "要发入频道的具体指令或补充要求" },
+          targetEmployeeId: { type: "string", description: "可选：明确指派响应的员工 ID（如 pm / coder / qa 或专家 ID）" },
+          resume: { type: "boolean", description: "可选：为 true 时以该指令重启频道完整自动协作推进" },
+        },
+        required: ["roomId", "content"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        if (!asString(raw.roomId, 120) || !asString(raw.content, 4000)) {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const roomId = asString(args.roomId, 120)!;
+        const content = asString(args.content, 4000)!;
+        const targetEmployeeId = asString(args.targetEmployeeId, 64);
+        const res = await teams.sendChannelDirective(roomId, {
+          content,
+          ...(targetEmployeeId ? { targetEmployeeId } : {}),
+          ...(args.resume === true ? { resume: true } : {}),
+        });
+        return JSON.stringify({
+          ok: res.ok,
+          message: res.message,
+          ...(res.room ? { status: res.room.room.status, busy: res.room.busy } : {}),
+        });
+      },
+    });
+
+    const askHrTool = defineControlTool({
+      name: "ask_hr",
+      description: "仅用于联系 0 号员工 HR 处理人事与能力事项：招人、返聘休眠员工、配技能、写专属技能、内部技能培训、更新品味宪章或归档闲置专家（不要用 ask_hr 给已有频道发消息，频道交互请用 read_team_channel / message_team_channel）。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          request: { type: "string", description: "要转达给 HR 的具体人事/技能需求" },
+        },
+        required: ["request"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        if (!asString(raw.request, 2000)) {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const reply = await teams.askHrDirect(asString(args.request, 2000)!);
+        return JSON.stringify({ ok: true, reply });
+      },
+    });
+
+    const manageTeamPrTool = defineControlTool({
+      name: "manage_team_pr",
+      description: "响应用户明确指令，通过 gh 合并（merge）、关闭（close，项目黄了并清分支）或查询（status）某个团队频道关联的 PR，或按 roomId 结项本地独立分支频道。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          prNumber: { type: "number", description: "PR 编号，例如 143（与 roomId 二选一）" },
+          roomId: { type: "string", description: "可选：无 PR 时直接指定频道 ID 结项本地分支" },
+          action: { type: "string", enum: ["merge", "close", "status"] },
+          reason: { type: "string", description: "可选：用户关闭 PR 的原因，供团队复盘沉淀进 culture.md" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        const n = raw.prNumber;
+        const roomId = asString(raw.roomId, 120);
+        const action = raw.action;
+        const validPr = typeof n === "number" && Number.isFinite(n) && n > 0;
+        if ((!validPr && !roomId) || (action !== "merge" && action !== "close" && action !== "status")) {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        const roomId = asString(args.roomId, 120);
+        const action = args.action as "merge" | "close" | "status";
+        const reason = asString(args.reason, 400);
+        if (typeof args.prNumber === "number" && args.prNumber > 0) {
+          return JSON.stringify(await teams.managePr(args.prNumber, action, reason));
+        }
+        if (roomId) {
+          if (action === "status") {
+            const view = teams.getRoomView(roomId);
+            return JSON.stringify({ ok: Boolean(view), status: view?.room.status, branch: view?.room.worktreeBranch });
+          }
+          return JSON.stringify(await teams.settleChannel(roomId, action === "merge" ? "merged" : "closed", reason));
+        }
+        return JSON.stringify({ ok: false, error: "PR_OR_ROOM_REQUIRED" });
+      },
+    });
+
+    const manageTeamAutonomyTool = defineControlTool({
+      name: "manage_team_autonomy",
+      description: "查看、配置团队自驱提案与外部 Bug Issue/CI 急救巡检开关、配额与允许巡检的项目范围（projectIds，支持项目名如 ['alpha'] 或 projectId），或立即派员工轮流主动巡检仓库、发掘新 Idea 并拉起频道开干（preferIdea=true 跳过外部 CI 专心发掘新 Idea）。",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["status", "configure", "patrol"] },
+          enabled: { type: "boolean" },
+          dailyMaxProposals: { type: "number" },
+          quietHoursOnly: { type: "boolean" },
+          projectIds: { type: "array", items: { type: "string" }, description: "可选：限定只巡检哪些项目（项目名如 ['alpha'] 或 projectId；空数组表示全部项目）" },
+          projectId: { type: "string" },
+          preferIdea: { type: "boolean", description: "可选：action='patrol' 时设为 true，直接派员工阅读项目代码主动发掘新 Idea 并开干" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      validate(raw) {
+        if (raw.action !== "status" && raw.action !== "configure" && raw.action !== "patrol") {
+          throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+        }
+        return raw;
+      },
+      async execute(args) {
+        const teams = options.teamsService?.();
+        if (!teams) return JSON.stringify({ ok: false, error: "TEAMS_UNAVAILABLE" });
+        if (args.action === "status") {
+          return JSON.stringify(teams.getAutonomyConfig());
+        }
+        if (args.action === "configure") {
+          const projectIds = Array.isArray(args.projectIds)
+            ? args.projectIds.filter((item): item is string => typeof item === "string" && item.length <= 160)
+            : undefined;
+          return JSON.stringify(teams.updateAutonomyConfig({
+            ...(typeof args.enabled === "boolean" ? { enabled: args.enabled } : {}),
+            ...(typeof args.dailyMaxProposals === "number" ? { dailyMaxProposals: args.dailyMaxProposals } : {}),
+            ...(typeof args.quietHoursOnly === "boolean" ? { quietHoursOnly: args.quietHoursOnly } : {}),
+            ...(projectIds !== undefined ? { projectIds } : {}),
+          }));
+        }
+        return JSON.stringify(await teams.runAutonomyPatrol({
+          force: true,
+          projectId: asString(args.projectId, 160),
+          preferIdea: args.preferIdea === true,
+        }));
+      },
+    });
+
+    return [
+      listProjectsTool,
+      dispatchTaskTool,
+      steerOrCancelTool,
+      recallObjectTool,
+      listTasksTool,
+      manageScheduleTool,
+      useConnectorTool,
+      resolvePendingActionTool,
+      launchTeamChannelTool,
+      listTeamChannelsTool,
+      readTeamChannelTool,
+      messageTeamChannelTool,
+      askHrTool,
+      manageTeamPrTool,
+      manageTeamAutonomyTool,
+    ];
   }
 
   async function resetAgentForReload() {
@@ -875,12 +1219,45 @@ export function createPersonalService(options: {
       currentProjectId = resolved.projectId;
       currentModelId = resolved.config.modelId;
 
-      const persistedSessionId = store.getMeta("alfiSessionId") ?? randomUUID();
+      let persistedSessionId = store.getMeta("alfiSessionId") ?? randomUUID();
       store.setMeta("alfiSessionId", persistedSessionId);
 
       sessionStore = await createSqliteSessionStore({ filename: options.databasePath });
       sessionManager = createSessionManager({ store: sessionStore, namespace: alfiNamespace, agentKey: alfiAgentKey });
-      const existing = await sessionStore.read({ namespace: alfiNamespace, id: persistedSessionId });
+      let existing = await sessionStore.read({ namespace: alfiNamespace, id: persistedSessionId }).catch(() => {
+        persistedSessionId = randomUUID();
+        store.setMeta("alfiSessionId", persistedSessionId);
+        return undefined;
+      });
+
+      // Self-heal Alfi's persistent session if a prior crash/restart left `pending` or `blocked` history
+      // (otherwise adk-session permanently rejects all future turns with RECOVERY_REQUIRED / HISTORY_BLOCKED).
+      if (existing) {
+        const isBlocked = existing.data.turns.some(turn => turn.historyStatus === "blocked");
+        if (isBlocked) {
+          persistedSessionId = randomUUID();
+          store.setMeta("alfiSessionId", persistedSessionId);
+          existing = undefined;
+        } else if (existing.data.pending) {
+          const casResult = await sessionStore.compareAndSet(
+            { namespace: alfiNamespace, id: persistedSessionId },
+            existing.revision,
+            {
+              ...existing.data,
+              pending: null,
+              updatedAt: new Date().toISOString(),
+            },
+          ).catch(() => ({ applied: false as const }));
+          if (casResult.applied) {
+            existing = await sessionStore.read({ namespace: alfiNamespace, id: persistedSessionId });
+          } else {
+            persistedSessionId = randomUUID();
+            store.setMeta("alfiSessionId", persistedSessionId);
+            existing = undefined;
+          }
+        }
+      }
+
       session = existing
         ? await sessionManager.openSession(persistedSessionId)
         : await sessionManager.createSession({ id: persistedSessionId, title: "Alfi" });
@@ -1028,6 +1405,38 @@ export function createPersonalService(options: {
     await initPromise;
   }
 
+  function collectPendingConfirms(): PersonalPendingConfirm[] {
+    const tasks = store.listTasks({ limit: 20 });
+    return [
+      ...tasks.flatMap(task => task.status === "waiting_confirm" && task.pendingConfirm ? [task.pendingConfirm] : []),
+      ...pendingConnectorActions.map(item => item.confirm),
+    ];
+  }
+
+  async function executePendingAction(taskId: string, confirmId: string, choice: string): Promise<{ ok: boolean; replyText: string }> {
+    const pendingConnector = pendingConnectorActions.find(
+      item => item.confirm.taskId === taskId && item.confirm.id === confirmId,
+    );
+    if (pendingConnector) {
+      pendingConnectorActions = pendingConnectorActions.filter(item => item.confirm.id !== confirmId);
+      persistConnectorActions();
+      bump();
+      if (choice === "send") {
+        const raw = await connectors.call(pendingConnector.connectorId, pendingConnector.operation, pendingConnector.params);
+        const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
+        const reply = parsed.ok
+          ? `好，已经通过「${pendingConnector.connectorName}」发出去了。`
+          : `发送失败了（${parsed.error ?? "未知错误"}）。`;
+        return { ok: Boolean(parsed.ok), replyText: reply };
+      }
+      return { ok: true, replyText: "好，先不发。" };
+    }
+
+    const result = await orchestrator.resolveConfirm(taskId, confirmId, choice);
+    bump();
+    return { ok: result.ok, replyText: result.replyText };
+  }
+
   function snapshot(): AlfiStateView {
     const tasks = store.listTasks({ limit: 20 });
     const pendingConfirms = [
@@ -1122,8 +1531,19 @@ export function createPersonalService(options: {
             ? first.text
             : `[用户连续发了 ${batch.length} 条消息，请合并理解后自然回复]\n${batch.map((item, idx) => `${idx + 1}. ${item.text}`).join("\n")}`;
           const bgNotes = consumePendingContext();
-          const promptInput = bgNotes.length > 0
-            ? `[系统同步：你刚才不在时发生的后台进展]\n${bgNotes.join("\n")}\n\n[用户最新消息]\n${userBlock}`
+          const openConfirms = collectPendingConfirms();
+          const sections: string[] = [];
+          if (bgNotes.length > 0) {
+            sections.push(`[系统同步：你刚才不在时发生的后台进展]\n${bgNotes.join("\n")}`);
+          }
+          if (openConfirms.length > 0) {
+            const lines = openConfirms.map(item =>
+              `- kind=${item.kind}, taskId=${item.taskId}, confirmId=${item.id}, options=[${item.options.map(o => `${o.id}:${o.label}`).join(", ")}], prompt="${item.prompt}"`,
+            );
+            sections.push(`[当前待用户对话确认事项（若用户本条消息表达了同意/拒绝，直接调用 resolve_pending_action；若用户只是追问细节，先如实回答并保留待确认）]\n${lines.join("\n")}`);
+          }
+          const promptInput = sections.length > 0
+            ? `${sections.join("\n\n")}\n\n[用户最新消息]\n${userBlock}`
             : userBlock;
 
           const abort = new AbortController();
@@ -1134,11 +1554,30 @@ export function createPersonalService(options: {
             await activeAgent.prompt(promptInput, { requestId: turnRequestId, signal: abort.signal });
           } catch (error) {
             wasSuperseded = supersededByBurst;
-            if (!abort.signal.aborted) {
-              const code = (error as { code?: string } | undefined)?.code;
-              lastError = code || (error instanceof Error ? error.message : String(error));
+            const code = (error as { code?: string } | undefined)?.code;
+            if (!abort.signal.aborted && (code === "RECOVERY_REQUIRED" || code === "HISTORY_BLOCKED")) {
+              // Self-heal quarantined/pending session on the fly and retry once cleanly.
+              clearStreamingState(true);
+              await resetAgentForReload();
+              try {
+                await ensureReady();
+                const retryAgent = agent;
+                if (retryAgent && !abort.signal.aborted) {
+                  await retryAgent.prompt(promptInput, { requestId: randomUUID(), signal: abort.signal });
+                }
+              } catch (retryError) {
+                if (!abort.signal.aborted) {
+                  const retryCode = (retryError as { code?: string } | undefined)?.code;
+                  lastError = retryCode || (retryError instanceof Error ? retryError.message : String(retryError));
+                }
+                clearStreamingState(true);
+              }
+            } else {
+              if (!abort.signal.aborted) {
+                lastError = code || (error instanceof Error ? error.message : String(error));
+              }
+              clearStreamingState(true);
             }
-            clearStreamingState(true);
           } finally {
             if (runAbort === abort) runAbort = undefined;
             thinking = false;
@@ -1219,40 +1658,21 @@ export function createPersonalService(options: {
 
     async confirm(taskId, confirmId, choice) {
       await ensureReady();
-      const pendingConnector = pendingConnectorActions.find(
-        item => item.confirm.taskId === taskId && item.confirm.id === confirmId,
-      );
-      if (pendingConnector) {
-        const chosen = pendingConnector.confirm.options.find(opt => opt.id === choice);
-        if (chosen) {
-          messages = [...messages, { id: `confirm-user:${randomUUID()}`, role: "user", text: chosen.label, createdAt: new Date().toISOString() }];
-        }
-        pendingConnectorActions = pendingConnectorActions.filter(item => item.confirm.id !== confirmId);
-        persistConnectorActions();
-        if (choice === "send") {
-          const raw = await connectors.call(pendingConnector.connectorId, pendingConnector.operation, pendingConnector.params);
-          const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
-          const reply = parsed.ok
-            ? `好，已经通过「${pendingConnector.connectorName}」发出去了。`
-            : `发送失败了（${parsed.error ?? "未知错误"}）。`;
-          appendSystemNotice(reply, `[用户确认通过「${pendingConnector.connectorName}」对外发送，结果：${reply}]`);
-        } else {
-          appendSystemNotice("好，先不发。", `[用户取消了通过「${pendingConnector.connectorName}」发送消息]`);
-        }
-        return snapshot();
+      const matched = collectPendingConfirms().find(item => item.taskId === taskId && item.id === confirmId);
+      const chosen = matched?.options.find(opt => opt.id === choice);
+      if (chosen) {
+        messages = [...messages, { id: `confirm-user:${randomUUID()}`, role: "user", text: chosen.label, createdAt: new Date().toISOString() }];
       }
-
-      const task = store.getTask(taskId);
-      const chosenOption = task?.pendingConfirm?.options.find(opt => opt.id === choice);
-      if (chosenOption) {
-        messages = [...messages, { id: `confirm-user:${randomUUID()}`, role: "user", text: chosenOption.label, createdAt: new Date().toISOString() }];
-      }
-      const result = await orchestrator.resolveConfirm(taskId, confirmId, choice);
+      const outcome = await executePendingAction(taskId, confirmId, choice);
       appendSystemNotice(
-        result.replyText,
-        `[用户对后台任务「${task?.title ?? taskId}」选择了「${chosenOption?.label ?? choice}」，系统结果：${result.replyText}]`,
+        outcome.replyText,
+        `[用户对确认项 ${taskId} 选择了「${chosen?.label ?? choice}」，结果：${outcome.replyText}]`,
       );
       return snapshot();
+    },
+
+    pushNotice(text: string, contextSummary?: string) {
+      appendSystemNotice(text, contextSummary);
     },
 
     cancel() {

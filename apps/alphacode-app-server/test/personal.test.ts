@@ -244,6 +244,10 @@ test("Alfi dispatches background coding worker in isolated git worktree and merg
     expect(confirm?.kind).toBe("merge_worktree");
     if (!confirm) throw new Error("Expected pending merge_worktree confirm");
 
+    // Background worker must use its isolated workers DB and never pollute /api/sessions.
+    const sidebarSessions = await fixture.browser().request<{ sessions: { id: string }[] }>("/api/sessions");
+    expect(sidebarSessions.sessions).toHaveLength(0);
+
     // Clicking a file link before merge resolves the file directly from the isolated worktree.
     const preMergeFile = await fetch(`${fixture.server.origin}/api/personal/alfi/files?path=hello.txt&mode=open`, {
       headers: { Origin: fixture.server.origin, "Sec-Fetch-Site": "same-origin" },
@@ -638,6 +642,135 @@ test("Alfi splits --- live without flashing hr, preserves fenced --- blocks, and
     expect(part2Idx).toBe(part1Idx + 1);
     expect(followUpIdx).toBeGreaterThan(part2Idx);
     expect(followUpReplyIdx).toBeGreaterThan(followUpIdx);
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi resolves pending actions through natural chat via resolve_pending_action tool", async () => {
+  let deliveredText = "";
+  const connectorFetch: typeof fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const parsed = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+    deliveredText = parsed.text ?? "";
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+
+  let turn = 0;
+  let capturedPromptWithPending = "";
+  const fixture = await personalFixture(body => {
+    turn++;
+    const lastUser = [...body.messages].reverse().find(m => m.role === "user")?.content ?? "";
+    if (turn === 1) {
+      return toolResponse("use_connector", {
+        action: "call",
+        connectorId: "webhook",
+        operation: "send_message",
+        params: { text: "纯对话确认发出测试" },
+      });
+    }
+    if (turn === 2) {
+      return textResponse("准备发到团队群：「纯对话确认发出测试」，要发出去吗？");
+    }
+    if (turn === 3) {
+      capturedPromptWithPending = lastUser;
+      const taskMatch = /taskId=([^,\s]+)/.exec(lastUser);
+      const confirmMatch = /confirmId=([^,\s]+)/.exec(lastUser);
+      return toolResponse("resolve_pending_action", {
+        action: "resolve",
+        taskId: taskMatch?.[1] ?? "",
+        confirmId: confirmMatch?.[1] ?? "",
+        choice: "send",
+      });
+    }
+    return textResponse("好，已经帮你发出去了。");
+  }, { connectorFetch });
+
+  try {
+    await fixture.browser().request("/api/personal/connectors", {
+      type: "webhook",
+      name: "团队群",
+      secret: "https://hooks.slack.example.com/services/T0/B0/XYZ",
+    });
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-chat-confirm-1",
+      input: "帮我通知团队群发版完成",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.pendingConfirms.length === 1;
+    }, 8000);
+    expect(deliveredText).toBe("");
+
+    // User replies naturally in chat ("发吧") instead of clicking any button.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-chat-confirm-2",
+      input: "发吧",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.pendingConfirms.length === 0 && state.messages.some(m => m.text.includes("已经帮你发出去了"));
+    }, 8000);
+
+    expect(capturedPromptWithPending).toContain("当前待用户对话确认事项");
+    expect(deliveredText).toBe("纯对话确认发出测试");
+  } finally {
+    await fixture.dispose();
+  }
+}, 15_000);
+
+test("Alfi self-heals a leftover pending session after crash instead of throwing RECOVERY_REQUIRED", async () => {
+  const { Database } = await import("bun:sqlite");
+  let phase = 1;
+  const fixture = await personalFixture(() =>
+    textResponse(phase === 1 ? "已就绪。" : "恢复成功，没有任何报错！"),
+  );
+  try {
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-before-crash",
+      input: "在吗",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.role === "assistant" && m.text.includes("已就绪"));
+    }, 8000);
+
+    // Corrupt Alfi's persisted session with a leftover crash `pending` marker, then restart server!
+    await fixture.server.close();
+    const db = new Database(fixture.config.databasePath);
+    try {
+      const row = db.query<{ id: string; revision: number; body: string }, [string]>(
+        "SELECT id, revision, body FROM sessions WHERE namespace = ? AND deleted = 0 LIMIT 1",
+      ).get("personal:alfi");
+      expect(row).toBeDefined();
+      const parsed = JSON.parse(row!.body) as Record<string, unknown>;
+      parsed.pending = {
+        requestId: "crashed-turn-id",
+        inputHash: "a".repeat(64),
+        token: "crashed-token",
+        startedAt: new Date().toISOString(),
+      };
+      db.run(
+        "UPDATE sessions SET revision = ?, body = ? WHERE namespace = ? AND id = ?",
+        [row!.revision + 1, JSON.stringify(parsed), "personal:alfi", row!.id],
+      );
+    } finally {
+      db.close();
+    }
+
+    phase = 2;
+    await fixture.restart();
+    await createClient(fixture.server).request("/api/connect", { config: fixture.config });
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-after-crash",
+      input: "恢复了吗",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.text.includes("恢复成功"));
+    }, 8000);
+    const after = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(after.error).toBeUndefined();
   } finally {
     await fixture.dispose();
   }

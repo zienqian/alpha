@@ -13,7 +13,6 @@ import { AlfiAvatar } from "./alfi-avatar";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import {
   alfiDocumentURL,
-  confirmAlfiAction,
   fetchAlfiState,
   sendAlfiMessage,
   subscribeAlfiState,
@@ -26,14 +25,14 @@ const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
 function formatTimeDivider(iso: string, locale: string): string | null {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
   try {
-    return new Intl.DateTimeFormat(locale, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(date);
+    return new Intl.DateTimeFormat(locale, sameDay
+      ? { hour: "2-digit", minute: "2-digit", hour12: false }
+      : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
   } catch {
     return null;
   }
@@ -101,7 +100,6 @@ export function AlfiPage() {
   const [draft, setDraft] = useState("");
   const [isMultiline, setIsMultiline] = useState(false);
   const [optimisticMessages, setOptimisticMessages] = useState<AlfiMessage[]>([]);
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
@@ -166,7 +164,6 @@ export function AlfiPage() {
   const messageCount = displayedMessages.length;
   const latestText = displayedMessages.at(-1)?.text ?? "";
   const isStreaming = displayedMessages.some(m => m.streaming);
-  const confirmCount = view?.pendingConfirms.length ?? 0;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -191,7 +188,7 @@ export function AlfiPage() {
     } else if (addedBubble) {
       setHasUnreadBelow(true);
     }
-  }, [loading, messageCount, latestText, confirmCount, isStreaming, reducedMotion]);
+  }, [loading, messageCount, latestText, isStreaming, reducedMotion]);
 
   useLayoutEffect(() => {
     const textarea = inputRef.current;
@@ -289,21 +286,6 @@ export function AlfiPage() {
     submitDraft();
   }
 
-  async function handleConfirm(taskId: string, confirmId: string, choice: string) {
-    if (confirmingId) return;
-    setConfirmingId(confirmId);
-    setActionError(null);
-    stickToBottomRef.current = true;
-    try {
-      const updated = await confirmAlfiAction(taskId, confirmId, choice);
-      setView(updated);
-    } catch {
-      setActionError(t("workspace:alfiActionFailed"));
-    } finally {
-      setConfirmingId(null);
-    }
-  }
-
   const runningTask = view?.activeTasks.find(task => task.status === "running" || task.status === "queued");
   const connectedCount = view?.connectors?.filter(c => c.enabled && c.status === "connected").length ?? 0;
   const hasDraft = Boolean(draft.trim());
@@ -341,7 +323,7 @@ export function AlfiPage() {
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       {/* Floating centered mascot with soft fade mask & living presence */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-24 flex-col items-center bg-gradient-to-b from-background from-58% via-background/95 via-78% to-transparent pt-3">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-24 flex-col items-center bg-gradient-to-b from-background from-64% via-background/96 via-82% to-transparent pt-3">
         <AlfiAvatar active={mascotActive} />
         <span className="mt-1 max-w-[260px] truncate text-xs font-medium text-muted-foreground transition-opacity duration-150">
           {topCaption}
@@ -489,43 +471,6 @@ export function AlfiPage() {
                 <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse [animation-delay:300ms]" />
               </m.div>
             )}
-          </AnimatePresence>
-
-          <AnimatePresence initial={false}>
-            {view?.pendingConfirms.map(confirm => (
-              <m.div
-                key={confirm.id}
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, transition: exitTransition }}
-                transition={bubbleEnterTransition}
-                className="mt-2 flex max-w-[88%] flex-col items-start gap-1.5 self-start sm:max-w-[80%]"
-              >
-                {confirmCount > 1 && confirm.prompt && (
-                  <span className="px-1 text-xs text-muted-foreground">
-                    {confirm.prompt}
-                  </span>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {confirm.options.map(option => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      disabled={confirmingId !== null}
-                      onClick={() => void handleConfirm(confirm.taskId, confirm.id, option.id)}
-                      className={cn(
-                        "inline-flex h-[30px] items-center rounded-full px-4 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-out enabled:active:scale-[0.96] disabled:opacity-50",
-                        option.style === "primary"
-                          ? "bg-[#e8f5ff] text-[#0284d4] hover:bg-[#d8eeff] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
-                          : "bg-[#f4f5f7] text-muted-foreground hover:bg-[#eceef2] hover:text-foreground dark:bg-muted dark:hover:bg-accent",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </m.div>
-            ))}
           </AnimatePresence>
 
           {visibleError && (

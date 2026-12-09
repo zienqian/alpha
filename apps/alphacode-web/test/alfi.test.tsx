@@ -38,7 +38,7 @@ function renderAlfi() {
 }
 
 describe("AlfiPage", () => {
-  it("renders pure chat stream, sends messages, and resolves inline confirm pills", async () => {
+  it("renders pure chat stream with file links, omits confirm buttons, and sends messages", async () => {
     const initial = makeState({
       messages: [
         { id: "m1", role: "user", text: "帮我修下构建慢的问题", createdAt: "2026-12-06T09:00:00.000Z" },
@@ -58,15 +58,6 @@ describe("AlfiPage", () => {
         },
       ],
     });
-    const afterConfirm = makeState({
-      sequence: 2,
-      messages: [
-        ...initial.messages,
-        { id: "m3", role: "user", text: "合吧" },
-        { id: "m4", role: "assistant", text: "好，已经合回主分支了。" },
-      ],
-      pendingConfirms: [],
-    });
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -80,9 +71,6 @@ describe("AlfiPage", () => {
           },
         });
         return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-      }
-      if (url === "/api/personal/alfi/confirm" && init?.method === "POST") {
-        return new Response(JSON.stringify(afterConfirm), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       if (url === "/api/personal/alfi/messages" && init?.method === "POST") {
         return new Response(JSON.stringify({ requestId: "r1", status: "accepted" }), {
@@ -100,13 +88,12 @@ describe("AlfiPage", () => {
     expect(document.querySelector('[data-slot="session-outline"]')).toBeNull();
     const fileLink = await screen.findByRole("link", { name: "report.md" });
     expect(fileLink.getAttribute("href")).toBe("/api/personal/alfi/files?path=report.md&mode=open");
-    const mergeBtn = await screen.findByRole("button", { name: "合吧" });
-    fireEvent.click(mergeBtn);
-
-    expect(await screen.findByText("好，已经合回主分支了。")).toBeTruthy();
+    // Confirmations happen purely through chat replies — no confirm buttons clutter the stream.
+    expect(screen.queryByRole("button", { name: "合吧" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "先放分支里" })).toBeNull();
 
     const input = screen.getByPlaceholderText("发送消息");
-    fireEvent.change(input, { target: { value: "帮我整理下周计划" } });
+    fireEvent.change(input, { target: { value: "合吧" } });
     // IME composition Enter must not submit prematurely.
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
     expect(fetchMock).not.toHaveBeenCalledWith("/api/personal/alfi/messages", expect.anything());

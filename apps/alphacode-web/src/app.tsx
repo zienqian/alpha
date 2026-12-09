@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
 import { X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
@@ -16,8 +16,11 @@ import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/
 import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
+import { deleteTeamChannel, fetchTeamsState, subscribeTeamsState, type TeamsStateView } from "@/features/teams/api";
 
 const AlfiPage = lazy(() => import("@/features/personal/alfi-page").then(module => ({ default: module.AlfiPage })));
+const ChannelPage = lazy(() => import("@/features/teams/channel-page").then(module => ({ default: module.ChannelPage })));
+const EmployeeDmPage = lazy(() => import("@/features/teams/employee-dm-page").then(module => ({ default: module.EmployeeDmPage })));
 const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 
@@ -34,17 +37,41 @@ function WorkspaceLayout() {
   const experiments = useExperimentalFeatures();
   const navigate = useNavigate();
   const alfiOpen = Boolean(useMatch("/alfi"));
+  const channelMatch = useMatch("/teams/channels/:roomId");
+  const employeeMatch = useMatch("/teams/employees/:employeeId");
+  const activeChannelId = channelMatch?.params.roomId ? decodeURIComponent(channelMatch.params.roomId) : undefined;
+  const activeEmployeeId = employeeMatch?.params.employeeId ? decodeURIComponent(employeeMatch.params.employeeId) : undefined;
+  const teamOpen = Boolean(activeChannelId || activeEmployeeId);
   const settingsOpen = Boolean(useMatch("/settings"));
   const skillsOpen = Boolean(useMatch("/skills"));
-  const sessionOpen = !alfiOpen && !settingsOpen && !skillsOpen;
+  const sessionOpen = !alfiOpen && !teamOpen && !settingsOpen && !skillsOpen;
   const canvasOpen = sessionOpen;
-  const contentId = alfiOpen ? "alfi-content" : settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
+  const contentId = alfiOpen ? "alfi-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
+  const [teamsState, setTeamsState] = useState<TeamsStateView | null>(null);
+  const [teamsSubscribed, setTeamsSubscribed] = useState(false);
+
+  useEffect(() => {
+    if (teamOpen) setTeamsSubscribed(true);
+  }, [teamOpen]);
+
+  useEffect(() => {
+    if (!teamsSubscribed) return;
+    let active = true;
+    void fetchTeamsState().then(data => { if (active) setTeamsState(data); }).catch(() => undefined);
+    const unsub = subscribeTeamsState(snapshot => { if (active) setTeamsState(snapshot); });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [teamsSubscribed]);
 
   // Keep document.title synchronized with client-side route & session transitions (better-accessibility).
   useEffect(() => {
     const viewTitle = alfiOpen
       ? t("workspace:alfi")
+      : teamOpen
+        ? t("workspace:teamsTabChannels")
       : settingsOpen
       ? t("settings:title")
       : skillsOpen
@@ -53,7 +80,7 @@ function WorkspaceLayout() {
           ? t("workspace:title")
           : selectedSession?.title?.trim() || t("sessions:new");
     document.title = `${viewTitle} · AlphaCode`;
-  }, [alfiOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
+  }, [alfiOpen, teamOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
   const openPage = (pathname: "/alfi" | "/settings" | "/skills") => {
     if (location.pathname !== pathname) void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
@@ -73,6 +100,18 @@ function WorkspaceLayout() {
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
       onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} creatingIds={workspace.creatingIds}
       onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
+      teamsState={teamsState}
+      activeChannelId={activeChannelId}
+      activeEmployeeId={activeEmployeeId}
+      onActivateTeams={() => setTeamsSubscribed(true)}
+      onOpenChannel={roomId => void navigate(`/teams/channels/${encodeURIComponent(roomId)}`)}
+      onDeleteChannel={async roomId => {
+        await deleteTeamChannel(roomId).catch(() => undefined);
+        if (activeChannelId === roomId) {
+          void navigate("/alfi");
+        }
+      }}
+      onOpenEmployee={employeeId => void navigate(`/teams/employees/${encodeURIComponent(employeeId)}`)}
       onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
       onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
       onAddToCanvas={id => { experiments.setAddition({ sessionId: id }); workspace.selectSession(selectedSessionId); }}
@@ -125,6 +164,8 @@ export function App() {
       <Route element={<SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider>}>
         <Route index element={<SessionPage />} />
         <Route path="alfi" element={<AlfiPage />} />
+        <Route path="teams/channels/:roomId" element={<ChannelPage />} />
+        <Route path="teams/employees/:employeeId" element={<EmployeeDmPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="skills" element={<SkillsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
