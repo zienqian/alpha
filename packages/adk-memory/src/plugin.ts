@@ -2,11 +2,13 @@
 import type { JsonObject, Plugin, Tool, ToolContext, ToolInfo } from "@alpha/adk/core";
 import {
   memoryScopeKey,
+  memorySearchKinds,
   memoryTypes,
   type MemoryPluginHandle,
   type MemoryPluginOptions,
   type MemoryScope,
   type MemoryScopeType,
+  type MemorySearchKind,
   type MemoryType,
 } from "./contracts";
 import { defaultMaxIndexBytes, defaultMaxIndexLines, slugifyTopic, truncateIndexMarkdown } from "./frontmatter";
@@ -182,13 +184,15 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
 
   const searchTool = defineMemoryTool<C>({
     name: "memory_search",
-    description: "Search across persistent cross-session memory topics and rollout summaries using lexical + CJK keyword matching.",
+    description: "Search across persistent cross-session memory topics and rollout summaries using field-weighted lexical + CJK matching with recency weighting.",
     effect: "read",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Search keywords (English, Chinese, identifiers, or paths)." },
         scope: { type: "string", enum: readScopes.map(s => s.type), description: "Optional single scope filter." },
+        type: { type: "string", enum: [...memoryTypes], description: "Optional memory category filter: user, feedback, project, or reference." },
+        kind: { type: "string", enum: [...memorySearchKinds], description: "Optional entry kind filter: topic or rollout." },
         limit: { type: "number", description: "Max results (1..20, default 8)." },
       },
       required: ["query"],
@@ -196,15 +200,35 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
     validate(raw) {
       const query = asRequiredString(raw.query, 300);
       const scopeType = asString(raw.scope, 32);
+      const memType = asString(raw.type, 32);
+      if (memType && !memoryTypes.includes(memType as MemoryType)) {
+        throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+      }
+      const kind = asString(raw.kind, 32);
+      if (kind && !memorySearchKinds.includes(kind as MemorySearchKind)) {
+        throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
+      }
       const limit = raw.limit === undefined ? 8 : Math.min(20, Math.max(1, Math.floor(Number(raw.limit) || 8)));
-      return { query, ...(scopeType ? { scope: scopeType } : {}), limit };
+      return {
+        query,
+        ...(scopeType ? { scope: scopeType } : {}),
+        ...(memType ? { type: memType } : {}),
+        ...(kind ? { kind } : {}),
+        limit,
+      };
     },
     async execute(args) {
       const scopes = typeof args.scope === "string"
         ? readScopes.filter(s => s.type === args.scope)
         : readScopes;
       if (!scopes.length) return JSON.stringify({ ok: true, hits: [] });
-      const hits = await options.store.search(String(args.query), scopes, Number(args.limit ?? 8));
+      const types = typeof args.type === "string" ? [args.type as MemoryType] : undefined;
+      const kinds = typeof args.kind === "string" ? [args.kind as MemorySearchKind] : undefined;
+      const hits = await options.store.search(String(args.query), scopes, {
+        limit: Number(args.limit ?? 8),
+        ...(types ? { types } : {}),
+        ...(kinds ? { kinds } : {}),
+      });
       return JSON.stringify({
         ok: true,
         hits: hits.map(hit => ({
@@ -216,6 +240,8 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
           name: hit.name,
           description: hit.description,
           snippet: hit.snippet,
+          ...(hit.updatedAt ? { updatedAt: hit.updatedAt } : {}),
+          score: Number(hit.score.toFixed(3)),
         })),
       });
     },

@@ -13,10 +13,18 @@ import type {
   MemoryScope,
   MemoryScopeType,
   MemorySearchHit,
+  MemorySearchOptions,
   MemoryType,
   Stage1Output,
 } from "../contracts";
 import { tokenizeCjkBigrams, tokenizeLexical } from "../frontmatter";
+import {
+  computeRecencyMultiplier,
+  computeTermCoverageBonus,
+  extractMatchSnippet,
+  normalizeMemorySearchOptions,
+  tokenizeQueryTerms,
+} from "../search-utils";
 
 interface JobRow {
   job_key: string;
@@ -52,6 +60,8 @@ interface FtsResultRow {
   owner: string;
   name: string;
   description: string;
+  body: string;
+  updated_at: string;
   rank: number;
 }
 
@@ -93,21 +103,13 @@ function mapStage1(row: Stage1Row): Stage1Output {
 }
 
 function buildFtsMatchQuery(rawQuery: string): string | undefined {
-  const lexTerms = tokenizeLexical(rawQuery)
-    .toLowerCase()
-    .split(/\s+/)
-    .map(t => t.replace(/[^a-z0-9]/g, ""))
-    .filter(t => t.length >= 2);
-  const cjkGrams = tokenizeCjkBigrams(rawQuery)
-    .split(/\s+/)
-    .filter(Boolean);
-
+  const { lexTerms, cjkBigrams } = tokenizeQueryTerms(rawQuery);
   const clauses: string[] = [];
   if (lexTerms.length) {
-    clauses.push(`tokens_lex:(${[...new Set(lexTerms)].slice(0, 8).map(t => `"${t}"`).join(" OR ")})`);
+    clauses.push(`{title_lex tokens_lex}:(${lexTerms.slice(0, 10).map(t => `"${t}"`).join(" OR ")})`);
   }
-  if (cjkGrams.length) {
-    clauses.push(`tokens_cjk:(${[...new Set(cjkGrams)].slice(0, 12).map(g => `"${g}"`).join(" OR ")})`);
+  if (cjkBigrams.length) {
+    clauses.push(`{title_cjk tokens_cjk}:(${cjkBigrams.slice(0, 16).map(g => `"${g}"`).join(" OR ")})`);
   }
   return clauses.length ? clauses.join(" OR ") : undefined;
 }
@@ -156,20 +158,40 @@ export function createSqliteMemoryStore(filename: string): MemoryCoordinatorStor
       owner TEXT NOT NULL DEFAULT 'agent',
       name TEXT NOT NULL,
       description TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
       content_sha256 TEXT NOT NULL,
       mtime_ms INTEGER NOT NULL,
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_memory_files_scope ON memory_files(scope_key, kind);
+  `);
 
+  // Non-destructive migration for pre-existing derived SQLite indexes.
+  let needsReindex = false;
+  const fileCols = db.query("PRAGMA table_info(memory_files)").all() as { name: string }[];
+  if (!fileCols.some(col => col.name === "body")) {
+    db.exec("ALTER TABLE memory_files ADD COLUMN body TEXT NOT NULL DEFAULT '';");
+    needsReindex = true;
+  }
+  const ftsMeta = db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory_files_fts'").get() as { sql: string | null } | null;
+  if (ftsMeta?.sql && !ftsMeta.sql.includes("title_lex")) {
+    db.exec("DROP TABLE memory_files_fts;");
+    needsReindex = true;
+  }
+  db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS memory_files_fts USING fts5(
       path UNINDEXED,
       scope_key UNINDEXED,
+      title_lex,
+      title_cjk,
       tokens_lex,
       tokens_cjk,
       tokenize = 'unicode61 remove_diacritics 2'
     );
   `);
+  if (needsReindex) {
+    db.exec("UPDATE memory_files SET content_sha256 = '';");
+  }
 
   const claimTx = db.transaction((input: {
     readonly jobKey: string;
@@ -212,14 +234,15 @@ export function createSqliteMemoryStore(filename: string): MemoryCoordinatorStor
     for (const file of files) {
       if (existingHashes.get(file.path) === file.contentSha256) continue;
       db.query(`
-        INSERT INTO memory_files(path, scope_key, kind, mem_type, owner, name, description, content_sha256, mtime_ms, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO memory_files(path, scope_key, kind, mem_type, owner, name, description, body, content_sha256, mtime_ms, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
           kind = excluded.kind,
           mem_type = excluded.mem_type,
           owner = excluded.owner,
           name = excluded.name,
           description = excluded.description,
+          body = excluded.body,
           content_sha256 = excluded.content_sha256,
           mtime_ms = excluded.mtime_ms,
           updated_at = excluded.updated_at
@@ -231,18 +254,23 @@ export function createSqliteMemoryStore(filename: string): MemoryCoordinatorStor
         file.owner,
         file.name,
         file.description,
+        file.body,
         file.contentSha256,
         file.mtimeMs,
         file.updatedAt,
       );
       db.query("DELETE FROM memory_files_fts WHERE path = ?").run(file.path);
       if (file.kind === "topic" || file.kind === "rollout") {
-        const text = `${file.name}\n${file.description}\n${file.body}`;
-        db.query("INSERT INTO memory_files_fts(path, scope_key, tokens_lex, tokens_cjk) VALUES (?, ?, ?, ?)").run(
+        const titleText = `${file.name}\n${file.description}`;
+        db.query(
+          "INSERT INTO memory_files_fts(path, scope_key, title_lex, title_cjk, tokens_lex, tokens_cjk) VALUES (?, ?, ?, ?, ?, ?)",
+        ).run(
           file.path,
           file.scopeKey,
-          tokenizeLexical(text),
-          tokenizeCjkBigrams(text),
+          tokenizeLexical(titleText),
+          tokenizeCjkBigrams(titleText),
+          tokenizeLexical(file.body),
+          tokenizeCjkBigrams(file.body),
         );
       }
     }
@@ -347,25 +375,50 @@ export function createSqliteMemoryStore(filename: string): MemoryCoordinatorStor
       syncScopeTx(scopeKey, files);
     },
 
-    searchFts(query, scopeKeys, limit = 8) {
+    searchFts(query, scopeKeys, limitOrOptions?: number | MemorySearchOptions) {
       if (!scopeKeys.length) return [];
       const matchQuery = buildFtsMatchQuery(query);
       if (!matchQuery) return [];
-      const placeholders = scopeKeys.map(() => "?").join(", ");
+      const opts = normalizeMemorySearchOptions(limitOrOptions);
+      const queryTerms = tokenizeQueryTerms(query);
+      const scopePlaceholders = scopeKeys.map(() => "?").join(", ");
+      const kindPlaceholders = opts.kinds.map(() => "?").join(", ");
+      const params: (string | number)[] = [matchQuery, ...scopeKeys, ...opts.kinds];
+      let typeFilterSql = "";
+      if (opts.types?.length) {
+        typeFilterSql = ` AND f.mem_type IN (${opts.types.map(() => "?").join(", ")})`;
+        params.push(...opts.types);
+      }
+      const candidateLimit = Math.min(200, Math.max(opts.limit * 4, 32));
+      params.push(candidateLimit);
+
       try {
         const rows = db.query(`
-          SELECT f.path, f.scope_key, f.kind, f.mem_type, f.owner, f.name, f.description, bm25(memory_files_fts) AS rank
+          SELECT f.path, f.scope_key, f.kind, f.mem_type, f.owner, f.name, f.description, f.body, f.updated_at,
+                 bm25(memory_files_fts, 0.0, 0.0, 4.0, 4.0, 1.0, 1.0) AS rank
           FROM memory_files_fts
           JOIN memory_files f ON f.path = memory_files_fts.path
-          WHERE memory_files_fts MATCH ? AND f.scope_key IN (${placeholders}) AND f.kind IN ('topic', 'rollout')
-          ORDER BY (CASE WHEN f.owner = 'user' THEN -1.0 ELSE 0.0 END) + rank ASC
+          WHERE memory_files_fts MATCH ?
+            AND f.scope_key IN (${scopePlaceholders})
+            AND f.kind IN (${kindPlaceholders})${typeFilterSql}
+          ORDER BY rank ASC
           LIMIT ?
-        `).all(matchQuery, ...scopeKeys, limit) as FtsResultRow[];
+        `).all(...params) as FtsResultRow[];
 
-        return rows.map((row): MemorySearchHit => {
+        const scored = rows.map((row): MemorySearchHit => {
           const scope = parseScopeKey(row.scope_key);
           const prefix = `${row.scope_key}/`;
           const relPath = row.path.startsWith(prefix) ? row.path.slice(prefix.length) : row.path;
+          // SQLite FTS5 bm25() returns negative scores where more negative = stronger lexical relevance.
+          const bm25Magnitude = Math.max(0, -row.rank);
+          const relevance = 0.25 + 0.75 * (bm25Magnitude / (2 + bm25Magnitude));
+          const coverage = computeTermCoverageBonus(
+            `${row.name}\n${row.description}\n${row.body}`.toLowerCase(),
+            queryTerms,
+          );
+          const recency = computeRecencyMultiplier(row.updated_at, opts.nowMs, opts.recencyHalfLifeDays);
+          const ownerBoost = row.owner === "user" ? 1.25 : 1.0;
+          const score = Number(((relevance + coverage) * recency * ownerBoost).toFixed(4));
           return {
             scope,
             path: relPath,
@@ -374,10 +427,15 @@ export function createSqliteMemoryStore(filename: string): MemoryCoordinatorStor
             owner: (row.owner === "user" ? "user" : "agent") as MemoryOwner,
             name: row.name,
             description: row.description,
-            snippet: row.description,
-            score: Math.max(0.01, 1 / (1 + Math.abs(row.rank))),
+            snippet: extractMatchSnippet(row.body, row.description, query),
+            score,
+            updatedAt: row.updated_at,
           };
         });
+
+        return scored
+          .sort((a, b) => (b.score - a.score) || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+          .slice(0, opts.limit);
       } catch {
         return [];
       }

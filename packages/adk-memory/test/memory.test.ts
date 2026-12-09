@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +7,9 @@ import { createAgent, type AgentOptions } from "@alpha/adk/core";
 import {
   assertSafeRelativeMemoryPath,
   buildIndexMarkdown,
+  computeRecencyMultiplier,
   createMemoryPlugin,
+  extractMatchSnippet,
   parseTopicMarkdown,
   runStage1Extraction,
   runStage2Dream,
@@ -508,6 +511,308 @@ describe("@alpha/adk-memory", () => {
       await plainAgent.prompt("hi");
       await plainAgent.close();
       expect(seenWithout).not.toContain("memory_history_search");
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  test("weighted FTS5 ranks title/fresh hits higher, returns matched body snippets, and supports type/kind filters", async () => {
+    const dir = await makeTempDir();
+    const coordinator = createSqliteMemoryStore(join(dir, "memory.db"));
+    const store = createFsMemoryStore(join(dir, "memory"), { coordinator });
+    const projectScope: MemoryScope = { type: "project", id: "alpha" };
+    const nowMs = Date.parse("2026-12-10T00:00:00.000Z");
+
+    try {
+      // Stale topic vs fresh topic with same body topic
+      await store.writeTopic(projectScope, {
+        slug: "deploy-old",
+        name: "Deployment Guide",
+        description: "Legacy deployment steps",
+        type: "project",
+        owner: "agent",
+        updatedAt: "2026-01-15",
+        body: "Run canary pipeline and verify error code ERR_529 retries before rollout.",
+      });
+      await store.writeTopic(projectScope, {
+        slug: "deploy-fresh",
+        name: "Deployment Guide",
+        description: "Current deployment steps",
+        type: "project",
+        owner: "agent",
+        updatedAt: "2026-12-09",
+        body: "Run canary pipeline and verify error code ERR_529 retries before rollout.",
+      });
+      // Title match vs body-only match
+      await store.writeTopic(projectScope, {
+        slug: "cache-title",
+        name: "PromptCacheKey Strategy",
+        description: "How promptCacheKey stabilizes prefix caching",
+        type: "feedback",
+        owner: "agent",
+        updatedAt: "2026-12-09",
+        body: "Always keep session prefix stable.",
+      });
+      await store.writeTopic(projectScope, {
+        slug: "cache-body-only",
+        name: "General Runtime Notes",
+        description: "Misc runtime checklist",
+        type: "project",
+        owner: "agent",
+        updatedAt: "2026-12-09",
+        body: "Somewhere deep in runtime setup we also configure promptCacheKey for OpenAI endpoints alongside timeouts.",
+      });
+      await store.writeRollout(projectScope, {
+        slug: "2026-12-08-canary-rollout",
+        sessionId: "sess-r1",
+        title: "Canary rollout recap",
+        body: "# Canary rollout recap\n\nVerified canary pipeline and ERR_529 handling in staging.",
+      });
+
+      // 1. Temporal recency decay: fresh entry strictly outranks stale entry
+      const recencyHits = await store.search("canary pipeline ERR_529", [projectScope], {
+        limit: 5,
+        kinds: ["topic"],
+        nowMs,
+      });
+      expect(recencyHits.map(h => h.path)).toEqual([
+        "topics/deploy-fresh.md",
+        "topics/deploy-old.md",
+      ]);
+      expect(recencyHits[0]!.score).toBeGreaterThan(recencyHits[1]!.score);
+      expect(recencyHits[0]!.updatedAt).toBe("2026-12-09");
+      // Contextual body snippet contains the actual matched error code rather than just description
+      expect(recencyHits[0]!.snippet).toContain("ERR_529");
+
+      // Recency multiplier sanity checks
+      expect(computeRecencyMultiplier("2026-12-10", nowMs, 45)).toBeCloseTo(1, 5);
+      expect(computeRecencyMultiplier("2026-10-26", nowMs, 45)).toBeCloseTo(0.75, 2);
+      expect(computeRecencyMultiplier("2020-01-01", nowMs, 45)).toBeGreaterThanOrEqual(0.5);
+      expect(computeRecencyMultiplier("2020-01-01", nowMs, 0)).toBe(1);
+
+      // 2. Field weighting: title/description match outranks body-only match with higher positive score
+      const weightedHits = await store.search("promptCacheKey", [projectScope], { limit: 5, nowMs });
+      expect(weightedHits[0]?.path).toBe("topics/cache-title.md");
+      expect(weightedHits[1]?.path).toBe("topics/cache-body-only.md");
+      expect(weightedHits[0]!.score).toBeGreaterThan(weightedHits[1]!.score);
+      expect(weightedHits[1]!.snippet).toContain("promptCacheKey");
+
+      // 3. Type & kind filters
+      const feedbackOnly = await store.search("promptCacheKey", [projectScope], {
+        types: ["feedback"],
+        nowMs,
+      });
+      expect(feedbackOnly.map(h => h.path)).toEqual(["topics/cache-title.md"]);
+
+      const rolloutOnly = await store.search("canary ERR_529", [projectScope], {
+        kinds: ["rollout"],
+        nowMs,
+      });
+      expect(rolloutOnly.map(h => h.path)).toEqual(["rollouts/2026-12-08-canary-rollout.md"]);
+
+      // Snippet extraction helper scrubs secrets and falls back cleanly
+      const cleanSnippet = extractMatchSnippet(
+        "Intro text. Never paste OPENAI_API_KEY=sk-proj-1234567890abcdef1234567890 in canary logs.",
+        "Fallback desc",
+        "canary",
+        160,
+      );
+      expect(cleanSnippet).toContain("canary");
+      expect(cleanSnippet).not.toContain("sk-proj-");
+      expect(cleanSnippet).toContain("[REDACTED]");
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  test("pure-FS search fallback supports CJK bigrams, camelCase identifiers, filters, and recency decay", async () => {
+    const dir = await makeTempDir();
+    // Deliberately omit SQLite coordinator to exercise filesystem fallback directly
+    const store = createFsMemoryStore(join(dir, "memory"));
+    const projectScope: MemoryScope = { type: "project", id: "alpha" };
+    const nowMs = Date.parse("2026-12-10T00:00:00.000Z");
+
+    await store.writeTopic(projectScope, {
+      slug: "cjk-old",
+      name: "数据库迁移规范",
+      description: "旧版数据库迁移要求",
+      type: "project",
+      updatedAt: "2026-02-01",
+      body: "执行 schemaMigration 时必须保留旧列兼容。",
+    });
+    await store.writeTopic(projectScope, {
+      slug: "cjk-new",
+      name: "数据库迁移规范",
+      description: "新版数据库迁移要求",
+      type: "feedback",
+      updatedAt: "2026-12-09",
+      body: "执行 schemaMigration 时必须保留旧列兼容并生成快照。",
+    });
+
+    const cjkHits = await store.search("数据库迁移", [projectScope], { nowMs });
+    expect(cjkHits.map(h => h.path)).toEqual(["topics/cjk-new.md", "topics/cjk-old.md"]);
+    expect(cjkHits[0]!.updatedAt).toBe("2026-12-09");
+
+    const camelHits = await store.search("schema migration", [projectScope], { types: ["feedback"], nowMs });
+    expect(camelHits.map(h => h.path)).toEqual(["topics/cjk-new.md"]);
+    expect(camelHits[0]!.snippet).toContain("schemaMigration");
+  });
+
+  test("SQLite store migrates legacy schema without body/title FTS columns cleanly", async () => {
+    const dir = await makeTempDir();
+    const dbPath = join(dir, "legacy.db");
+
+    // Seed pre-upgrade schema
+    const legacy = new Database(dbPath, { create: true });
+    legacy.exec(`
+      CREATE TABLE memory_files (
+        path TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        mem_type TEXT,
+        owner TEXT NOT NULL DEFAULT 'agent',
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        mtime_ms INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE memory_files_fts USING fts5(
+        path UNINDEXED,
+        scope_key UNINDEXED,
+        tokens_lex,
+        tokens_cjk,
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+      INSERT INTO memory_files VALUES ('project:alpha/topics/old.md', 'project:alpha', 'topic', 'project', 'agent', 'Old', 'Old desc', 'stale-hash', 1000, '2026-11-01');
+    `);
+    legacy.close();
+
+    const coordinator = createSqliteMemoryStore(dbPath);
+    const store = createFsMemoryStore(join(dir, "memory"), { coordinator });
+    const scope: MemoryScope = { type: "project", id: "alpha" };
+    try {
+      await store.writeTopic(scope, {
+        slug: "migrated-topic",
+        name: "SQLite Migration",
+        description: "Derived index upgrades automatically",
+        type: "project",
+        body: "Verify WAL migration populates body snippets cleanly.",
+      });
+      const hits = await store.search("WAL migration", [scope], 5);
+      expect(hits).toHaveLength(1);
+      expect(hits[0]?.path).toBe("topics/migrated-topic.md");
+      expect(hits[0]?.snippet).toContain("WAL migration");
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  test("proposal governance supports readProposal, approveProposal, and rejectProposal", async () => {
+    const dir = await makeTempDir();
+    const coordinator = createSqliteMemoryStore(join(dir, "memory.db"));
+    const store = createFsMemoryStore(join(dir, "memory"), { coordinator });
+    const scope: MemoryScope = { type: "project", id: "alpha" };
+
+    try {
+      await store.writeProposal(scope, {
+        slug: "worker-tip",
+        name: "PowerShell Path Tip",
+        description: "Quote paths with spaces in pwsh",
+        type: "feedback",
+        proposedBy: "worker-7",
+        body: "Always quote workspace paths when invoking bun in PowerShell.",
+      });
+      await store.writeProposal(scope, {
+        slug: "noisy-tip",
+        name: "Noisy Draft",
+        description: "Should be discarded",
+        type: "project",
+        proposedBy: "worker-8",
+        body: "Temporary debugging output.",
+      });
+
+      const read = await store.readProposal(scope, "worker-tip");
+      expect(read?.proposedBy).toBe("worker-7");
+      expect(read?.body).toContain("PowerShell");
+
+      const promoted = await store.approveProposal(scope, "worker-tip", { owner: "user" });
+      expect(promoted?.path).toBe("topics/worker-tip.md");
+      expect(promoted?.owner).toBe("user");
+      expect(await store.readProposal(scope, "worker-tip")).toBeUndefined();
+      expect(await store.readIndex(scope)).toContain("PowerShell Path Tip");
+
+      const searchHits = await store.search("PowerShell", [scope], 5);
+      expect(searchHits.map(h => h.path)).toContain("topics/worker-tip.md");
+
+      expect(await store.rejectProposal(scope, "noisy-tip")).toBe(true);
+      expect(await store.rejectProposal(scope, "noisy-tip")).toBe(false);
+      expect(await store.listProposals(scope)).toHaveLength(0);
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  test("memory_search tool supports type/kind filtering and exposes updatedAt & score", async () => {
+    const dir = await makeTempDir();
+    const coordinator = createSqliteMemoryStore(join(dir, "memory.db"));
+    const store = createFsMemoryStore(join(dir, "memory"), { coordinator });
+    const projectScope: MemoryScope = { type: "project", id: "alpha" };
+
+    try {
+      await store.writeTopic(projectScope, {
+        slug: "fb-rule",
+        name: "Lint Rule",
+        description: "Run nx lint before commit",
+        type: "feedback",
+        updatedAt: "2026-12-09",
+        body: "Run nx lint across modified packages to verify ESLint compliance.",
+      });
+      await store.writeTopic(projectScope, {
+        slug: "proj-note",
+        name: "Lint Config Note",
+        description: "Uses flat eslint config",
+        type: "project",
+        updatedAt: "2026-12-09",
+        body: "ESLint 10 flat config is shared at repo root.",
+      });
+
+      let searchResultJson = "";
+      const handle = createMemoryPlugin({
+        store,
+        readScopes: [projectScope],
+        writeScope: projectScope,
+        writeMode: "readonly",
+      });
+      const model = createMockModel((input, callIdx) => {
+        if (callIdx === 0) {
+          return {
+            toolCalls: [{
+              id: "s1",
+              name: "memory_search",
+              arguments: { query: "ESLint", type: "feedback", kind: "topic", limit: 5 },
+            }],
+          };
+        }
+        const toolMsg = input.messages.find(m => m.role === "tool");
+        if (toolMsg && toolMsg.role === "tool") searchResultJson = toolMsg.content;
+        return { text: "Done." };
+      });
+      const agent = await createAgent({ model, instructions: "Test", plugins: [handle.plugin] });
+      await agent.prompt("Check lint feedback");
+      await agent.close();
+
+      const parsed = JSON.parse(searchResultJson) as {
+        ok: boolean;
+        hits: { path: string; type?: string; updatedAt?: string; score?: number; snippet: string }[];
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.hits).toHaveLength(1);
+      expect(parsed.hits[0]?.path).toBe("topics/fb-rule.md");
+      expect(parsed.hits[0]?.type).toBe("feedback");
+      expect(parsed.hits[0]?.updatedAt).toBe("2026-12-09");
+      expect(parsed.hits[0]?.score).toBeGreaterThan(0);
+      expect(parsed.hits[0]?.snippet).toContain("ESLint");
     } finally {
       coordinator.close();
     }

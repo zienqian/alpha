@@ -6,9 +6,11 @@ export type MemoryType = "user" | "feedback" | "project" | "reference";
 export type MemoryOwner = "user" | "agent";
 export type MemoryWriteMode = "direct" | "propose_only" | "readonly";
 export type MemoryFileKind = "index" | "topic" | "rollout" | "pending";
+export type MemorySearchKind = "topic" | "rollout";
 
 export const memoryScopeTypes: readonly MemoryScopeType[] = Object.freeze(["user", "project", "bot"]);
 export const memoryTypes: readonly MemoryType[] = Object.freeze(["user", "feedback", "project", "reference"]);
+export const memorySearchKinds: readonly MemorySearchKind[] = Object.freeze(["topic", "rollout"]);
 
 export interface MemoryScope {
   readonly type: MemoryScopeType;
@@ -56,6 +58,14 @@ export interface MemoryRollout {
   readonly createdAt: string;
 }
 
+export interface MemorySearchOptions {
+  readonly limit?: number;
+  readonly types?: readonly MemoryType[];
+  readonly kinds?: readonly MemorySearchKind[];
+  readonly recencyHalfLifeDays?: number;
+  readonly nowMs?: number;
+}
+
 export interface MemorySearchHit {
   readonly scope: MemoryScope;
   readonly path: string;
@@ -66,6 +76,7 @@ export interface MemorySearchHit {
   readonly owner: MemoryOwner;
   readonly snippet: string;
   readonly score: number;
+  readonly updatedAt?: string;
 }
 
 export interface MemoryHistoryHit {
@@ -134,12 +145,15 @@ export interface MemoryStore {
   writeTopic(scope: MemoryScope, input: MemoryTopicInput, options?: { readonly actor?: MemoryOwner; readonly allowOverwriteLocked?: boolean }): Promise<MemoryTopic>;
   deleteTopic(scope: MemoryScope, slug: string, options?: { readonly actor?: MemoryOwner; readonly allowDeleteLocked?: boolean }): Promise<boolean>;
   writeProposal(scope: MemoryScope, input: MemoryTopicInput): Promise<MemoryTopic>;
+  readProposal(scope: MemoryScope, slug: string): Promise<MemoryTopic | undefined>;
   listProposals(scope: MemoryScope): Promise<readonly MemoryTopicMeta[]>;
+  approveProposal(scope: MemoryScope, slug: string, options?: { readonly owner?: MemoryOwner; readonly allowOverwriteLocked?: boolean }): Promise<MemoryTopic | undefined>;
+  rejectProposal(scope: MemoryScope, slug: string): Promise<boolean>;
   writeRollout(scope: MemoryScope, input: { readonly slug: string; readonly sessionId: string; readonly title: string; readonly body: string; readonly createdAt?: string }): Promise<MemoryRollout>;
   listRollouts(scope: MemoryScope, limit?: number): Promise<readonly { readonly slug: string; readonly path: string; readonly title: string; readonly updatedAt: string }[]>;
   readFile(scope: MemoryScope, relativePath: string, maxBytes?: number): Promise<{ readonly path: string; readonly content: string; readonly truncated: boolean } | undefined>;
   rebuildIndex(scope: MemoryScope, options?: { readonly maxLines?: number; readonly maxBytes?: number }): Promise<string>;
-  search(query: string, scopes: readonly MemoryScope[], limit?: number): Promise<readonly MemorySearchHit[]>;
+  search(query: string, scopes: readonly MemoryScope[], limitOrOptions?: number | MemorySearchOptions): Promise<readonly MemorySearchHit[]>;
   snapshotScope(scope: MemoryScope): Promise<string>;
   restoreSnapshot(scope: MemoryScope, snapshotId: string): Promise<void>;
   listSnapshots(scope: MemoryScope): Promise<readonly string[]>;
@@ -163,7 +177,7 @@ export interface MemoryCoordinatorStore {
   listPendingStage1(scopeKey: string, limit?: number): readonly Stage1Output[];
   markStage1Consumed(sessionKeys: readonly string[], nowIso?: string): void;
   syncScopeFiles(scopeKey: string, files: readonly IndexedMemoryFile[]): void;
-  searchFts(query: string, scopeKeys: readonly string[], limit?: number): readonly MemorySearchHit[];
+  searchFts(query: string, scopeKeys: readonly string[], limitOrOptions?: number | MemorySearchOptions): readonly MemorySearchHit[];
   close(): void;
 }
 

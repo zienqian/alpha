@@ -34,7 +34,7 @@ export default interface Resources {
       "argCompactFocus": "[focus]",
       "argEffort": "[level]",
       "argFull": "[full]",
-      "argMemory": "[on|off|dream]",
+      "argMemory": "[on|off|list|search|pending|dream]",
       "argModel": "[MODEL]",
       "argNote": "NOTE",
       "argPlan": "[on|off]",

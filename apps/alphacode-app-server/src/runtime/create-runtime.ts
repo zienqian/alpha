@@ -777,7 +777,13 @@ export async function createRuntime(config: AppConfig, options: {
             return { status: "completed", localText: "Memory service is not configured for this runtime." };
           }
           const memSettings = await memorySvc.getSettings();
-          const sub = command.arguments.trim().toLowerCase();
+          const userScope: MemoryScope = { type: "user", id: "default" };
+          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
+          const rawArgs = command.arguments.trim();
+          const [subRaw = ""] = rawArgs.split(/\s+/);
+          const sub = subRaw.toLowerCase();
+          const rest = rawArgs.slice(subRaw.length).trim();
+
           if (sub === "dream") {
             if (!memSettings.enabled) {
               return { status: "completed", localText: "Memory is disabled. Enable it in Settings before running /memory dream." };
@@ -785,8 +791,7 @@ export async function createRuntime(config: AppConfig, options: {
             if (!activeModel) {
               return { status: "completed", localText: "Model is not initialized yet." };
             }
-            const dreamScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
-            const report = await memorySvc.runDream(dreamScope, activeModel, {
+            const report = await memorySvc.runDream(projectScope, activeModel, {
               force: true,
               connection: {
                 baseURL: config.baseURL,
@@ -798,20 +803,126 @@ export async function createRuntime(config: AppConfig, options: {
             return {
               status: "completed",
               localText: report.status === "completed"
-                ? `Auto-Dream completed (${dreamScope.type}): consumed ${report.consumedRollouts} rollout(s), updated ${report.upsertedTopics.length} topic(s), deleted ${report.deletedTopics.length}.`
+                ? `Auto-Dream completed (${projectScope.type}): consumed ${report.consumedRollouts} rollout(s), updated ${report.upsertedTopics.length} topic(s), deleted ${report.deletedTopics.length}.`
                 : `Auto-Dream ${report.status}: ${report.reason ?? "unknown"}.`,
             };
           }
-          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
-          const userTopics = await memorySvc.store.listTopics({ type: "user", id: "default" });
+
+          if (sub === "list") {
+            const filterScope = rest.toLowerCase();
+            if (filterScope && filterScope !== "user" && filterScope !== "project") {
+              return { status: "completed", localText: "Usage: /memory list [user|project]" };
+            }
+            const lines: string[] = [];
+            if (!filterScope || filterScope === "user") {
+              const userTopics = await memorySvc.store.listTopics(userScope);
+              lines.push(`User topics (${userTopics.length}):`);
+              if (!userTopics.length) lines.push("  (none)");
+              for (const topic of userTopics) {
+                const lockMark = topic.owner === "user" ? " [user]" : "";
+                lines.push(`  - [${topic.type}] ${topic.slug}${lockMark} (${topic.updatedAt}) — ${topic.description}`);
+              }
+            }
+            if (!filterScope || filterScope === "project") {
+              const projectTopics = await memorySvc.store.listTopics(projectScope);
+              if (lines.length) lines.push("");
+              lines.push(`Project topics (${projectTopics.length}):`);
+              if (!projectTopics.length) lines.push("  (none)");
+              for (const topic of projectTopics) {
+                const lockMark = topic.owner === "user" ? " [user]" : "";
+                lines.push(`  - [${topic.type}] ${topic.slug}${lockMark} (${topic.updatedAt}) — ${topic.description}`);
+              }
+            }
+            return { status: "completed", localText: lines.join("\n") };
+          }
+
+          if (sub === "search") {
+            if (!rest) {
+              return { status: "completed", localText: "Usage: /memory search <query>" };
+            }
+            const hits = await memorySvc.store.search(rest, [userScope, projectScope], { limit: 10 });
+            if (!hits.length) {
+              return { status: "completed", localText: `No memory matches found for "${rest}".` };
+            }
+            const lines = [`Memory search results for "${rest}" (${hits.length}):`];
+            for (const hit of hits) {
+              const tag = hit.memType ? `${hit.scope.type}/${hit.memType}` : `${hit.scope.type}/${hit.kind}`;
+              const datePart = hit.updatedAt ? ` · ${hit.updatedAt}` : "";
+              lines.push(`- [${tag}] ${hit.path}${datePart} — ${hit.name}`);
+              if (hit.snippet) lines.push(`  ${hit.snippet}`);
+            }
+            return { status: "completed", localText: lines.join("\n") };
+          }
+
+          if (sub === "pending") {
+            const proposals = await memorySvc.store.listProposals(projectScope);
+            if (!proposals.length) {
+              return { status: "completed", localText: "No pending memory proposals in this project." };
+            }
+            const lines = [`Pending memory proposals (${proposals.length}):`];
+            for (const p of proposals) {
+              const source = p.proposedBy ? ` by ${p.proposedBy}` : "";
+              lines.push(`- [${p.type}] ${p.slug} (${p.updatedAt}${source}) — ${p.description}`);
+            }
+            lines.push("Use /memory approve <slug> to promote or /memory reject <slug> to discard.");
+            return { status: "completed", localText: lines.join("\n") };
+          }
+
+          if (sub === "approve") {
+            if (!rest) {
+              return { status: "completed", localText: "Usage: /memory approve <slug>" };
+            }
+            try {
+              const promoted = await memorySvc.store.approveProposal(projectScope, rest, { owner: "user" });
+              if (!promoted) {
+                return { status: "completed", localText: `No pending proposal found for "${rest}".` };
+              }
+              return {
+                status: "completed",
+                localText: `Approved proposal "${promoted.slug}" -> ${promoted.path} [user-locked] and rebuilt MEMORY.md.`,
+              };
+            } catch (error) {
+              const code = (error as { code?: string }).code;
+              return {
+                status: "completed",
+                localText: code === "MEMORY_LOCKED_BY_USER"
+                  ? `Cannot approve "${rest}": a user-locked topic with that slug already exists.`
+                  : `Could not approve proposal "${rest}": ${error instanceof Error ? error.message : String(error)}`,
+              };
+            }
+          }
+
+          if (sub === "reject") {
+            if (!rest) {
+              return { status: "completed", localText: "Usage: /memory reject <slug>" };
+            }
+            const removed = await memorySvc.store.rejectProposal(projectScope, rest);
+            return {
+              status: "completed",
+              localText: removed
+                ? `Rejected and removed pending proposal "${rest}".`
+                : `No pending proposal found for "${rest}".`,
+            };
+          }
+
+          if (sub) {
+            return {
+              status: "completed",
+              localText: "Usage: /memory [list [user|project] | search <query> | pending | approve <slug> | reject <slug> | dream]",
+            };
+          }
+
+          const userTopics = await memorySvc.store.listTopics(userScope);
           const projectTopics = await memorySvc.store.listTopics(projectScope);
+          const pendingProposals = await memorySvc.store.listProposals(projectScope);
           return {
             status: "completed",
             localText: [
               `Memory: ${memSettings.enabled ? "enabled" : "disabled"}`,
               `Directory: ${memSettings.memoryDir}`,
               `Topics: ${userTopics.length} user, ${projectTopics.length} project`,
-              "Tip: use /remember <note> to save a user-locked memory, or /memory dream to consolidate.",
+              `Pending proposals: ${pendingProposals.length}`,
+              "Tip: use /remember <note>, /memory list, /memory search <query>, /memory pending, or /memory dream.",
             ].join("\n"),
           };
         }

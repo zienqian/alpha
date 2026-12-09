@@ -44,7 +44,7 @@
     "argFull": "[full]",
     "argScope": "[scope]",
     "argAttach": "PATH",
-    "argMemory": "[on|off|dream]",
+    "argMemory": "[on|off|list|search|pending|dream]",
     "argNote": "NOTE",
     "argCompactFocus": "[focus]",
     "new": "Start a new session in this workspace",

@@ -43,7 +43,7 @@
     "argFull": "[full]",
     "argScope": "[范围]",
     "argAttach": "路径",
-    "argMemory": "[on|off|dream]",
+    "argMemory": "[on|off|list|search|pending|dream]",
     "argNote": "笔记",
     "argCompactFocus": "[保留重点]",
     "new": "在当前工作区开启新会话",

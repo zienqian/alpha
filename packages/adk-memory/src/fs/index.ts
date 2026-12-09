@@ -11,6 +11,7 @@ import {
   type MemoryRollout,
   type MemoryScope,
   type MemorySearchHit,
+  type MemorySearchOptions,
   type MemoryStore,
   type MemoryTopicInput,
   type MemoryTopicMeta,
@@ -22,8 +23,16 @@ import {
   parseTopicMarkdown,
   serializeTopicMarkdown,
   slugifyTopic,
+  tokenizeLexical,
 } from "../frontmatter";
 import { assertSafeRelativeMemoryPath, sanitizeMemoryText, sanitizeScopeSegment } from "../sanitizer";
+import {
+  computeRecencyMultiplier,
+  computeTermCoverageBonus,
+  extractMatchSnippet,
+  normalizeMemorySearchOptions,
+  tokenizeQueryTerms,
+} from "../search-utils";
 
 const maxSnapshotsPerScope = 10;
 
@@ -323,8 +332,63 @@ export function createFsMemoryStore(
       };
     },
 
+    async readProposal(scope, slug) {
+      const safeSlug = slugifyTopic(slug);
+      const rel = `pending/${safeSlug}.md`;
+      const { abs } = resolveSafeFile(scope, rel);
+      const loaded = await readIfExists(abs);
+      if (!loaded) return undefined;
+      return parseTopicMarkdown(loaded.content, {
+        scope,
+        slug: safeSlug,
+        path: rel,
+        updatedAt: new Date(loaded.mtimeMs).toISOString().slice(0, 10),
+      });
+    },
+
     listProposals(scope) {
       return listTopicDir(scope, "pending");
+    },
+
+    async approveProposal(scope, slug, approveOptions) {
+      const safeSlug = slugifyTopic(slug);
+      const rel = `pending/${safeSlug}.md`;
+      const { abs } = resolveSafeFile(scope, rel);
+      const loaded = await readIfExists(abs);
+      if (!loaded) return undefined;
+      const proposal = parseTopicMarkdown(loaded.content, {
+        scope,
+        slug: safeSlug,
+        path: rel,
+        updatedAt: new Date(loaded.mtimeMs).toISOString().slice(0, 10),
+      });
+      const owner: MemoryOwner = approveOptions?.owner ?? "user";
+      const promoted = await this.writeTopic(scope, {
+        slug: safeSlug,
+        name: proposal.name,
+        description: proposal.description,
+        type: proposal.type,
+        owner,
+        proposedBy: proposal.proposedBy,
+        body: proposal.body,
+      }, {
+        actor: owner,
+        allowOverwriteLocked: approveOptions?.allowOverwriteLocked ?? false,
+      });
+      await rm(abs, { force: true });
+      await this.rebuildIndex(scope);
+      return promoted;
+    },
+
+    async rejectProposal(scope, slug) {
+      const safeSlug = slugifyTopic(slug);
+      const rel = `pending/${safeSlug}.md`;
+      const { abs } = resolveSafeFile(scope, rel);
+      const existing = await readIfExists(abs);
+      if (!existing) return false;
+      await rm(abs, { force: true });
+      await syncScope(scope);
+      return true;
     },
 
     async writeRollout(scope, input): Promise<MemoryRollout> {
@@ -386,28 +450,52 @@ export function createFsMemoryStore(
       return content;
     },
 
-    async search(query, scopes, limit = 8) {
+    async search(query, scopes, limitOrOptions?: number | MemorySearchOptions) {
       if (!query.trim() || !scopes.length) return [];
+      const opts = normalizeMemorySearchOptions(limitOrOptions);
       if (options.coordinator) {
         // Ensure disk index is synced before FTS5 search so hand-edited Markdown files are always found.
         for (const scope of scopes) await syncScope(scope);
-        const hits = options.coordinator.searchFts(query, scopes.map(memoryScopeKey), limit);
+        const hits = options.coordinator.searchFts(query, scopes.map(memoryScopeKey), opts);
         if (hits.length) return hits;
       }
       // Pure filesystem fallback when SQLite coordinator is absent or query has punctuation.
-      const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const queryTerms = tokenizeQueryTerms(query);
+      const lexUnits = queryTerms.lexTerms.length ? queryTerms.lexTerms : queryTerms.rawTerms;
       const results: MemorySearchHit[] = [];
       for (const scope of scopes) {
         const files = await collectScopeIndexedFiles(scope);
         for (const file of files) {
           if (file.kind === "index" || file.kind === "pending") continue;
-          const hay = `${file.name}\n${file.description}\n${file.body}`.toLowerCase();
-          let score = 0;
-          if (hay.includes(query.trim().toLowerCase())) score += 2;
-          for (const term of terms) {
-            if (hay.includes(term)) score += 1;
+          if (!opts.kinds.includes(file.kind)) continue;
+          if (opts.types?.length && (!file.memType || !opts.types.includes(file.memType))) continue;
+
+          const titleRaw = `${file.name}\n${file.description}`.toLowerCase();
+          const titleExpanded = tokenizeLexical(titleRaw).toLowerCase();
+          const bodyRaw = file.body.toLowerCase();
+          const bodyExpanded = tokenizeLexical(bodyRaw).toLowerCase();
+          const combinedRaw = `${titleRaw}\n${bodyRaw}`;
+
+          let rawScore = 0;
+          if (queryTerms.phrase.length >= 2) {
+            if (titleRaw.includes(queryTerms.phrase)) rawScore += 3.0;
+            if (bodyRaw.includes(queryTerms.phrase)) rawScore += 1.5;
           }
-          if (score <= 0) continue;
+          for (const term of lexUnits) {
+            if (titleExpanded.includes(term)) rawScore += 1.6;
+            if (bodyExpanded.includes(term)) rawScore += 0.7;
+          }
+          for (const gram of queryTerms.cjkBigrams) {
+            if (titleRaw.includes(gram)) rawScore += 1.4;
+            if (bodyRaw.includes(gram)) rawScore += 0.6;
+          }
+          if (rawScore <= 0) continue;
+
+          const normalizedRelevance = 0.25 + 0.75 * (rawScore / (4 + rawScore));
+          const coverage = computeTermCoverageBonus(combinedRaw, queryTerms);
+          const recency = computeRecencyMultiplier(file.updatedAt, opts.nowMs, opts.recencyHalfLifeDays);
+          const ownerBoost = file.owner === "user" ? 1.25 : 1.0;
+          const score = Number(((normalizedRelevance + coverage) * recency * ownerBoost).toFixed(4));
           const relPath = file.path.slice(`${memoryScopeKey(scope)}/`.length);
           results.push({
             scope,
@@ -417,12 +505,15 @@ export function createFsMemoryStore(
             description: file.description,
             ...(file.memType ? { memType: file.memType } : {}),
             owner: file.owner,
-            snippet: file.description || file.body.slice(0, 180),
-            score: score + (file.owner === "user" ? 0.5 : 0),
+            snippet: extractMatchSnippet(file.body, file.description, query),
+            score,
+            updatedAt: file.updatedAt,
           });
         }
       }
-      return results.sort((a, b) => b.score - a.score).slice(0, limit);
+      return results
+        .sort((a, b) => (b.score - a.score) || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+        .slice(0, opts.limit);
     },
 
     async snapshotScope(scope) {

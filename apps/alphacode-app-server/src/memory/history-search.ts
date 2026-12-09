@@ -1,8 +1,10 @@
 /** Scoped session archive history searcher powering the memory_history_search tool. */
 import type { SessionStore, SessionSummary } from "@alpha/adk-session";
 import {
+  computeRecencyMultiplier,
   sanitizeMemoryText,
   tokenizeCjkBigrams,
+  tokenizeLexical,
   type MemoryHistoryHit,
   type MemoryHistorySearcher,
 } from "@alpha/adk-memory";
@@ -13,9 +15,12 @@ export interface SessionHistorySearcherOptions {
   readonly namespaces: readonly string[];
   readonly excludeSessionId?: string;
   readonly maxSessionsPerNamespace?: number;
+  readonly recencyHalfLifeDays?: number;
+  readonly nowMs?: number;
 }
 
 const defaultMaxSessionsPerNamespace = 60;
+const defaultHistoryRecencyHalfLifeDays = 60;
 const maxHitsPerSession = 2;
 const maxSnippetChars = 360;
 
@@ -24,7 +29,14 @@ interface ScoredHit {
   readonly score: number;
 }
 
-function scoreMatch(textLower: string, phrase: string, terms: readonly string[], cjkBigrams: readonly string[]): { readonly score: number; readonly index: number } | undefined {
+function scoreMatch(
+  textLower: string,
+  textExpandedLower: string,
+  phrase: string,
+  terms: readonly string[],
+  lexTerms: readonly string[],
+  cjkBigrams: readonly string[],
+): { readonly score: number; readonly index: number } | undefined {
   if (!textLower) return undefined;
   const exactIndex = textLower.indexOf(phrase);
   if (exactIndex >= 0) {
@@ -46,6 +58,23 @@ function scoreMatch(textLower: string, phrase: string, terms: readonly string[],
     const minNeeded = Math.max(2, Math.ceil(terms.length * 0.6));
     if (matched >= minNeeded) {
       return { score: matched * 2, index: firstIndex };
+    }
+  }
+  if (lexTerms.length >= 2) {
+    let matched = 0;
+    let firstIndex = -1;
+    for (const term of lexTerms) {
+      const idx = textExpandedLower.indexOf(term);
+      if (idx >= 0) {
+        matched++;
+        const rawIdx = textLower.indexOf(term);
+        const pos = rawIdx >= 0 ? rawIdx : 0;
+        if (firstIndex < 0 || pos < firstIndex) firstIndex = pos;
+      }
+    }
+    const minNeeded = Math.max(2, Math.ceil(lexTerms.length * 0.7));
+    if (matched >= minNeeded) {
+      return { score: 4 + (matched / lexTerms.length) * 4, index: Math.max(0, firstIndex) };
     }
   }
   if (cjkBigrams.length >= 2) {
@@ -95,12 +124,21 @@ async function listNamespaceSessions(
 export function createSessionHistorySearcher(options: SessionHistorySearcherOptions): MemoryHistorySearcher {
   const namespaces = [...new Set(options.namespaces.map(ns => ns.trim()).filter(Boolean))];
   const maxSessions = options.maxSessionsPerNamespace ?? defaultMaxSessionsPerNamespace;
+  const recencyHalfLifeDays = options.recencyHalfLifeDays ?? defaultHistoryRecencyHalfLifeDays;
 
   return async (query, { limit, signal }) => {
     const phrase = query.trim().toLowerCase();
     if (!phrase || namespaces.length === 0 || limit <= 0) return [];
+    const nowMs = options.nowMs ?? Date.now();
     const terms = [...new Set(phrase.split(/\s+/).filter(Boolean))];
-    const cjkBigrams = [...new Set(tokenizeCjkBigrams(phrase))];
+    const lexTerms = [...new Set(
+      tokenizeLexical(query)
+        .toLowerCase()
+        .split(/\s+/)
+        .map(token => token.replace(/[^a-z0-9]/g, ""))
+        .filter(token => token.length >= 2),
+    )];
+    const cjkBigrams = [...new Set(tokenizeCjkBigrams(phrase).split(/\s+/).filter(Boolean))];
     const scored: ScoredHit[] = [];
 
     for (const namespace of namespaces) {
@@ -121,6 +159,8 @@ export function createSessionHistorySearcher(options: SessionHistorySearcherOpti
 
         const cleanTitle = sanitizeMemoryText(saved.data.title || summary.title || "").text.trim().slice(0, 120);
         const messages = archiveSearchMessages(saved.data);
+        const updatedAt = saved.data.updatedAt || summary.updatedAt;
+        const recency = computeRecencyMultiplier(updatedAt, nowMs, recencyHalfLifeDays);
         const sessionHits: ScoredHit[] = [];
 
         for (const msg of messages) {
@@ -133,36 +173,39 @@ export function createSessionHistorySearcher(options: SessionHistorySearcherOpti
             msg.tool?.error,
           ].filter(Boolean).join("\n").replace(/\s+/g, " ").trim();
           if (!text) continue;
-          const matched = scoreMatch(text.toLowerCase(), phrase, terms, cjkBigrams);
+          const textLower = text.toLowerCase();
+          const textExpandedLower = tokenizeLexical(text).toLowerCase();
+          const matched = scoreMatch(textLower, textExpandedLower, phrase, terms, lexTerms, cjkBigrams);
           if (!matched) continue;
           const role: MemoryHistoryHit["role"] = msg.role === "user" || msg.role === "assistant" || msg.role === "tool"
             ? msg.role
             : "assistant";
           const roleBoost = role === "user" ? 1.5 : role === "assistant" ? 1.0 : 0.2;
           sessionHits.push({
-            score: matched.score + roleBoost,
+            score: (matched.score + roleBoost) * recency,
             hit: {
               sessionId: summary.id,
               title: cleanTitle,
               role,
               messageId: msg.id,
               snippet: buildSnippet(text, matched.index),
-              updatedAt: saved.data.updatedAt || summary.updatedAt,
+              updatedAt,
             },
           });
         }
 
         if (sessionHits.length === 0 && cleanTitle) {
-          const titleMatch = scoreMatch(cleanTitle.toLowerCase(), phrase, terms, cjkBigrams);
+          const titleLower = cleanTitle.toLowerCase();
+          const titleMatch = scoreMatch(titleLower, tokenizeLexical(cleanTitle).toLowerCase(), phrase, terms, lexTerms, cjkBigrams);
           if (titleMatch) {
             sessionHits.push({
-              score: titleMatch.score,
+              score: titleMatch.score * recency,
               hit: {
                 sessionId: summary.id,
                 title: cleanTitle,
                 role: "user",
                 snippet: cleanTitle,
-                updatedAt: saved.data.updatedAt || summary.updatedAt,
+                updatedAt,
               },
             });
           }

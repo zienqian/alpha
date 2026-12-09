@@ -415,4 +415,158 @@ describe("Memory global config and server toggle", () => {
       await svc.close();
     }
   });
+
+  test("createSessionHistorySearcher matches non-exact CJK bigrams, camelCase symbols, and weights recency", async () => {
+    const dir = await makeTempDir();
+    const store = await createSqliteSessionStore({ filename: join(dir, "sessions.db") });
+
+    try {
+      const saveSession = async (namespace: string, id: string, title: string, userText: string, updatedAt: string) => {
+        const inputHash = "b".repeat(64);
+        const base = {
+          formatVersion: 1 as const,
+          id,
+          agentKey: "alphacode-v2:test",
+          title,
+          metadata: {},
+          createdAt: updatedAt,
+          updatedAt,
+          pending: null,
+          turns: [],
+        };
+        const created = await store.create({ namespace, id }, base);
+        const admitted = await store.compareAndSet({ namespace, id }, created.revision, {
+          ...base,
+          pending: { requestId: `req-${id}`, inputHash, token: `tok-${id}`, startedAt: updatedAt },
+        });
+        expect(admitted.applied).toBe(true);
+        const nextRev = admitted.applied ? admitted.revision : 0;
+        const committed = await store.compareAndSet({ namespace, id }, nextRev, {
+          ...base,
+          turns: [{
+            requestId: `req-${id}`,
+            inputHash,
+            run: { runId: `run-${id}`, status: "completed", text: "Done." },
+            messages: [
+              { id: `u-${id}`, role: "user", content: userText },
+              { id: `a-${id}`, role: "assistant", outcome: "completed", text: "Done.", toolCalls: [], finishReason: "stop" },
+            ],
+            historyStatus: "ready",
+            committedAt: updatedAt,
+            committedRevision: nextRev + 1,
+          }],
+        });
+        expect(committed.applied).toBe(true);
+      };
+
+      await saveSession(
+        "proj-cjk",
+        "sess-old",
+        "记忆回退策略",
+        "检查点上下文压缩需要保护 promptCacheKey 不被频繁失效。",
+        "2026-01-10T10:00:00.000Z",
+      );
+      await saveSession(
+        "proj-cjk",
+        "sess-new",
+        "最新记忆策略",
+        "检查点上下文压缩需要保护 promptCacheKey 不被频繁失效。",
+        "2026-12-09T10:00:00.000Z",
+      );
+
+      const searcher = createSessionHistorySearcher({
+        store,
+        namespaces: ["proj-cjk"],
+        nowMs: Date.parse("2026-12-10T00:00:00.000Z"),
+      });
+
+      // Non-exact CJK bigram query ("上下文压缩保护" does not appear verbatim, only overlapping bigrams)
+      const cjkHits = await searcher("上下文压缩保护", { limit: 5, signal: new AbortController().signal });
+      expect(cjkHits.length).toBe(2);
+      expect(cjkHits[0]?.sessionId).toBe("sess-new");
+      expect(cjkHits[1]?.sessionId).toBe("sess-old");
+
+      // Split camelCase query matches camelCase identifier in transcript
+      const camelHits = await searcher("prompt cache key", { limit: 5, signal: new AbortController().signal });
+      expect(camelHits.length).toBe(2);
+      expect(camelHits[0]?.sessionId).toBe("sess-new");
+    } finally {
+      await store.close();
+    }
+  });
+
+  test("createRuntime /memory supports list, search, pending, approve, and reject subcommands", async () => {
+    const dir = await makeTempDir();
+    const projectDir = await makeTempDir();
+    const svc = createMemoryService({
+      instanceId: "inst-subcmds",
+      databasePath: join(dir, "sessions.db"),
+      configDirectory: dir,
+    });
+    const baseConfig = {
+      workspaceRoot: projectDir,
+      databasePath: join(dir, "sessions.db"),
+      configDirectory: dir,
+      modelId: "mock-model",
+      baseURL: "http://127.0.0.1:1/v1",
+      apiKeyEnv: "OPENAI_API_KEY",
+      noAuth: true,
+    };
+
+    try {
+      await svc.updateSettings({ enabled: true });
+      const rt = await createRuntime(baseConfig, { memory: { service: svc } });
+      try {
+        const projectScope = { type: "project" as const, id: sessionNamespace(rt.workspaceRoot) };
+        await rt.send("/remember Always check Bun SQLite WAL mode");
+        await svc.store.writeProposal(projectScope, {
+          slug: "worker-cache-rule",
+          name: "Cache Stability Rule",
+          description: "Freeze initial memory snapshot at turn 0",
+          type: "project",
+          proposedBy: "worker-alpha",
+          body: "Do not mutate injected auto_memory mid-session.",
+        });
+        await svc.store.writeProposal(projectScope, {
+          slug: "worker-discard",
+          name: "Discard Me",
+          description: "Temporary scratch note",
+          type: "project",
+          proposedBy: "worker-beta",
+          body: "Unneeded finding.",
+        });
+
+        const status = await rt.send("/memory");
+        expect(status.localText).toContain("Pending proposals: 2");
+
+        const listed = await rt.send("/memory list project");
+        expect(listed.localText).toContain("Project topics (1):");
+        expect(listed.localText).toContain("Always check Bun SQLite WAL mode");
+
+        const searched = await rt.send("/memory search WAL mode");
+        expect(searched.localText).toContain("Memory search results");
+        expect(searched.localText).toContain("WAL mode");
+
+        const pending = await rt.send("/memory pending");
+        expect(pending.localText).toContain("Pending memory proposals (2):");
+        expect(pending.localText).toContain("worker-cache-rule");
+        expect(pending.localText).toContain("worker-alpha");
+
+        const approved = await rt.send("/memory approve worker-cache-rule");
+        expect(approved.localText).toContain('Approved proposal "worker-cache-rule"');
+        expect(approved.localText).toContain("[user-locked]");
+
+        const rejected = await rt.send("/memory reject worker-discard");
+        expect(rejected.localText).toContain('Rejected and removed pending proposal "worker-discard"');
+
+        const statusAfter = await rt.send("/memory");
+        expect(statusAfter.localText).toContain("2 project");
+        expect(statusAfter.localText).toContain("Pending proposals: 0");
+      } finally {
+        await rt.close();
+      }
+    } finally {
+      await svc.close();
+    }
+  });
 });

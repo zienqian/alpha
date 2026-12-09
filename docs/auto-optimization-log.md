@@ -145,3 +145,37 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --bun run --cwd packages/harness-eval test ./test --timeout 30000` — PASS (19/19 tests, 116 assertions across 3 files)
   - `bun --no-env-file --conditions=alpha-source packages/harness-eval/src/cli.ts mock-demo` — PASS (1/1 PASS, 70% cache hit, 0/0 loop/repeat-fail)
   - `bun --bun run nx run-many -t typecheck -p @alpha/harness-eval @alpha/coding-agent @alpha/adk-trace` — PASS (10/10 tasks)
+
+
+---
+
+## 2026-12-10 01:01 (Asia/Shanghai) — Memory Engine & Governance: Field-Weighted Recall, Temporal Recency Decay, Proposal Workflow & `/memory` Subcommands
+
+- **Direction / Category**: Persistent Memory Retrieval & Governance (`@alpha/adk-memory`, `@alpha/alphacode-app-server`, plus Web/CLI `/memory` slash palette hints) — rotated away from Agent Harness (`@alpha/coding-agent`), Context Engineering (`/compact`), Observability/Trace Inspector, Eval (`@alpha/harness-eval`), and Provider Transport.
+- **External Inspiration (X / Trending Open-Source Agents)**:
+  - **Temporal Recency Decay & Contextual Hybrid Recall (Mem0 / Zep / Anthropic Contextual Retrieval)**: Combining field-weighted BM25 (title/description prioritized over body), multi-term coverage, bounded exponential recency decay, and matched body excerpts (`snippet`) + `updatedAt` timestamps so coding agents prefer fresh decisions over stale ones while keeping unique historical facts retrievable.
+  - **Worker Memory Firewall & Managed Review Loop (Claude Code Managed Memory / Multi-Agent Shared Memory)**: Completing the `pending/` quarantine lifecycle (`readProposal` / `approveProposal` / `rejectProposal`) and interactive `/memory list|search|pending|approve|reject` commands so worker-proposed learnings can be audited and promoted directly from chat.
+- **Bundled Changes**:
+  - **Shared Recall Utilities & Contracts** ([`packages/adk-memory/src/contracts.ts`](../packages/adk-memory/src/contracts.ts), [`packages/adk-memory/src/search-utils.ts`](../packages/adk-memory/src/search-utils.ts), [`packages/adk-memory/src/index.ts`](../packages/adk-memory/src/index.ts)):
+    - Added `MemorySearchOptions` (`limit`, `types`, `kinds`, `recencyHalfLifeDays`, `nowMs`), `MemorySearchKind`, and optional `updatedAt` on `MemorySearchHit`, while preserving backward-compatible `number | MemorySearchOptions` signatures.
+    - Implemented `computeRecencyMultiplier` (bounded `[0.5, 1.0]` exponential decay with 45-day default half-life), `computeTermCoverageBonus`, `extractMatchSnippet` (contextual secret-scrubbed body excerpt around best match), and `tokenizeQueryTerms`.
+    - Added `readProposal`, `approveProposal`, and `rejectProposal` to `MemoryStore`.
+  - **SQLite FTS5 & FS Store Upgrades** ([`packages/adk-memory/src/sqlite/index.ts`](../packages/adk-memory/src/sqlite/index.ts), [`packages/adk-memory/src/fs/index.ts`](../packages/adk-memory/src/fs/index.ts)):
+    - Upgraded derived `memory_files` (added `body` column) and `memory_files_fts` (split `title_lex`/`title_cjk` vs `tokens_lex`/`tokens_cjk` with 4× title/description BM25 weighting) with non-destructive automatic migration for existing SQLite databases.
+    - Fixed SQLite `bm25()` score inversion (negative BM25 ranks now map monotonically to positive relevance scores), combined with term coverage, recency decay, user-lock priority boost, `types`/`kinds` SQL filtering, and matched body snippets.
+    - Upgraded pure-filesystem search fallback to parity (identifier splitting, CJK bigrams, field weights, coverage, recency decay, filtering, contextual snippets) and implemented `readProposal`, `approveProposal` (promotes to `topics/`, deletes `pending/`, rebuilds `MEMORY.md`), and `rejectProposal`.
+  - **ADK Memory Plugin & History Search Fixes** ([`packages/adk-memory/src/plugin.ts`](../packages/adk-memory/src/plugin.ts), [`apps/alphacode-app-server/src/memory/history-search.ts`](../apps/alphacode-app-server/src/memory/history-search.ts)):
+    - Extended `memory_search` tool schema with optional `type` (`user|feedback|project|reference`) and `kind` (`topic|rollout`) filters and returned `updatedAt` + `score` per hit.
+    - Fixed CJK bigram bug in `createSessionHistorySearcher` (`tokenizeCjkBigrams(phrase)` string was previously spread into characters instead of whitespace-split), added `tokenizeLexical` identifier matching, and applied 60-day recency decay to past session hits.
+  - **Runtime `/memory` Subcommands & Slash Hints** ([`apps/alphacode-app-server/src/runtime/create-runtime.ts`](../apps/alphacode-app-server/src/runtime/create-runtime.ts), [`apps/alphacode-web/src/i18n/locales/en/sessions.json`](../apps/alphacode-web/src/i18n/locales/en/sessions.json), [`apps/alphacode-web/src/i18n/locales/zh-CN/sessions.json`](../apps/alphacode-web/src/i18n/locales/zh-CN/sessions.json), [`apps/alphacode/src/i18n/locales/en/chat.json`](../apps/alphacode/src/i18n/locales/en/chat.json), [`apps/alphacode/src/i18n/locales/zh-CN/chat.json`](../apps/alphacode/src/i18n/locales/zh-CN/chat.json)):
+    - Added `/memory list [user|project]`, `/memory search <query>`, `/memory pending`, `/memory approve <slug>`, and `/memory reject <slug>`, and surfaced pending proposal counts in `/memory` status.
+    - Updated Web/CLI slash palette hints (`en` & `zh-CN`) and regenerated `resources.d.ts` + `review.json`.
+  - **Tests**: Extended [`packages/adk-memory/test/memory.test.ts`](../packages/adk-memory/test/memory.test.ts) and [`apps/alphacode-app-server/test/memory.test.ts`](../apps/alphacode-app-server/test/memory.test.ts).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint,test -p @alpha/adk-memory --skip-nx-cache` — PASS (6/6 tasks; 12/12 tests, 103 assertions)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server @alpha/alphacode-web @alpha/alphacode --skip-nx-cache` — PASS (17/17 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-app alphacode-vscode @alpha/cloud-brain @alpha/coding-agent @alpha/harness-eval` — PASS (15/15 tasks)
+  - `bun --cwd apps/alphacode-app-server test` — PASS (174/174 tests, 1599 assertions across 32 files)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/slash-palette.test.tsx test/i18n.test.tsx` — PASS (7/7 tests across 2 files)
+  - `bun --cwd apps/alphacode test` — 73/74 pass across 19 files (only pre-existing `launcher.test.ts` fails under Windows `zh-CN` locale expecting `"Set ADK_MODEL"`)
