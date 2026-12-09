@@ -31,6 +31,7 @@ export default interface Resources {
     },
     "commands": {
       "argAttach": "PATH",
+      "argCompactFocus": "[focus]",
       "argEffort": "[level]",
       "argFull": "[full]",
       "argMemory": "[on|off|dream]",
@@ -299,6 +300,8 @@ export default interface Resources {
       "breakdownSummary": "Summary {{tokens}}",
       "breakdownSystem": "System {{tokens}}",
       "breakdownTools": "Tools {{tokens}}",
+      "compactedDelta": "{{before}} → {{after}} (-{{percent}}%)",
+      "compaction": "Compacted",
       "connected": "Connected",
       "connection": "Server",
       "context": "Context",
@@ -439,6 +442,9 @@ export default interface Resources {
   },
   "skills": {
     "compactResult": "Context compacted. Full conversation history is preserved.",
+    "compactResultWithDelta": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%). Full conversation history is preserved.",
+    "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved.",
+    "compactResultWithFocus": "Context compacted (focus: {{focus}}). Full conversation history is preserved.",
     "configure": "Configure skills in the global config.yaml. Project skills require an exact project path in skills.trustedProjects. Restart to reload.",
     "manualOnly": "Manual only",
     "modelOnly": "Model only",

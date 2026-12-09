@@ -18,6 +18,12 @@ test("validates window overrides and ignores invalid restored aggregates", () =>
   }
   const model = modelContext("custom");
   expect(restoreContext({ modelId: "custom", tokens: { system: 1, tools: 2, messages: 3, total: 9 } }, model)).toEqual(model);
+  const restoredWithCompaction = restoreContext({
+    modelId: "custom",
+    tokens: { system: 1, tools: 2, summary: 4, messages: 3, total: 10 },
+    compaction: { status: "end", before: 1200, after: 400, reason: "manual" },
+  }, model);
+  expect(restoredWithCompaction.compaction).toEqual({ status: "end", before: 1200, after: 400, reason: "manual" });
 });
 
 test("counts raw tool definitions and results without retaining payload contents", () => {

@@ -110,5 +110,8 @@
       "request": "Could not reach the skills service. Try again."
     }
   },
-  "compactResult": "Context compacted. Full conversation history is preserved."
+  "compactResult": "Context compacted. Full conversation history is preserved.",
+  "compactResultWithFocus": "Context compacted (focus: {{focus}}). Full conversation history is preserved.",
+  "compactResultWithDelta": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%). Full conversation history is preserved.",
+  "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved."
 }

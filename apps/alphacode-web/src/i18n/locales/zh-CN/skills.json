@@ -108,5 +108,8 @@
       "request": "无法连接技能服务，请重试。"
     }
   },
-  "compactResult": "上下文已压缩，完整会话记录仍然保留。"
+  "compactResult": "上下文已压缩，完整会话记录仍然保留。",
+  "compactResultWithFocus": "上下文已按重点（{{focus}}）压缩，完整会话记录仍然保留。",
+  "compactResultWithDelta": "上下文已压缩：{{before}} → {{after}}（减少 {{savedPercent}}%），完整会话记录仍然保留。",
+  "compactResultWithDeltaAndFocus": "上下文已压缩：{{before}} → {{after}}（减少 {{savedPercent}}%，重点：{{focus}}），完整会话记录仍然保留。"
 }

@@ -46,6 +46,7 @@
     "argAttach": "PATH",
     "argMemory": "[on|off|dream]",
     "argNote": "NOTE",
+    "argCompactFocus": "[focus]",
     "new": "Start a new session in this workspace",
     "resume": "Browse and switch to a previous session",
     "model": "Switch models, manage custom providers, or change reasoning effort (/models)",
@@ -118,6 +119,8 @@
     "breakdownMessages": "Messages {{tokens}}",
     "usage": "Usage",
     "usageSummary": "{{input}} in · {{output}} out · {{total}} total · {{turns}} turns",
+    "compaction": "Compacted",
+    "compactedDelta": "{{before}} → {{after}} (-{{percent}}%)",
     "connection": "Server",
     "connected": "Connected",
     "reconnecting": "Reconnecting…"

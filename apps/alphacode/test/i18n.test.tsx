@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseLanguageArgs, resolveCliLocale } from "../src/i18n/preferences";
 import { bootstrapTranslator, startupLocale } from "../src/i18n/bootstrap";
 import { createI18n, namespaces } from "../src/i18n/instance";
-import { presentNote, presentToolOutput } from "../src/i18n/presentation";
+import { presentLocalResult, presentNote, presentToolOutput } from "../src/i18n/presentation";
 import { Welcome } from "../src/ui/components/welcome";
 import { testRender } from "./render";
 
@@ -46,6 +46,13 @@ test("clients translate structured projections independently and retain legacy r
   expect(presentToolOutput(en, tool)).toContain("2 lines omitted");
   expect(presentToolOutput(zh, tool)).toContain("2");
   expect(presentToolOutput(zh, { ...tool, outputLines: undefined })).toBe("external raw English");
+});
+
+test("presentLocalResult formats compact token deltas and focus in both languages", () => {
+  const en = createI18n("en").getFixedT(null, namespaces), zh = createI18n("zh-CN").getFixedT(null, namespaces);
+  const compactResult = { kind: "compact" as const, compact: { status: "end" as const, before: 48_000, after: 12_000, focus: "keep failing tests" } };
+  expect(presentLocalResult(en, compactResult)).toContain("48K → 12K tokens (-75%, focus: keep failing tests)");
+  expect(presentLocalResult(zh, compactResult)).toContain("上下文已按重点（keep failing tests）压缩：48K → 12K（减少 75%）");
 });
 
 test("OpenTUI renders Chinese at a narrow width while another renderer stays English", async () => {

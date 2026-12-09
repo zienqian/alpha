@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { testRender } from "./render";
 import { StatusBar } from "../src/ui/components/status-bar";
+import { buildStatusCard } from "../src/ui/local-cards";
+import { createI18n, namespaces } from "../src/i18n/instance";
 import { formatWorkspacePath } from "../src/ui/workspace-path";
 
 test("workspace display abbreviates only the home directory and its descendants", () => {
@@ -50,4 +52,30 @@ test("status bar displays the shortened workspace and reactive session title, no
       expect(ui.captureCharFrame()).not.toContain(homedir());
     }
   } finally { await ui.dispose(); }
+});
+
+test("buildStatusCard includes compaction savings row when context was compacted", () => {
+  const t = createI18n("en").getFixedT(null, namespaces);
+  const card = buildStatusCard(
+    "status-1",
+    t,
+    { sessionId: "s1", workspaceRoot: "/work", modelId: "test-model" } as never,
+    {
+      permissionMode: "ask",
+      interactionMode: "default",
+      sessionTitle: "Demo",
+      messages: [],
+      contextUsage: {
+        modelId: "test-model",
+        contextWindow: 100_000,
+        windowSource: "configuration",
+        tokens: { system: 1000, tools: 2000, summary: 1500, messages: 5500, total: 10_000 },
+        compaction: { status: "end", before: 50_000, after: 10_000 },
+      },
+    } as never,
+  );
+  expect(card.kind).toBe("card");
+  if (card.kind === "card") {
+    expect(card.rows?.some(r => r.label === "Compacted" && r.value.includes("50K → 10K (-80%)"))).toBe(true);
+  }
 });

@@ -150,6 +150,8 @@ export interface ModelContextRequest {
   readonly model: { readonly provider: string; readonly modelId: string; readonly metadata?: Readonly<ModelMetadata> };
   readonly protectedIds: readonly string[];
   readonly mode: 'auto' | 'manual' | 'emergency';
+  /** Optional user-supplied focus guidance for manual compaction. */
+  readonly focus?: string;
   readonly signal: AbortSignal;
   /** A bounded, tool-free auxiliary call; charged to the current run's model budget. */
   readonly summarize: (text: string, maxOutputTokens: number) => Promise<string>;
@@ -235,7 +237,7 @@ export interface Agent<C = undefined> {
   waitForIdle(): Promise<void>;
   replaceMessages(messages: readonly Message[]): void;
   /** Compact a read-only snapshot without adding a turn or executing tools. */
-  compact(options?: { readonly messages?: readonly Message[]; readonly signal?: AbortSignal }): Promise<void>;
+  compact(options?: { readonly messages?: readonly Message[]; readonly focus?: string; readonly signal?: AbortSignal }): Promise<void>;
   close(): Promise<void>;
 }
 // 以下声明同属 @alpha/adk/core；没有另一套创建入口。

@@ -238,9 +238,25 @@ export async function createRuntime(config: AppConfig, options: {
         }
       },
       onEvent(event) {
-        if (event.type === 'usage') contextUsage = { ...contextUsage, tokens: event.tokens, inputBudget: event.inputBudget,
-          maxOutputTokens: event.maxOutputTokens, automatic: event.automatic };
-        else if (event.type !== 'skip') contextUsage = { ...contextUsage, compaction: { status: event.type } };
+        if (event.type === 'usage') {
+          contextUsage = {
+            ...contextUsage,
+            tokens: event.tokens,
+            inputBudget: event.inputBudget,
+            maxOutputTokens: event.maxOutputTokens,
+            automatic: event.automatic,
+          };
+        } else if (event.type !== 'skip') {
+          contextUsage = {
+            ...contextUsage,
+            compaction: {
+              status: event.type,
+              ...(event.before !== undefined ? { before: event.before } : {}),
+              ...(event.after !== undefined ? { after: event.after } : {}),
+              ...(event.reason ? { reason: event.reason } : {}),
+            },
+          };
+        }
         for (const listener of subscriptions.keys()) listener({ type: 'context.usage', usage: contextUsage });
       },
     });
@@ -662,19 +678,37 @@ export async function createRuntime(config: AppConfig, options: {
         const hasAttachments = Boolean(attachments?.length);
         const command = parseInput(input);
         if (!hasAttachments && command.kind === "command" && command.name === "compact") {
-          if (command.arguments.trim()) throw settingsError('SESSION_INPUT_INVALID');
+          const focus = command.arguments.trim() || undefined;
           if (!session || !agent) throw settingsError('CONTEXT_NOTHING_TO_COMPACT');
           const saved = await session.getSnapshot();
           if (saved.data.pending || session.state.historyStatus !== 'ready') throw settingsError('HISTORY_BLOCKED');
           const history = saved.data.turns.flatMap(turn => [...turn.messages]);
-          await agent.compact({ messages: history, signal: preparation.signal });
+          await agent.compact({ messages: history, focus, signal: preparation.signal });
           await contextManager.persist(history);
           try {
             await activeManager.updateSession(session.id, { metadata: { ...saved.data.metadata,
               alphacodeContext: JSON.parse(JSON.stringify(contextUsage)),
             } }, { expectedRevision: saved.revision });
           } catch { /* Optional display counts must not affect the checkpoint. */ }
-          return { status: 'completed', localText: 'Context compacted. Full conversation history is preserved.', localResult: { kind: 'compact' } };
+          const before = contextUsage.compaction?.status === 'end' ? contextUsage.compaction.before : undefined;
+          const after = contextUsage.compaction?.status === 'end' ? contextUsage.compaction.after : undefined;
+          const deltaText = before !== undefined && after !== undefined
+            ? ` (${before} → ${after} tokens${before > 0 ? `, -${Math.max(0, Math.round(((before - after) / before) * 100))}%` : ""})`
+            : "";
+          const focusText = focus ? ` Focus: ${focus}` : "";
+          return {
+            status: 'completed',
+            localText: `Context compacted${deltaText}. Full conversation history is preserved.${focusText}`,
+            localResult: {
+              kind: 'compact',
+              compact: {
+                status: 'end',
+                ...(before !== undefined ? { before } : {}),
+                ...(after !== undefined ? { after } : {}),
+                ...(focus ? { focus } : {}),
+              },
+            },
+          };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "skills" && !command.arguments.trim()) {
           return { status: "completed", localText: skillStatus(loadedSkills), localResult: { kind: "skills",

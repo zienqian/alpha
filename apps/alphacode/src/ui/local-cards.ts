@@ -55,6 +55,22 @@ export function buildStatusCard(
     rows.push({ label: t("chat:status.breakdown"), value: parts, tone: "muted" });
   }
 
+  const compaction = state.contextUsage?.compaction;
+  if (compaction?.status === "end" && compaction.before !== undefined && compaction.after !== undefined) {
+    const percent = compaction.before > 0
+      ? Math.max(0, Math.round(((compaction.before - compaction.after) / compaction.before) * 100))
+      : 0;
+    rows.push({
+      label: t("chat:status.compaction"),
+      value: t("chat:status.compactedDelta", {
+        before: formatTokens(compaction.before),
+        after: formatTokens(compaction.after),
+        percent,
+      }),
+      tone: "muted",
+    });
+  }
+
   const usage = state.sessionUsage;
   if (usage && (usage.totalTokens > 0 || usage.turns > 0)) {
     rows.push({

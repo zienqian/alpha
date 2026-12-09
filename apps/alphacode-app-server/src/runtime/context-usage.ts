@@ -41,7 +41,17 @@ export function restoreContext(value: unknown, model: ContextUsage): ContextUsag
   if (typeof saved.maxOutputTokens === 'number' && Number.isSafeInteger(saved.maxOutputTokens) && saved.maxOutputTokens > 0) extra.maxOutputTokens = saved.maxOutputTokens;
   if (typeof saved.automatic === 'boolean') extra.automatic = saved.automatic;
   const status = saved.compaction?.status;
-  if (status && ['end', 'skip', 'failed'].includes(status)) extra.compaction = { status };
+  if (status && ['end', 'skip', 'failed'].includes(status)) {
+    const before = saved.compaction?.before;
+    const after = saved.compaction?.after;
+    const reason = saved.compaction?.reason;
+    extra.compaction = {
+      status,
+      ...(typeof before === 'number' && Number.isSafeInteger(before) && before >= 0 ? { before } : {}),
+      ...(typeof after === 'number' && Number.isSafeInteger(after) && after >= 0 ? { after } : {}),
+      ...(typeof reason === 'string' && reason ? { reason } : {}),
+    };
+  }
   return { ...model, ...extra, tokens: { system: tokens.system, tools: tokens.tools,
     ...(tokens.summary === undefined ? {} : { summary: tokens.summary }), messages: tokens.messages, total: tokens.total } };
 }

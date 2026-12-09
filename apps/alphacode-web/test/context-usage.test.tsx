@@ -54,4 +54,43 @@ describe("context usage indicator", () => {
     expect(screen.getByText("~20K / 500K")).toBeTruthy();
     expect(screen.getByText("~10.9K")).toBeTruthy();
   });
+
+  it("shows warning tier, compaction token delta, failure notice, and triggers compact action", () => {
+    const calls: number[] = [];
+    const { rerender } = render(
+      <ContextUsageIndicator
+        usage={{
+          ...usage,
+          contextWindow: 100_000,
+          tokens: { system: 1500, tools: 7600, messages: 70900, total: 80000 },
+          compaction: { status: "end", before: 90_000, after: 45_000 },
+        }}
+        canCompact
+        onCompact={() => calls.push(1)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看上下文用量：80%" }));
+    expect(screen.getByText("接近上限")).toBeTruthy();
+    expect(screen.getByText("上次压缩：90K → 45K（减少 50%）")).toBeTruthy();
+    const compactBtn = screen.getByRole("button", { name: "压缩上下文" });
+    fireEvent.click(compactBtn);
+    expect(calls).toHaveLength(1);
+
+    rerender(
+      <ContextUsageIndicator
+        usage={{
+          ...usage,
+          contextWindow: 100_000,
+          tokens: { system: 1500, tools: 7600, messages: 85900, total: 95000 },
+          compaction: { status: "failed", reason: "compaction_failed" },
+        }}
+        canCompact={false}
+        onCompact={() => calls.push(1)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看上下文用量：95%" }));
+    expect(screen.getByText("即将满载")).toBeTruthy();
+    expect(screen.getByText("压缩失败，已保留上一个可用检查点。")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "压缩上下文" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

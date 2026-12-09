@@ -8,7 +8,7 @@ import { copyMessages } from './messages';
 export async function prepareContext<C>(options: {
   history: readonly Message[]; instructions: string; tools: readonly Tool<C>[]; hooks: Hooks<C>;
   model: LanguageModel; provider?: ModelContextProvider; context: RunContext<C>; limits: Readonly<Limits>;
-  mode?: ModelContextRequest['mode']; protectedIds?: readonly string[];
+  mode?: ModelContextRequest['mode']; focus?: string; protectedIds?: readonly string[];
   reserve: () => void; usage: (usage?: Usage) => void;
 }): Promise<GenerateInput> {
   const { history, instructions, tools, hooks, model, provider, context, limits } = options;
@@ -44,7 +44,9 @@ export async function prepareContext<C>(options: {
     try {
       const plan = await Promise.resolve(provider.prepare(Object.freeze({ history, messages, instructions, tools: Object.freeze(tools.map(t => t.info)),
         model: Object.freeze({ provider: model.provider, modelId: model.modelId, metadata: model.metadata }),
-        protectedIds: Object.freeze([...protectedIds]), mode: options.mode ?? 'auto', signal: context.signal,
+        protectedIds: Object.freeze([...protectedIds]), mode: options.mode ?? 'auto',
+        ...(options.focus ? { focus: options.focus } : {}),
+        signal: context.signal,
         async summarize(text: string, maxOutputTokens: number) {
           check();
           ensure(preparing && !summarizing, 'RUN_PREPARATION_CLOSED');

@@ -147,6 +147,8 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       showContextUsage={Boolean(view?.state.messages.length)}
       contextUsage={view?.state.contextUsage ?? (selectedSession?.local ? selectedFolder?.defaultContext : undefined)}
       sessionUsage={view?.state.sessionUsage}
+      canCompact={!workspace.isLocal && !workspace.busy && canSendCommand && Boolean(view?.state.messages.length)}
+      onCompact={() => void workspace.send("/compact")}
       interactionMode={workspace.interactionMode} onTogglePlanMode={workspace.togglePlanMode}
       permissionMode={workspace.permissionMode} onPermissionChange={workspace.changePermission}
       canChangePermission={workspace.canChangePermission} permissionSaving={workspace.actions.permissionSaving || Boolean(view?.state.settingsSaving)}

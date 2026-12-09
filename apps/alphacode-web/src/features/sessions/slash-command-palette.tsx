@@ -144,9 +144,10 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         group: "command",
         name: "compact",
         description: t("sessions:slash.commands.compact"),
+        argumentHint: t("sessions:slash.commands.compactHint"),
         disabled: options.isLocal || options.busy || !options.canSendCommand,
         disabledHint: options.isLocal ? savedOnlyHint : undefined,
-        tabFill: "/compact",
+        tabFill: "/compact ",
         action: { kind: "compact" },
       },
       {

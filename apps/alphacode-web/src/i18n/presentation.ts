@@ -3,6 +3,12 @@ import type { Translate } from "./instance";
 export interface Notice { code: string; params?: Record<string, string | number> }
 export interface LocalResult {
   kind: "skills" | "permission" | "compact";
+  compact?: {
+    status: "end" | "skip";
+    before?: number;
+    after?: number;
+    focus?: string;
+  };
   skills?: readonly { name: string; description: string; argumentHint?: string; userInvocable: boolean; disableModelInvocation?: boolean }[];
   diagnostics?: readonly { severity: string; code: string; path: string; field?: string }[];
 }
@@ -68,8 +74,24 @@ export function presentToolError(t: Translate, tool: DisplayTool) {
     default: return tool.error ?? "";
   }
 }
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(2))}M`;
+  if (value >= 1_000) return `${Number((value / 1_000).toFixed(1))}K`;
+  return String(value);
+}
 export function presentLocalResult(t: Translate, result: LocalResult) {
-  if (result.kind === "compact") return t("skills:compactResult");
+  if (result.kind === "compact") {
+    const info = result.compact;
+    if (info?.before !== undefined && info?.after !== undefined) {
+      const savedPercent = info.before > 0 ? Math.max(0, Math.round(((info.before - info.after) / info.before) * 100)) : 0;
+      const params = { before: formatCompactTokens(info.before), after: formatCompactTokens(info.after), savedPercent };
+      return info.focus
+        ? t("skills:compactResultWithDeltaAndFocus", { ...params, focus: info.focus })
+        : t("skills:compactResultWithDelta", params);
+    }
+    if (info?.focus) return t("skills:compactResultWithFocus", { focus: info.focus });
+    return t("skills:compactResult");
+  }
   if (result.kind === "permission") return t("skills:permissionHint");
   return [t("skills:title"), ...(result.skills ?? []).map(skill =>
     `/${skill.name}${skill.argumentHint ? ` ${skill.argumentHint}` : ""} — ${skill.description}${!skill.userInvocable ? ` (${t("skills:modelOnly")})` : skill.disableModelInvocation ? ` (${t("skills:manualOnly")})` : ""}`),

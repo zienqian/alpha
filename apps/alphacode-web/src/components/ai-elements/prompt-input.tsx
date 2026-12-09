@@ -23,13 +23,15 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   permissionMode, onPermissionChange, canChangePermission, permissionSaving,
   interactionMode = "default", onTogglePlanMode,
   modelId, providerId, reasoningEffort, onModelChange, onReasoningEffortChange, modelSaving = false,
-  folder, projectPicker, composerOverlay, onEditorKeyDown, contextUsage, sessionUsage, showContextUsage = false }: {
+  folder, projectPicker, composerOverlay, onEditorKeyDown, contextUsage, sessionUsage, showContextUsage = false, onCompact, canCompact = false }: {
   projectPicker?: ReactNode;
   composerOverlay?: ReactNode;
   onEditorKeyDown?: (event: KeyboardEvent) => boolean;
   contextUsage?: ContextUsage;
   sessionUsage?: SessionUsage;
   showContextUsage?: boolean;
+  onCompact?: () => void;
+  canCompact?: boolean;
   draft: SessionDraft; onChange: (patch: Partial<SessionDraft>) => void;
   onAddFiles?: (files: File[]) => void;
   focusRequest?: number;
@@ -186,7 +188,7 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
             <span id={statusId} role="status" className="min-w-0 truncate px-1 text-xs font-normal text-muted-foreground empty:px-0">
               {uploading ? t("sessions:uploading") : submitting ? t("sessions:submitting") : status}
             </span>
-            {showContextUsage && <ContextUsageIndicator usage={contextUsage} sessionUsage={sessionUsage} />}
+            {showContextUsage && <ContextUsageIndicator usage={contextUsage} sessionUsage={sessionUsage} onCompact={onCompact} canCompact={canCompact} />}
             {onModelChange && onReasoningEffortChange && (
               <SessionModelPicker
                 modelId={modelId}

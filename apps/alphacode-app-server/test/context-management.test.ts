@@ -30,8 +30,17 @@ test('manual compaction adds no archive turn, survives restart and does not run 
     await runtime.send('No Memory. ' + 'x'.repeat(1500), 'one');
     await runtime.send('More work. ' + 'y'.repeat(1500), 'two');
     const sessionId = runtime.sessionId;
-    const compact = await runtime.send('/compact');
+    const compact = await runtime.send('/compact keep failing tests');
     expect(compact.localResult?.kind).toBe('compact');
+    expect(compact.localResult?.compact).toMatchObject({ status: 'end', focus: 'keep failing tests' });
+    expect(compact.localResult?.compact?.before).toBeGreaterThan(0);
+    expect(compact.localResult?.compact?.after).toBeLessThan(compact.localResult!.compact!.before!);
+    expect(runtime.contextUsage?.compaction).toMatchObject({
+      status: 'end',
+      before: compact.localResult?.compact?.before,
+      after: compact.localResult?.compact?.after,
+    });
+    expect(requests.some(r => r.messages[0]?.content.includes('keep failing tests'))).toBe(true);
     expect(summaries).toBe(1);
     expect(runtime.contextUsage?.tokens?.summary).toBeGreaterThan(0);
     await runtime.close();

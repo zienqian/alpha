@@ -106,7 +106,11 @@ export default interface Resources {
     "connectionFailed": "Connection failed",
     "context": {
       "budget": "Input budget: {{input}} · Output reserve: {{output}}",
+      "compactAction": "Compact context",
+      "compactedDelta": "Last compaction: {{before}} → {{after}} (-{{percent}}%)",
       "compacting": "Compacting earlier context…",
+      "compactingAction": "Compacting…",
+      "compactionFailed": "Compaction failed; previous checkpoint preserved.",
       "messages": "Messages",
       "open": "View context usage: {{percent}}",
       "sessionTokens": "{{input}} in · {{output}} out · {{total}} total",
@@ -115,6 +119,8 @@ export default interface Resources {
       "sessionUsage": "Session usage",
       "summary": "Session summary",
       "system": "System prompt",
+      "tierCritical": "Nearly full",
+      "tierWarning": "Approaching limit",
       "tools": "Tool definitions",
       "used": "Context used"
     },
@@ -284,6 +290,7 @@ export default interface Resources {
       "commands": {
         "build": "Switch back to Build mode",
         "compact": "Compact earlier conversation context",
+        "compactHint": "[focus]",
         "diff": "Inspect workspace Git diff",
         "fork": "Fork current session into a new branch",
         "init": "Generate or update AGENTS.md",
@@ -463,6 +470,9 @@ export default interface Resources {
   },
   "skills": {
     "compactResult": "Context compacted. Full conversation history is preserved.",
+    "compactResultWithDelta": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%). Full conversation history is preserved.",
+    "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved.",
+    "compactResultWithFocus": "Context compacted (focus: {{focus}}). Full conversation history is preserved.",
     "configure": "Configure skills in the global config.yaml. Project skills require an exact project path in skills.trustedProjects. Restart to reload.",
     "manualOnly": "Manual only",
     "market": {

@@ -87,8 +87,16 @@ export interface ContextUsage {
 
 // Optional presentation semantics preserve protocol v2's legacy text fields.
 export interface ChatNotice { code: string; params?: Record<string, string | number> }
+export interface CompactLocalResult {
+  status: "end" | "skip";
+  before?: number;
+  after?: number;
+  focus?: string;
+}
+
 export interface LocalResult {
   kind: "skills" | "permission" | "compact";
+  compact?: CompactLocalResult;
   skills?: readonly { name: string; description: string; argumentHint?: string; userInvocable: boolean; disableModelInvocation?: boolean }[];
   diagnostics?: readonly { severity: string; code: string; path: string; field?: string }[];
 }

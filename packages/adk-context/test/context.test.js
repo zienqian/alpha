@@ -241,3 +241,18 @@ test('onBeforeCompact receives only the newly compacted slice and hook failures 
     await f.agent.close();
   }
 });
+
+test('manual compaction forwards trimmed user focus guidance into the summarization prompt', async () => {
+  const f = await fixture();
+  try {
+    f.agent.replaceMessages(history(3, 1200));
+    await f.agent.compact({ focus: '  keep failing test names and API contracts  ' });
+    expect(f.model.summaries).toHaveLength(1);
+    const content = f.model.summaries[0].messages[0].content;
+    expect(content).toContain('User compaction focus');
+    expect(content).toContain('"keep failing test names and API contracts"');
+    await expect(f.agent.compact({ focus: 123 })).rejects.toMatchObject({ code: 'INPUT_INVALID' });
+  } finally {
+    await f.agent.close();
+  }
+});

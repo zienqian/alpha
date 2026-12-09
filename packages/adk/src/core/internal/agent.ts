@@ -170,7 +170,7 @@ export function createAgentInstance<C>(config: {
       } catch (cause) { return Promise.reject(safeError(cause, 'INPUT_INVALID')); }
     },
     subscribe: events.subscribe,
-    compact(options?: { readonly messages?: readonly Message[]; readonly signal?: AbortSignal }): Promise<void> {
+    compact(options?: { readonly messages?: readonly Message[]; readonly focus?: string; readonly signal?: AbortSignal }): Promise<void> {
       try {
         assertNotReentrant(events.dispatching);
         ensure(status !== 'closed' && !closing, 'AGENT_CLOSED');
@@ -178,12 +178,14 @@ export function createAgentInstance<C>(config: {
         ensure(!boundaryFailed && !history.blocked, 'HISTORY_BLOCKED');
         ensure(registry.context, 'CONTEXT_UNAVAILABLE');
         validateSignal(options?.signal);
+        ensure(options?.focus === undefined || typeof options.focus === 'string', 'INPUT_INVALID');
+        const focus = options?.focus?.trim() || undefined;
         const snapshot = copyMessages(options?.messages ?? history.messages, limits.maxToolCalls, 'INPUT_INVALID');
         const controller = new AbortController(); invocation = controller; status = 'running';
         const signal = AbortSignal.any([controller.signal, ...(options?.signal ? [options.signal] : [])]);
         let calls = 0;
         maintenance = prepareContext({ history: snapshot, instructions, tools: registry.tools, hooks: registry.hooks,
-          model: registry.model, provider: registry.context, limits, mode: 'manual',
+          model: registry.model, provider: registry.context, limits, mode: 'manual', focus,
           context: Object.freeze({ agentId: id, runId: createId('compact'), app, signal }),
           reserve() { ensure(limits.maxModelCalls === null || calls < limits.maxModelCalls, 'CONTEXT_COMPACTION_FAILED'); calls++; },
           usage() { /* Manual maintenance has no conversation turn. */ },

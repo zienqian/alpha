@@ -9,7 +9,7 @@ export const commands = [
   { name: "/plan", description: "chat:commands.plan", argumentHintKey: "chat:commands.argPlan", allowWhileBusy: false },
   { name: "/status", description: "chat:commands.status", allowWhileBusy: true },
   { name: "/diff", description: "chat:commands.diff", argumentHintKey: "chat:commands.argFull", allowWhileBusy: true },
-  { name: "/compact", description: "chat:commands.compact", allowWhileBusy: false },
+  { name: "/compact", description: "chat:commands.compact", argumentHintKey: "chat:commands.argCompactFocus", allowWhileBusy: false },
   { name: "/help", description: "chat:commands.help", allowWhileBusy: true },
   { name: "/providers", description: "chat:commands.providers", aliases: ["/connect"], allowWhileBusy: true },
   { name: "/effort", description: "chat:commands.effort", argumentHintKey: "chat:commands.argEffort", allowWhileBusy: false },
