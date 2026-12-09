@@ -12,7 +12,9 @@ import { useLanguage } from "@/i18n/provider";
 import { isLanguagePreference } from "@/i18n/locale";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
-import { getMemorySettings, memorySettingsQueryKey, updateMemorySettings } from "./memory-api";
+import { getMemorySettings, memorySettingsQueryKey, updateMemorySettings, type MemorySettingsPatch } from "./memory-api";
+import { HooksSettingsSection } from "./hooks-settings";
+import { PermissionsSettingsSection } from "./permissions-settings";
 import { ProvidersSettingsSection } from "./providers-settings";
 
 const selectClass = "h-8 w-full shrink-0 rounded-lg text-base font-medium text-foreground sm:w-40 md:text-xs";
@@ -107,7 +109,7 @@ export function SettingsPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: "theme" | "language" | "memory" | "providers") => {
+  const matches = (field: "theme" | "language" | "memory" | "providers" | "governance" | "hooks") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
@@ -116,8 +118,23 @@ export function SettingsPage() {
         t("settings:providers.defaultModelLabel", { lng }),
         t("settings:providers.addProvider", { lng }),
         t("settings:providers.syncHint", { lng }),
+      ] : field === "governance" ? [
+        t("settings:governance.sectionTitle", { lng }),
+        t("settings:governance.sectionSubtitle", { lng }),
+        t("settings:governance.bucketDeny", { lng }),
+        t("settings:governance.bucketAsk", { lng }),
+        t("settings:governance.bucketAllow", { lng }),
+        t("settings:governance.simulatorToggle", { lng }),
+      ] : field === "hooks" ? [
+        t("settings:hooks.sectionTitle", { lng }),
+        t("settings:hooks.sectionSubtitle", { lng }),
+        "PreToolUse", "PostToolUse", "Stop",
       ] : field === "memory" ? [
-        t("settings:preferences", { lng }), t("settings:memory.label", { lng }), t("settings:memory.description", { lng }),
+        t("settings:preferences", { lng }),
+        t("settings:memory.label", { lng }),
+        t("settings:memory.description", { lng }),
+        t("settings:memory.autoExtractLabel", { lng }),
+        t("settings:memory.autoDreamLabel", { lng }),
       ] : [
         t("settings:preferences", { lng }), t("settings:system", { lng }),
         ...(field === "theme" ? [t("settings:colorTheme", { lng }), t("settings:appearance", { lng }), t("settings:light", { lng }), t("settings:dark", { lng })] :
@@ -130,14 +147,16 @@ export function SettingsPage() {
   const showLanguage = matches("language");
   const showMemory = matches("memory");
   const showProviders = matches("providers");
-  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders);
+  const showGovernance = matches("governance");
+  const showHooks = matches("hooks");
+  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks);
 
-  async function handleMemoryToggle(enabled: boolean) {
+  async function handleMemoryPatch(patch: MemorySettingsPatch) {
     if (memorySaving) return;
     setMemorySaving(true);
     setMemoryError(false);
     try {
-      const updated = await updateMemorySettings({ enabled });
+      const updated = await updateMemorySettings(patch);
       client.setQueryData(memorySettingsQueryKey, updated);
     } catch {
       setMemoryError(true);
@@ -226,34 +245,78 @@ export function SettingsPage() {
             </Select>
           </div>}
 
-          {showMemory && <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-            <div className="flex min-w-0 items-start gap-3">
-              <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-                <Brain className="size-4" />
-              </span>
-              <div className="min-w-0 space-y-0.5">
-                <label htmlFor="settings-memory-enabled" className="block text-[0.8125rem] leading-[1.4] font-medium text-foreground">
-                  {t("settings:memory.label")}
-                </label>
-                <p className="text-xs leading-[1.5] text-muted-foreground">
-                  {t("settings:memory.description")}
-                </p>
-                {memoryError && (
-                  <p role="alert" className="text-xs text-status-danger">{t("settings:memory.saveFailed")}</p>
-                )}
+          {showMemory && <div className="space-y-4 p-4 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
+                  <Brain className="size-4" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <label htmlFor="settings-memory-enabled" className="block text-[0.8125rem] leading-[1.4] font-medium text-foreground">
+                    {t("settings:memory.label")}
+                  </label>
+                  <p className="text-xs leading-[1.5] text-muted-foreground">
+                    {t("settings:memory.description")}
+                  </p>
+                  {memoryError && (
+                    <p role="alert" className="text-xs text-status-danger">{t("settings:memory.saveFailed")}</p>
+                  )}
+                </div>
               </div>
+              <Switch
+                id="settings-memory-enabled"
+                checked={Boolean(memoryQuery.data?.enabled)}
+                disabled={memoryQuery.isPending || memorySaving}
+                onCheckedChange={checked => { void handleMemoryPatch({ enabled: checked }); }}
+              />
             </div>
-            <Switch
-              id="settings-memory-enabled"
-              checked={Boolean(memoryQuery.data?.enabled)}
-              disabled={memoryQuery.isPending || memorySaving}
-              onCheckedChange={checked => { void handleMemoryToggle(checked); }}
-            />
+
+            {memoryQuery.data?.enabled && (
+              <div className="ms-0 space-y-3 rounded-xl border border-border/70 bg-background/70 p-3 sm:ms-11 dark:bg-muted/15">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <label htmlFor="settings-memory-extract" className="block text-xs font-medium text-foreground">
+                      {t("settings:memory.autoExtractLabel")}
+                    </label>
+                    <p className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
+                      {t("settings:memory.autoExtractDescription")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="settings-memory-extract"
+                    checked={Boolean(memoryQuery.data.autoExtract)}
+                    disabled={memorySaving}
+                    onCheckedChange={checked => { void handleMemoryPatch({ autoExtract: checked }); }}
+                  />
+                </div>
+                <div className="h-px bg-separator" />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <label htmlFor="settings-memory-dream" className="block text-xs font-medium text-foreground">
+                      {t("settings:memory.autoDreamLabel")}
+                    </label>
+                    <p className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
+                      {t("settings:memory.autoDreamDescription")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="settings-memory-dream"
+                    checked={Boolean(memoryQuery.data.autoDream)}
+                    disabled={memorySaving}
+                    onCheckedChange={checked => { void handleMemoryPatch({ autoDream: checked }); }}
+                  />
+                </div>
+              </div>
+            )}
           </div>}
         </div>
       </section>}
 
       {showProviders && <ProvidersSettingsSection />}
+
+      {showGovernance && <PermissionsSettingsSection />}
+
+      {showHooks && <HooksSettingsSection />}
 
       {resultCount === 0 && <Empty className="mt-8 rounded-2xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
         <EmptyHeader>

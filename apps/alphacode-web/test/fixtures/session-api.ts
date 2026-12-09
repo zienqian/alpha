@@ -12,6 +12,59 @@ export function mockSessionApi() {
     autoDream: true,
     memoryDir: "/tmp/alphacode-memory",
   };
+  const permissionRulesState = {
+    allow: [] as string[],
+    ask: [] as string[],
+    deny: [] as string[],
+  };
+  const buildPermissionsView = () => ({
+    configPath: "/home/test/.alphacode/config.yaml",
+    projectId: projects[0]?.projectId,
+    projects: projects.map(item => ({
+      id: item.projectId,
+      name: item.name ?? item.workspaceRoot,
+      path: item.workspaceRoot,
+      trusted: true,
+    })),
+    user: {
+      allow: [...permissionRulesState.allow],
+      ask: [...permissionRulesState.ask],
+      deny: [...permissionRulesState.deny],
+    },
+    ...(projects[0] ? {
+      project: {
+        id: projects[0].projectId,
+        name: projects[0].name ?? projects[0].workspaceRoot,
+        workspaceRoot: projects[0].workspaceRoot,
+        path: `${projects[0].workspaceRoot}/.alphacode/permissions.json`,
+        exists: false,
+        trusted: true,
+        rules: { allow: [], ask: [], deny: [] },
+      },
+    } : {}),
+    diagnostics: [],
+  });
+  const buildHooksView = () => ({
+    projectId: projects[0]?.projectId,
+    projects: projects.map(item => ({
+      id: item.projectId,
+      name: item.name ?? item.workspaceRoot,
+      path: item.workspaceRoot,
+      trusted: true,
+    })),
+    hooks: [],
+    sources: [
+      { source: "user", path: "/home/test/.alphacode/hooks.json", exists: false, trusted: true, loaded: 0 },
+      ...(projects[0] ? [{
+        source: "project",
+        path: `${projects[0].workspaceRoot}/.alphacode/hooks.json`,
+        exists: false,
+        trusted: true,
+        loaded: 0,
+      }] : []),
+    ],
+    diagnostics: [],
+  });
   let providerCatalog: {
     defaultModelId?: string;
     defaultProviderId?: string;
@@ -320,6 +373,39 @@ export function mockSessionApi() {
         if (typeof body.autoDream === "boolean") memorySettings.autoDream = body.autoDream;
         return Response.json({ ...memorySettings });
       }
+    }
+    if (pathname === "/api/settings/permissions" && (init.method ?? "GET") === "GET") {
+      return Response.json(buildPermissionsView());
+    }
+    if (pathname === "/api/settings/permissions/rules") {
+      const body = JSON.parse(String(init.body)) as { bucket: "allow" | "ask" | "deny"; rule: string };
+      const rule = body.rule.trim();
+      const list = permissionRulesState[body.bucket];
+      if (init.method === "POST") {
+        const changed = !list.includes(rule);
+        if (changed) list.push(rule);
+        return Response.json({ ...buildPermissionsView(), canonical: rule, changed });
+      }
+      if (init.method === "DELETE") {
+        const idx = list.indexOf(rule);
+        const changed = idx >= 0;
+        if (changed) list.splice(idx, 1);
+        return Response.json({ ...buildPermissionsView(), canonical: rule, changed });
+      }
+    }
+    if (pathname === "/api/settings/permissions/simulate" && init.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { tool: string; target?: string; mode?: "ask" | "auto" | "full"; interactionMode?: "default" | "plan" };
+      return Response.json({
+        tool: body.tool,
+        target: body.target ?? ".",
+        mode: body.mode ?? "ask",
+        interactionMode: body.interactionMode ?? "default",
+        decision: body.interactionMode === "plan" ? "deny" : body.tool === "run_command" ? "ask" : "allow",
+        source: body.interactionMode === "plan" ? "plan" : "mode",
+      });
+    }
+    if (pathname === "/api/settings/hooks" && (init.method ?? "GET") === "GET") {
+      return Response.json(buildHooksView());
     }
     if (path === "/api/projects" && init.method === "POST") {
       const body = JSON.parse(String(init.body));

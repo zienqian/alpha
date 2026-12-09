@@ -82,6 +82,15 @@ export async function createRegistry(databasePath: string, directory: string) {
       });
       await writing;
     },
+    async updatePermissions(permissions: NonNullable<AppConfig["permissions"]>) {
+      writing = writing.catch(() => undefined).then(async () => {
+        for (const [projectId, config] of configs) {
+          configs.set(projectId, { ...config, permissions });
+        }
+        await writeJson(file, Object.fromEntries(configs));
+      });
+      await writing;
+    },
     async updateDefaultModel(modelId: string, providerId?: string) {
       writing = writing.catch(() => undefined).then(async () => {
         for (const [projectId, config] of configs) {

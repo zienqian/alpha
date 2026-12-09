@@ -37,6 +37,7 @@ import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
 import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
 import { createMemoryRoutes } from "./memory";
+import { createGovernanceRoutes } from "./governance";
 import { createProviderRoutes } from "./providers";
 import { createPersonalRoutes } from "./personal";
 import { createPersonalService } from "../personal/router";
@@ -143,6 +144,12 @@ export async function startServer(options: ServerOptions) {
   const memoryRoutes = createMemoryRoutes({
     service: memoryService,
     onChanged: changed,
+  });
+  const governanceRoutes = createGovernanceRoutes({
+    configs: registry.configs,
+    configDirectory: options.configDirectory,
+    onChanged: changed,
+    onPermissionsChanged: registry.updatePermissions,
   });
   const teamsServiceRef: { current?: TeamsService } = {};
   const personalService = createPersonalService({
@@ -608,6 +615,9 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
       if (path === "/api/settings/memory") return memoryRoutes(request, url);
+      if (path === "/api/settings/permissions" || path.startsWith("/api/settings/permissions/") || path === "/api/settings/hooks") {
+        return governanceRoutes(request, url);
+      }
       if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {
         return providerRoutes(request, url);
       }
