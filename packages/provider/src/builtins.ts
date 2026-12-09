@@ -5,7 +5,7 @@ import type { AdapterContext, Credential, HeaderValue, Json, LanguageModel, Mode
 
 export function createBuiltinModel(adapter: string, providerName: string, modelId: string, options: Readonly<Record<string, Json>>, context: AdapterContext, metadata: ModelMetadata): LanguageModel {
   // Validated once when constructing the immutable configuration snapshot.
-  const settings = options as unknown as { apiKey?: Credential; accessToken?: Credential; baseURL?: string; headers?: Readonly<Record<string, HeaderValue>>; queryParams?: Record<string, string>; maxOutputTokens?: number; maxTokensField?: 'max_tokens' | 'max_completion_tokens' };
+  const settings = options as unknown as { apiKey?: Credential; accessToken?: Credential; baseURL?: string; headers?: Readonly<Record<string, HeaderValue>>; queryParams?: Record<string, string>; maxOutputTokens?: number; maxTokensField?: 'max_tokens' | 'max_completion_tokens'; promptCaching?: boolean };
   const protocol = adapter === 'anthropic-messages' ? 'anthropic' : adapter === 'openai-completions' ? 'completions' : 'responses';
   return createHttpModel({
     provider: providerName,
@@ -17,6 +17,7 @@ export function createBuiltinModel(adapter: string, providerName: string, modelI
     queryParams: settings.queryParams,
     maxOutputTokens: settings.maxOutputTokens,
     maxTokensField: settings.maxTokensField,
+    promptCaching: settings.promptCaching,
     metadata,
     fetch: context.fetch,
   });

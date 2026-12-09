@@ -7,7 +7,7 @@ export const builtinNames = new Set(['anthropic-messages', 'openai-completions',
 export function validateBuiltinOptions(adapter: string, options: Record<string, unknown>, path: string): void {
   const codex = adapter === 'openai-codex-responses';
   const allowed = [codex ? 'accessToken' : 'apiKey', 'baseURL', 'headers',
-    ...(adapter === 'anthropic-messages' ? ['maxOutputTokens'] : []),
+    ...(adapter === 'anthropic-messages' ? ['maxOutputTokens', 'promptCaching'] : []),
     ...(adapter === 'openai-completions' || adapter === 'openai-responses' ? ['queryParams'] : []),
     ...(adapter === 'openai-completions' ? ['maxTokensField'] : [])];
   checkKeys(options, allowed, path);
@@ -27,6 +27,7 @@ export function validateBuiltinOptions(adapter: string, options: Record<string, 
     }
   }
   if (options.maxOutputTokens !== undefined && (typeof options.maxOutputTokens !== 'number' || !Number.isInteger(options.maxOutputTokens) || options.maxOutputTokens <= 0)) invalid(`${path}.maxOutputTokens`);
+  if (options.promptCaching !== undefined && typeof options.promptCaching !== 'boolean') invalid(`${path}.promptCaching`);
   if (options.maxTokensField !== undefined && options.maxTokensField !== 'max_tokens' && options.maxTokensField !== 'max_completion_tokens') invalid(`${path}.maxTokensField`);
   if (options.headers !== undefined) validateConfiguredHeaders(options.headers, `${path}.headers`, adapter === 'anthropic-messages');
   const query = options.queryParams;

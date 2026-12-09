@@ -39,8 +39,50 @@ function encode(modelId: string, input: GenerateInput, defaultMaxOutputTokens?: 
   } satisfies AnthropicMessageRequest;
 }
 
+const EPHEMERAL_CACHE = { type: 'ephemeral' as const };
+
+/**
+ * Injects up to 3 Anthropic prompt-cache breakpoints:
+ * 1) system prompt, 2) final tool definition, 3) final block of the latest user/tool_result turn.
+ */
+export function applyAnthropicPromptCaching(body: Record<string, unknown>): void {
+  if (typeof body.system === 'string' && body.system.length > 0) {
+    body.system = [{ type: 'text', text: body.system, cache_control: { ...EPHEMERAL_CACHE } }];
+  }
+  if (Array.isArray(body.tools) && body.tools.length > 0) {
+    const lastTool = body.tools[body.tools.length - 1];
+    if (lastTool && typeof lastTool === 'object') {
+      (lastTool as Record<string, unknown>).cache_control = { ...EPHEMERAL_CACHE };
+    }
+  }
+  if (Array.isArray(body.messages)) {
+    for (let i = body.messages.length - 1; i >= 0; i--) {
+      const msg = body.messages[i] as { role?: string; content?: unknown[] } | undefined;
+      if (msg?.role !== 'user' || !Array.isArray(msg.content) || msg.content.length === 0) continue;
+      const lastBlock = msg.content[msg.content.length - 1];
+      if (lastBlock && typeof lastBlock === 'object') {
+        const type = (lastBlock as { type?: unknown }).type;
+        if (type === 'text' || type === 'image' || type === 'tool_result') {
+          (lastBlock as Record<string, unknown>).cache_control = { ...EPHEMERAL_CACHE };
+        }
+      }
+      break;
+    }
+  }
+}
+
 function decode(data: unknown): GenerateResult {
-  const payload = data as { error?: unknown; content?: Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>; stop_reason?: string | null; usage?: { input_tokens?: number; output_tokens?: number } };
+  const payload = data as {
+    error?: unknown;
+    content?: Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>;
+    stop_reason?: string | null;
+    usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+    };
+  };
   if (!payload || typeof payload !== 'object') return responseError();
   if (payload.error) return responseFailed();
   if (!Array.isArray(payload.content) || (payload.stop_reason != null && typeof payload.stop_reason !== 'string')) return responseError();
@@ -58,7 +100,23 @@ function decode(data: unknown): GenerateResult {
   const textValue = text.join('');
   const outcome = reason === 'refusal' ? 'refused' : incomplete ? 'incomplete' : reason === 'tool_use' && toolCalls.length ? 'tool_calls' : (reason === 'end_turn' || reason === 'stop_sequence') && textValue ? 'completed' : 'unknown';
   const needsContinuation = reason === 'tool_use' && payload.content.some((block) => block.type === 'thinking' || block.type === 'redacted_thinking');
-  return { outcome, text: textValue, toolCalls, finishReason: reason, ...(needsContinuation ? { continuation: { protocol: 'anthropic-messages' as const, content: payload.content as unknown as Json[] } } : {}), ...(reason === 'refusal' && textValue ? { refusal: textValue } : {}), ...(incomplete ? { incompleteReason: reason } : {}), usage: payload.usage ? { inputTokens: payload.usage.input_tokens, outputTokens: payload.usage.output_tokens } : undefined };
+  let usage: GenerateResult['usage'];
+  if (payload.usage) {
+    const rawInput = payload.usage.input_tokens;
+    const cacheRead = payload.usage.cache_read_input_tokens;
+    const cacheWrite = payload.usage.cache_creation_input_tokens;
+    // Anthropic reports input_tokens exclusive of cache_read/cache_creation; normalize to total input tokens like OpenAI.
+    const totalInput = (cacheRead !== undefined || cacheWrite !== undefined)
+      ? (rawInput ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+      : rawInput;
+    usage = {
+      ...(totalInput !== undefined ? { inputTokens: totalInput } : {}),
+      ...(payload.usage.output_tokens !== undefined ? { outputTokens: payload.usage.output_tokens } : {}),
+      ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+    };
+  }
+  return { outcome, text: textValue, toolCalls, finishReason: reason, ...(needsContinuation ? { continuation: { protocol: 'anthropic-messages' as const, content: payload.content as unknown as Json[] } } : {}), ...(reason === 'refusal' && textValue ? { refusal: textValue } : {}), ...(incomplete ? { incompleteReason: reason } : {}), ...(usage ? { usage } : {}) };
 }
 
 export const anthropicProtocol: Protocol = {

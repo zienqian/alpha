@@ -27,7 +27,7 @@ export function createAssistant(value: unknown, id: string, maxCalls: number | n
   if (value.usage !== undefined) {
     ensure(record(value.usage), code);
     const usage: Record<string, number> = {};
-    for (const key of ['inputTokens', 'outputTokens'] as const) {
+    for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
       const count = value.usage[key];
       if (count !== undefined) {
         ensure(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0, code);

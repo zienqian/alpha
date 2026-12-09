@@ -217,6 +217,12 @@ export function reduceEvent(
         span.messageId = span.assistantId;
         span.inputTokens = event.telemetry?.usage?.inputTokens;
         span.outputTokens = event.telemetry?.usage?.outputTokens;
+        if (event.telemetry?.usage?.cacheReadTokens !== undefined) {
+          span.cacheReadTokens = event.telemetry.usage.cacheReadTokens;
+        }
+        if (event.telemetry?.usage?.cacheWriteTokens !== undefined) {
+          span.cacheWriteTokens = event.telemetry.usage.cacheWriteTokens;
+        }
         for (const call of event.telemetry?.toolCalls ?? []) {
           if (!span.assistantId) break;
           const key = callKey(span.assistantId, call.callId);
@@ -247,6 +253,14 @@ export function reduceEvent(
         summary[field] = values.length
           ? values.reduce((a, b) => a + b, 0)
           : null;
+      }
+      for (const field of ["cacheReadTokens", "cacheWriteTokens"] as const) {
+        const values = metered.flatMap((m) =>
+          m[field] === undefined ? [] : [m[field]!],
+        );
+        if (values.length) {
+          summary[field] = values.reduce((a, b) => a + b, 0);
+        }
       }
     }
   } else if (event.type === "tool.start" || event.type === "tool.end") {

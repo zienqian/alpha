@@ -105,10 +105,16 @@ function anthropic(): StreamCodec {
   const stopped = new Set<number>();
   let reason: string | null = null;
   let inputTokens: number | undefined, outputTokens: number | undefined;
+  let cacheReadTokens: number | undefined, cacheWriteTokens: number | undefined;
   return { push(data) {
     const event = json(data);
     if (event.type === 'error') return responseFailed();
-    if (event.type === 'message_start') { inputTokens = event.message?.usage?.input_tokens; outputTokens = event.message?.usage?.output_tokens; }
+    if (event.type === 'message_start') {
+      inputTokens = event.message?.usage?.input_tokens;
+      outputTokens = event.message?.usage?.output_tokens;
+      cacheReadTokens = event.message?.usage?.cache_read_input_tokens;
+      cacheWriteTokens = event.message?.usage?.cache_creation_input_tokens;
+    }
     else if (event.type === 'content_block_start') {
       if (!Number.isInteger(event.index) || !event.content_block || blocks.has(event.index)) return responseError();
       const block = event.content_block;
@@ -134,6 +140,8 @@ function anthropic(): StreamCodec {
     } else if (event.type === 'message_delta') {
       if (event.delta?.stop_reason != null) { if (typeof event.delta.stop_reason !== 'string') return responseError(); reason = event.delta.stop_reason; }
       if (event.usage?.output_tokens != null) outputTokens = event.usage.output_tokens;
+      if (event.usage?.cache_read_input_tokens != null) cacheReadTokens = event.usage.cache_read_input_tokens;
+      if (event.usage?.cache_creation_input_tokens != null) cacheWriteTokens = event.usage.cache_creation_input_tokens;
     } else if (event.type === 'message_stop') {
       if (reason === null) return responseError();
       if (stopped.size !== blocks.size) return responseError();
@@ -144,7 +152,15 @@ function anthropic(): StreamCodec {
         if (partial && reason === 'tool_use') { try { input = JSON.parse(partial); } catch { return responseError(); } }
         return { ...rest, input };
       });
-      return { result: anthropicProtocol.decode({ content, stop_reason: reason, usage: { input_tokens: inputTokens, output_tokens: outputTokens } }) };
+      const usage = (inputTokens !== undefined || outputTokens !== undefined || cacheReadTokens !== undefined || cacheWriteTokens !== undefined)
+        ? {
+          ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
+          ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
+          ...(cacheReadTokens !== undefined ? { cache_read_input_tokens: cacheReadTokens } : {}),
+          ...(cacheWriteTokens !== undefined ? { cache_creation_input_tokens: cacheWriteTokens } : {}),
+        }
+        : undefined;
+      return { result: anthropicProtocol.decode({ content, stop_reason: reason, ...(usage ? { usage } : {}) }) };
     } else if (typeof event.type !== 'string') return responseError();
     return {};
   } };

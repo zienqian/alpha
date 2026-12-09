@@ -36,6 +36,8 @@ export interface TraceSummary extends TraceScope {
   droppedEvents: number;
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   totalModelCalls: number;
   meteredModelCalls: number;
 }
@@ -68,6 +70,8 @@ export interface TraceSpan {
   effect?: "read" | "write" | "unknown";
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   firstTextMs?: number;
   missingStart?: boolean;
   incomplete?: boolean;

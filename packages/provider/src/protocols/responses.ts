@@ -36,7 +36,14 @@ function encode(modelId: string, input: GenerateInput, defaultMaxOutputTokens?: 
 }
 
 function decode(data: unknown): GenerateResult {
-  const payload = data as { id?: string; error?: unknown; output?: Array<{ type?: string; status?: string; content?: Array<{ type?: string; text?: string; refusal?: string }>; call_id?: string; name?: string; arguments?: unknown }>; status?: string | null; incomplete_details?: { reason?: string | null } | null; usage?: { input_tokens?: number; output_tokens?: number } };
+  const payload = data as {
+    id?: string;
+    error?: unknown;
+    output?: Array<{ type?: string; status?: string; content?: Array<{ type?: string; text?: string; refusal?: string }>; call_id?: string; name?: string; arguments?: unknown }>;
+    status?: string | null;
+    incomplete_details?: { reason?: string | null } | null;
+    usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
+  };
   if (!payload || typeof payload !== 'object') return responseError();
   if (payload.status === 'failed' || payload.error) return responseFailed();
   if (!Array.isArray(payload.output) || (payload.status != null && typeof payload.status !== 'string')) return responseError();
@@ -66,7 +73,20 @@ function decode(data: unknown): GenerateResult {
   const textValue = text.join('');
   const outcome = refusals.length ? 'refused' : reason === 'incomplete' ? 'incomplete' : reason === 'completed' && toolCalls.length ? 'tool_calls' : reason === 'completed' && textValue ? 'completed' : 'unknown';
   if (payload.id != null && (typeof payload.id !== 'string' || !payload.id.trim())) return responseError();
-  return { outcome, text: textValue, toolCalls, finishReason: reason, ...(payload.id ? { responseId: payload.id } : {}), ...(refusals.length ? { refusal: refusals.join('') } : {}), ...(reason === 'incomplete' && incompleteReason ? { incompleteReason } : {}), usage: payload.usage ? { inputTokens: payload.usage.input_tokens, outputTokens: payload.usage.output_tokens } : undefined };
+  const cached = payload.usage?.input_tokens_details?.cached_tokens;
+  return {
+    outcome, text: textValue, toolCalls, finishReason: reason,
+    ...(payload.id ? { responseId: payload.id } : {}),
+    ...(refusals.length ? { refusal: refusals.join('') } : {}),
+    ...(reason === 'incomplete' && incompleteReason ? { incompleteReason } : {}),
+    usage: payload.usage
+      ? {
+        inputTokens: payload.usage.input_tokens,
+        outputTokens: payload.usage.output_tokens,
+        ...(cached !== undefined ? { cacheReadTokens: cached } : {}),
+      }
+      : undefined,
+  };
 }
 
 export const responsesProtocol: Protocol = { endpoint: 'responses', headers: bearerHeaders, encode, decode };

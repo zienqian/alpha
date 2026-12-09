@@ -1,6 +1,6 @@
 import { ProviderError } from './errors';
 import { applyRequestHeaders } from './http-headers';
-import { anthropicProtocol } from './protocols/anthropic';
+import { anthropicProtocol, applyAnthropicPromptCaching } from './protocols/anthropic';
 import { completionsProtocol } from './protocols/completions';
 import { responsesProtocol } from './protocols/responses';
 import { inputError, responseError, validateInput } from './protocols/shared';
@@ -20,6 +20,7 @@ type HttpOptions = {
   queryParams?: Record<string, string>;
   maxOutputTokens?: number;
   maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  promptCaching?: boolean;
   metadata: ModelMetadata;
   fetch: Fetch;
 };
@@ -57,6 +58,9 @@ export function createHttpModel(options: HttpOptions): LanguageModel {
     if (input.signal?.aborted) throw input.signal.reason;
     const body = protocol.encode(options.modelId, input, options.maxOutputTokens);
     applyModelPolicy(body, input, options.metadata, options.protocol, options.maxOutputTokens);
+    if (options.protocol === 'anthropic' && options.promptCaching !== false) {
+      applyAnthropicPromptCaching(body);
+    }
     if (options.protocol === 'completions' && options.maxTokensField === 'max_completion_tokens' && body.max_tokens !== undefined) {
       body.max_completion_tokens = body.max_tokens;
       delete body.max_tokens;

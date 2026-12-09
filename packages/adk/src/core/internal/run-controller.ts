@@ -16,10 +16,10 @@ export function createRun<C>(agentId: string, app: C, history: History, events: 
   const completed = new Map<string, ToolResultMessage>(), assistants = new Set<string>();
   let intent: StopIntent | undefined, active: Promise<unknown> | undefined, accepting = true;
   let seq = 0, modelCalls = 0, toolCalls = 0, last: AssistantMessage | undefined;
-  const usage: { inputTokens?: number; outputTokens?: number } = {};
+  const usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } = {};
   const userIds: string[] = [];
   function recordUsage(value?: Usage) {
-    for (const key of ['inputTokens', 'outputTokens'] as const) {
+    for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
       const amount = value?.[key];
       if (amount !== undefined && Number.isFinite(amount) && amount >= 0) usage[key] = (usage[key] ?? 0) + amount;
     }

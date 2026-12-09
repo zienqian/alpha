@@ -35,7 +35,11 @@ function encode(modelId: string, input: GenerateInput, defaultMaxOutputTokens?: 
 }
 
 function decode(data: unknown): GenerateResult {
-  const payload = data as { error?: unknown; choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string; refusal?: string }> | null; refusal?: string | null; tool_calls?: Array<{ type?: string; id?: string; function?: { name?: string; arguments?: unknown } }> }; finish_reason?: string | null }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+  const payload = data as {
+    error?: unknown;
+    choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string; refusal?: string }> | null; refusal?: string | null; tool_calls?: Array<{ type?: string; id?: string; function?: { name?: string; arguments?: unknown } }> }; finish_reason?: string | null }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+  };
   if (!payload || typeof payload !== 'object') return responseError();
   if (payload.error) return responseFailed();
   const choice = payload.choices?.[0];
@@ -67,7 +71,19 @@ function decode(data: unknown): GenerateResult {
   });
   const textValue = text.join('');
   const outcome = refused ? 'refused' : incomplete ? 'incomplete' : toolCalls.length ? 'tool_calls' : reason === 'stop' && textValue ? 'completed' : 'unknown';
-  return { outcome, text: textValue, toolCalls, finishReason: reason, ...(refusals.length ? { refusal: refusals.join('') } : {}), ...(incomplete ? { incompleteReason: reason } : {}), usage: payload.usage ? { inputTokens: payload.usage.prompt_tokens, outputTokens: payload.usage.completion_tokens } : undefined };
+  const cached = payload.usage?.prompt_tokens_details?.cached_tokens;
+  return {
+    outcome, text: textValue, toolCalls, finishReason: reason,
+    ...(refusals.length ? { refusal: refusals.join('') } : {}),
+    ...(incomplete ? { incompleteReason: reason } : {}),
+    usage: payload.usage
+      ? {
+        inputTokens: payload.usage.prompt_tokens,
+        outputTokens: payload.usage.completion_tokens,
+        ...(cached !== undefined ? { cacheReadTokens: cached } : {}),
+      }
+      : undefined,
+  };
 }
 
 export const completionsProtocol: Protocol = { endpoint: 'chat/completions', headers: bearerHeaders, encode, decode };

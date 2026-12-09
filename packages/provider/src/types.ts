@@ -42,7 +42,12 @@ export interface GenerateResult {
   responseId?: string;
   /** Preserve unchanged with the assistant message when continuing an Anthropic tool-use turn. */
   continuation?: AnthropicContinuation;
-  usage?: { inputTokens?: number; outputTokens?: number };
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
 }
 
 /** Metadata only: never expose partial arguments or reasoning as executable calls or reply text. */
@@ -75,7 +80,12 @@ export interface CommonOptions {
   readonly baseURL?: string;
   readonly headers?: Readonly<Record<string, HeaderValue>>;
 }
-export interface AnthropicOptions extends CommonOptions { readonly apiKey: Exclude<Credential, { readonly none: true }>; readonly maxOutputTokens?: number }
+export interface AnthropicOptions extends CommonOptions {
+  readonly apiKey: Exclude<Credential, { readonly none: true }>;
+  readonly maxOutputTokens?: number;
+  /** Inject ephemeral cache_control breakpoints on system, tools, and conversation prefix. Defaults to true. */
+  readonly promptCaching?: boolean;
+}
 export interface OpenAICompletionsOptions extends CommonOptions {
   readonly queryParams?: Readonly<Record<string, string>>;
   /** Select the output-token field expected by the endpoint. Defaults to max_tokens for compatibility. */

@@ -184,11 +184,53 @@ test('Anthropic messages protocol converts system, tools and usage', async () =>
   assert.equal(request.url, 'https://anthropic.invalid/v1/messages');
   assert.equal(request.headers.get('x-api-key'), 'key');
   assert.equal(request.body.max_tokens, 123);
-  assert.equal(request.body.system, 'help');
+  assert.deepEqual(request.body.system, [{ type: 'text', text: 'help', cache_control: { type: 'ephemeral' } }]);
   assert.equal(request.body.tools[0].input_schema.type, 'object');
+  assert.deepEqual(request.body.tools[0].cache_control, { type: 'ephemeral' });
+  assert.deepEqual(request.body.messages[0].content[0].cache_control, { type: 'ephemeral' });
   assert.equal(result.toolCalls[0].id, 't1');
   await model.generate({ messages: [{ role: 'assistant', content: 'checking', toolCalls: result.toolCalls }, { role: 'tool', toolCallId: 't1', content: 'done' }] });
   assert.equal(request.body.messages[1].content[0].tool_use_id, 't1');
+  assert.deepEqual(request.body.messages[1].content[0].cache_control, { type: 'ephemeral' });
+});
+
+test('prompt caching can be disabled on Anthropic and cached token usage is decoded across all protocols', async () => {
+  let sentBody;
+  const noCacheProvider = createProvider({ providers: {
+    anthropic: { adapter: 'anthropic-messages', options: { baseURL: 'https://anthropic.invalid/v1', apiKey: { value: 'k' }, maxOutputTokens: 100, promptCaching: false }, models: { chat: { id: 'claude' } } },
+  } }, { fetch: async (_url, init) => {
+    sentBody = JSON.parse(init.body);
+    return reply({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 50, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 10 } });
+  } });
+  const anthResult = await noCacheProvider.use('anthropic', 'chat').generate({ messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }] });
+  assert.equal(sentBody.system, 'sys');
+  assert.equal(sentBody.messages[0].content[0].cache_control, undefined);
+  assert.deepEqual(anthResult.usage, { inputTokens: 1250, outputTokens: 10, cacheReadTokens: 1000, cacheWriteTokens: 200 });
+
+  // Anthropic streaming preserves cache_read_input_tokens and cache_creation_input_tokens
+  const streamEvents = [
+    { type: 'message_start', message: { usage: { input_tokens: 40, cache_read_input_tokens: 900, cache_creation_input_tokens: 100 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'ok' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 12 } },
+    { type: 'message_stop' },
+  ].map(e => `data: ${JSON.stringify(e)}\n\n`).join('');
+  const anthStream = await collect(createProvider(config(), { getEnv: () => 'key', fetch: async () => new Response(streamEvents) }).use('anthropic', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.deepEqual(anthStream.at(-1).result.usage, { inputTokens: 1040, outputTokens: 12, cacheReadTokens: 900, cacheWriteTokens: 100 });
+
+  // OpenAI Responses & Chat Completions decode cached_tokens
+  const respResult = await createProvider(config(), { getEnv: () => 'key', fetch: async () => reply({
+    status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+    usage: { input_tokens: 2000, output_tokens: 30, input_tokens_details: { cached_tokens: 1500 } },
+  }) }).use('openai', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }] });
+  assert.deepEqual(respResult.usage, { inputTokens: 2000, outputTokens: 30, cacheReadTokens: 1500 });
+
+  const compResult = await createProvider(config(), { getEnv: () => 'key', fetch: async () => reply({
+    choices: [{ finish_reason: 'stop', message: { content: 'ok' } }],
+    usage: { prompt_tokens: 2000, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 1400 } },
+  }) }).use('local', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }] });
+  assert.deepEqual(compResult.usage, { inputTokens: 2000, outputTokens: 30, cacheReadTokens: 1400 });
 });
 
 test('custom adapter, invalid responses, cancellation, and sanitized HTTP errors', async () => {
@@ -654,7 +696,7 @@ test('multimodal user content parts encode cleanly across completions, responses
     role: 'user',
     content: [
       { type: 'text', text: 'describe image' },
-      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' }, cache_control: { type: 'ephemeral' } },
     ],
   });
 

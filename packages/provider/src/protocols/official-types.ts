@@ -21,11 +21,13 @@ export type OpenAIResponseInput =
   | { role: 'user'; content: string | OpenAIResponseUserContentPart[] }
   | { type: 'function_call_output'; call_id: string; output: string }
   | { type: 'function_call'; call_id: string; name: string; arguments: string };
+export type AnthropicCacheControl = { type: 'ephemeral' };
+export type AnthropicSystemBlock = { type: 'text'; text: string; cache_control?: AnthropicCacheControl };
 export type AnthropicMessageBlock =
-  | { type: 'text'; text: string }
-  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
-  | { type: 'tool_use'; id: string; name: string; input: JsonObject }
-  | { type: 'tool_result'; tool_use_id: string; content: string };
+  | { type: 'text'; text: string; cache_control?: AnthropicCacheControl }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string }; cache_control?: AnthropicCacheControl }
+  | { type: 'tool_use'; id: string; name: string; input: JsonObject; cache_control?: AnthropicCacheControl }
+  | { type: 'tool_result'; tool_use_id: string; content: string; cache_control?: AnthropicCacheControl };
 export interface OpenAIChatCompletionRequest {
   model: string;
   messages: OpenAIChatMessage[];
@@ -47,7 +49,7 @@ export interface AnthropicMessageRequest {
   model: string;
   messages: Array<{ role: 'user' | 'assistant'; content: AnthropicMessageBlock[] }>;
   max_tokens: number;
-  system?: string;
+  system?: string | AnthropicSystemBlock[];
   temperature?: number;
-  tools?: Array<{ name: string; description?: string; input_schema: JsonObject }>;
+  tools?: Array<{ name: string; description?: string; input_schema: JsonObject; cache_control?: AnthropicCacheControl }>;
 }
