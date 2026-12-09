@@ -12,7 +12,7 @@
   - 在仓库新建厂商无关的 **`@alpha/voice`** 抽象包（统一 `TtsModel` 契约 + Markdown 口语清洗器 + 自适应流式分句器）。
   - 云端首选 **阿里云 DashScope `Qwen3-TTS-Flash` / `CosyVoice v3`**（首包 ~100–220ms，性价比最高）或 **火山引擎豆包 `Seed-TTS 2.0`**（中文口语与中英混读自然度天花板），均支持 WebSocket 双向流式。
   - 端侧离线兜底预留 **Sherpa-ONNX + Kokoro-82M / Piper**（隐私/弱网降级）。
-- **移动端 App 框架**：首选 **React Native + Expo（Development Build / New Architecture）**，放在 `apps/alphago` 复用全仓 TypeScript 协议契约；音频底层使用 Software Mansion 的 **`react-native-audio-api`**（`AudioBufferQueueSourceNode` 实现 24kHz PCM 零缝隙流式起播与 0ms 停播）。
+- **移动端 App 框架**：如果仅做普通对话 App，React Native + Expo 开发最快；但定位为**系统级手机助手（后台保活、灵动岛/CallKit、全局悬浮窗、无障碍、系统 TTS 引擎）**时，React Native 天花板明显。结合 2026 年 X 社区趋势，推荐优先考虑 **「AI 驱动纯原生（SwiftUI + Kotlin Compose，先单端跑通再 AI 同步双端）」** 或 **「KMP 共享业务核心 + 双端原生 UI」**（端侧重音频/离线推理场景可进一步考虑 **Rust Core + UniFFI + 薄原生壳**）。
 - **传输协议演进**：Phase 1–2（TTS + 按住说话 PTT）使用 **WSS / HTTP Streaming** 极简上线；Phase 3（免提全双工通话）升级 **LiveKit（WebRTC）**，直接获得硬件级 AEC 回声消除与移动弱网 UDP 抗丢包能力。
 
 ---
@@ -159,16 +159,47 @@ export interface TtsModel {
 
 ---
 
-## 四、移动端 App 技术栈选型
+## 四、移动端 App 技术栈深度选型（含 2026 X/Twitter 热门路线评估）
 
-| 选型方案 | 音频底层能力（PCM / AEC / WebRTC） | 与 Alpha 仓库复用度 | 工程效率 | 核心风险与注意项 |
+### 4.1 先直面问题：做「手机助手」，React Native 的真实天花板在哪里？
+
+如果 AlphaGo 只是一个普通对话 App，React Native（New Architecture + Expo Dev Build）完全够用；但一旦定位为真正的**手机助手**，RN 会迅速撞上几道系统级硬墙：
+
+1. **后台保活与息屏语音流**：iOS 切后台 45–60 秒内即挂起 JS 线程，Android Doze Mode 会直接杀掉后台 JS 循环。持续语音流、录音与唤醒绝不能留在 JS 线程，最终仍必须手写原生 Swift `AVAudioSession` 与 Kotlin `ForegroundService`（`FOREGROUND_SERVICE_TYPE_MICROPHONE`）。
+2. **系统级助手入口全部只能写原生**：
+   - **iOS**：灵动岛 & 锁屏 **Live Activities（ActivityKit）**、**Action Button / Siri / App Intents**、**CallKit** 来电级全屏通话——Apple 强制要求原生 SwiftUI Extension，RN 无法直接渲染，且 CallKit 冷启动唤起时常与 JS Bundle 初始化产生竞态。
+   - **Android**：全局悬浮窗/语音覆盖层、系统默认语音助手（`VoiceInteractionService`）、**系统级 TTS 引擎注册**、**无障碍服务（`AccessibilityService`）做手机自动化操作**——全部必须跑在原生 Kotlin 服务进程，过 JS 桥接不仅高延迟且极不稳定。
+3. **最终沦为“Thin JS + Thick Native”**：核心的音频、后台、端侧推理、系统入口全要写原生，如果再叠加 RN 的 Prebuild / Pod / Gradle / 桥接排错成本，反而不如直接拥抱更贴近原生的方案。
+
+### 4.2 2026 年 X（Twitter）最火的移动端替代路线横评
+
+2025–2026 年移动端生态最大的风向变化有两股：**AI Coding Agent 打破了“必须跨端才省人”的旧经济模型**（典型标志是 2026 年 9 月 Shopify 官宣放弃 React Native、6 人 12 周用 AI 辅助回归纯 Swift + Kotlin），以及大厂密集开源新一代原生渲染框架（Lynx / Valdi / Kuikly）。
+
+| 路线方案 | 2026 X 热度与代表案例 | 语音助手 & 系统级能力 | 代码复用与 AI 协作 | 核心短板 / 劝退点 |
 | :--- | :--- | :--- | :--- | :--- |
-| **React Native + Expo**<br/>(Dev Build / New Arch)<br/>**★ 推荐** | **成熟**：`react-native-audio-api`（C++ CoreAudio/Oboe，提供 `AudioBufferQueueSourceNode` 原生播 PCM）+ LiveKit 官方 RN SDK | **极高**：全仓统一 TypeScript + React 19，可直接放在 `apps/alphago` 共享协议类型与工具链 | 高（EAS Build 自动化、AI 协作效率高） | 不可用 Expo Go，必须使用 **Expo Prebuild / Development Build**；高频 PCM 切片需避免阻塞 JS 线程。 |
-| **Flutter**（Dart） | **极佳**：Dart Isolate 处理音频缓冲优雅，LiveKit Flutter SDK 与 `sherpa_onnx` 成熟，Impeller 声波动画丝滑 | **低**：独立 Dart 工具链，需双端维护协议契约 | 中高 | 引入第二套前端语言生态，长期维护切换成本高。 |
-| **双端原生**<br/>(SwiftUI + Kotlin) | **天花板**：iOS CallKit / Live Activities / Siri Intents、Android 系统级 TTS Engine 与前台服务零损耗 | **最低**：双倍开发量 | 低 | MVP 验证周期过长；建议仅在核心瓶颈处用 RN Native Module 局部原生化。 |
-| **Web / PWA / Capacitor** | **弱**：受制于 Safari/WebView 音频策略，无法细粒度控制 `AVAudioSession`，锁屏后台极易断流，外放 AEC 差 | **最高**：直接复用 `alphacode-web` | 最快 | **不适合作为主力手机语音助手**，仅适合作为开发阶段的桌面 Web 联调页。 |
+| **1. AI 驱动双端纯原生**<br/>SwiftUI + Kotlin Compose<br/>**★ 手机助手体验上限最高** | **爆火**：Shopify 2026.9 回归原生；ChatGPT / Claude 官方 App 均为纯原生 | **满分（无任何限制）**：Day-1 接入 CallKit / 灵动岛 / App Intents / `AVAudioEngine` / Android `Oboe` / 前台服务 / 无障碍 / 系统 TTS 引擎 | 逻辑与 UI 双端独立，通过共享协议 Spec（OpenAPI/Protobuf）+ AI Coding Agent 同步两端 | 双端长期有语义漂移（Drift）风险；且 **iOS 编译强依赖 macOS/Xcode**（Windows 上只能先跑 Android 或靠云端 Mac） |
+| **2. KMP 共享核心 + 原生 UI**<br/>Kotlin Multiplatform (+ SwiftUI/Compose 或 CMP)<br/>**★ 工程化最稳折中** | **高口碑**：Google 与 JetBrains 强推，“Shared Logic, Native UI” 已成主流共识 | **极高**：UI 与音频/系统入口 100% 原生；网络、协议、会话状态机、SQLite 共享一份 Kotlin | 一份核心业务逻辑杜绝漂移；也可用 Compose Multiplatform (CMP) 共享 90% UI | 需引入 Kotlin；iOS 联调打包仍需 macOS |
+| **3. Rust 共享核心 (UniFFI) + 薄原生壳**<br/>Rust DSP/网络 + SwiftUI/Kotlin<br/>**★ 音频与端侧 AI 硬核之选** | **硬核圈极火**：Signal、1Password 及多家实时语音团队采用 | **极高 + 零 GC 抖动**：Rust 无 GC，适合音频缓冲、DSP、VAD、WebSocket 与 **Sherpa-ONNX 端侧离线 TTS/STT**，UniFFI 自动生成 Swift/Kotlin 绑定 | 音频与通信内核全平台复用（甚至与桌面/CLI 共享），原生壳极薄 | 初期交叉编译（`cargo-ndk` + `XCFramework`）工程门槛较高 |
+| **4. Skip (`skip.tools`)**<br/>写 SwiftUI 自动转译 Android Compose | **iOS 独立开发者圈极火**：一套 Swift 代码产出双端真正原生视图 | iOS 满分；Android 深度系统服务（前台保活/无障碍）仍需手写 Kotlin 逃生舱 | 仅写一份 Swift（零画布损耗） | 专有/商业工具链、社区相对小众，且**强依赖 macOS + Xcode** |
+| **5. 字节 Lynx / Snap Valdi / 腾讯 Kuikly**<br/>大厂新一代跨端框架 | **流量极高**：TikTok（Lynx v3.x）、Snapchat（Valdi）、QQ/鸿蒙（Kuikly） | **弱（不推荐用于语音助手）**：主攻电商/信息流 UI 渲染性能，缺少开箱即用的实时音频/WebRTC/系统助手生态 | Web/TS（Lynx/Valdi）或 Kotlin（Kuikly）跨端 | **错配场景**：做语音助手仍要手写全套原生音频与后台模块，Lynx 双线程还增加 PCM 实时回调复杂度 |
+| **6. Flutter (Impeller)** | 稳健主流，Impeller 渲染引擎已成熟 | 中高：Dart Isolate 处理 PCM 缓冲比 RN 的 JS 线程稳得多，LiveKit + `sherpa_onnx` 包齐全；但灵动岛/无障碍仍需原生插件 | 单套 Dart 代码，声波/动效 120fps 最省心，Windows 上开发 Android 极顺畅 | 引入 Dart 语言；深水区系统入口仍需写 Swift/Kotlin 原生插件 |
+| **7. React Native + Expo** | 依然庞大，New Arch (JSI/Fabric) 成熟 | 中：可用 `react-native-audio-api` + LiveKit，但后台保活、灵动岛、CallKit、Android 助手能力天花板明显 | 与 Alpha TS/React 生态最同构，**Windows 上可通过 Expo EAS 云打包 iOS** | 做重系统能力的“手机助手”中后期桥接包袱重 |
 
-> **关键避坑（流式 TTS 播放）**：切勿用 `expo-av` 或 `react-native-track-player` 把每个音频分片落盘成临时 MP3 再逐段播放——会产生明显“咔嗒”断音与 200ms+ 磁盘延迟。Phase 1 就直接使用 **`react-native-audio-api` + `AudioBufferQueueSourceNode`** 消费 24kHz 16-bit Raw PCM，同时配置 `AVAudioSession`（iOS `playAndRecord` + `voiceChat` / `defaultToSpeaker` / `allowBluetooth`）与 Android AudioFocus，一步到位解决无隙播报、0ms 打断停播与后台锁屏续播。
+### 4.3 结合 Alpha 现状与开发机环境的务实建议
+
+> **现实约束提醒**：当前仓库工作区在 **Windows** 上。任何涉及 **iOS 原生（SwiftUI / KMP iOS / Skip）** 的本地编译调试都需要 **macOS（Xcode）** 或云端 Mac Runner；而 **Android 原生（Kotlin + Jetpack Compose）** 在 Windows 上开箱即用、零阻力，且 Android 对“手机助手”开放的系统权限（系统级 TTS 引擎、全局悬浮窗、前台麦克风保活、无障碍操控手机）远大于 iOS。
+
+因此，如果担心 React Native 限制太多，最值得优先考虑以下 **3 条替代路线**（按 AlphaGo 契合度排序）：
+
+1. **首选推荐 A：纯原生先行（Android Kotlin + Jetpack Compose 起步，有 Mac 后 AI 同步 iOS SwiftUI）**
+   - 顺应 2026 “AI 时代回归纯原生”主潮，**零框架上限**：Phase 1 直接用 `AudioTrack` / `Oboe` 播流式 PCM，甚至可把 AlphaGo 注册为 Android 系统级 TTS 引擎；Phase 2–3 原生接入 `ForegroundService`、LiveKit、悬浮球语音助手和未来的手机自动化（`AccessibilityService`）。
+   - 用同一份 `@alpha/voice` 协议 Schema（JSON / OpenAPI / Protobuf）作为单源真理，等 Android 跑通或切到 Mac 时，直接用 Alpha 自己的 Coding Agent 按契约并行生成 iOS SwiftUI 版（附带灵动岛、Action Button、CallKit）。
+2. **首选推荐 B：KMP 共享业务核心 + 双端原生 UI（Kotlin + Compose / SwiftUI）**
+   - 如果明确一开始就要双端长期维护、且特别在意**杜绝两端状态机和网络逻辑漂移**，把会话管理、流式分句、WebSocket/SSE 客户端放进 KMP 共享模块，UI 和系统音频层保持 100% 原生。
+3. **硬核备选 C：Rust Core（UniFFI）+ 薄原生壳（Compose / SwiftUI）**
+   - 如果后续打算把 **端侧离线 TTS（Kokoro-82M / Sherpa-ONNX）、本地 VAD、音频编解码与自定义协议** 做成极致低延迟的本地核心（甚至跨手机 + 桌面 AlphaCode 复用），Rust + UniFFI 是音频性能天花板。
+
+> **避坑提示**：无论最终选哪条路线，流式 TTS 播放都不要走“切片写临时 MP3 文件再播放”的老路——Android 原生直接用 `AudioTrack`（低延迟模式）或 `Oboe`，iOS 原生直接用 `AVAudioEngine` + `AVAudioPlayerNode`（`scheduleBuffer`），配合 `AVAudioSession`（`.playAndRecord` + `.voiceChat`）开启硬件 AEC，即可实现零缝隙起播与 0ms 瞬停打断。
 
 ---
 
@@ -250,5 +281,5 @@ sequenceDiagram
 
 1. **产品形态与部署模式**：先做个人随身助手（Tailscale 私网直连本机 Alpha），还是直接面向云端多用户产品化？
 2. **Phase 1 首接 TTS 引擎**：**阿里云 Qwen3-TTS-Flash / CosyVoice**（性价比 + 低延迟）、**火山引擎豆包 Seed-TTS 2.0**（中文口语上限）、**MiniMax Speech Turbo**（强情感），还是先走**端侧离线 Sherpa-ONNX + Kokoro-82M**？
-3. **移动端技术栈**：确认 **React Native + Expo Dev Build**（与 Alpha TS 生态最契合），还是偏好 Flutter / 单端原生？
+3. **移动端技术栈**：优先选 **AI 驱动双端纯原生（SwiftUI / Kotlin Compose）**、**KMP 共享核心 + 原生 UI**、**Rust (UniFFI) + 薄原生壳**，还是折中用 Flutter / Expo RN？
 4. **首台真机验证平台**：优先 **iOS** 还是 **Android**（Android 额外支持系统级 TTS 引擎能力）？
