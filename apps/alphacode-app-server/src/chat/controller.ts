@@ -39,6 +39,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     get modelId() { return runtime.modelId; },
     workspaceRoot: runtime.workspaceRoot,
     sessionId: runtime.sessionId,
+    worktree: runtime.worktree,
     skills: runtime.skills,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async send(input, requestId, attachments) {

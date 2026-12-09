@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileText,
   GitBranch,
+  GitBranchPlus,
   GitFork,
   Hammer,
   Minimize2,
@@ -35,6 +36,7 @@ export type SlashPaletteAction =
   | { kind: "init" }
   | { kind: "compact" }
   | { kind: "new" }
+  | { kind: "worktree" }
   | { kind: "fork" }
   | { kind: "memory" }
   | { kind: "hooks" }
@@ -170,6 +172,16 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         disabledHint: options.isLocal ? savedOnlyHint : undefined,
         tabFill: "/fork",
         action: { kind: "fork" },
+      },
+      {
+        id: "cmd:worktree",
+        group: "command",
+        name: "worktree",
+        aliases: ["wt"],
+        description: t("sessions:slash.commands.worktree"),
+        disabled: !options.projectId,
+        tabFill: "/worktree",
+        action: { kind: "worktree" },
       },
       {
         id: "cmd:memory",
@@ -405,6 +417,7 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "init": return <FileText className={iconClass} aria-hidden="true" />;
     case "compact": return <Minimize2 className={iconClass} aria-hidden="true" />;
     case "new": return <Plus className={iconClass} aria-hidden="true" />;
+    case "worktree": return <GitBranchPlus className={iconClass} aria-hidden="true" />;
     case "fork": return <GitFork className={iconClass} aria-hidden="true" />;
     case "memory":
     case "remember": return <Brain className={iconClass} aria-hidden="true" />;

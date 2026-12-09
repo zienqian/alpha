@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { PromptInput } from "@/components/ai-elements/prompt-input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { sessionErrorMessage } from "./api";
+import { sessionErrorMessage, worktreeErrorMessage } from "./api";
 import { SessionApproval } from "./session-approval";
 import { SessionPlanBar } from "./session-plan";
 import { SessionQueue } from "./session-queue";
@@ -36,6 +36,10 @@ export function HistoryLoading() {
 export function SessionPane({ workspace, contentId = "session-content" }: { workspace: SessionWorkspace; contentId?: string }) {
   const { t } = useTranslation();
   const { selectedFolder, selectedSession, selectedSessionId, draft } = workspace;
+  const [worktreeSlashError, setWorktreeSlashError] = useState<string>();
+  useEffect(() => {
+    setWorktreeSlashError(undefined);
+  }, [selectedSessionId]);
   const isWelcome = workspace.isWelcome;
   const view = workspace.history.data;
   const connectionLabel = workspace.connected ? t("sessions:connected") : workspace.history.connection === "error" ? t("sessions:connectionFailed") : workspace.history.connection === "reconnecting" ? t("sessions:reconnecting") : t("sessions:connecting");
@@ -88,6 +92,13 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         workspace.updateDraft({ text: "" });
         workspace.newSession(selectedFolder?.id);
         break;
+      case "worktree":
+        workspace.updateDraft({ text: "" });
+        void workspace.newWorktreeSession(selectedFolder?.id).catch(error => {
+          workspace.updateDraft({ text: "" });
+          setWorktreeSlashError(worktreeErrorMessage(t, error));
+        });
+        break;
       case "fork":
         if (!workspace.isLocal) {
           workspace.updateDraft({ text: "" });
@@ -125,8 +136,8 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     {workspace.busy && view?.state.modelActivity?.retry && <SessionRetry retry={view.state.modelActivity.retry}
       disabled={!workspace.connected || workspace.actions.controlling || !view.requestId || view.state.phase === "stopping"}
       onCancel={workspace.actions.cancel} />}
-    {workspace.actionError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs leading-[1.5] text-status-danger">
-      <p className="min-w-0 flex-1">{workspace.actionError}</p>
+    {(workspace.actionError || worktreeSlashError) && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs leading-[1.5] text-status-danger">
+      <p className="min-w-0 flex-1">{workspace.actionError ?? worktreeSlashError}</p>
       {workspace.actions.pending?.status === "uncertain" && <Button size="sm" variant="outline" disabled={!workspace.connected} onClick={workspace.actions.retry}>{t("sessions:retrySend")}</Button>}
     </div>}
     {view?.state.approval && <SessionApproval approval={view.state.approval}

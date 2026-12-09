@@ -33,11 +33,12 @@ export function recordHookExecution(stats: HookSessionStats, execution: Lifecycl
 }
 
 export async function runtimeHookRoots(
-  config: Pick<AppConfig, "configDirectory" | "skills">,
+  config: Pick<AppConfig, "configDirectory" | "skills" | "projectRoot">,
   cwd?: string,
 ): Promise<HookSourceRoot[]> {
   const settings = config.skills ?? defaultSkillsSettings;
-  const trusted = cwd ? await isProjectTrusted(settings, cwd) : false;
+  const trustTarget = config.projectRoot ?? cwd;
+  const trusted = trustTarget ? await isProjectTrusted(settings, trustTarget) : false;
   const configDir = config.configDirectory ?? globalConfigDirectory();
   const roots: HookSourceRoot[] = [
     { path: join(configDir, "hooks.json"), source: "user", trusted: true },
@@ -49,7 +50,7 @@ export async function runtimeHookRoots(
 }
 
 export async function loadRuntimeHooks(
-  config: Pick<AppConfig, "configDirectory" | "skills">,
+  config: Pick<AppConfig, "configDirectory" | "skills" | "projectRoot">,
   cwd?: string,
 ): Promise<LoadHooksResult> {
   const roots = await runtimeHookRoots(config, cwd);

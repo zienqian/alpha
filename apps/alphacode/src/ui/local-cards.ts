@@ -40,6 +40,17 @@ export function buildStatusCard(
     { label: t("chat:status.mode"), value: isPlan ? t("chat:status.modePlan") : t("chat:status.modeBuild"), tone: isPlan ? "accent" : "default" },
     { label: t("chat:status.permission"), value: permissionName, tone: state.permissionMode === "full" ? "warning" : "default" },
     { label: t("chat:status.workspace"), value: workspaceValue, tone: "success" },
+    ...(chat.worktree
+      ? [{
+        label: t("chat:status.worktree"),
+        value: chat.worktree.cleanedUpAt
+          ? t("chat:status.worktreeCleaned", { branch: chat.worktree.branch })
+          : chat.worktree.baseBranch
+            ? `${chat.worktree.branch} ← ${chat.worktree.baseBranch}`
+            : chat.worktree.branch,
+        tone: (chat.worktree.cleanedUpAt ? "muted" : "accent") as LocalTone,
+      }]
+      : []),
     { label: t("chat:status.session"), value: `${state.sessionTitle.trim() || t("chat:newConversation")} (${chat.sessionId})`, tone: "default" },
     { label: t("chat:status.context"), value: contextValue, tone: contextTone },
   ];

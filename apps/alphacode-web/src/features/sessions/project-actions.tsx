@@ -1,23 +1,40 @@
 import { useRef, useState } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { GitBranchPlus, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTranslation } from "@/i18n/react";
-import { SessionApiError } from "./api";
+import { SessionApiError, worktreeErrorMessage } from "./api";
 import type { SessionFolder } from "./types";
 
-export function ProjectActions({ folder, onNewSession, onDelete }: {
+export function ProjectActions({ folder, onNewSession, onNewWorktreeSession, onDelete }: {
   folder: SessionFolder;
   onNewSession: () => void;
+  onNewWorktreeSession?: () => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
+  const [worktreeError, setWorktreeError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const working = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
+
+  async function createWorktree() {
+    if (!onNewWorktreeSession || working.current) return;
+    working.current = true;
+    setPending(true);
+    setWorktreeError(undefined);
+    try {
+      await onNewWorktreeSession();
+    } catch (cause) {
+      setWorktreeError(worktreeErrorMessage(t, cause));
+    } finally {
+      working.current = false;
+      setPending(false);
+    }
+  }
 
   async function remove() {
     if (working.current) return;
@@ -41,13 +58,34 @@ export function ProjectActions({ folder, onNewSession, onDelete }: {
           <Button ref={trigger} variant="ghost" size="icon-xs" className="size-7 hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground md:size-6" disabled={pending}
             aria-label={t("workspace:projectMenu", { name: folder.name })}><MoreHorizontal aria-hidden="true" /></Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (confirming) event.preventDefault(); }}>
+        <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (confirming || worktreeError) event.preventDefault(); }}>
+          {onNewWorktreeSession && folder.path ? (
+            <>
+              <DropdownMenuItem disabled={pending} onSelect={() => { void createWorktree(); }}>
+                <GitBranchPlus aria-hidden="true" />{t("sessions:worktree.newSession")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          ) : null}
           <DropdownMenuItem variant="destructive" onSelect={() => { setError(undefined); setConfirming(true); }}>
             <Trash2 aria-hidden="true" />{t("workspace:deleteProject")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+    <AlertDialog open={Boolean(worktreeError)} onOpenChange={open => { if (!open) setWorktreeError(undefined); }}>
+      <AlertDialogContent size="sm" className="block space-y-4 p-5"
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          trigger.current?.focus();
+        }}>
+        <AlertDialogTitle className="text-base leading-[1.35] font-semibold tracking-[-0.015em]">{t("sessions:worktree.createErrorTitle")}</AlertDialogTitle>
+        <AlertDialogDescription className="text-[0.8125rem] leading-[1.55] break-words text-muted-foreground">{worktreeError}</AlertDialogDescription>
+        <div className="flex justify-end pt-1">
+          <AlertDialogCancel size="sm">{t("common:close")}</AlertDialogCancel>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={confirming} onOpenChange={open => { if (!pending) { setConfirming(open); setError(undefined); } }}>
       <AlertDialogContent size="sm" className="block space-y-4 p-5"
         onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}

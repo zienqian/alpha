@@ -1,4 +1,4 @@
-import type { ChatSkill, ChatState, ContextUsage } from "../chat/contracts";
+import type { ChatSkill, ChatState, ContextUsage, SessionWorktree } from "../chat/contracts";
 
 export const protocolVersion = 2;
 
@@ -11,6 +11,7 @@ export interface SessionInfo {
   titleStatus?: "pending" | "ready";
   updatedAt: string;
   status: string;
+  worktree?: SessionWorktree;
 }
 
 export interface SessionView {

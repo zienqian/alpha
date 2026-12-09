@@ -527,7 +527,7 @@ export function suggestCommandApprovalRule(command: string): string | undefined 
 }
 
 export async function loadRuntimePermissionRules(
-  config: Pick<AppConfig, "permissions" | "skills">,
+  config: Pick<AppConfig, "permissions" | "skills" | "projectRoot">,
   cwd?: string,
 ): Promise<LoadedPermissionRules> {
   const user: PermissionsSettings = config.permissions ?? defaultPermissionsSettings;
@@ -557,7 +557,7 @@ export async function loadRuntimePermissionRules(
   }
 
   const projectPath = join(cwd, ".alphacode", "permissions.json");
-  const trusted = await isProjectTrusted(config.skills ?? defaultSkillsSettings, cwd);
+  const trusted = await isProjectTrusted(config.skills ?? defaultSkillsSettings, config.projectRoot ?? cwd);
   let rawText: string;
   try {
     rawText = await readFile(projectPath, "utf8");

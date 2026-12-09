@@ -8,7 +8,7 @@ import { parseInput, skillInputPrefix } from "../input";
 import { settingsError } from "./session-settings";
 import { displayText } from "./tool-records";
 
-export const RESERVED_SKILL_NAMES = ["skills", "permission", "permissions", "web", "compact", "hooks"] as const;
+export const RESERVED_SKILL_NAMES = ["skills", "permission", "permissions", "web", "compact", "hooks", "worktree"] as const;
 export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export interface RuntimeSkillRoot extends SkillRoot {
@@ -28,9 +28,10 @@ export async function isProjectTrusted(settings: { trustedProjects: readonly str
   return false;
 }
 
-export async function runtimeSkillRoots(config: Pick<AppConfig, "configDirectory" | "skills">, cwd?: string): Promise<RuntimeSkillRoot[]> {
+export async function runtimeSkillRoots(config: Pick<AppConfig, "configDirectory" | "skills" | "projectRoot">, cwd?: string): Promise<RuntimeSkillRoot[]> {
   const settings = config.skills ?? defaultSkillsSettings;
-  const trusted = cwd ? await isProjectTrusted(settings, cwd) : false;
+  const trustTarget = config.projectRoot ?? cwd;
+  const trusted = trustTarget ? await isProjectTrusted(settings, trustTarget) : false;
   const roots: RuntimeSkillRoot[] = [];
   const add = (path: string, source: SkillRoot["source"], kind: RuntimeSkillRoot["kind"], enabled = true) =>
     roots.push({ id: `${source}-${kind}`, path, source, kind, enabled, trusted: source === "user" || trusted });

@@ -44,11 +44,18 @@ export interface ExecToolCounts {
   readonly denied: number;
 }
 
+export interface ExecWorktreeInfo {
+  readonly branch: string;
+  readonly path: string;
+  readonly baseBranch?: string;
+}
+
 export interface ExecJsonReport {
   readonly version: 1;
   readonly sessionId: string;
   readonly modelId: string;
   readonly workspaceRoot: string;
+  readonly worktree?: ExecWorktreeInfo;
   readonly permissionMode: ChatState["permissionMode"];
   readonly interactionMode: NonNullable<ChatState["interactionMode"]>;
   readonly status: ChatRunStatus;
@@ -72,6 +79,7 @@ export interface ExecResult {
   readonly lastMessage: string;
   readonly sessionId: string;
   readonly modelId: string;
+  readonly worktree?: ExecWorktreeInfo;
   readonly tools: readonly ExecToolSummary[];
   readonly toolSummary: ExecToolCounts;
   readonly approvalsDenied: number;
@@ -429,11 +437,20 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
     await writeFile(outPath, lastAssistantText, "utf8");
   }
 
+  const worktreeInfo: ExecWorktreeInfo | undefined = chat.worktree
+    ? {
+      branch: chat.worktree.branch,
+      path: chat.worktree.path,
+      ...(chat.worktree.baseBranch ? { baseBranch: chat.worktree.baseBranch } : {}),
+    }
+    : undefined;
+
   if (isStreamJson) {
     emitJson({
       type: "turn.completed",
       sessionId: chat.sessionId,
       modelId: chat.modelId,
+      ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
       status,
       exitCode,
       timedOut,
@@ -451,6 +468,7 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
       sessionId: chat.sessionId,
       modelId: chat.modelId,
       workspaceRoot: chat.workspaceRoot,
+      ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
       permissionMode: finalState.permissionMode,
       interactionMode: finalState.interactionMode ?? "default",
       status,
@@ -476,6 +494,7 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
     lastMessage: lastAssistantText,
     sessionId: chat.sessionId,
     modelId: chat.modelId,
+    ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
     tools,
     toolSummary,
     approvalsDenied,

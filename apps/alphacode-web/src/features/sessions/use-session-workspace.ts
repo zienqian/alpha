@@ -59,7 +59,7 @@ export function useSessionWorkspace(paneId?: string) {
   const { drafts, setDrafts } = useWorkspaceDrafts(paneId);
   const hasDraft = (id: string) => Boolean(drafts[id]?.text.trim() || drafts[id]?.attachments.length);
   const projectId = history.data?.session.projectId;
-  const workspaceRoot = history.data?.session.workspaceRoot;
+  const workspaceRoot = history.data?.session.worktree?.repoRoot ?? history.data?.session.workspaceRoot;
   const defaultContext = history.data?.session.defaultContext;
   useEffect(() => {
     if (projectId && workspaceRoot && !removedProjects[projectId]) setOpenedProjects(previous => previous.some(project => project.projectId === projectId && project.workspaceRoot === workspaceRoot && project.defaultContext === defaultContext)
@@ -374,6 +374,24 @@ export function useSessionWorkspace(paneId?: string) {
     }
   }, [selectedSessionId, isLocal, busy, connected, history.data?.state.canSend, history.data?.state.closing, history.data?.state.settingsSaving, history.data?.state.approval, permissionMode, actions]);
 
+  async function newWorktreeSession(folderId?: string, name?: string) {
+    const targetFolder = folders.find(folder => folder.id === folderId) ?? selectedFolder;
+    const targetProjectId = targetFolder?.path ? targetFolder.id : undefined;
+    const created = await createSession(targetProjectId, { worktree: name ? { name } : true });
+    restoreProject(created.session.projectId);
+    const id = created.session.id;
+    client.setQueryData(sessionKeys.detail(id), created);
+    client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => [
+      created.session,
+      ...(previous ?? []).filter(info => info.id !== id),
+    ]);
+    void client.invalidateQueries({ queryKey: sessionKeys.list });
+    void client.invalidateQueries({ queryKey: ["projects"] });
+    selectSession(id, false);
+    requestFocus(id);
+    return created;
+  }
+
   async function forkSession(targetSessionId: string, options?: ForkSessionOptions) {
     if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return;
     const forker = gateway.fork ?? forkSessionApi;
@@ -564,7 +582,7 @@ export function useSessionWorkspace(paneId?: string) {
 
   return { folders, selectedFolder, selectedSession, selectedSessionId, selectSession, draft, updateDraft, addFiles, replacements, deletedIds,
     projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath,
-    newSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
+    newSession, newWorktreeSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
     permissionMode, canChangePermission, changePermission,
     interactionMode, changeInteractionMode, togglePlanMode,
     modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,

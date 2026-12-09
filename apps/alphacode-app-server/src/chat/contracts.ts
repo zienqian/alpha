@@ -1,4 +1,35 @@
 export type ChatRunStatus = "completed" | "refused" | "incomplete" | "unknown" | "limited" | "cancelled" | "failed";
+export interface SessionWorktree {
+  readonly path: string;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly baseCommit: string;
+  readonly repoRoot: string;
+  readonly createdAt: string;
+  readonly mergedAt?: string;
+  readonly cleanedUpAt?: string;
+}
+
+export interface SessionWorktreeStatus {
+  readonly exists: boolean;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly repoBranch?: string;
+  readonly dirtyFiles: number;
+  readonly aheadCount: number;
+  readonly merged: boolean;
+  readonly cleanedUp: boolean;
+}
+
+export interface MergeSessionWorktreeResult {
+  readonly merged: boolean;
+  readonly alreadyUpToDate: boolean;
+  readonly autoCommitted: boolean;
+  readonly cleanedUp: boolean;
+  readonly targetBranch?: string;
+  readonly mergeCommit?: string;
+}
+
 export type PermissionMode = "ask" | "auto" | "full";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
@@ -254,6 +285,7 @@ export interface Chat {
   readonly modelId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly worktree?: SessionWorktree;
   subscribe(listener: (state: ChatState) => void): () => void;
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<void>;
   cancel(): void;
@@ -282,6 +314,7 @@ export interface SessionSummary {
   readonly titleStatus?: "pending" | "ready";
   readonly updatedAt: string;
   readonly status: string;
+  readonly worktree?: SessionWorktree;
 }
 
 export interface SessionSearchHit {
@@ -335,9 +368,12 @@ export interface SessionManager {
   readonly workspaceRoot: string;
   listSessions(): Promise<readonly SessionSummary[]>;
   searchSessions(query: string): Promise<readonly SessionSearchHit[]>;
-  createSession(): Promise<Chat>;
+  createSession(options?: { readonly worktree?: boolean | { readonly name?: string } }): Promise<Chat>;
   openSession(sessionId: string): Promise<Chat>;
   deleteSession(sessionId: string): Promise<void>;
+  getSessionWorktree?(sessionId: string): Promise<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus }>;
+  mergeSessionWorktree?(sessionId: string, options?: { readonly commitMessage?: string; readonly cleanup?: boolean }): Promise<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus; readonly result: MergeSessionWorktreeResult }>;
+  cleanupSessionWorktree?(sessionId: string, options?: { readonly deleteBranch?: boolean }): Promise<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus }>;
   forkSession?(sessionId: string, options?: { readonly upToUserMessageId?: string; readonly turnCount?: number; readonly title?: string }): Promise<Chat>;
   getSessionCheckpoints?(sessionId: string, options?: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }): Promise<SessionCheckpointsSummary>;
   rewindSession?(sessionId: string, options: { readonly beforeUserMessageId?: string; readonly turnIndex?: number; readonly mode?: RewindMode }): Promise<{ readonly chat: Chat; readonly rewoundPrompt: string; readonly mode?: RewindMode; readonly fileRestore?: FileRestoreResult }>;
@@ -382,6 +418,7 @@ export interface ChatRuntime {
   readonly modelId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly worktree?: SessionWorktree;
   readonly permissionMode: PermissionMode;
   readonly interactionMode?: InteractionMode;
   readonly reasoningEffort?: ReasoningEffort;

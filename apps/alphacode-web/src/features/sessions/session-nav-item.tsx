@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { Check, GitFork, PanelsTopLeft, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import { Check, GitBranch, GitFork, PanelsTopLeft, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,13 +70,16 @@ export function SessionNavItem({ session, active, disabled, onSelect, onRename, 
       </form> : <>
         <SidebarMenuSubButton asChild isActive={active}
           className="session-nav-item relative h-9 w-full translate-x-0 rounded-lg pe-8 ps-7 text-[0.8125rem] leading-[1.4] text-sidebar-foreground transition-colors duration-100 ease-out hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground md:h-8">
-          <button type="button" title={session.title} aria-label={session.title} aria-current={active ? "page" : undefined} onClick={onSelect}
+          <button type="button" title={session.worktree ? `${session.title} (${session.worktree.branch})` : session.title} aria-label={session.title} aria-current={active ? "page" : undefined} onClick={onSelect}
             data-canvas-draggable={Boolean(onAddToCanvas) && !disabled || undefined}
             onPointerDown={event => {
               // Keep touch scrolling in the sidebar; its menu remains an add alternative.
               if (onAddToCanvas && !disabled && event.pointerType !== "touch") experiments.sessionDragHandler.current?.(event, session.id);
             }}>
             <SessionTitle title={session.title} pending={session.titleStatus === "pending"} />
+            {session.worktree && !session.worktree.cleanedUpAt ? (
+              <GitBranch className="ms-auto size-3 shrink-0 text-(--sidebar-muted)" aria-hidden="true" />
+            ) : null}
           </button>
         </SidebarMenuSubButton>
         <DropdownMenu>
@@ -107,7 +110,11 @@ export function SessionNavItem({ session, active, disabled, onSelect, onRename, 
           target?.focus();
         }}>
         <AlertDialogTitle className="text-base leading-[1.35] font-semibold tracking-[-0.015em]">{t("sessions:deleteTitle")}</AlertDialogTitle>
-        <AlertDialogDescription className="text-[0.8125rem] leading-[1.55] break-words text-muted-foreground">{t("sessions:deleteDescription", { title: session.title })}</AlertDialogDescription>
+        <AlertDialogDescription className="text-[0.8125rem] leading-[1.55] break-words text-muted-foreground">
+          {session.worktree && !session.worktree.cleanedUpAt
+            ? t("sessions:deleteWorktreeDescription", { title: session.title, branch: session.worktree.branch })
+            : t("sessions:deleteDescription", { title: session.title })}
+        </AlertDialogDescription>
         {error && <p role="alert" className="text-xs leading-[1.45] text-status-danger">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <AlertDialogCancel size="sm" disabled={pending}>{t("sessions:cancelEdit")}</AlertDialogCancel>

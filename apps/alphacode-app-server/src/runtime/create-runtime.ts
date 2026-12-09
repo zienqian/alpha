@@ -47,6 +47,7 @@ import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
+import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } from "./session-worktree";
 
 function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
   let inputTokens = 0;
@@ -267,11 +268,12 @@ export async function createRuntime(config: AppConfig, options: {
   let sessionUsage: SessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
   let sessionPlan: SessionPlan | undefined;
   let planDirty = false;
+  const namespace = config.sessionNamespace ?? sessionNamespace(cwd);
+  let sessionWorktree: SessionWorktree | undefined = config.worktree;
   try {
     await mkdir(dirname(config.databasePath), { recursive: true });
     store = await createSqliteSessionStore({ filename: config.databasePath });
     const sessionStore = store;
-    const namespace = sessionNamespace(cwd);
     const memoryConnection: MemoryModelConnection = {
       baseURL: config.baseURL,
       apiKeyEnv: config.apiKeyEnv,
@@ -288,6 +290,7 @@ export async function createRuntime(config: AppConfig, options: {
     });
     const saved = config.sessionId ? await store.read({ namespace, id: config.sessionId }) : undefined;
     if (config.sessionId && !saved) throw settingsError("SESSION_NOT_FOUND");
+    sessionWorktree = config.worktree ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
     if (saved) settings = readSessionSettings(saved.data);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
       modelContext(settings.modelId, settings.modelId === config.modelId ? config.contextWindow : undefined));
@@ -403,7 +406,11 @@ export async function createRuntime(config: AppConfig, options: {
       // A new CLI/Web session is only a draft until a valid prompt reaches here.
       if (!session) {
         session = await activeManager.createSession({ id: sessionId,
-          title, metadata: { alphacode: { ...settings } },
+          title,
+          metadata: {
+            alphacode: { ...settings },
+            ...(sessionWorktree ? { alphacodeWorktree: serializeSessionWorktree(sessionWorktree) } : {}),
+          },
         });
         initialTitle = title;
         titleInput = input;
@@ -688,6 +695,7 @@ export async function createRuntime(config: AppConfig, options: {
     get providerId() { return settings.providerId; },
     workspaceRoot: cwd,
     sessionId,
+    ...(sessionWorktree ? { worktree: sessionWorktree } : {}),
     get sessionTitle() { return title; },
     setTitle(value) {
       const next = value.trim();
@@ -1142,7 +1150,7 @@ export async function createRuntime(config: AppConfig, options: {
           }
           const targetScope: MemoryScope = isUserScope
             ? { type: "user", id: "default" }
-            : (options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) });
+            : (options.memory?.writeScope ?? { type: "project", id: namespace });
           const savedTopic = await memorySvc.rememberExplicit(targetScope, content, isUserScope ? "user" : "feedback");
           return { status: "completed", localText: `Remembered (${targetScope.type}): ${savedTopic.path} [user-locked]` };
         }
@@ -1153,7 +1161,7 @@ export async function createRuntime(config: AppConfig, options: {
           }
           const memSettings = await memorySvc.getSettings();
           const userScope: MemoryScope = { type: "user", id: "default" };
-          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: sessionNamespace(cwd) };
+          const projectScope: MemoryScope = options.memory?.writeScope ?? { type: "project", id: namespace };
           const rawArgs = command.arguments.trim();
           const [subRaw = ""] = rawArgs.split(/\s+/);
           const sub = subRaw.toLowerCase();
@@ -1340,7 +1348,7 @@ export async function createRuntime(config: AppConfig, options: {
               const allMessages = saved.data.turns.flatMap(t => [...t.messages]);
               options.memory.service.scheduleStage1({
                 scope: memoryPrimaryScope,
-                sessionKey: `${sessionNamespace(cwd)}:${activeSession.id}`,
+                sessionKey: `${namespace}:${activeSession.id}`,
                 sessionId: activeSession.id,
                 sessionRevision: saved.revision,
                 messages: allMessages,

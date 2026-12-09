@@ -6,6 +6,7 @@ import type { SessionInfo } from "./protocol";
 import type { AppConfig } from "../config";
 import { sessionNamespace } from "../runtime/create-runtime";
 import { modelContext } from "../runtime/context-usage";
+import type { SessionWorktree } from "../runtime/session-worktree";
 
 export async function serverPaths(databasePath: string) {
   await mkdir(dirname(resolve(databasePath)), { recursive: true });
@@ -31,14 +32,35 @@ export const digest = (value: string) => createHash("sha256").update(value).dige
 
 export async function createRegistry(databasePath: string, directory: string) {
   const file = join(directory, "projects.json");
+  const worktreesFile = join(directory, "worktrees.json");
   const configs = new Map(Object.entries(await readJson<Record<string, AppConfig>>(file) ?? {}));
+  const worktrees = new Map(Object.entries(await readJson<Record<string, SessionWorktree>>(worktreesFile) ?? {}));
   const credentials = new Map<string, string | undefined>();
   const store = await createSqliteSessionStore({ filename: databasePath });
   let writing = Promise.resolve();
   return {
     store,
     configs,
+    worktrees,
     credentials,
+    getWorktree(sessionId: string): SessionWorktree | undefined {
+      return worktrees.get(sessionId);
+    },
+    async setWorktree(sessionId: string, worktree: SessionWorktree) {
+      writing = writing.catch(() => undefined).then(async () => {
+        worktrees.set(sessionId, worktree);
+        await writeJson(worktreesFile, Object.fromEntries(worktrees));
+      });
+      await writing;
+    },
+    async deleteWorktree(sessionId: string) {
+      if (!worktrees.has(sessionId)) return;
+      writing = writing.catch(() => undefined).then(async () => {
+        worktrees.delete(sessionId);
+        await writeJson(worktreesFile, Object.fromEntries(worktrees));
+      });
+      await writing;
+    },
     async register(input: AppConfig, credential?: string) {
       const workspaceRoot = await realpath(input.workspaceRoot);
       if (!(await stat(workspaceRoot)).isDirectory()) throw Object.assign(new Error("INVALID_DIRECTORY"), { status: 400, code: "INVALID_DIRECTORY" });
@@ -125,11 +147,19 @@ export async function createRegistry(databasePath: string, directory: string) {
         let cursor: string | undefined;
         do {
           const page = await store.list(projectId, { cursor, limit: 100 });
-          for (const item of page.items) sessions.push({
-            id: item.id, projectId, workspaceRoot: config.workspaceRoot,
-            defaultContext: modelContext(config.modelId, config.contextWindow),
-            title: item.title, updatedAt: item.updatedAt, status: item.status,
-          });
+          for (const item of page.items) {
+            const worktree = worktrees.get(item.id);
+            sessions.push({
+              id: item.id,
+              projectId,
+              workspaceRoot: worktree && !worktree.cleanedUpAt ? worktree.path : config.workspaceRoot,
+              defaultContext: modelContext(config.modelId, config.contextWindow),
+              title: item.title,
+              updatedAt: item.updatedAt,
+              status: item.status,
+              ...(worktree ? { worktree } : {}),
+            });
+          }
           cursor = page.cursor;
         } while (cursor);
       }

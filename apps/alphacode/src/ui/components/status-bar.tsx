@@ -12,6 +12,7 @@ export function StatusBar(props: {
   sessionTitle: string;
   contextUsage?: ContextUsage;
   gitBranch?: string;
+  worktreeBranch?: string;
   permissionMode?: PermissionMode;
   interactionMode?: InteractionMode;
   reasoningEffort?: ReasoningEffort;
@@ -19,7 +20,12 @@ export function StatusBar(props: {
   const { t } = useTranslation();
   const dimensions = useTerminalDimensions();
   const workspace = formatWorkspacePath(props.workspaceRoot);
-  const workspaceLabel = props.gitBranch && dimensions.width >= 76 ? `${workspace} (${props.gitBranch})` : workspace;
+  const activeBranch = props.worktreeBranch ?? props.gitBranch;
+  const workspaceLabel = activeBranch && dimensions.width >= 76
+    ? props.worktreeBranch
+      ? `${workspace} [wt:${props.worktreeBranch}]`
+      : `${workspace} (${activeBranch})`
+    : workspace;
   const context = computeContextMetrics(props.contextUsage);
   const isPlan = props.interactionMode === "plan";
   const showPlan = isPlan && dimensions.width >= 52;

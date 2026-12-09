@@ -1,4 +1,4 @@
-import type { ChatAttachment, HistoryMessage, ProjectInfo, SessionInfo, SessionView, ToolRecord } from "@/features/sessions/api";
+import type { ChatAttachment, HistoryMessage, ProjectInfo, SessionInfo, SessionView, SessionWorktree, ToolRecord } from "@/features/sessions/api";
 
 export interface SessionMessage {
   sourceId?: string;
@@ -23,10 +23,19 @@ export interface Session {
   messages: SessionMessage[];
   local?: boolean;
   historyLoaded?: boolean;
+  worktree?: SessionWorktree;
 }
 
 export function sessionSummary(info: SessionInfo): Session {
-  return { id: info.id, title: info.title.trim(), titleStatus: info.titleStatus, status: info.status, description: "", messages: [] };
+  return {
+    id: info.id,
+    title: info.title.trim(),
+    titleStatus: info.titleStatus,
+    status: info.status,
+    description: "",
+    messages: [],
+    ...(info.worktree ? { worktree: info.worktree } : {}),
+  };
 }
 
 export function sessionFromView(view: SessionView): Session {
@@ -41,10 +50,11 @@ export function groupSessions(sessions: readonly SessionInfo[], projects: readon
   for (const session of [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
     let folder = folders.get(session.projectId);
     if (!folder) {
+      const folderPath = session.worktree?.repoRoot ?? session.workspaceRoot;
       folder = {
         id: session.projectId,
-        name: session.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || session.workspaceRoot,
-        path: session.workspaceRoot, sessions: [],
+        name: folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath,
+        path: folderPath, sessions: [],
         defaultContext: session.defaultContext,
       };
       folders.set(folder.id, folder);
@@ -55,6 +65,7 @@ export function groupSessions(sessions: readonly SessionInfo[], projects: readon
     const existing = folders.get(project.projectId);
     if (existing) {
       if (project.name) existing.name = project.name;
+      if (project.workspaceRoot) existing.path = project.workspaceRoot;
       existing.isDefaultWorkspace = project.isDefaultWorkspace;
       existing.defaultContext = project.defaultContext ?? existing.defaultContext;
     }

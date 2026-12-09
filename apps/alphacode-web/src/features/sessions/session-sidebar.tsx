@@ -30,6 +30,7 @@ interface SessionSidebarProps {
   selectedSessionId: string | undefined;
   onSelectSession: (sessionId: string) => void;
   onNewSession: (folderId?: string) => void;
+  onNewWorktreeSession?: (folderId?: string) => Promise<unknown>;
   onRenameSession: (id: string, title: string) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
   onForkSession?: (id: string) => Promise<void>;
@@ -54,7 +55,7 @@ interface SessionSidebarProps {
   onOpenEmployee?: (employeeId: string) => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -347,7 +348,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                             <span className="font-medium">{folder.name}</span>
                           </SidebarMenuButton>
                         </CollapsibleTrigger>
-                        <ProjectActions folder={folder} onNewSession={() => startSession(folder.id)} onDelete={onDeleteProject} />
+                        <ProjectActions
+                          folder={folder}
+                          onNewSession={() => startSession(folder.id)}
+                          onNewWorktreeSession={onNewWorktreeSession ? async () => {
+                            setFolderOpen(folder.id, true);
+                            await onNewWorktreeSession(folder.id);
+                            setOpenMobile(false);
+                          } : undefined}
+                          onDelete={onDeleteProject}
+                        />
                       </div>
                       <CollapsibleContent>
                         <SidebarMenuSub className="mx-0 mt-0.5 translate-x-0 gap-0.5 border-0 p-0">

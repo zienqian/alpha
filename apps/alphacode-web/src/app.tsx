@@ -9,6 +9,7 @@ import { DesktopTitlebar } from "@/components/desktop-titlebar";
 import { HistoryNavigation } from "@/components/history-navigation";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
 import { SessionPage } from "@/features/sessions/session-page";
+import { SessionWorktreeBar } from "@/features/sessions/session-worktree-bar";
 import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
 import { type GitScope } from "@/features/sessions/git-api";
 import { WorkspaceDiffSidebar } from "@/features/sessions/workspace-diff-sheet";
@@ -97,6 +98,7 @@ function WorkspaceLayout() {
       {sessionOpen ? t("sessions:skip") : t("common:skipContent")}</a>
     <SessionSidebar
       folders={folders} selectedSessionId={selectedSessionId} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
+      onNewWorktreeSession={id => workspace.newWorktreeSession(id)}
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
       onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} creatingIds={workspace.creatingIds}
       onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
@@ -133,10 +135,22 @@ function WorkspaceLayout() {
             aria-label={t(settingsOpen ? "settings:backToSession" : "skills:market.back")}
             title={t(settingsOpen ? "settings:backToSession" : "skills:market.back")}
             onClick={returnToSession}><X aria-hidden="true" /></Button>
-        </> : sessionOpen && !workspace.isWelcome ? (
-          <div className="sr-only">
-            <h1 id="session-title">{selectedSession?.title || t("sessions:new")}</h1>
-          </div>
+        </> : sessionOpen ? (
+          <>
+            {!workspace.isWelcome && (
+              <div className="sr-only">
+                <h1 id="session-title">{selectedSession?.title || t("sessions:new")}</h1>
+              </div>
+            )}
+            {!workspace.isLocal && (workspace.history.data?.session.worktree ?? selectedSession?.worktree) ? (
+              <SessionWorktreeBar
+                sessionId={selectedSessionId}
+                worktree={(workspace.history.data?.session.worktree ?? selectedSession?.worktree)!}
+                busy={workspace.busy}
+                onOpenDiff={() => workspace.setDiffSheetOpen(true)}
+              />
+            ) : null}
+          </>
         ) : null}
       </header>
       <div className="workspace-surface flex min-h-0 flex-1 flex-row overflow-hidden" data-docking={canvasOpen || undefined}>

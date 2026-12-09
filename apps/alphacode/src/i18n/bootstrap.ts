@@ -53,6 +53,7 @@ export function configurationMessage(t: ReturnType<typeof bootstrapTranslator>, 
     case "INVALID_MAX_TURNS": return t("invalidMaxTurns");
     case "REVIEW_TARGET_CONFLICT": return t("reviewTargetConflict");
     case "EXEC_CONTINUE_CONFLICT": return t("execContinueConflict");
+    case "WORKTREE_CONFLICT": return t("worktreeConflict");
     case "INVALID_CONFIG": return t("invalidConfig", { file, field });
     case "INVALID_YAML": return t("invalidYaml", { file });
     case "CONFIG_NOT_FILE": return t("notFile", { file });

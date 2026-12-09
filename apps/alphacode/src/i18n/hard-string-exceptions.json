@@ -12,6 +12,7 @@
       "Hard-coded string \"--output-format for doctor must be text or json.\".",
       "Hard-coded string \"--output-format must be text, json, or stream-json.\".",
       "Hard-coded string \"Specify either --continue or --session, not both.\".",
+      "Hard-coded string \"--worktree starts a new isolated session and cannot be combined with --session, --continue, resume, or doctor.\".",
       "Hard-coded string \"Specify at most one review target flag (--base, --commit, or --staged).\".",
       "Hard-coded string \"Do not combine --json with a conflicting --output-format value.\".",
       "Hard-coded string \"Specify only one permission flag (--permission, --full-auto, or --yolo).\".",

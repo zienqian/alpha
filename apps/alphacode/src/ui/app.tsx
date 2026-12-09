@@ -823,6 +823,7 @@ export function App(props: {
           sessionTitle={state.sessionTitle}
           contextUsage={state.contextUsage}
           gitBranch={gitBranch}
+          worktreeBranch={chat.worktree && !chat.worktree.cleanedUpAt ? chat.worktree.branch : undefined}
           permissionMode={state.permissionMode}
           interactionMode={state.interactionMode}
           reasoningEffort={state.reasoningEffort}

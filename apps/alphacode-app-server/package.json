@@ -49,6 +49,11 @@
       "types": "./dist/runtime/permission-rules.d.ts",
       "import": "./dist/runtime/permission-rules.js"
     },
+    "./worktree": {
+      "alpha-source": "./src/runtime/session-worktree.ts",
+      "types": "./dist/runtime/session-worktree.d.ts",
+      "import": "./dist/runtime/session-worktree.js"
+    },
     "./errors": {
       "alpha-source": "./src/errors.ts",
       "types": "./dist/errors.d.ts",

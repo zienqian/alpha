@@ -21,6 +21,7 @@ export interface ParsedCliArgs {
   readonly permission?: PermissionMode;
   readonly baseURL?: string;
   readonly sessionId?: string;
+  readonly worktree?: true | string;
   readonly json: boolean;
   readonly outputFormat: ExecOutputFormat;
   readonly timeoutMs?: number;
@@ -173,6 +174,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let permission: PermissionMode | undefined;
   let baseURL: string | undefined;
   let sessionId: string | undefined;
+  let worktree: true | string | undefined;
   let explicitJson = false;
   let explicitOutputFormat: ExecOutputFormat | undefined;
   let timeoutMs: number | undefined;
@@ -216,6 +218,15 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     if (arg === "--full-auto") { setPermission("auto"); continue; }
     if (arg === "--yolo" || arg === "--dangerously-bypass-approvals-and-sandbox") { setPermission("full"); continue; }
     if (arg === "--plan") { plan = true; continue; }
+    if (arg === "-w" || arg === "--worktree") {
+      worktree = true;
+      continue;
+    }
+    if (arg.startsWith("--worktree=") || arg.startsWith("-w=")) {
+      const raw = arg.startsWith("--worktree=") ? arg.slice(11) : arg.slice(3);
+      worktree = requireValue(arg.startsWith("--worktree") ? "--worktree" : "-w", raw);
+      continue;
+    }
 
     if (arg === "--profile" || arg.startsWith("--profile=")) {
       const raw = arg.startsWith("--profile=") ? arg.slice(10) : args[++index];
@@ -358,6 +369,11 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
       code: "EXEC_CONTINUE_CONFLICT",
     });
   }
+  if (worktree !== undefined && (sessionId || continueSession || command === "resume" || command === "doctor")) {
+    throw new ConfigurationError("--worktree starts a new isolated session and cannot be combined with --session, --continue, resume, or doctor.", {
+      code: "WORKTREE_CONFLICT",
+    });
+  }
   if (command === "review") {
     const targetCount = Number(Boolean(reviewBase)) + Number(Boolean(reviewCommit)) + Number(reviewStaged);
     if (targetCount > 1) {
@@ -398,6 +414,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     permission,
     baseURL,
     sessionId,
+    worktree,
     json,
     outputFormat,
     timeoutMs,

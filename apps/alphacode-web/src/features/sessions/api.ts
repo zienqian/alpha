@@ -50,7 +50,53 @@ export interface ContextUsage {
   microcompaction?: { prunedCount: number; savedTokens: number; before?: number; after?: number };
 }
 
+export interface SessionWorktree {
+  readonly path: string;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly baseCommit: string;
+  readonly repoRoot: string;
+  readonly createdAt: string;
+  readonly mergedAt?: string;
+  readonly cleanedUpAt?: string;
+}
+
+export interface SessionWorktreeStatus {
+  readonly exists: boolean;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly repoBranch?: string;
+  readonly dirtyFiles: number;
+  readonly aheadCount: number;
+  readonly merged: boolean;
+  readonly cleanedUp: boolean;
+}
+
+export interface MergeSessionWorktreeResult {
+  readonly merged: boolean;
+  readonly alreadyUpToDate: boolean;
+  readonly autoCommitted: boolean;
+  readonly cleanedUp: boolean;
+  readonly targetBranch?: string;
+  readonly mergeCommit?: string;
+}
+
+export interface SessionWorktreeResponse {
+  readonly worktree: SessionWorktree;
+  readonly status: SessionWorktreeStatus;
+}
+
+export interface MergeSessionWorktreeResponse extends SessionWorktreeResponse {
+  readonly result: MergeSessionWorktreeResult;
+  readonly view: SessionView;
+}
+
+export interface CleanupSessionWorktreeResponse extends SessionWorktreeResponse {
+  readonly view: SessionView;
+}
+
 export interface SessionInfo {
+  worktree?: SessionWorktree;
   defaultContext?: ContextUsage;
   id: string;
   projectId: string;
@@ -226,8 +272,19 @@ export type QueueAction = { requestId: string } & (
 );
 export const updateQueue = (id: string, action: QueueAction) =>
   requestJson<SessionView>(`${sessionPath(id)}/queue`, AbortSignal.timeout(15_000), action);
-export const createSession = (projectId?: string) =>
-  requestJson<SessionView>("/api/sessions", AbortSignal.timeout(15_000), { projectId });
+export const createSession = (projectId?: string, options?: { readonly worktree?: boolean | { readonly name?: string } }) =>
+  requestJson<SessionView>("/api/sessions", AbortSignal.timeout(30_000), {
+    projectId,
+    ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
+  });
+export const getSessionWorktree = (id: string, signal: AbortSignal = AbortSignal.timeout(15_000)) =>
+  requestJson<SessionWorktreeResponse>(`${sessionPath(id)}/worktree`, signal);
+export const mergeSessionWorktree = (id: string, options?: { readonly commitMessage?: string; readonly cleanup?: boolean }) =>
+  requestJson<MergeSessionWorktreeResponse>(`${sessionPath(id)}/worktree/merge`, AbortSignal.timeout(30_000), options ?? {});
+export const cleanupSessionWorktree = (id: string, options?: { readonly deleteBranch?: boolean }) =>
+  requestJson<CleanupSessionWorktreeResponse>(`${sessionPath(id)}/worktree/cleanup`, AbortSignal.timeout(30_000), options ?? {});
+
+
 export async function uploadSessionFiles(id: string, files: readonly File[], signal: AbortSignal = AbortSignal.timeout(60_000)): Promise<ChatAttachment[]> {
   const form = new FormData();
   for (const file of files) form.append("files", file, file.name);
@@ -357,6 +414,20 @@ export const forkSession = (id: string, options?: ForkSessionOptions) =>
   requestJson<SessionView>(`${sessionPath(id)}/fork`, AbortSignal.timeout(30_000), options ?? {});
 export const rewindSession = (id: string, options: RewindSessionOptions) =>
   requestJson<RewindSessionResult>(`${sessionPath(id)}/rewind`, AbortSignal.timeout(30_000), options);
+
+export function worktreeErrorMessage(t: Translate, error: unknown): string {
+  if (error instanceof SessionApiError) {
+    if (error.code === "NOT_A_GIT_REPO") return t("sessions:worktree.errors.notGitRepo");
+    if (error.code === "WORKTREE_NO_COMMITS") return t("sessions:worktree.errors.noCommits");
+    if (error.code === "INVALID_WORKTREE_NAME") return t("sessions:worktree.errors.invalidName");
+    if (error.code === "WORKTREE_BRANCH_EXISTS") return t("sessions:worktree.errors.branchExists");
+    if (error.code === "WORKTREE_NOT_FOUND") return t("sessions:worktree.errors.notFound");
+    if (error.code === "WORKTREE_TARGET_DIRTY") return t("sessions:worktree.errors.targetDirty");
+    if (error.code === "WORKTREE_MERGE_CONFLICT") return t("sessions:worktree.errors.mergeConflict");
+    if (error.code === "SESSION_BUSY") return t("errors:busy");
+  }
+  return actionErrorMessage(t, error);
+}
 
 export function actionErrorMessage(t: Translate, error: unknown) {
   if (error instanceof SessionApiError) {

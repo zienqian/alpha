@@ -111,6 +111,8 @@
     "modePlan": "Plan (read-only)",
     "permission": "Permission",
     "workspace": "Workspace",
+    "worktree": "Worktree",
+    "worktreeCleaned": "{{branch}} (cleaned up)",
     "session": "Session",
     "context": "Context",
     "contextSummary": "~{{used}} / {{limit}} ({{usedPercent}}% used · {{leftPercent}}% left)",

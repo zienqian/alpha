@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { Chat, ApprovalRequest } from "../chat/contracts";
@@ -10,6 +11,15 @@ import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runti
 import { isValidPermissionRule } from "../runtime/permission-rules";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, isRewindMode } from "../runtime/file-checkpoints";
 import { extractPlanFromTurns, serializeSessionPlan } from "../runtime/session-plan";
+import {
+  createSessionWorktree,
+  inspectSessionWorktree,
+  mergeSessionWorktree,
+  parseSessionWorktree,
+  removeSessionWorktree,
+  serializeSessionWorktree,
+  type SessionWorktree,
+} from "../runtime/session-worktree";
 import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
@@ -226,7 +236,7 @@ export async function startServer(options: ServerOptions) {
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number },
+    runtimeOverrides?: { readonly maxModelCalls?: number; readonly worktree?: SessionWorktree },
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
@@ -242,12 +252,22 @@ export async function startServer(options: ServerOptions) {
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number },
+    runtimeOverrides?: { readonly maxModelCalls?: number; readonly worktree?: SessionWorktree },
   ): Promise<Entry> {
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
+    const savedWorktree = runtimeOverrides?.worktree
+      ?? (sessionId ? registry.getWorktree(sessionId) : undefined)
+      ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
+    if (sessionId && savedWorktree && !registry.getWorktree(sessionId)) {
+      await registry.setWorktree(sessionId, savedWorktree);
+    }
+    const useWorktreeCwd = Boolean(savedWorktree && !savedWorktree.cleanedUpAt && existsSync(savedWorktree.path));
+    const effectiveWorkspaceRoot = useWorktreeCwd && savedWorktree ? savedWorktree.path : config.workspaceRoot;
     const chat = await factory({ ...config, sessionId,
+      workspaceRoot: effectiveWorkspaceRoot,
+      ...(savedWorktree ? { projectRoot: config.workspaceRoot, sessionNamespace: projectId, worktree: savedWorktree } : {}),
       ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
       ...(runtimeOverrides?.maxModelCalls !== undefined ? { maxModelCalls: runtimeOverrides.maxModelCalls } : {}),
       permissionMode: restore?.state.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
@@ -286,11 +306,13 @@ export async function startServer(options: ServerOptions) {
     const { chat } = entry;
     const state = chat.state;
     const config = registry.configs.get(entry.projectId);
+    const worktree = registry.getWorktree(chat.sessionId) ?? chat.worktree;
     return {
       instanceId, sequence, modelId: chat.modelId, skills: chat.skills ?? [],
       session: { id: chat.sessionId, projectId: entry.projectId, workspaceRoot: chat.workspaceRoot,
         defaultContext: config ? modelContext(config.modelId, config.contextWindow) : undefined,
-        title: state.sessionTitle, titleStatus: state.titleStatus, status: state.busy ? "running" : state.canSend ? "ready" : "blocked", updatedAt: entry.updatedAt },
+        title: state.sessionTitle, titleStatus: state.titleStatus, status: state.busy ? "running" : state.canSend ? "ready" : "blocked", updatedAt: entry.updatedAt,
+        ...(worktree ? { worktree } : {}) },
       state: { ...state,
         canQueue: canAccept(entry),
         canSteer: canAccept(entry) && Boolean(chat.canSteer),
@@ -537,6 +559,9 @@ export async function startServer(options: ServerOptions) {
         if (!projectId) return fail(404, "SESSION_NOT_FOUND");
         const config = registry.configs.get(projectId);
         if (!config) return fail(404, "PROJECT_NOT_FOUND");
+        const savedWorktree = registry.getWorktree(id);
+        const sessionWorkspaceRoot = entry?.chat.workspaceRoot
+          ?? (savedWorktree && !savedWorktree.cleanedUpAt && existsSync(savedWorktree.path) ? savedWorktree.path : config.workspaceRoot);
         const scope = { namespace: projectId, sessionId: id };
         const filename = `${options.databasePath}.artifacts.db`;
         if (fileMatch[2] === 'artifacts') {
@@ -559,12 +584,12 @@ export async function startServer(options: ServerOptions) {
           if (writes.length) {
             const artifacts = createSqliteArtifactStore(filename);
             try {
-              const reference = await artifactForPath(artifacts, scope, config.workspaceRoot, url.searchParams.get('path') ?? '', writes);
+              const reference = await artifactForPath(artifacts, scope, sessionWorkspaceRoot, url.searchParams.get('path') ?? '', writes);
               if (reference) return await artifactDocument(artifacts, scope, reference, url);
             } finally { artifacts.close(); }
           }
         }
-        return sessionFile(config.workspaceRoot, url);
+        return sessionFile(sessionWorkspaceRoot, url);
       }
       const projectGitMatch = /^\/api\/projects\/([^/]+)\/git(?:\/(action))?$/.exec(path);
       if (projectGitMatch?.[1]) {
@@ -590,7 +615,9 @@ export async function startServer(options: ServerOptions) {
         const gitAction = sessionGitMatch[2];
         const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
         const projectId = entry?.projectId ?? saved?.projectId;
-        const workspaceRoot = entry?.chat.workspaceRoot ?? saved?.config.workspaceRoot;
+        const savedWorktree = registry.getWorktree(id);
+        const workspaceRoot = entry?.chat.workspaceRoot
+          ?? (savedWorktree && !savedWorktree.cleanedUpAt && existsSync(savedWorktree.path) ? savedWorktree.path : saved?.config.workspaceRoot);
         if (!projectId || !workspaceRoot) return fail(404, "SESSION_NOT_FOUND");
         if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
         if (!gitAction) {
@@ -678,9 +705,18 @@ export async function startServer(options: ServerOptions) {
           && await getProviderApiKey(config.configDirectory ?? options.configDirectory ?? globalConfigDirectory(), config.providerId),
         );
         if (!config.noAuth && !hasStoredProviderKey && (typeof body.credential !== "string" || !body.credential)) fail(400, "CREDENTIAL_REQUIRED");
+        const worktreeReq = parseWorktreeRequest(body.worktree);
+        if (config.sessionId && worktreeReq.enabled) fail(400, "INVALID_CONFIG");
         const projectId = await registry.register(config, body.credential as string | undefined);
         const runtimeOverrides = config.maxModelCalls !== undefined ? { maxModelCalls: config.maxModelCalls } : undefined;
-        const entry = config.sessionId ? await open(config.sessionId, runtimeOverrides) : await createEntry(projectId, undefined, undefined, runtimeOverrides);
+        let entry: Entry;
+        if (config.sessionId) {
+          entry = await open(config.sessionId, runtimeOverrides);
+        } else if (worktreeReq.enabled) {
+          entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, runtimeOverrides);
+        } else {
+          entry = await createEntry(projectId, undefined, undefined, runtimeOverrides);
+        }
         if (entry.projectId !== projectId) fail(409, "SESSION_PROJECT_MISMATCH");
         return Response.json(snapshot(entry));
       }
@@ -688,7 +724,24 @@ export async function startServer(options: ServerOptions) {
         const body = await jsonBody(request);
         const projectId = body.projectId === undefined ? await ensureDefaultProject(registry, options.databasePath)
           : requiredString(body, "projectId", 100);
-        return Response.json(snapshot(await createEntry(projectId)), { status: 201 });
+        const worktreeReq = parseWorktreeRequest(body.worktree);
+        const entry = worktreeReq.enabled
+          ? await createWorktreeSessionEntry(projectId, worktreeReq.name)
+          : await createEntry(projectId);
+        return Response.json(snapshot(entry), { status: 201 });
+      }
+      const worktreeMatch = /^\/api\/sessions\/([^/]+)\/worktree(?:\/(merge|cleanup))?$/.exec(path);
+      if (worktreeMatch?.[1]) {
+        const id = decodeURIComponent(worktreeMatch[1]);
+        const wtAction = worktreeMatch[2];
+        if (!wtAction) {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          return sessionWorktreeStatus(id);
+        }
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        const body = await jsonBody(request);
+        if (wtAction === "merge") return mergeSessionWorktreeEntry(id, body);
+        return cleanupSessionWorktreeEntry(id, body);
       }
       if (path === "/api/web" && request.method === "POST") {
         const body = await jsonBody(request);
@@ -795,6 +848,223 @@ export async function startServer(options: ServerOptions) {
     return new Response(file);
   }
 
+  function parseWorktreeRequest(raw: unknown): { readonly enabled: boolean; readonly name?: string } {
+    if (raw === undefined || raw === false) return { enabled: false };
+    if (raw === true) return { enabled: true };
+    if (typeof raw === "string") {
+      if (raw.length > 100) return fail(400, "INVALID_WORKTREE_NAME");
+      return { enabled: true, name: raw };
+    }
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const record = raw as Record<string, unknown>;
+      if (record.name !== undefined && (typeof record.name !== "string" || record.name.length > 100)) {
+        return fail(400, "INVALID_WORKTREE_NAME");
+      }
+      return { enabled: true, name: record.name as string | undefined };
+    }
+    return fail(400, "INVALID_CONFIG");
+  }
+
+  async function createWorktreeSessionEntry(
+    projectId: string,
+    name?: string,
+    runtimeOverrides?: { readonly maxModelCalls?: number },
+  ): Promise<Entry> {
+    if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+    const config = registry.configs.get(projectId);
+    if (!config) return fail(404, "PROJECT_NOT_FOUND");
+    const worktree = await createSessionWorktree({
+      workspaceRoot: config.workspaceRoot,
+      worktreeBaseDir: join(options.directory, "worktrees"),
+      projectId,
+      sessionId: randomUUID(),
+      name,
+    });
+    try {
+      const entry = await createEntry(projectId, undefined, undefined, { ...runtimeOverrides, worktree });
+      await registry.setWorktree(entry.chat.sessionId, worktree);
+      changed();
+      return entry;
+    } catch (error) {
+      await removeSessionWorktree(worktree, { deleteBranch: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async function resolveSessionWorktree(id: string): Promise<{
+    readonly entry?: Entry;
+    readonly projectId: string;
+    readonly worktree?: SessionWorktree;
+  } | undefined> {
+    const entry = entries.get(id);
+    const saved = entry ? undefined : await registry.find(id);
+    const projectId = entry?.projectId ?? saved?.projectId;
+    if (!projectId) return undefined;
+    let worktree = registry.getWorktree(id) ?? entry?.chat.worktree;
+    if (!worktree) {
+      const archive = await registry.store.read({ namespace: projectId, id });
+      worktree = parseSessionWorktree(archive?.data.metadata.alphacodeWorktree);
+      if (worktree) await registry.setWorktree(id, worktree);
+    }
+    return { entry, projectId, worktree };
+  }
+
+  async function persistWorktreeUpdate(projectId: string, id: string, updated: SessionWorktree): Promise<void> {
+    await registry.setWorktree(id, updated);
+    const key = { namespace: projectId, id };
+    const archive = await registry.store.read(key);
+    if (archive && !archive.data.pending) {
+      const nextMetadata = {
+        ...archive.data.metadata,
+        alphacodeWorktree: serializeSessionWorktree(updated),
+      };
+      await registry.store.compareAndSet(key, archive.revision, {
+        ...archive.data,
+        metadata: nextMetadata,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    }
+  }
+
+  async function sessionWorktreeStatus(id: string): Promise<Response> {
+    const resolved = await resolveSessionWorktree(id);
+    if (!resolved) return fail(404, "SESSION_NOT_FOUND");
+    if (!resolved.worktree) return fail(404, "WORKTREE_NOT_FOUND");
+    const status = await inspectSessionWorktree(resolved.worktree);
+    return Response.json({ worktree: resolved.worktree, status });
+  }
+
+  async function mergeSessionWorktreeEntry(id: string, body: Record<string, unknown>): Promise<Response> {
+    if (managing.has(id)) return fail(409, "SESSION_BUSY");
+    const entry = await open(id);
+    if (removingProjects.has(entry.projectId)) return fail(409, "PROJECT_BUSY");
+    if (entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || entry.chat.state.approval) {
+      return fail(409, "SESSION_BUSY");
+    }
+    const resolved = await resolveSessionWorktree(id);
+    const worktree = resolved?.worktree;
+    if (!worktree) return fail(404, "WORKTREE_NOT_FOUND");
+    if (body.commitMessage !== undefined && (typeof body.commitMessage !== "string" || body.commitMessage.length > 200)) {
+      return fail(400, "INVALID_CONFIG");
+    }
+    if (body.cleanup !== undefined && typeof body.cleanup !== "boolean") {
+      return fail(400, "INVALID_CONFIG");
+    }
+    const cleanupRequested = body.cleanup === true;
+    const commitMessage = typeof body.commitMessage === "string" ? body.commitMessage : undefined;
+    managing.add(id);
+    if (cleanupRequested) rewinding.add(id);
+    try {
+      const mergeResult = await mergeSessionWorktree(worktree, { commitMessage, cleanup: false });
+      const now = new Date().toISOString();
+      const priorState = snapshot(entry).state;
+      let cleanedUp = false;
+      let activeEntry = entry;
+      if (cleanupRequested) {
+        await entry.chat.close();
+        entry.unsubscribe();
+        entries.delete(id);
+        await removeSessionWorktree(worktree, { deleteBranch: true });
+        cleanedUp = true;
+      }
+      const updated: SessionWorktree = {
+        ...worktree,
+        mergedAt: now,
+        ...(cleanedUp ? { cleanedUpAt: now } : {}),
+      };
+      await persistWorktreeUpdate(entry.projectId, id, updated);
+      if (cleanedUp) {
+        const archive = await registry.store.read({ namespace: entry.projectId, id });
+        if (archive) {
+          activeEntry = await createEntry(entry.projectId, id);
+        } else {
+          activeEntry = await createEntry(entry.projectId, undefined, {
+            projectId: entry.projectId,
+            sessionId: id,
+            updatedAt: entry.updatedAt,
+            persisted: false,
+            state: {
+              messages: priorState.messages,
+              permissionMode: priorState.permissionMode,
+              lastRunStatus: priorState.lastRunStatus,
+              notice: priorState.notice,
+              error: priorState.error,
+            },
+          }, { worktree: updated });
+        }
+      }
+      rewinding.delete(id);
+      changed();
+      const status = await inspectSessionWorktree(updated);
+      return Response.json({
+        worktree: updated,
+        status,
+        result: { ...mergeResult, cleanedUp },
+        view: snapshot(activeEntry),
+      });
+    } finally {
+      rewinding.delete(id);
+      managing.delete(id);
+    }
+  }
+
+  async function cleanupSessionWorktreeEntry(id: string, body: Record<string, unknown>): Promise<Response> {
+    if (managing.has(id)) return fail(409, "SESSION_BUSY");
+    const entry = await open(id);
+    if (removingProjects.has(entry.projectId)) return fail(409, "PROJECT_BUSY");
+    if (entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving || entry.chat.state.approval) {
+      return fail(409, "SESSION_BUSY");
+    }
+    const resolved = await resolveSessionWorktree(id);
+    const worktree = resolved?.worktree;
+    if (!worktree) return fail(404, "WORKTREE_NOT_FOUND");
+    if (body.deleteBranch !== undefined && typeof body.deleteBranch !== "boolean") {
+      return fail(400, "INVALID_CONFIG");
+    }
+    const deleteBranch = body.deleteBranch !== false;
+    managing.add(id);
+    rewinding.add(id);
+    try {
+      const priorState = snapshot(entry).state;
+      await entry.chat.close();
+      entry.unsubscribe();
+      entries.delete(id);
+      await removeSessionWorktree(worktree, { deleteBranch });
+      const updated: SessionWorktree = {
+        ...worktree,
+        cleanedUpAt: new Date().toISOString(),
+      };
+      await persistWorktreeUpdate(entry.projectId, id, updated);
+      const archive = await registry.store.read({ namespace: entry.projectId, id });
+      const reopened = archive
+        ? await createEntry(entry.projectId, id)
+        : await createEntry(entry.projectId, undefined, {
+          projectId: entry.projectId,
+          sessionId: id,
+          updatedAt: entry.updatedAt,
+          persisted: false,
+          state: {
+            messages: priorState.messages,
+            permissionMode: priorState.permissionMode,
+            lastRunStatus: priorState.lastRunStatus,
+            notice: priorState.notice,
+            error: priorState.error,
+          },
+        }, { worktree: updated });
+      rewinding.delete(id);
+      changed();
+      const status = await inspectSessionWorktree(updated);
+      return Response.json({
+        worktree: updated,
+        status,
+        view: snapshot(reopened),
+      });
+    } finally {
+      rewinding.delete(id);
+      managing.delete(id);
+    }
+  }
+
   async function clearContextCheckpoints(id: string, namespace: string) {
     const filename = `${options.databasePath}.context.db`;
     if (await Bun.file(filename).exists()) {
@@ -835,6 +1105,7 @@ export async function startServer(options: ServerOptions) {
       : (saved.data.title ? displayText(`${saved.data.title} (fork)`, 200) : "");
     const nextMetadata = { ...saved.data.metadata };
     delete nextMetadata.alphacodeContext;
+    delete nextMetadata.alphacodeWorktree;
     const forkedPlan = serializeSessionPlan(extractPlanFromTurns(turns));
     if (forkedPlan) nextMetadata.alphacodePlan = forkedPlan;
     else delete nextMetadata.alphacodePlan;
@@ -1094,6 +1365,7 @@ export async function startServer(options: ServerOptions) {
       const projectId = entry?.projectId ?? found?.projectId;
       if (!projectId) return fail(404, "SESSION_NOT_FOUND");
       const key = { namespace: projectId, id };
+      const worktreeToClean = title === undefined ? (registry.getWorktree(id) ?? entry?.chat.worktree) : undefined;
       if (title === undefined && entry) {
         // Closing drains optional title writes before tombstoning the archive.
         await entry.chat.close();
@@ -1103,16 +1375,33 @@ export async function startServer(options: ServerOptions) {
       }
       const saved = await registry.store.read(key);
       if (!saved) {
-        if (title === undefined) { await removeContext(id, projectId); return Response.json({ ok: true }); }
+        if (title === undefined) {
+          await removeContext(id, projectId);
+          if (worktreeToClean) {
+            await removeSessionWorktree(worktreeToClean, { deleteBranch: true }).catch(() => undefined);
+            await registry.deleteWorktree(id);
+          }
+          return Response.json({ ok: true });
+        }
         return fail(404, "SESSION_NOT_FOUND");
       }
       if (saved.data.pending) fail(409, "SESSION_BUSY");
+      const archiveWorktree = title === undefined
+        ? (worktreeToClean ?? parseSessionWorktree(saved.data.metadata.alphacodeWorktree))
+        : undefined;
       const updatedAt = new Date().toISOString();
       const result = await registry.store.compareAndSet(key, saved.revision,
         title === undefined ? null : { ...saved.data, title, updatedAt });
       if (!result.applied) fail(409, "SESSION_CONFLICT");
       changed();
-      if (title === undefined) { await removeContext(id, projectId); return Response.json({ ok: true }); }
+      if (title === undefined) {
+        await removeContext(id, projectId);
+        if (archiveWorktree) {
+          await removeSessionWorktree(archiveWorktree, { deleteBranch: true }).catch(() => undefined);
+          await registry.deleteWorktree(id);
+        }
+        return Response.json({ ok: true });
+      }
       const config = registry.configs.get(projectId);
       if (!config) return fail(404, "PROJECT_NOT_FOUND");
       return Response.json({ session: { id, projectId, workspaceRoot: config.workspaceRoot, title, titleStatus: "ready", updatedAt,

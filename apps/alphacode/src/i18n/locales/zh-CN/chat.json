@@ -110,6 +110,8 @@
     "modePlan": "规划（Plan 只读）",
     "permission": "权限",
     "workspace": "工作区",
+    "worktree": "隔离分支",
+    "worktreeCleaned": "{{branch}}（已清理）",
     "session": "会话",
     "context": "上下文",
     "contextSummary": "~{{used}} / {{limit}}（已用 {{usedPercent}}% · 剩余 {{leftPercent}}%）",

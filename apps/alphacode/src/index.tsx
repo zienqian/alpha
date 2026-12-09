@@ -52,7 +52,8 @@ try {
         });
       }
       const { connectWorkspace } = await import("@alpha/alphacode-app-server/client");
-      const { chat: initialChat, manager } = await connectWorkspace(config);
+      const worktreeOption = parsedArgs.worktree === true ? true : typeof parsedArgs.worktree === "string" ? { name: parsedArgs.worktree } : undefined;
+      const { chat: initialChat, manager } = await connectWorkspace(config, worktreeOption !== undefined ? { worktree: worktreeOption } : undefined);
       let activeChat = initialChat;
       try {
         if (parsedArgs.continueSession) {
@@ -87,7 +88,8 @@ try {
         import("@alpha/alphacode-app-server/client"),
         import("./ui/terminal"),
       ]);
-      const { chat: initialChat, manager } = await connectWorkspace(config);
+      const worktreeOption = parsedArgs.worktree === true ? true : typeof parsedArgs.worktree === "string" ? { name: parsedArgs.worktree } : undefined;
+      const { chat: initialChat, manager } = await connectWorkspace(config, worktreeOption !== undefined ? { worktree: worktreeOption } : undefined);
       let activeChat = initialChat;
       let initialResume: { open: boolean; all?: boolean } | undefined;
       let initialBanner: string | undefined;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import type { Chat, ChatAttachment, ChatState, MemorySettingsSummary, ProviderCatalog, SessionManager, SessionSearchHit, SessionSummary } from "../chat/contracts";
+import type { Chat, ChatAttachment, ChatState, MemorySettingsSummary, MergeSessionWorktreeResult, ProviderCatalog, SessionManager, SessionSearchHit, SessionSummary, SessionWorktree, SessionWorktreeStatus } from "../chat/contracts";
 import type { SessionView } from "./protocol";
 import type { AlphaClient } from "./transport";
 import type { AppConfig } from "../config";
@@ -52,6 +52,7 @@ export function remoteChat(client: AlphaClient, initial: SessionView, launch = o
     get modelId() { return view.modelId; },
     get workspaceRoot() { return view.session.workspaceRoot; },
     get sessionId() { return view.session.id; },
+    get worktree() { return view.session.worktree; },
     get skills() { return view.skills; },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async send(input, requestId = randomUUID(), attachments) {
@@ -189,8 +190,11 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
       const result = await client.request<{ results: SessionSearchHit[] }>(`/api/sessions/search?q=${encodeURIComponent(query)}`, undefined, AbortSignal.timeout(15000));
       return result.results;
     },
-    async createSession() {
-      const view = await client.request<SessionView>("/api/sessions", { projectId }, AbortSignal.timeout(30000));
+    async createSession(options) {
+      const view = await client.request<SessionView>("/api/sessions", {
+        projectId,
+        ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
+      }, AbortSignal.timeout(30000));
       return remoteChat(client, view, launch);
     },
     async openSession(sessionId) {
@@ -199,6 +203,27 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
     },
     async deleteSession(sessionId) {
       await client.request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, undefined, AbortSignal.timeout(15000), "DELETE");
+    },
+    async getSessionWorktree(sessionId) {
+      return client.request<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/worktree`,
+        undefined,
+        AbortSignal.timeout(15000),
+      );
+    },
+    async mergeSessionWorktree(sessionId, options) {
+      return client.request<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus; readonly result: MergeSessionWorktreeResult }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/worktree/merge`,
+        options ?? {},
+        AbortSignal.timeout(30000),
+      );
+    },
+    async cleanupSessionWorktree(sessionId, options) {
+      return client.request<{ readonly worktree: SessionWorktree; readonly status: SessionWorktreeStatus }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/worktree/cleanup`,
+        options ?? {},
+        AbortSignal.timeout(30000),
+      );
     },
     async forkSession(sessionId, options) {
       const view = await client.request<SessionView>(
@@ -281,7 +306,10 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
   };
 }
 
-export async function connectWorkspace(config: AppConfig): Promise<{ chat: Chat; manager: SessionManager }> {
+export async function connectWorkspace(
+  config: AppConfig,
+  options?: { readonly worktree?: boolean | { readonly name?: string } },
+): Promise<{ chat: Chat; manager: SessionManager }> {
   const descriptor = await ensureServer(config.databasePath);
   const client = createNativeClient(descriptor);
   const serverConfig = { ...config };
@@ -289,10 +317,11 @@ export async function connectWorkspace(config: AppConfig): Promise<{ chat: Chat;
   const view = await client.request<SessionView>("/api/connect", {
     config: { ...serverConfig, databasePath: descriptor.databasePath },
     credential: config.noAuth ? undefined : process.env[config.apiKeyEnv],
+    ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
   }, AbortSignal.timeout(30000));
   return {
     chat: remoteChat(client, view),
-    manager: createSessionManager(client, view.session.projectId, view.session.workspaceRoot),
+    manager: createSessionManager(client, view.session.projectId, view.session.worktree?.repoRoot ?? view.session.workspaceRoot),
   };
 }
 
