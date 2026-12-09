@@ -70,3 +70,34 @@ test('search truncates its raw JSON stream without retaining fragments after the
   assert.equal(found.truncated, true); assert.ok(found.matches.length > 0 && found.matches.length < 16);
   for (const match of found.matches) assert.equal(match.text, '"'.repeat(200000) + 'needle');
 });
+
+test('search supports regex, filesOnly, contextLines, and rejects invalid regex cleanly', async () => {
+  await using f = await localFixture();
+  const { root } = f;
+  await writeFile(join(root, 'b.ts'), 'line1\nthrow new Error("ERR_B");\nline3\n');
+  await writeFile(join(root, 'a.ts'), 'head\nthrow new Error(\'ERR_A\');\ntail\n');
+  await writeFile(join(root, 'c.ts'), 'throw new Error("plain");\n');
+
+  const regexRes = await searchFiles(root, { query: 'Error\\([\'"]ERR_[A-Z]+[\'"]\\)', regex: true, contextLines: 1 });
+  assert.deepEqual(regexRes.matches, [
+    { path: 'a.ts', line: 2, text: 'throw new Error(\'ERR_A\');', before: ['head'], after: ['tail'] },
+    { path: 'b.ts', line: 2, text: 'throw new Error("ERR_B");', before: ['line1'], after: ['line3'] },
+  ]);
+  assert.equal(regexRes.truncated, false);
+
+  const filesOnlyRes = await searchFiles(root, { query: 'ERR_', filesOnly: true });
+  assert.deepEqual(filesOnlyRes, { matches: [], paths: ['a.ts', 'b.ts'], truncated: false });
+
+  // Single-file search target (both normal and filesOnly)
+  await mkdir(join(root, 'nested'), { recursive: true });
+  await writeFile(join(root, 'nested/logging.py'), 'alpha\ndef clear(self):\n    pass\nomega\n');
+  const singleFileRes = await searchFiles(root, { path: 'nested/logging.py', query: 'def clear', regex: true, contextLines: 1 });
+  assert.deepEqual(singleFileRes, {
+    matches: [{ path: 'nested/logging.py', line: 2, text: 'def clear(self):', before: ['alpha'], after: ['    pass'] }],
+    truncated: false,
+  });
+  const singleFilesOnly = await searchFiles(root, { path: 'nested/logging.py', query: 'def clear', filesOnly: true });
+  assert.deepEqual(singleFilesOnly, { matches: [], paths: ['nested/logging.py'], truncated: false });
+
+  await assert.rejects(searchFiles(root, { query: '[unclosed', regex: true }), { code: 'INVALID_REGEX' });
+});

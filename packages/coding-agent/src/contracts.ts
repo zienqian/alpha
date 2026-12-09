@@ -78,6 +78,7 @@ export interface CodingPlan {
   readonly preview: CodingPreview;
   readonly args: JsonObject;
   readonly write?: FileWrite;
+  readonly replacements?: number;
   readonly rejected?: string;
 }
 export type CodingContextOptions<C = undefined> = CodingControls & CodingExecutionOptions & AppOption<C> & {
@@ -146,14 +147,20 @@ export interface SearchFilesInput {
   readonly query: string;
   readonly glob?: string;
   readonly limit?: number;
+  readonly regex?: boolean;
+  readonly contextLines?: number;
+  readonly filesOnly?: boolean;
 }
 export type SearchFilesMatch = {
   readonly path: string;
   readonly line: number;
   readonly text: string;
+  readonly before?: readonly string[];
+  readonly after?: readonly string[];
 };
 export type SearchFilesOutcome = {
   readonly matches: readonly SearchFilesMatch[];
+  readonly paths?: readonly string[];
   readonly truncated: boolean;
 };
 export interface HandsCommandOptions {

@@ -57,6 +57,38 @@ test('read/edit/create preserves exact text and emits facts, create never overwr
   assert.equal(results(agent)[3].data.code, 'FILE_EXISTS'); await agent.close();
 });
 
+test('consecutive edits, post-create edits and read-only commands keep valid observations while mutating commands trigger FILE_CONFLICT', async () => {
+  await using f = await fixture({
+    a: 'one\ntwo\nthree\n',
+    'noop.cjs': 'console.log("ok")',
+    'mutate.cjs': "require('node:fs').writeFileSync('a', 'externally-modified\\n')",
+  });
+  const model = fakeModel(
+    request(call('read_file', { path: 'a' })),
+    request(call('edit_file', { path: 'a', oldText: 'one', newText: 'ONE' })),
+    request(call('edit_file', { path: 'a', oldText: 'two', newText: 'TWO' })),
+    request(call('run_command', { command: scriptCommand('noop.cjs') })),
+    request(call('edit_file', { path: 'a', oldText: 'three', newText: 'THREE' })),
+    request(call('create_file', { path: 'created.txt', content: 'alpha' })),
+    request(call('edit_file', { path: 'created.txt', oldText: 'alpha', newText: 'beta' })),
+    request(call('run_command', { command: scriptCommand('mutate.cjs') })),
+    request(call('edit_file', { path: 'a', oldText: 'ONE', newText: 'stale' })),
+    answer(),
+  );
+  const agent = await createCodingAgent({ cwd: f.cwd, model, approve: () => 'allow' });
+  assert.equal((await agent.prompt('loop')).status, 'completed');
+  const res = results(agent);
+  assert.equal(res[1].data.ok, true);
+  assert.equal(res[2].data.ok, true);
+  assert.equal(res[4].data.ok, true);
+  assert.equal(res[6].data.ok, true);
+  assert.equal(res[8].data.ok, false);
+  assert.equal(res[8].data.code, 'FILE_CONFLICT');
+  assert.equal(await f.read('created.txt'), 'beta');
+  assert.equal(await f.read('a'), 'externally-modified\n');
+  await agent.close();
+});
+
 test('parallel file reads retain edit observations and edits fence later reads', async () => {
   await using f = await fixture({ a: 'before', b: 'independent' });
   const bothRead = deferred(), release = deferred(), readResults = [], started = [];
@@ -162,6 +194,98 @@ test('oversized exact reads return an error and do not authorize edits', async (
   await agent.prompt('read'); const r = results(agent)[0]; assert.ok(Buffer.byteLength(r.content) <= 4096); assert.equal(r.data.code, 'RESULT_TOO_LARGE');
   assert.equal(results(agent)[1].data.code, 'FILE_NOT_READ'); await agent.close();
   await assert.rejects(createCodingAgent({ cwd: f.cwd, model: fakeModel(), limits: { maxToolResultBytes: 512 } }), { code: 'RESULT_BUDGET_TOO_SMALL' });
+});
+
+test('multi-line reads exceeding budget gracefully return a bounded slice with nextStartLine and authorize edits', async () => {
+  const lines = Array.from({ length: 120 }, (_, i) => `line-${String(i + 1).padStart(3, '0')}: ${'x'.repeat(80)}`);
+  await using f = await fixture({ 'big.log': lines.join('\n') + '\n' });
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    model: fakeModel(
+      request(call('read_file', { path: 'big.log', startLine: 1, lineCount: 120 })),
+      request(call('edit_file', { path: 'big.log', oldText: 'line-001:', newText: 'LINE-001:' })),
+      answer(),
+    ),
+    limits: { maxToolResultBytes: 4096 },
+  });
+  assert.equal((await agent.prompt('read and edit')).status, 'completed');
+  const readOut = results(agent)[0].data;
+  assert.equal(readOut.ok, true);
+  assert.equal(readOut.data.truncated, true);
+  assert.equal(readOut.data.startLine, 1);
+  assert.equal(readOut.data.totalLines, 121);
+  assert.ok(readOut.data.endLine >= 1 && readOut.data.endLine < 120);
+  assert.equal(readOut.data.nextStartLine, readOut.data.endLine + 1);
+  assert.equal(results(agent)[1].data.ok, true);
+  assert.ok((await f.read('big.log')).startsWith('LINE-001:'));
+  await agent.close();
+});
+
+test('edit_file replaceAll replaces every occurrence and reports replacement count', async () => {
+  await using f = await fixture({ 'code.ts': 'const a = oldFn(1) + oldFn(2) + oldFn(3);\n' });
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    model: fakeModel(
+      request(call('read_file', { path: 'code.ts' })),
+      request(call('edit_file', { path: 'code.ts', oldText: 'oldFn', newText: 'newFn', replaceAll: true })),
+      request(call('edit_file', { path: 'code.ts', oldText: 'missing', newText: 'x', replaceAll: true })),
+      answer(),
+    ),
+  });
+  assert.equal((await agent.prompt('replace all')).status, 'completed');
+  const res = results(agent);
+  assert.equal(res[1].data.ok, true);
+  assert.equal(res[1].data.data.replacements, 3);
+  assert.equal(res[2].data.ok, false);
+  assert.equal(res[2].data.code, 'TEXT_NOT_FOUND');
+  assert.equal(await f.read('code.ts'), 'const a = newFn(1) + newFn(2) + newFn(3);\n');
+  await agent.close();
+});
+
+test('batched edit_file calls across multiple files execute cleanly in order within one model turn', async () => {
+  await using f = await fixture({ 'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n', 'c.ts': 'export const c = 3;\n' });
+  const model = fakeModel(
+    request(call('read_file', { path: 'a.ts' }, 'r1'), call('read_file', { path: 'b.ts' }, 'r2'), call('read_file', { path: 'c.ts' }, 'r3')),
+    request(
+      call('edit_file', { path: 'a.ts', oldText: '1', newText: '10' }, 'e1'),
+      call('edit_file', { path: 'b.ts', oldText: '2', newText: '20' }, 'e2'),
+      call('edit_file', { path: 'c.ts', oldText: '3', newText: '30' }, 'e3'),
+    ),
+    answer(),
+  );
+  const agent = await createCodingAgent({ cwd: f.cwd, model });
+  assert.equal((await agent.prompt('batch edit')).status, 'completed');
+  assert.equal(model.inputs.length, 3);
+  assert.equal(await f.read('a.ts'), 'export const a = 10;\n');
+  assert.equal(await f.read('b.ts'), 'export const b = 20;\n');
+  assert.equal(await f.read('c.ts'), 'export const c = 30;\n');
+  await agent.close();
+});
+
+test('search accepts a single file path and edit_file matches LF oldText against CRLF files while preserving CRLF', async () => {
+  await using f = await fixture({
+    'src/effect.ts': 'export enum Flags {\r\n  NO_BATCH = 1 << 6,\r\n  PAUSED = 1 << 7,\r\n}\r\n',
+  });
+  const model = fakeModel(
+    request(call('search', { path: 'src/effect.ts', query: 'NO_BATCH', contextLines: 1 })),
+    request(call('read_file', { path: 'src/effect.ts' })),
+    request(call('edit_file', {
+      path: 'src/effect.ts',
+      oldText: '  NO_BATCH = 1 << 6,\n  PAUSED = 1 << 7,',
+      newText: '  PAUSED = 1 << 6,\n  ACTIVE = 1 << 7,',
+    })),
+    answer(),
+  );
+  const agent = await createCodingAgent({ cwd: f.cwd, model });
+  assert.equal((await agent.prompt('search single file and edit CRLF')).status, 'completed');
+  const res = results(agent);
+  assert.equal(res[0].data.ok, true);
+  assert.deepEqual(res[0].data.data.matches, [
+    { path: 'src/effect.ts', line: 2, text: '  NO_BATCH = 1 << 6,', before: ['export enum Flags {'], after: ['  PAUSED = 1 << 7,'] },
+  ]);
+  assert.equal(res[2].data.ok, true);
+  assert.equal(await f.read('src/effect.ts'), 'export enum Flags {\r\n  PAUSED = 1 << 6,\r\n  ACTIVE = 1 << 7,\r\n}\r\n');
+  await agent.close();
 });
 
 test('shared static tools isolate cwd, approvals and read observations', async () => {

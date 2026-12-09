@@ -17,6 +17,12 @@ export function takePlan(ctx: ToolContext<CodingContext>, kind: CodingPlan['kind
   if (!plan || plan.kind !== kind) throw failure('PLAN_MISSING');
   return plan;
 }
+export function recordObservation(observations: Map<string, string>, path: string, revision: string): void {
+  observations.delete(path);
+  observations.set(path, revision);
+  const oldest = observations.keys().next().value;
+  if (observations.size > 256 && oldest !== undefined) observations.delete(oldest);
+}
 export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'create' | 'edit'): Promise<string> {
   const plan = takePlan(ctx, kind);
   if (plan.rejected) return rejected(ctx, plan.rejected);
@@ -24,11 +30,12 @@ export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'creat
   const outcome = await ctx.app.hands.writeFile(plan.write, ctx.signal);
   if (outcome.status === 'unknown') throw failure(outcome.code);
   if (outcome.status === 'rejected') return rejected(ctx, outcome.code);
-  ctx.app.state.observations.delete(plan.write.path);
+  recordObservation(ctx.app.state.observations, plan.write.path, outcome.revision);
   emitCodingEvent(ctx.app, { type: 'file.changed', runId: ctx.runId, callId: ctx.callId,
     path: plan.write.path, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision });
   const evidence = await saveFileArtifact(ctx, plan.write, outcome.revision);
   return result(ctx, { ok: true, data: kind === 'create'
     ? { path: plan.write.path, created: true, afterRevision: outcome.revision, ...evidence }
-    : { path: plan.write.path, changed: true, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision, ...evidence } });
+    : { path: plan.write.path, changed: true, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision,
+      ...(plan.replacements !== undefined ? { replacements: plan.replacements } : {}), ...evidence } });
 }

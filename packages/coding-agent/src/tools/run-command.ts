@@ -32,7 +32,6 @@ export const runCommandTool = createTool({
       captureOutput: artifacts.capture,
       onOutput: (channel, text) => emitCodingEvent(ctx.app, { type: 'command.output', runId: ctx.runId, callId: ctx.callId, channel, text }),
     });
-    if (outcome.status !== 'not_started') ctx.app.state.observations.clear();
     const evidence = await artifacts.save(outcome);
     if (outcome.status === 'unknown') throw failure(outcome.code);
     if (outcome.status === 'not_started') return rejected(ctx, outcome.code);
