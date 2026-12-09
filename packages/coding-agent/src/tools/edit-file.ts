@@ -38,6 +38,7 @@ export const prepareEdit: Prepare = async (context, args, signal) => {
   const diffHeader = replaceAll && replacements > 1 ? ` (${replacements} occurrences)` : '';
   const diff = `--- ${snapshot.path}${diffHeader}\n${old}\n+++ ${snapshot.path}\n${next}`;
   return { kind: 'edit', args: { ...args, path: snapshot.path }, write: { path: snapshot.path, content, expectedRevision: snapshot.revision },
+    beforeContent: snapshot.content,
     ...(replaceAll ? { replacements } : {}),
     preview: { type: 'diff', path: snapshot.path, beforeRevision: snapshot.revision, diff: clip(diff, 16384), truncated: byteLength(diff) > 16384 } };
 };

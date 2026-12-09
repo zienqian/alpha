@@ -197,7 +197,8 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
           <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity}
             canMutateHistory={workspace.canChangePermission}
             onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex }) : undefined}
-            onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }) : undefined} /></Suspense>
+            onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}
+            onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
         )}
       </div>
       <HistoryColumn className="pt-2.5 pb-5">{composer}</HistoryColumn>

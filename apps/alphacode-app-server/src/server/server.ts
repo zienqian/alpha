@@ -8,6 +8,7 @@ import type { AppConfig } from "../config";
 import { modelContext } from "../runtime/context-usage";
 import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runtime/session-settings";
 import { isValidPermissionRule } from "../runtime/permission-rules";
+import { checkpointDatabasePath, createSqliteFileCheckpointStore, isRewindMode } from "../runtime/file-checkpoints";
 import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
@@ -686,7 +687,7 @@ export async function startServer(options: ServerOptions) {
         await webDirectory;
         return Response.json({ url: `${origin}/?session=${encodeURIComponent(entry.chat.sessionId)}` });
       }
-      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|queue))?$/.exec(path);
+      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|checkpoints|queue))?$/.exec(path);
       if (match?.[1]) {
         const id = decodeURIComponent(match[1]);
         const action = match[2];
@@ -695,6 +696,9 @@ export async function startServer(options: ServerOptions) {
         if (managing.has(id)) fail(409, "SESSION_BUSY");
         if (removingProjects.has(entry.projectId)) fail(409, "PROJECT_BUSY");
         if (request.method === "GET" && !action) return Response.json(snapshot(entry));
+        if (request.method === "GET" && action === "checkpoints") {
+          return sessionCheckpointsEntry(entry, url.searchParams);
+        }
         if (request.method === "GET" && action === "events") {
           server.timeout(request, 0);
           return stream(
@@ -855,11 +859,64 @@ export async function startServer(options: ServerOptions) {
     return Response.json(snapshot(forked), { status: 201 });
   }
 
+  async function sessionCheckpointsEntry(entry: Entry, searchParams: URLSearchParams) {
+    const id = entry.chat.sessionId;
+    const projectId = entry.projectId;
+    const scope = { namespace: projectId, sessionId: id };
+    const filename = checkpointDatabasePath(options.databasePath);
+    const hasTurnParam = searchParams.has("turnIndex") || searchParams.has("beforeUserMessageId");
+    let targetTurnIndex: number | undefined;
+    if (hasTurnParam) {
+      const saved = await registry.store.read({ namespace: projectId, id });
+      if (!saved || saved.data.turns.length === 0) return fail(400, "NOTHING_TO_REWIND");
+      const rawMessageId = searchParams.get("beforeUserMessageId")?.trim();
+      const rawTurnIndex = searchParams.get("turnIndex")?.trim();
+      let resolved = -1;
+      if (rawMessageId) {
+        resolved = saved.data.turns.findIndex(turn => turn.messages.some(m => m.role === "user" && m.id === rawMessageId));
+      }
+      if (resolved < 0 && rawTurnIndex !== undefined && /^\d+$/.test(rawTurnIndex)) {
+        const parsed = Number.parseInt(rawTurnIndex, 10);
+        if (Number.isSafeInteger(parsed) && parsed >= 0 && parsed < saved.data.turns.length) {
+          resolved = parsed;
+        }
+      }
+      if (resolved < 0) return fail(404, "MESSAGE_NOT_FOUND");
+      targetTurnIndex = resolved;
+    }
+
+    if (!await Bun.file(filename).exists()) {
+      return Response.json({
+        turns: [],
+        totalCheckpointedFiles: 0,
+        ...(targetTurnIndex !== undefined
+          ? { preview: { targetTurnIndex, files: [], totalFiles: 0, externallyModifiedCount: 0 } }
+          : {}),
+      });
+    }
+
+    const store = createSqliteFileCheckpointStore(filename);
+    try {
+      const summary = store.summarizeSession(scope);
+      const preview = targetTurnIndex !== undefined
+        ? await store.previewRewind(scope, entry.chat.workspaceRoot, targetTurnIndex)
+        : undefined;
+      return Response.json({ ...summary, ...(preview ? { preview } : {}) });
+    } finally {
+      store.close();
+    }
+  }
+
   async function rewindSessionEntry(entry: Entry, body: Record<string, unknown>) {
     const id = entry.chat.sessionId;
     if (managing.has(id) || entry.admission || entry.queue.length || entry.chat.state.busy || entry.chat.state.settingsSaving) {
       return fail(409, "SESSION_BUSY");
     }
+    const rawMode = body.mode;
+    if (rawMode !== undefined && !isRewindMode(rawMode)) {
+      return fail(400, "INVALID_CONFIG");
+    }
+    const mode = rawMode ?? "conversation";
     managing.add(id);
     rewinding.add(id);
     try {
@@ -880,28 +937,70 @@ export async function startServer(options: ServerOptions) {
       if (targetTurnIndex < 0) return fail(404, "MESSAGE_NOT_FOUND");
       const targetTurn = saved.data.turns[targetTurnIndex];
       const firstUser = targetTurn?.messages.find(m => m.role === "user");
-      const rewoundPrompt = firstUser?.role === "user" ? decodeUserInput(firstUser.content).text : "";
+      const rewoundPrompt = mode === "code"
+        ? ""
+        : (firstUser?.role === "user" ? decodeUserInput(firstUser.content).text : "");
+      const workspaceRoot = entry.chat.workspaceRoot;
 
       await entry.chat.close();
       entry.unsubscribe();
       entries.delete(id);
 
-      const nextMetadata = { ...saved.data.metadata };
-      delete nextMetadata.alphacodeContext;
-      const updatedAt = new Date().toISOString();
-      const cas = await registry.store.compareAndSet(key, saved.revision, {
-        ...saved.data,
-        metadata: nextMetadata,
-        turns: saved.data.turns.slice(0, targetTurnIndex),
-        pending: null,
-        updatedAt,
-      });
-      if (!cas.applied) return fail(409, "SESSION_CONFLICT");
-      await clearContextCheckpoints(id, projectId);
+      if (mode === "conversation" || mode === "both") {
+        const nextMetadata = { ...saved.data.metadata };
+        delete nextMetadata.alphacodeContext;
+        const updatedAt = new Date().toISOString();
+        const cas = await registry.store.compareAndSet(key, saved.revision, {
+          ...saved.data,
+          metadata: nextMetadata,
+          turns: saved.data.turns.slice(0, targetTurnIndex),
+          pending: null,
+          updatedAt,
+        });
+        if (!cas.applied) return fail(409, "SESSION_CONFLICT");
+        await clearContextCheckpoints(id, projectId);
+      }
+
+      let fileRestore: {
+        readonly restored: readonly string[];
+        readonly deleted: readonly string[];
+        readonly unchanged: readonly string[];
+        readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+      } | undefined;
+      const checkpointFile = checkpointDatabasePath(options.databasePath);
+      const checkpointScope = { namespace: projectId, sessionId: id };
+
+      if (mode === "code" || mode === "both") {
+        if (await Bun.file(checkpointFile).exists()) {
+          const checkpoints = createSqliteFileCheckpointStore(checkpointFile);
+          try {
+            fileRestore = await checkpoints.restoreToBeforeTurn(checkpointScope, workspaceRoot, targetTurnIndex);
+            checkpoints.pruneFromTurn(checkpointScope, targetTurnIndex);
+          } finally {
+            checkpoints.close();
+          }
+        } else {
+          fileRestore = { restored: [], deleted: [], unchanged: [], skipped: [] };
+        }
+      } else if (await Bun.file(checkpointFile).exists()) {
+        // Conversation-only rewind drops truncated future turn checkpoints so future turns do not collide.
+        const checkpoints = createSqliteFileCheckpointStore(checkpointFile);
+        try {
+          checkpoints.pruneFromTurn(checkpointScope, targetTurnIndex);
+        } finally {
+          checkpoints.close();
+        }
+      }
+
       const reopened = await createEntry(projectId, id);
       rewinding.delete(id);
       changed();
-      return Response.json({ view: snapshot(reopened), rewoundPrompt });
+      return Response.json({
+        view: snapshot(reopened),
+        rewoundPrompt,
+        mode,
+        ...(fileRestore ? { fileRestore } : {}),
+      });
     } finally {
       rewinding.delete(id);
       managing.delete(id);
@@ -921,6 +1020,12 @@ export async function startServer(options: ServerOptions) {
       const artifacts = createSqliteArtifactStore(artifactFile);
       try { for (const scope of scopes) await artifacts.remove({ namespace: scope, sessionId: id }); }
       finally { artifacts.close(); }
+    }
+    const checkpointFile = checkpointDatabasePath(options.databasePath);
+    if (await Bun.file(checkpointFile).exists()) {
+      const checkpoints = createSqliteFileCheckpointStore(checkpointFile);
+      try { for (const scope of scopes) checkpoints.removeSession({ namespace: scope, sessionId: id }); }
+      finally { checkpoints.close(); }
     }
     await uploads.removeScope(sessionUploadScope(id));
   }

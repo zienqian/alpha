@@ -263,6 +263,46 @@ export interface SessionSearchHit {
   readonly snippets: readonly { readonly messageId: string; readonly role: "user" | "assistant" | "tool"; readonly text: string }[];
 }
 
+export type RewindMode = "conversation" | "code" | "both";
+export type CheckpointFileAction = "restore" | "delete";
+
+export interface CheckpointTurnSummary {
+  readonly turnIndex: number;
+  readonly files: readonly string[];
+  readonly fileCount: number;
+  readonly editCount: number;
+  readonly updatedAt: string;
+}
+
+export interface CheckpointPreviewFile {
+  readonly path: string;
+  readonly action: CheckpointFileAction;
+  readonly editCount: number;
+  readonly externallyModified: boolean;
+  readonly alreadyAtTarget: boolean;
+  readonly unsafeReason?: string;
+}
+
+export interface CheckpointPreview {
+  readonly targetTurnIndex: number;
+  readonly files: readonly CheckpointPreviewFile[];
+  readonly totalFiles: number;
+  readonly externallyModifiedCount: number;
+}
+
+export interface FileRestoreResult {
+  readonly restored: readonly string[];
+  readonly deleted: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+}
+
+export interface SessionCheckpointsSummary {
+  readonly turns: readonly CheckpointTurnSummary[];
+  readonly totalCheckpointedFiles: number;
+  readonly preview?: CheckpointPreview;
+}
+
 export interface SessionManager {
   readonly projectId: string;
   readonly workspaceRoot: string;
@@ -272,7 +312,8 @@ export interface SessionManager {
   openSession(sessionId: string): Promise<Chat>;
   deleteSession(sessionId: string): Promise<void>;
   forkSession?(sessionId: string, options?: { readonly upToUserMessageId?: string; readonly turnCount?: number; readonly title?: string }): Promise<Chat>;
-  rewindSession?(sessionId: string, options: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }): Promise<{ readonly chat: Chat; readonly rewoundPrompt: string }>;
+  getSessionCheckpoints?(sessionId: string, options?: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }): Promise<SessionCheckpointsSummary>;
+  rewindSession?(sessionId: string, options: { readonly beforeUserMessageId?: string; readonly turnIndex?: number; readonly mode?: RewindMode }): Promise<{ readonly chat: Chat; readonly rewoundPrompt: string; readonly mode?: RewindMode; readonly fileRestore?: FileRestoreResult }>;
   getMemorySettings?(): Promise<MemorySettingsSummary>;
   updateMemorySettings?(patch: Partial<Pick<MemorySettingsSummary, "enabled" | "autoExtract" | "autoDream">>): Promise<MemorySettingsSummary>;
   getProviderCatalog?(): Promise<ProviderCatalog>;

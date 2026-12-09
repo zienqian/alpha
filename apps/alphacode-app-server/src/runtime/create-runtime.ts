@@ -45,6 +45,7 @@ import { modelContext, restoreContext } from "./context-usage";
 import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
+import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
 
 function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
   let inputTokens = 0;
@@ -133,6 +134,8 @@ export async function createRuntime(config: AppConfig, options: {
   let contextManager: ReturnType<typeof createContextManager>;
   let contextStore: ReturnType<typeof createSqliteContextStore> | undefined;
   let artifactStore: ReturnType<typeof createSqliteArtifactStore> | undefined;
+  let checkpointStore: FileCheckpointStore | undefined;
+  let activeTurnIndex = 0;
   let memoryHandle: MemoryPluginHandle<CodingContext<undefined>> | undefined;
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
@@ -273,6 +276,9 @@ export async function createRuntime(config: AppConfig, options: {
       providerOptions: options.provider,
     };
     artifactStore = createSqliteArtifactStore(`${config.databasePath}.artifacts.db`);
+    if (config.databasePath !== ":memory:") {
+      try { checkpointStore = createSqliteFileCheckpointStore(checkpointDatabasePath(config.databasePath)); } catch { /* Best-effort file checkpoints must never block session startup. */ }
+    }
     const artifacts = artifactStore;
     const readContext = createContextReader({ scope: { namespace, sessionId }, artifacts,
       messages: () => agent?.state.messages ?? [],
@@ -444,6 +450,23 @@ export async function createRuntime(config: AppConfig, options: {
           : undefined,
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         fileAccess: "host", commandTimeoutMs: null,
+        onEvent: event => {
+          if (event.type === "file.changed" && checkpointStore && event.afterContent !== undefined) {
+            try {
+              checkpointStore.recordFileChange({
+                namespace,
+                sessionId,
+                turnIndex: activeTurnIndex,
+                workspaceRoot: cwd,
+                filePath: event.path,
+                beforeContent: event.beforeContent ?? null,
+                afterContent: event.afterContent,
+              });
+            } catch {
+              // File checkpoint capture is best-effort and must never interfere with tool execution.
+            }
+          }
+        },
         limits: {
           timeoutMs: undefined,
           maxModelCalls: config.maxModelCalls ?? null,
@@ -537,6 +560,7 @@ export async function createRuntime(config: AppConfig, options: {
   } catch (error) {
     contextStore?.close();
     artifactStore?.close();
+    checkpointStore?.close();
     detachTrace?.();
     // Startup has not accepted a prompt; release only resources created here.
     for (const resource of [agent, session, manager, store]) {
@@ -1218,6 +1242,7 @@ export async function createRuntime(config: AppConfig, options: {
         const snapshot = await activeSession.getSnapshot();
         if (cancelled || closing) return { status: "cancelled" };
         if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+        activeTurnIndex = snapshot.data.turns.length;
         const result = await activeAgent.prompt(promptInput, { requestId: requestId ?? randomUUID(), signal: preparation.signal });
         let completion: ChatMessage["completion"];
         if (activeSession.state.persistence?.status === "saved") {
@@ -1293,6 +1318,7 @@ export async function createRuntime(config: AppConfig, options: {
         await activeStore.close();
         contextStore?.close();
         artifactStore?.close();
+        checkpointStore?.close();
       })().catch(error => {
         closing = undefined;
         throw error;

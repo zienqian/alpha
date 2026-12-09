@@ -310,10 +310,17 @@
   "rewind": {
     "panelTitle": "/rewind · Session Turns",
     "panelHint": "↑↓ Select · Enter Rewind & edit · F Fork before turn · Esc Back",
+    "panelHintWithFiles": "↑↓ Select · Enter Chat · B Chat+Files · C Files · F Fork · Esc Back",
+    "filesBadge_one": "[{{count}} file]",
+    "filesBadge_other": "[{{count}} files]",
+    "filesPreview_one": "Files ({{count}}): {{files}}",
+    "filesPreview_other": "Files ({{count}}): {{files}}",
     "working": "Updating session…",
     "busy": "Available after this task",
     "empty": "No earlier user turns to rewind yet.",
     "success": "Rewound session to before turn #{{turn}}. Edit and resend your prompt below.",
+    "successBoth": "Rewound turn #{{turn}} and files ({{restored}} restored, {{deleted}} removed). Edit and resend your prompt below.",
+    "successCode": "Restored workspace files to before turn #{{turn}} ({{restored}} restored, {{deleted}} removed). Conversation kept.",
     "unavailable": "Rewind is unavailable in this mode.",
     "failed": "Could not rewind the session."
   },

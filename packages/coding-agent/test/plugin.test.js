@@ -334,3 +334,27 @@ for (const failSave of [false, true]) test(`Session reattach/flush never repeats
   assert.equal(await f.read('a'), 'once'); assert.equal(await f.read('count'), '1'); assert.equal(model.inputs.length, 3);
   await next.close(); await session.close(); await memory.close();
 });
+
+test('file.changed events include beforeContent and afterContent snapshots for create_file and edit_file', async () => {
+  await using f = await fixture({ 'a.txt': 'before\n' });
+  const events = [];
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    onEvent: event => { if (event.type === 'file.changed') events.push(event); },
+    model: fakeModel(
+      request(call('read_file', { path: 'a.txt' })),
+      request(call('edit_file', { path: 'a.txt', oldText: 'before', newText: 'after' })),
+      request(call('create_file', { path: 'created.txt', content: 'brand new\n' })),
+      answer(),
+    ),
+  });
+  assert.equal((await agent.prompt('edit and create')).status, 'completed');
+  assert.equal(events.length, 2);
+  assert.equal(events[0].path, 'a.txt');
+  assert.equal(events[0].beforeContent, 'before\n');
+  assert.equal(events[0].afterContent, 'after\n');
+  assert.equal(events[1].path, 'created.txt');
+  assert.equal(events[1].beforeContent, null);
+  assert.equal(events[1].afterContent, 'brand new\n');
+  await agent.close();
+});

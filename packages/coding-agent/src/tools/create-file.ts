@@ -12,6 +12,7 @@ export const prepareCreate: Prepare = async (context, args, signal) => {
   if (await context.hands.readFile(path, signal)) throw failure('FILE_EXISTS');
   const diff = `+++ ${path}\n${content}`;
   return { kind: 'create', args: { ...args, path }, write: { path, content, expectedRevision: null },
+    beforeContent: null,
     preview: { type: 'diff', path, beforeRevision: null, diff: clip(diff, 16384), truncated: byteLength(diff) > 16384 } };
 };
 export const createFileTool = createTool({

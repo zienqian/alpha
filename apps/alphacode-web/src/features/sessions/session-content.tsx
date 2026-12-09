@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/react";
-import { memo, useMemo, useRef, useState } from "react";
-import { GitFork, MessageSquare, RotateCcw } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChatMessage } from "@/components/ai-elements/message";
 import { ReplyProgress } from "@/components/ai-elements/chain-of-thought";
@@ -24,11 +25,11 @@ import { buildSessionHistory } from "@/features/sessions/domain/history";
 import { buildSessionOutline } from "@/features/sessions/domain/outline";
 import { SessionOutline } from "@/features/sessions/session-outline";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
-import type { ModelActivity } from "./api";
+import type { CheckpointPreview, ModelActivity, RewindMode, RewindSessionResult, SessionCheckpointsSummary } from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chat
-export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, canMutateHistory = false, onForkAtMessage, onRewindAtMessage }: {
+export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, canMutateHistory = false, onForkAtMessage, onLoadRewindPreview, onRewindAtMessage }: {
   session: Session;
   busy?: boolean;
   phase?: string;
@@ -36,11 +37,16 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   modelActivity?: ModelActivity;
   canMutateHistory?: boolean;
   onForkAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
-  onRewindAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
+  onLoadRewindPreview?: (messageId: string, turnIndex: number, signal: AbortSignal) => Promise<SessionCheckpointsSummary | undefined>;
+  onRewindAtMessage?: (messageId: string, turnIndex: number, mode?: RewindMode) => Promise<RewindSessionResult | void | undefined>;
 }) {
   const { t } = useTranslation();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [rewindTarget, setRewindTarget] = useState<{ messageId: string; turnIndex: number } | null>(null);
+  const [rewindMode, setRewindMode] = useState<RewindMode>("conversation");
+  const [rewindPreview, setRewindPreview] = useState<CheckpointPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
   const { items, finalReplyIds, last, streamingReply, showProgress, empty } = useMemo(
@@ -56,6 +62,43 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
     }),
     [items, finalReplyIds, t],
   );
+  useEffect(() => {
+    if (!rewindTarget) {
+      setRewindPreview(null);
+      setPreviewLoading(false);
+      return;
+    }
+    setRewindMode("conversation");
+    setRewindPreview(null);
+    if (!onLoadRewindPreview) {
+      setPreviewLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setPreviewLoading(true);
+    void onLoadRewindPreview(rewindTarget.messageId, rewindTarget.turnIndex, controller.signal)
+      .then(summary => {
+        if (controller.signal.aborted) return;
+        const preview = summary?.preview ?? null;
+        setRewindPreview(preview);
+        if (preview && preview.totalFiles > 0) {
+          setRewindMode("both");
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRewindPreview(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPreviewLoading(false);
+      });
+    return () => controller.abort();
+  }, [rewindTarget, onLoadRewindPreview]);
+
+  const affectedFiles = rewindPreview?.files ?? [];
+  const hasFileCheckpoints = affectedFiles.length > 0;
+  const externallyModifiedCount = rewindPreview?.externallyModifiedCount ?? 0;
+
   if (empty) {
     return (
       <Empty role="status">
@@ -90,10 +133,23 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
 
   async function confirmRewind() {
     if (!onRewindAtMessage || !rewindTarget || mutating) return;
+    const modeToUse: RewindMode = !hasFileCheckpoints && rewindMode !== "conversation" ? "conversation" : rewindMode;
     setMutating(true);
     setMutateError(null);
     try {
-      await onRewindAtMessage(rewindTarget.messageId, rewindTarget.turnIndex);
+      const result = await onRewindAtMessage(rewindTarget.messageId, rewindTarget.turnIndex, modeToUse);
+      const restore = result?.fileRestore;
+      if (restore) {
+        const changed = restore.restored.length + restore.deleted.length;
+        setStatusAnnouncement(changed > 0
+          ? t("sessions:rewind.restoredStatus", {
+            restored: restore.restored.length,
+            deleted: restore.deleted.length,
+          })
+          : t("sessions:rewind.unchangedStatus"));
+      } else {
+        setStatusAnnouncement(t("sessions:rewind.conversationStatus"));
+      }
       setRewindTarget(null);
     } catch {
       setMutateError(t("sessions:rewindFailed"));
@@ -185,19 +241,138 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
       </MessageScroller>
     </MessageScrollerProvider>
 
+    <div role="status" aria-live="polite" className="sr-only">{statusAnnouncement}</div>
+
     <AlertDialog open={Boolean(rewindTarget)} onOpenChange={open => { if (!mutating && !open) { setRewindTarget(null); setMutateError(null); } }}>
-      <AlertDialogContent size="sm" className="block space-y-4 p-5">
+      <AlertDialogContent size="default" className="block max-w-md space-y-4 p-5">
         <AlertDialogTitle className="text-base leading-[1.35] font-semibold tracking-[-0.015em]">
           {t("sessions:rewindTitle")}
         </AlertDialogTitle>
         <AlertDialogDescription className="text-[0.8125rem] leading-[1.55] text-muted-foreground">
-          {t("sessions:rewindDescription", { count: rewindTarget ? Math.max(1, totalUserTurns - rewindTarget.turnIndex) : 1 })}
+          {rewindMode === "code"
+            ? t("sessions:rewind.codeOnlyDescription", { count: affectedFiles.length })
+            : t("sessions:rewindDescription", { count: rewindTarget ? Math.max(1, totalUserTurns - rewindTarget.turnIndex) : 1 })}
         </AlertDialogDescription>
+
+        <fieldset className="space-y-2" disabled={mutating}>
+          <legend className="text-xs font-medium text-foreground">{t("sessions:rewind.modeLegend")}</legend>
+          {(["both", "conversation", "code"] as const).map(option => {
+            const unavailable = option !== "conversation" && !hasFileCheckpoints;
+            const checked = rewindMode === option;
+            const labelKey = option === "both"
+              ? "sessions:rewind.modeBoth"
+              : option === "code"
+                ? "sessions:rewind.modeCode"
+                : "sessions:rewind.modeConversation";
+            const hintKey = option === "both"
+              ? "sessions:rewind.modeBothHint"
+              : option === "code"
+                ? "sessions:rewind.modeCodeHint"
+                : "sessions:rewind.modeConversationHint";
+            return (
+              <label
+                key={option}
+                className={cn(
+                  "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-1",
+                  checked ? "border-foreground/40 bg-muted/60" : "border-border/80 bg-background hover:bg-muted/30",
+                  unavailable && "cursor-not-allowed opacity-55",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="rewind-mode"
+                  value={option}
+                  checked={checked}
+                  disabled={mutating || unavailable}
+                  onChange={() => setRewindMode(option)}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                    checked ? "border-foreground bg-foreground text-background" : "border-muted-foreground/50",
+                  )}
+                >
+                  {checked && <Check className="size-2.5 stroke-[2.5]" />}
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="block text-xs leading-[1.4] font-medium text-foreground">{t(labelKey)}</span>
+                  <span className="block text-[0.75rem] leading-[1.45] text-muted-foreground">{t(hintKey)}</span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+
+        {previewLoading ? (
+          <p className="text-xs text-muted-foreground">{t("sessions:rewind.loadingCheckpoints")}</p>
+        ) : hasFileCheckpoints ? (
+          <div className="space-y-2 rounded-lg border border-border/80 bg-muted/25 p-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground">
+                {t("sessions:rewind.filesHeading", { count: affectedFiles.length })}
+              </span>
+              {externallyModifiedCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[0.75rem] font-medium text-status-warning">
+                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t("sessions:rewind.externalWarningCount", { count: externallyModifiedCount })}
+                </span>
+              )}
+            </div>
+            <ul className="max-h-40 space-y-1.5 overflow-y-auto overscroll-contain pr-1" aria-label={t("sessions:rewind.filesListLabel")}>
+              {affectedFiles.map(file => (
+                <li key={file.path} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground" title={file.path}>
+                    {file.path}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {file.externallyModified && (
+                      <span className="inline-flex items-center gap-1 rounded bg-status-warning-bg px-1.5 py-0.5 text-[0.6875rem] font-medium text-status-warning">
+                        <AlertTriangle className="size-3" aria-hidden="true" />
+                        {t("sessions:rewind.externalBadge")}
+                      </span>
+                    )}
+                    {file.alreadyAtTarget ? (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground">
+                        {t("sessions:rewind.unchangedBadge")}
+                      </span>
+                    ) : file.action === "delete" ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-status-danger-bg px-1.5 py-0.5 text-[0.6875rem] font-medium text-status-danger">
+                        <FileMinus2 className="size-3" aria-hidden="true" />
+                        {t("sessions:rewind.deleteBadge")}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-foreground">
+                        <RotateCcw className="size-3" aria-hidden="true" />
+                        {t("sessions:rewind.restoreBadge")}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[0.72rem] leading-[1.45] text-muted-foreground">
+              {t("sessions:rewind.scopeNote")}
+            </p>
+          </div>
+        ) : onLoadRewindPreview ? (
+          <p className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs leading-[1.45] text-muted-foreground">
+            {t("sessions:rewind.noFileChanges")}
+          </p>
+        ) : null}
+
         {mutateError && <p role="alert" className="text-xs leading-[1.45] text-status-danger">{mutateError}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <AlertDialogCancel size="sm" disabled={mutating}>{t("sessions:cancelEdit")}</AlertDialogCancel>
           <Button variant="destructive" size="sm" disabled={mutating} onClick={() => { void confirmRewind(); }}>
-            {t(mutating ? "sessions:rewinding" : "sessions:rewindConfirm")}
+            {mutating
+              ? t("sessions:rewinding")
+              : rewindMode === "both" && hasFileCheckpoints
+                ? t("sessions:rewind.confirmBoth")
+                : rewindMode === "code" && hasFileCheckpoints
+                  ? t("sessions:rewind.confirmCode")
+                  : t("sessions:rewindConfirm")}
           </Button>
         </div>
       </AlertDialogContent>

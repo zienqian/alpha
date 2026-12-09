@@ -208,13 +208,39 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
       );
       return remoteChat(client, view, launch);
     },
+    async getSessionCheckpoints(sessionId, options) {
+      const params = new URLSearchParams();
+      if (options?.beforeUserMessageId) params.set("beforeUserMessageId", options.beforeUserMessageId);
+      if (options?.turnIndex !== undefined) params.set("turnIndex", String(options.turnIndex));
+      const query = params.toString();
+      return client.request(
+        `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints${query ? `?${query}` : ""}`,
+        undefined,
+        AbortSignal.timeout(15000),
+      );
+    },
     async rewindSession(sessionId, options) {
-      const result = await client.request<{ view: SessionView; rewoundPrompt: string }>(
+      const result = await client.request<{
+        view: SessionView;
+        rewoundPrompt: string;
+        mode?: "conversation" | "code" | "both";
+        fileRestore?: {
+          readonly restored: readonly string[];
+          readonly deleted: readonly string[];
+          readonly unchanged: readonly string[];
+          readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+        };
+      }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/rewind`,
         options,
         AbortSignal.timeout(30000),
       );
-      return { chat: remoteChat(client, result.view, launch), rewoundPrompt: result.rewoundPrompt };
+      return {
+        chat: remoteChat(client, result.view, launch),
+        rewoundPrompt: result.rewoundPrompt,
+        ...(result.mode ? { mode: result.mode } : {}),
+        ...(result.fileRestore ? { fileRestore: result.fileRestore } : {}),
+      };
     },
     async getMemorySettings() {
       return client.request<MemorySettingsSummary>("/api/settings/memory", undefined, AbortSignal.timeout(15000));

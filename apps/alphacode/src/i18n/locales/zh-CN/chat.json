@@ -306,10 +306,15 @@
   "rewind": {
     "panelTitle": "/rewind · 回退对话节点",
     "panelHint": "↑↓ 选择 · Enter 回退并编辑 · F 从此处分叉 · Esc 返回",
+    "panelHintWithFiles": "↑↓ 选择 · Enter 仅对话 · B 对话+文件 · C 仅文件 · F 分叉 · Esc 返回",
+    "filesBadge_other": "[{{count}} 个文件]",
+    "filesPreview_other": "涉及文件（{{count}}）：{{files}}",
     "working": "正在更新会话…",
     "busy": "本次任务结束后可用",
     "empty": "当前会话还没有可回退的历史提问。",
     "success": "已回退到第 #{{turn}} 轮提问之前，原提示词已填入输入框。",
+    "successBoth": "已回退到第 #{{turn}} 轮之前并恢复文件（还原 {{restored}} 个，移除 {{deleted}} 个），原提示词已填入输入框。",
+    "successCode": "已将工作区文件恢复到第 #{{turn}} 轮之前（还原 {{restored}} 个，移除 {{deleted}} 个），对话记录已保留。",
     "unavailable": "当前模式不支持对话回退。",
     "failed": "无法回退当前会话。"
   },

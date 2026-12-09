@@ -261,14 +261,75 @@ export interface ForkSessionOptions {
   readonly upToUserMessageId?: string;
   readonly turnCount?: number;
 }
+export type RewindMode = "conversation" | "code" | "both";
+export type CheckpointFileAction = "restore" | "delete";
+
+export interface CheckpointTurnSummary {
+  readonly turnIndex: number;
+  readonly files: readonly string[];
+  readonly fileCount: number;
+  readonly editCount: number;
+  readonly updatedAt: string;
+}
+
+export interface CheckpointPreviewFile {
+  readonly path: string;
+  readonly action: CheckpointFileAction;
+  readonly editCount: number;
+  readonly externallyModified: boolean;
+  readonly alreadyAtTarget: boolean;
+  readonly unsafeReason?: string;
+}
+
+export interface CheckpointPreview {
+  readonly targetTurnIndex: number;
+  readonly files: readonly CheckpointPreviewFile[];
+  readonly totalFiles: number;
+  readonly externallyModifiedCount: number;
+}
+
+export interface FileRestoreResult {
+  readonly restored: readonly string[];
+  readonly deleted: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+}
+
+export interface SessionCheckpointsSummary {
+  readonly turns: readonly CheckpointTurnSummary[];
+  readonly totalCheckpointedFiles: number;
+  readonly preview?: CheckpointPreview;
+}
+
 export interface RewindSessionOptions {
   readonly beforeUserMessageId?: string;
   readonly turnIndex?: number;
+  readonly mode?: RewindMode;
 }
+
+export interface RewindSessionResult {
+  readonly view: SessionView;
+  readonly rewoundPrompt: string;
+  readonly mode?: RewindMode;
+  readonly fileRestore?: FileRestoreResult;
+}
+
+export const getSessionCheckpoints = (
+  id: string,
+  options?: { readonly beforeUserMessageId?: string; readonly turnIndex?: number },
+  signal: AbortSignal = AbortSignal.timeout(15_000),
+) => {
+  const params = new URLSearchParams();
+  if (options?.beforeUserMessageId) params.set("beforeUserMessageId", options.beforeUserMessageId);
+  if (options?.turnIndex !== undefined) params.set("turnIndex", String(options.turnIndex));
+  const query = params.toString();
+  return requestJson<SessionCheckpointsSummary>(`${sessionPath(id)}/checkpoints${query ? `?${query}` : ""}`, signal);
+};
+
 export const forkSession = (id: string, options?: ForkSessionOptions) =>
   requestJson<SessionView>(`${sessionPath(id)}/fork`, AbortSignal.timeout(30_000), options ?? {});
 export const rewindSession = (id: string, options: RewindSessionOptions) =>
-  requestJson<{ view: SessionView; rewoundPrompt: string }>(`${sessionPath(id)}/rewind`, AbortSignal.timeout(30_000), options);
+  requestJson<RewindSessionResult>(`${sessionPath(id)}/rewind`, AbortSignal.timeout(30_000), options);
 
 export function actionErrorMessage(t: Translate, error: unknown) {
   if (error instanceof SessionApiError) {

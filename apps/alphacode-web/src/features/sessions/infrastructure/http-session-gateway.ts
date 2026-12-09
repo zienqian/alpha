@@ -1,5 +1,5 @@
 import {
-  answerApproval, cancelRequest, deleteSession, forkSession, getSession, listSessions, renameSession, rewindSession, searchSessions, sendRequest, sessionPath, setPermissionMode, setSessionInteractionMode, setSessionModel, setSessionReasoning, updateQueue, uploadSessionFiles,
+  answerApproval, cancelRequest, deleteSession, forkSession, getSession, getSessionCheckpoints, listSessions, renameSession, rewindSession, searchSessions, sendRequest, sessionPath, setPermissionMode, setSessionInteractionMode, setSessionModel, setSessionReasoning, updateQueue, uploadSessionFiles,
 } from "@/features/sessions/api";
 import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { SessionGateway } from "@/features/sessions/application/session-gateway";
@@ -22,6 +22,7 @@ export const httpSessionGateway: SessionGateway = {
   setReasoningEffort: setSessionReasoning,
   setInteractionMode: setSessionInteractionMode,
   fork: forkSession,
+  checkpoints: getSessionCheckpoints,
   rewind: rewindSession,
   subscribeIndex: (receive, signal) => subscribeSnapshots("/api/events", receive, signal),
   subscribeSession: (id, receive, signal, connection) =>

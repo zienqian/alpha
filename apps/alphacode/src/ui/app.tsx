@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/react";
-import type { Chat, ChatAttachment, InteractionMode, ReasoningEffort, SessionManager } from "@alpha/alphacode-app-server/contracts";
+import type { Chat, ChatAttachment, InteractionMode, ReasoningEffort, RewindMode, SessionCheckpointsSummary, SessionManager } from "@alpha/alphacode-app-server/contracts";
 import { ApprovalPanel, type ApprovalDecision } from "./components/approval-panel";
 import { Composer, type ClipboardPasteResult } from "./components/composer";
 import { ComposerStatus } from "./components/composer-status";
@@ -99,6 +99,7 @@ export function App(props: {
   const [modelSaving, setModelSaving] = useState(false);
   const [rewindPanelOpen, setRewindPanelOpen] = useState(false);
   const [rewindWorking, setRewindWorking] = useState(false);
+  const [rewindCheckpoints, setRewindCheckpoints] = useState<SessionCheckpointsSummary | undefined>(undefined);
   const draftEmptyRef = useRef(true);
   const [recentModels, setRecentModels] = useState<readonly string[]>(() => (chat.modelId ? [chat.modelId] : []));
   const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>([]);
@@ -408,7 +409,20 @@ export function App(props: {
     );
   }, [props.manager, chat.sessionId, state.busy, switchToChat, appendLocal, t]);
 
-  const handleRewindSession = useCallback((turn: RewindTurnItem) => {
+  useEffect(() => {
+    if (!rewindPanelOpen || !props.manager?.getSessionCheckpoints) {
+      setRewindCheckpoints(undefined);
+      return;
+    }
+    let cancelled = false;
+    void props.manager.getSessionCheckpoints(chat.sessionId).then(
+      summary => { if (!cancelled) setRewindCheckpoints(summary); },
+      () => { if (!cancelled) setRewindCheckpoints(undefined); },
+    );
+    return () => { cancelled = true; };
+  }, [rewindPanelOpen, props.manager, chat.sessionId]);
+
+  const handleRewindSession = useCallback((turn: RewindTurnItem, mode: RewindMode = "conversation") => {
     if (!props.manager?.rewindSession) {
       setRewindPanelOpen(false);
       appendLocal({ kind: "notice", text: t("chat:rewind.unavailable"), tone: "warning" });
@@ -419,11 +433,19 @@ export function App(props: {
     void props.manager.rewindSession(chat.sessionId, {
       beforeUserMessageId: turn.sourceId ?? turn.messageId,
       turnIndex: turn.turnIndex,
+      mode,
     }).then(
-      ({ chat: rewoundChat, rewoundPrompt }) => {
+      ({ chat: rewoundChat, rewoundPrompt, fileRestore }) => {
         setRewindWorking(false);
-        switchToChat(rewoundChat, t("chat:rewind.success", { turn: turn.turnIndex + 1 }));
-        if (rewoundPrompt) {
+        const restored = fileRestore?.restored.length ?? 0;
+        const deleted = fileRestore?.deleted.length ?? 0;
+        const notice = mode === "code"
+          ? t("chat:rewind.successCode", { turn: turn.turnIndex + 1, restored, deleted })
+          : mode === "both"
+            ? t("chat:rewind.successBoth", { turn: turn.turnIndex + 1, restored, deleted })
+            : t("chat:rewind.success", { turn: turn.turnIndex + 1 });
+        switchToChat(rewoundChat, notice);
+        if (mode !== "code" && rewoundPrompt) {
           setExternalDraft(prev => ({ text: rewoundPrompt, nonce: (prev?.nonce ?? 0) + 1, replace: true }));
         }
       },
@@ -735,6 +757,7 @@ export function App(props: {
         {rewindPanelOpen && (
           <RewindPanel
             messages={state.messages}
+            checkpoints={rewindCheckpoints}
             busy={state.busy}
             working={rewindWorking}
             onRewind={handleRewindSession}

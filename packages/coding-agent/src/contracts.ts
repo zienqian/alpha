@@ -44,7 +44,8 @@ export type CodingEvent =
   | { readonly type: 'command.output'; readonly runId: string; readonly callId: string;
       readonly channel: 'stdout' | 'stderr'; readonly text: string }
   | { readonly type: 'file.changed'; readonly runId: string; readonly callId: string;
-      readonly path: string; readonly beforeRevision: string | null; readonly afterRevision: string };
+      readonly path: string; readonly beforeRevision: string | null; readonly afterRevision: string;
+      readonly beforeContent?: string | null; readonly afterContent?: string };
 export interface CodingControls {
   /** Default: read/search/edit/create allow; command ask; custom deny. */
   readonly policy?: CodingPolicy;
@@ -79,6 +80,7 @@ export interface CodingPlan {
   readonly preview: CodingPreview;
   readonly args: JsonObject;
   readonly write?: FileWrite;
+  readonly beforeContent?: string | null;
   readonly replacements?: number;
   readonly rejected?: string;
 }

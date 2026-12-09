@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type SessionInfo, type SessionView } from "@/features/sessions/api";
+import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, getSessionCheckpoints as getSessionCheckpointsApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type RewindSessionResult, type SessionCheckpointsSummary, type SessionInfo, type SessionView } from "@/features/sessions/api";
 import { useSessionActions } from "@/features/sessions/use-session-actions";
 import { useProjectsQuery, useSessionQuery, useSessionsQuery } from "@/features/sessions/queries";
 import { groupSessions, sessionFromView, type Session } from "@/features/sessions/types";
@@ -388,12 +388,25 @@ export function useSessionWorkspace(paneId?: string) {
     requestFocus(forked.session.id);
   }
 
-  async function rewindSession(targetSessionId: string, options: RewindSessionOptions) {
-    if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return;
+  async function loadSessionCheckpoints(
+    targetSessionId: string,
+    options?: { readonly beforeUserMessageId?: string; readonly turnIndex?: number },
+    signal?: AbortSignal,
+  ): Promise<SessionCheckpointsSummary | undefined> {
+    if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return undefined;
+    const loader = gateway.checkpoints ?? getSessionCheckpointsApi;
+    return loader(targetSessionId, options, signal);
+  }
+
+  async function rewindSession(targetSessionId: string, options: RewindSessionOptions): Promise<RewindSessionResult | undefined> {
+    if (creating.current.has(targetSessionId) || localSessions.some(session => session.id === targetSessionId)) return undefined;
     const rewinder = gateway.rewind ?? rewindSessionApi;
     const result = await rewinder(targetSessionId, options);
     client.setQueryData(sessionKeys.detail(targetSessionId), result.view);
     void client.invalidateQueries({ queryKey: sessionKeys.list });
+    if (result.fileRestore || options.mode === "code" || options.mode === "both") {
+      void client.invalidateQueries({ queryKey: ["workspace-git"] });
+    }
     if (result.rewoundPrompt) {
       setDrafts(previous => ({
         ...previous,
@@ -401,6 +414,7 @@ export function useSessionWorkspace(paneId?: string) {
       }));
     }
     requestFocus(targetSessionId);
+    return result;
   }
   const hasDraftContent = Boolean(draft.text.trim() || draft.attachments.length > 0);
   const canSend = !deletedIds.has(selectedSessionId) && hasDraftContent && !uploadingIds[selectedSessionId] && !actions.pending
@@ -554,7 +568,7 @@ export function useSessionWorkspace(paneId?: string) {
     permissionMode, canChangePermission, changePermission,
     interactionMode, changeInteractionMode, togglePlanMode,
     modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,
-    forkSession, rewindSession, approveWithAuto,
+    forkSession, loadSessionCheckpoints, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
     submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",
     actionError: uploadErrors[selectedSessionId] ?? actions.error ?? (creationErrors[selectedSessionId] ? t("errors:create") : undefined) };

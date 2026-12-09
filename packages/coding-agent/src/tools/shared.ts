@@ -32,7 +32,9 @@ export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'creat
   if (outcome.status === 'rejected') return rejected(ctx, outcome.code);
   recordObservation(ctx.app.state.observations, plan.write.path, outcome.revision);
   emitCodingEvent(ctx.app, { type: 'file.changed', runId: ctx.runId, callId: ctx.callId,
-    path: plan.write.path, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision });
+    path: plan.write.path, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision,
+    ...(plan.beforeContent !== undefined ? { beforeContent: plan.beforeContent } : {}),
+    afterContent: plan.write.content });
   const evidence = await saveFileArtifact(ctx, plan.write, outcome.revision);
   return result(ctx, { ok: true, data: kind === 'create'
     ? { path: plan.write.path, created: true, afterRevision: outcome.revision, ...evidence }

@@ -1,4 +1,4 @@
-import type { ApprovalAnswerOptions, ChatAttachment, ForkSessionOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, RequestReceipt, RewindSessionOptions, SessionInfo, SessionSearchResult, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, ChatAttachment, ForkSessionOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, RequestReceipt, RewindSessionOptions, RewindSessionResult, SessionCheckpointsSummary, SessionInfo, SessionSearchResult, SessionView } from "@/features/sessions/api";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "error";
 export interface SessionIndexEvent { instanceId: string; sequence: number }
@@ -21,7 +21,8 @@ export interface SessionGateway {
   setReasoningEffort?(id: string, effort: ReasoningEffort): Promise<SessionView>;
   setInteractionMode?(id: string, mode: InteractionMode): Promise<SessionView>;
   fork?(id: string, options?: ForkSessionOptions): Promise<SessionView>;
-  rewind?(id: string, options: RewindSessionOptions): Promise<{ view: SessionView; rewoundPrompt: string }>;
+  checkpoints?(id: string, options?: { readonly beforeUserMessageId?: string; readonly turnIndex?: number }, signal?: AbortSignal): Promise<SessionCheckpointsSummary>;
+  rewind?(id: string, options: RewindSessionOptions): Promise<RewindSessionResult>;
   subscribeIndex(receive: (event: SessionIndexEvent) => void, signal: AbortSignal): Promise<void>;
   subscribeSession(id: string, receive: (view: SessionView) => void, signal: AbortSignal,
     connection: (status: ConnectionStatus) => void): Promise<void>;
