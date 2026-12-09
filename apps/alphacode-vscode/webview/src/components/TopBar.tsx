@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   ChevronDown,
   ExternalLink,
+  GitFork,
   Pencil,
   Plus,
   RefreshCw,
@@ -20,8 +21,10 @@ interface TopBarProps {
   readonly currentSession?: SessionInfo;
   readonly sessions: readonly SessionInfo[];
   readonly workspaceProject?: ProjectInfo;
+  readonly canForkActive?: boolean;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onNewChat: () => void;
+  readonly onForkSession: (sessionId: string) => Promise<void>;
   readonly onRenameSession: (sessionId: string, title: string) => Promise<void>;
   readonly onDeleteSession: (sessionId: string) => Promise<void>;
   readonly onOpenInEditorTab: () => void;
@@ -97,6 +100,20 @@ export function TopBar(props: TopBarProps) {
       </button>
 
       <div className="ac-topbar-actions">
+        {props.currentSession && props.canForkActive && (
+          <button
+            type="button"
+            className="ac-icon-btn"
+            title="Fork current thread"
+            aria-label="Fork current thread"
+            onClick={() => {
+              setOpen(false);
+              if (props.currentSession) void props.onForkSession(props.currentSession.id);
+            }}
+          >
+            <GitFork size={14} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className="ac-icon-btn"
@@ -107,7 +124,7 @@ export function TopBar(props: TopBarProps) {
             props.onNewChat();
           }}
         >
-          <Plus size={15} />
+          <Plus size={15} aria-hidden="true" />
         </button>
         {props.surface === "sidebar" && (
           <button
@@ -184,27 +201,14 @@ export function TopBar(props: TopBarProps) {
                     <div
                       key={item.id}
                       className={`ac-session-item${isActive ? " is-active" : ""}`}
-                      onClick={() => {
-                        if (isEditing) return;
-                        setOpen(false);
-                        props.onSelectSession(item.id);
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={e => {
-                        if (e.key === "Enter" && !isEditing) {
-                          setOpen(false);
-                          props.onSelectSession(item.id);
-                        }
-                      }}
                     >
-                      <div className="ac-session-item-main">
-                        {isEditing ? (
+                      {isEditing ? (
+                        <div className="ac-session-item-main">
                           <input
                             className="ac-rename-input"
+                            aria-label="Rename thread"
                             value={editingTitle}
                             autoFocus
-                            onClick={e => e.stopPropagation()}
                             onChange={e => setEditingTitle(e.target.value)}
                             onBlur={() => void commitRename()}
                             onKeyDown={e => {
@@ -213,41 +217,62 @@ export function TopBar(props: TopBarProps) {
                               if (e.key === "Escape") setEditingId(null);
                             }}
                           />
-                        ) : (
-                          <>
-                            <span className="ac-session-item-title">
-                              {item.title?.trim() || "New chat"}
-                            </span>
-                            <span className="ac-session-item-meta">
-                              <span>{formatRelativeTime(item.updatedAt)}</span>
-                              {scope === "all" && (
-                                <span>· {item.workspaceRoot.split(/[\\/]/).filter(Boolean).pop()}</span>
-                              )}
-                            </span>
-                          </>
-                        )}
-                      </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ac-session-item-select"
+                          onClick={() => {
+                            setOpen(false);
+                            props.onSelectSession(item.id);
+                          }}
+                        >
+                          <span className="ac-session-item-title">
+                            {item.title?.trim() || "New chat"}
+                          </span>
+                          <span className="ac-session-item-meta">
+                            <span>{formatRelativeTime(item.updatedAt)}</span>
+                            {scope === "all" && (
+                              <span>· {item.workspaceRoot.split(/[\\/]/).filter(Boolean).pop()}</span>
+                            )}
+                          </span>
+                        </button>
+                      )}
 
                       {!isEditing && (
-                        <div className="ac-session-item-actions" onClick={e => e.stopPropagation()}>
+                        <div className="ac-session-item-actions">
                           <button
                             type="button"
                             className="ac-icon-btn"
-                            title="Rename"
+                            title="Fork thread"
+                            aria-label="Fork thread"
+                            onClick={() => {
+                              setOpen(false);
+                              void props.onForkSession(item.id);
+                            }}
+                          >
+                            <GitFork size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="ac-icon-btn"
+                            title="Rename thread"
+                            aria-label="Rename thread"
                             onClick={() => {
                               setEditingId(item.id);
                               setEditingTitle(item.title?.trim() || "");
                             }}
                           >
-                            <Pencil size={12} />
+                            <Pencil size={12} aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             className="ac-icon-btn"
-                            title="Delete"
+                            title="Delete thread"
+                            aria-label="Delete thread"
                             onClick={() => void props.onDeleteSession(item.id)}
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={12} aria-hidden="true" />
                           </button>
                         </div>
                       )}

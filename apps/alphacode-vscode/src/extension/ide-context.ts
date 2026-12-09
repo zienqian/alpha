@@ -1,9 +1,98 @@
 import { randomUUID } from "node:crypto";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import * as vscode from "vscode";
-import type { ActiveEditorContext, IdeContextState, SnippetAttachment } from "../shared/protocol";
+import type {
+  ActiveEditorContext,
+  DiagnosticItem,
+  IdeContextState,
+  IdeDiagnosticsSummary,
+  SnippetAttachment,
+} from "../shared/protocol";
+import { MAX_PROMPT_DIAGNOSTICS, sortAndCapDiagnostics } from "../shared/ide-helpers";
 
 const MAX_SNIPPET_CHARS = 12_000;
+const DIAGNOSTICS_DEBOUNCE_MS = 150;
+
+function formatDiagnosticCode(code: vscode.Diagnostic["code"]): string | undefined {
+  if (typeof code === "string" || typeof code === "number") {
+    return String(code);
+  }
+  if (code && typeof code === "object" && "value" in code) {
+    return String(code.value);
+  }
+  return undefined;
+}
+
+function toDiagnosticItem(
+  uri: vscode.Uri,
+  diagnostic: vscode.Diagnostic,
+  workspaceRoot?: string,
+): DiagnosticItem | undefined {
+  if (uri.scheme !== "file") return undefined;
+  const severity = diagnostic.severity === vscode.DiagnosticSeverity.Error
+    ? "error"
+    : diagnostic.severity === vscode.DiagnosticSeverity.Warning
+      ? "warning"
+      : undefined;
+  if (!severity) return undefined;
+  const fsPath = uri.fsPath;
+  const message = diagnostic.message.trim();
+  if (!message) return undefined;
+  return {
+    fsPath,
+    relativePath: toRelativePath(fsPath, workspaceRoot),
+    fileName: basename(fsPath),
+    line: diagnostic.range.start.line + 1,
+    column: diagnostic.range.start.character + 1,
+    severity,
+    message: message.length > 500 ? `${message.slice(0, 500)}…` : message,
+    ...(diagnostic.source ? { source: diagnostic.source } : {}),
+    ...(formatDiagnosticCode(diagnostic.code) ? { code: formatDiagnosticCode(diagnostic.code) } : {}),
+  };
+}
+
+function collectDiagnosticsSummary(
+  activeUri: vscode.Uri | undefined,
+  workspaceRoot?: string,
+): IdeDiagnosticsSummary | undefined {
+  let workspaceErrorCount = 0;
+  let workspaceWarningCount = 0;
+  for (const [uri, list] of vscode.languages.getDiagnostics()) {
+    if (uri.scheme !== "file") continue;
+    for (const diag of list) {
+      if (diag.severity === vscode.DiagnosticSeverity.Error) workspaceErrorCount++;
+      else if (diag.severity === vscode.DiagnosticSeverity.Warning) workspaceWarningCount++;
+    }
+  }
+
+  let totalActiveErrors = 0;
+  let totalActiveWarnings = 0;
+  const activeItems: DiagnosticItem[] = [];
+  if (activeUri && activeUri.scheme === "file") {
+    for (const diag of vscode.languages.getDiagnostics(activeUri)) {
+      if (diag.severity === vscode.DiagnosticSeverity.Error) totalActiveErrors++;
+      else if (diag.severity === vscode.DiagnosticSeverity.Warning) totalActiveWarnings++;
+      const item = toDiagnosticItem(activeUri, diag, workspaceRoot);
+      if (item) activeItems.push(item);
+    }
+  }
+
+  if (
+    activeItems.length === 0
+    && workspaceErrorCount === 0
+    && workspaceWarningCount === 0
+  ) {
+    return undefined;
+  }
+
+  return {
+    activeFile: sortAndCapDiagnostics(activeItems, MAX_PROMPT_DIAGNOSTICS),
+    totalActiveErrors,
+    totalActiveWarnings,
+    workspaceErrorCount,
+    workspaceWarningCount,
+  };
+}
 
 function toPosix(value: string): string {
   return value.replaceAll("\\", "/");
@@ -50,6 +139,7 @@ export class IdeContextTracker implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly listeners = new Set<(state: IdeContextState) => void>();
   private state: IdeContextState;
+  private diagnosticsTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     this.state = this.computeState();
@@ -57,6 +147,7 @@ export class IdeContextTracker implements vscode.Disposable {
       vscode.window.onDidChangeActiveTextEditor(() => this.refresh()),
       vscode.window.onDidChangeTextEditorSelection(() => this.refresh()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.refresh()),
+      vscode.languages.onDidChangeDiagnostics(() => this.scheduleRefresh()),
     );
   }
 
@@ -110,6 +201,42 @@ export class IdeContextTracker implements vscode.Disposable {
     };
   }
 
+  createRangeSnippet(document: vscode.TextDocument, range: vscode.Range): SnippetAttachment | undefined {
+    if (document.uri.scheme !== "file") return undefined;
+    const workspaceRoot = getPrimaryWorkspaceFolder()?.uri.fsPath;
+    const fsPath = document.uri.fsPath;
+    const startLine = Math.max(0, range.start.line - 3);
+    const endLine = Math.min(Math.max(0, document.lineCount - 1), range.end.line + 3);
+    const expanded = new vscode.Range(startLine, 0, endLine, document.lineAt(endLine).text.length);
+    const text = document.getText(expanded).slice(0, MAX_SNIPPET_CHARS);
+    return {
+      id: randomUUID(),
+      fsPath,
+      relativePath: toRelativePath(fsPath, workspaceRoot),
+      fileName: basename(fsPath),
+      languageId: document.languageId,
+      startLine: startLine + 1,
+      endLine: endLine + 1,
+      text,
+    };
+  }
+
+  collectDocumentDiagnostics(
+    uri?: vscode.Uri,
+    diagnostics?: readonly vscode.Diagnostic[],
+  ): readonly DiagnosticItem[] {
+    const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!targetUri || targetUri.scheme !== "file") return [];
+    const workspaceRoot = getPrimaryWorkspaceFolder()?.uri.fsPath;
+    const sourceList = diagnostics ?? vscode.languages.getDiagnostics(targetUri);
+    const items: DiagnosticItem[] = [];
+    for (const diag of sourceList) {
+      const item = toDiagnosticItem(targetUri, diag, workspaceRoot);
+      if (item) items.push(item);
+    }
+    return sortAndCapDiagnostics(items, MAX_PROMPT_DIAGNOSTICS);
+  }
+
   async openFile(filePath: string, line?: number): Promise<void> {
     const workspaceRoot = getPrimaryWorkspaceFolder()?.uri.fsPath;
     const resolved = isAbsolute(filePath)
@@ -146,11 +273,21 @@ export class IdeContextTracker implements vscode.Disposable {
   private computeState(): IdeContextState {
     const folder = getPrimaryWorkspaceFolder();
     const workspaceRoot = folder?.uri.fsPath;
+    const activeEditor = vscode.window.activeTextEditor;
     return {
       workspaceRoot,
       workspaceName: folder?.name,
-      activeEditor: extractActiveEditor(vscode.window.activeTextEditor, workspaceRoot),
+      activeEditor: extractActiveEditor(activeEditor, workspaceRoot),
+      diagnostics: collectDiagnosticsSummary(activeEditor?.document.uri, workspaceRoot),
     };
+  }
+
+  private scheduleRefresh(): void {
+    if (this.diagnosticsTimer) clearTimeout(this.diagnosticsTimer);
+    this.diagnosticsTimer = setTimeout(() => {
+      this.diagnosticsTimer = undefined;
+      this.refresh();
+    }, DIAGNOSTICS_DEBOUNCE_MS);
   }
 
   private refresh(): void {
@@ -163,6 +300,10 @@ export class IdeContextTracker implements vscode.Disposable {
   }
 
   dispose(): void {
+    if (this.diagnosticsTimer) {
+      clearTimeout(this.diagnosticsTimer);
+      this.diagnosticsTimer = undefined;
+    }
     this.listeners.clear();
     for (const item of this.disposables) item.dispose();
   }

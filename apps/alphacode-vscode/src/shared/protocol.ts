@@ -10,6 +10,8 @@ export interface SessionUsage {
   readonly outputTokens: number;
   readonly totalTokens: number;
   readonly turns: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
 }
 
 export interface ModelActivity {
@@ -38,6 +40,13 @@ export interface ContextUsage {
     readonly summary?: number;
     readonly messages: number;
     readonly total: number;
+  };
+  readonly compaction?: {
+    readonly status: "idle" | "compacting" | "compacted" | "failed";
+    readonly before?: number;
+    readonly after?: number;
+    readonly reason?: string;
+    readonly updatedAt?: string;
   };
 }
 
@@ -223,10 +232,55 @@ export interface SnippetAttachment {
   readonly text?: string;
 }
 
+export type DiagnosticSeverity = "error" | "warning";
+
+export interface DiagnosticItem {
+  readonly fsPath: string;
+  readonly relativePath: string;
+  readonly fileName: string;
+  readonly line: number;
+  readonly column: number;
+  readonly severity: DiagnosticSeverity;
+  readonly message: string;
+  readonly source?: string;
+  readonly code?: string;
+}
+
+export interface IdeDiagnosticsSummary {
+  readonly activeFile: readonly DiagnosticItem[];
+  readonly totalActiveErrors: number;
+  readonly totalActiveWarnings: number;
+  readonly workspaceErrorCount: number;
+  readonly workspaceWarningCount: number;
+}
+
 export interface IdeContextState {
   readonly workspaceRoot?: string;
   readonly workspaceName?: string;
   readonly activeEditor?: ActiveEditorContext;
+  readonly diagnostics?: IdeDiagnosticsSummary;
+}
+
+export interface ForkSessionOptions {
+  readonly title?: string;
+  readonly upToUserMessageId?: string;
+  readonly turnCount?: number;
+}
+
+export interface RewindSessionOptions {
+  readonly beforeUserMessageId?: string;
+  readonly turnIndex?: number;
+}
+
+export interface RewindSessionResult {
+  readonly view: SessionView;
+  readonly rewoundPrompt: string;
+}
+
+export interface PrefillPromptPayload {
+  readonly prompt: string;
+  readonly includeDiagnostics?: boolean;
+  readonly snippet?: SnippetAttachment;
 }
 
 export interface BootstrapPayload {
@@ -252,6 +306,8 @@ export type RpcMethod =
   | "getSession"
   | "renameSession"
   | "deleteSession"
+  | "forkSession"
+  | "rewindSession"
   | "sendMessage"
   | "cancelRequest"
   | "updateQueue"
@@ -287,5 +343,6 @@ export type HostToWebviewMessage =
   | { readonly type: "session:streamStatus"; readonly sessionId: string; readonly status: StreamStatus }
   | { readonly type: "ide:context"; readonly context: IdeContextState }
   | { readonly type: "ide:addSnippet"; readonly snippet: SnippetAttachment }
+  | { readonly type: "ide:prefillPrompt"; readonly payload: PrefillPromptPayload }
   | { readonly type: "ide:newChat" }
   | { readonly type: "ide:selectSession"; readonly sessionId: string };

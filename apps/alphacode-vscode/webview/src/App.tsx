@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   BootstrapPayload,
+  ForkSessionOptions,
   IdeContextState,
   InteractionMode,
   PermissionMode,
   ProjectInfo,
   ProviderCatalog,
+  ReasoningEffort,
+  RewindSessionResult,
   ServerConnectionStatus,
   SessionInfo,
   SessionView,
   SnippetAttachment,
   StreamStatus,
 } from "../../src/shared/protocol";
+import { formatPromptWithContext, type SlashCommandDefinition } from "../../src/shared/ide-helpers";
 import { ApprovalCard } from "./components/ApprovalCard";
 import { Composer } from "./components/Composer";
 import { EmptyState } from "./components/EmptyState";
@@ -25,6 +29,7 @@ interface PersistedUiState {
   readonly draft?: string;
   readonly draftPermission?: PermissionMode;
   readonly draftInteraction?: InteractionMode;
+  readonly draftReasoning?: ReasoningEffort;
 }
 
 function makeRequestId(): string {
@@ -32,39 +37,6 @@ function makeRequestId(): string {
     return crypto.randomUUID();
   }
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function formatPromptWithContext(
-  prompt: string,
-  ideContext: IdeContextState,
-  includeActiveEditor: boolean,
-  snippets: readonly SnippetAttachment[],
-): string {
-  const blocks: string[] = [];
-
-  if (includeActiveEditor && ideContext.activeEditor) {
-    const ed = ideContext.activeEditor;
-    if (ed.selectedText && ed.selectionStartLine && ed.selectionEndLine) {
-      blocks.push(
-        `Context from \`${ed.relativePath}:${ed.selectionStartLine}-${ed.selectionEndLine}\`:\n\`\`\`${ed.languageId || ""}\n${ed.selectedText}\n\`\`\``,
-      );
-    } else {
-      blocks.push(`Active file: \`${ed.relativePath}\``);
-    }
-  }
-
-  for (const snippet of snippets) {
-    if (snippet.text && snippet.startLine && snippet.endLine) {
-      blocks.push(
-        `Context from \`${snippet.relativePath}:${snippet.startLine}-${snippet.endLine}\`:\n\`\`\`${snippet.languageId || ""}\n${snippet.text}\n\`\`\``,
-      );
-    } else {
-      blocks.push(`Referenced file: \`${snippet.relativePath}\``);
-    }
-  }
-
-  if (blocks.length === 0) return prompt;
-  return `${blocks.join("\n\n")}\n\n${prompt}`;
 }
 
 export function App() {
@@ -85,11 +57,14 @@ export function App() {
   const [draft, setDraft] = useState(initialPersisted.draft ?? "");
   const [snippets, setSnippets] = useState<readonly SnippetAttachment[]>([]);
   const [includeActiveEditor, setIncludeActiveEditor] = useState(false);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [draftPermission, setDraftPermission] = useState<PermissionMode>(initialPersisted.draftPermission ?? "ask");
   const [draftInteraction, setDraftInteraction] = useState<InteractionMode>(initialPersisted.draftInteraction ?? "default");
+  const [draftReasoning, setDraftReasoning] = useState<ReasoningEffort | undefined>(initialPersisted.draftReasoning);
   const [draftModel, setDraftModel] = useState<{ modelId: string; providerId?: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [answeringApproval, setAnsweringApproval] = useState(false);
+  const [statusNotice, setStatusNotice] = useState("");
 
   const activeSessionRef = useRef<string | null>(null);
   activeSessionRef.current = activeSessionId;
@@ -100,8 +75,9 @@ export function App() {
       draft,
       draftPermission,
       draftInteraction,
+      draftReasoning,
     });
-  }, [activeSessionId, draft, draftPermission, draftInteraction]);
+  }, [activeSessionId, draft, draftPermission, draftInteraction, draftReasoning]);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -184,6 +160,18 @@ export function App() {
           setSnippets(prev => [...prev, message.snippet]);
           break;
 
+        case "ide:prefillPrompt": {
+          const { prompt, snippet, includeDiagnostics: wantDiag } = message.payload;
+          setDraft(prev => (prev.trim() ? `${prev.trimEnd()}\n\n${prompt}` : prompt));
+          if (snippet) {
+            setSnippets(prev => [...prev, snippet]);
+          }
+          if (wantDiag) {
+            setIncludeDiagnostics(true);
+          }
+          break;
+        }
+
         case "ide:newChat":
           setActiveSessionId(null);
           setSessionView(null);
@@ -234,6 +222,7 @@ export function App() {
   const effectiveProviderId = sessionView?.state.providerId ?? draftModel?.providerId ?? providers?.defaultProviderId;
   const effectivePermission: PermissionMode = sessionView?.state.permissionMode ?? draftPermission;
   const effectiveInteraction: InteractionMode = sessionView?.state.interactionMode ?? draftInteraction;
+  const effectiveReasoning: ReasoningEffort | undefined = sessionView?.state.reasoningEffort ?? draftReasoning;
   const busy = Boolean(sessionView?.state.busy);
 
   const handleNewChat = () => {
@@ -243,13 +232,11 @@ export function App() {
     postToHost({ type: "session:subscribe", sessionId: null });
   };
 
-  const handleSend = async () => {
-    const rawText = draft.trim();
-    if (!rawText || sending || serverStatus !== "connected") return;
+  const sendRawInput = async (composedInput: string, clearComposer: boolean) => {
+    if (!composedInput.trim() || sending || serverStatus !== "connected") return;
 
     setSending(true);
     setActionError(undefined);
-    const composedInput = formatPromptWithContext(rawText, ideContext, includeActiveEditor, snippets);
 
     try {
       let targetSessionId = activeSessionId;
@@ -269,6 +256,9 @@ export function App() {
         if (draftInteraction !== (created.state.interactionMode ?? "default")) {
           await rpc<SessionView>("setInteractionMode", { sessionId: targetSessionId, mode: draftInteraction }).catch(() => undefined);
         }
+        if (draftReasoning && draftReasoning !== created.state.reasoningEffort) {
+          await rpc<SessionView>("setReasoningEffort", { sessionId: targetSessionId, effort: draftReasoning }).catch(() => undefined);
+        }
         if (draftModel && draftModel.modelId !== created.modelId) {
           await rpc<SessionView>("setModel", {
             sessionId: targetSessionId,
@@ -285,14 +275,28 @@ export function App() {
         input: composedInput,
       });
 
-      setDraft("");
-      setSnippets([]);
-      setIncludeActiveEditor(false);
+      if (clearComposer) {
+        setDraft("");
+        setSnippets([]);
+        setIncludeActiveEditor(false);
+        setIncludeDiagnostics(false);
+      }
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSend = async () => {
+    const rawText = draft.trim();
+    if (!rawText) return;
+    const composedInput = formatPromptWithContext(rawText, ideContext, {
+      includeActiveEditor,
+      includeDiagnostics,
+      snippets,
+    });
+    await sendRawInput(composedInput, true);
   };
 
   const handleStop = async () => {
@@ -350,8 +354,7 @@ export function App() {
     }
   };
 
-  const handleToggleInteraction = async () => {
-    const next: InteractionMode = effectiveInteraction === "plan" ? "default" : "plan";
+  const handleSelectInteraction = async (next: InteractionMode) => {
     setDraftInteraction(next);
     if (!activeSessionId) return;
     try {
@@ -363,6 +366,90 @@ export function App() {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const handleToggleInteraction = async () => {
+    await handleSelectInteraction(effectiveInteraction === "plan" ? "default" : "plan");
+  };
+
+  const handleSelectReasoningEffort = async (effort: ReasoningEffort) => {
+    setDraftReasoning(effort);
+    if (!activeSessionId) return;
+    try {
+      const updated = await rpc<SessionView>("setReasoningEffort", {
+        sessionId: activeSessionId,
+        effort,
+      });
+      setSessionView(updated);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleForkSession = async (sessionId: string, options?: ForkSessionOptions) => {
+    setActionError(undefined);
+    try {
+      const forked = await rpc<SessionView>("forkSession", { sessionId, options });
+      setActiveSessionId(forked.session.id);
+      activeSessionRef.current = forked.session.id;
+      setSessionView(forked);
+      postToHost({ type: "session:subscribe", sessionId: forked.session.id });
+      setStatusNotice(`Forked thread "${forked.session.title || "New chat"}"`);
+      await refreshSessions();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleRewindAtMessage = async (messageId: string, turnIndex: number) => {
+    if (!activeSessionId) return;
+    setActionError(undefined);
+    try {
+      const result = await rpc<RewindSessionResult>("rewindSession", {
+        sessionId: activeSessionId,
+        options: { beforeUserMessageId: messageId, turnIndex },
+      });
+      setSessionView(result.view);
+      if (result.rewoundPrompt) {
+        setDraft(result.rewoundPrompt);
+      }
+      setStatusNotice(`Rewound session before turn ${turnIndex + 1}`);
+      await refreshSessions();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleRunSlashCommand = (command: SlashCommandDefinition) => {
+    const action = command.action;
+    switch (action.kind) {
+      case "fill":
+        setDraft(action.value);
+        break;
+      case "send":
+        setDraft("");
+        void sendRawInput(action.input, false);
+        break;
+      case "fork":
+        setDraft("");
+        if (activeSessionId) {
+          void handleForkSession(activeSessionId);
+        }
+        break;
+      case "mode":
+        setDraft("");
+        void handleSelectInteraction(action.mode);
+        break;
+      case "newChat":
+        setDraft("");
+        handleNewChat();
+        break;
+    }
+  };
+
+  const handleCompactContext = () => {
+    if (!activeSessionId || busy) return;
+    void sendRawInput("/compact", false);
   };
 
   const handleRenameSession = async (sessionId: string, title: string) => {
@@ -419,20 +506,33 @@ export function App() {
   }, [sessions, workspaceProject]);
 
   const hasMessages = (sessionView?.state.messages.length ?? 0) > 0;
+  const canMutateSession = Boolean(
+    activeSessionId
+    && serverStatus === "connected"
+    && !busy
+    && !sessionView?.state.settingsSaving
+    && !sending,
+  );
 
   return (
     <div className="ac-shell">
+      <div role="status" aria-live="polite" className="ac-sr-only">
+        {statusNotice}
+      </div>
+
       <TopBar
         surface={surface}
         serverStatus={serverStatus}
         currentSession={currentSessionInfo}
         sessions={sessions}
         workspaceProject={workspaceProject}
+        canForkActive={canMutateSession && hasMessages}
         onSelectSession={id => {
           setActionError(undefined);
           setActiveSessionId(id);
         }}
         onNewChat={handleNewChat}
+        onForkSession={id => handleForkSession(id)}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onOpenInEditorTab={() => postToHost({ type: "ide:openInEditorTab", sessionId: activeSessionId })}
@@ -493,9 +593,17 @@ export function App() {
           busy={busy}
           phase={sessionView.state.phase}
           modelActivity={sessionView.state.modelActivity}
+          canMutateSession={canMutateSession}
           onOpenFile={(path, line) => postToHost({ type: "ide:openFile", path, line })}
+          onOpenDiff={path => postToHost({ type: "ide:openDiff", path })}
           onOpenExternal={url => postToHost({ type: "ide:openExternal", url })}
           onCopyText={text => postToHost({ type: "ide:copyText", text })}
+          onForkAtMessage={
+            activeSessionId
+              ? (messageId, turnIndex) => handleForkSession(activeSessionId, { upToUserMessageId: messageId, turnCount: turnIndex })
+              : undefined
+          }
+          onRewindAtMessage={activeSessionId ? handleRewindAtMessage : undefined}
         />
       ) : (
         <EmptyState
@@ -532,21 +640,29 @@ export function App() {
           disabled={serverStatus !== "connected" || sending}
           busy={busy}
           canQueue={Boolean(sessionView?.state.canQueue)}
+          hasActiveSession={Boolean(activeSessionId)}
           modelId={effectiveModelId}
           providerId={effectiveProviderId}
           providers={providers}
           permissionMode={effectivePermission}
           interactionMode={effectiveInteraction}
+          reasoningEffort={effectiveReasoning}
           contextUsage={sessionView?.state.contextUsage}
           settingsDisabled={busy || Boolean(sessionView?.state.settingsSaving) || serverStatus !== "connected"}
           activeEditor={ideContext.activeEditor}
           includeActiveEditor={includeActiveEditor}
           onToggleActiveEditor={() => setIncludeActiveEditor(prev => !prev)}
+          diagnostics={ideContext.diagnostics}
+          includeDiagnostics={includeDiagnostics}
+          onToggleDiagnostics={() => setIncludeDiagnostics(prev => !prev)}
           snippets={snippets}
           onRemoveSnippet={id => setSnippets(prev => prev.filter(s => s.id !== id))}
           onSelectModel={(modelId, providerId) => void handleSelectModel(modelId, providerId)}
           onSelectPermission={mode => void handleSelectPermission(mode)}
+          onSelectReasoningEffort={effort => void handleSelectReasoningEffort(effort)}
           onToggleInteractionMode={() => void handleToggleInteraction()}
+          onRunSlashCommand={handleRunSlashCommand}
+          onCompactContext={handleCompactContext}
         />
       </div>
     </div>

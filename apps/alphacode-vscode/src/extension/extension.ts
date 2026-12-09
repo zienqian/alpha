@@ -1,4 +1,6 @@
 import * as vscode from "vscode";
+import { formatDiagnosticsPromptBlock } from "../shared/ide-helpers";
+import { AlphaCodeQuickFixProvider, FIX_DIAGNOSTIC_COMMAND } from "./code-actions";
 import { IdeContextTracker } from "./ide-context";
 import { AlphaCodeServerBridge } from "./server-bridge";
 import { AlphaCodeSidebarProvider } from "./sidebar-provider";
@@ -35,6 +37,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     ideContext,
     provider,
+    vscode.languages.registerCodeActionsProvider(
+      { scheme: "file" },
+      new AlphaCodeQuickFixProvider(),
+      { providedCodeActionKinds: AlphaCodeQuickFixProvider.providedCodeActionKinds },
+    ),
     vscode.window.registerWebviewViewProvider(VIEW_CONTAINERS.primary.viewId, provider, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
@@ -69,6 +76,48 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       await provider.sendSnippetToChat(snippet);
     }),
+    vscode.commands.registerCommand("alphacode.addDiagnosticsToChat", async (uri?: vscode.Uri) => {
+      const diagnostics = ideContext.collectDocumentDiagnostics(uri);
+      if (diagnostics.length === 0) {
+        void vscode.window.showInformationMessage("No errors or warnings found in the active file.");
+        return;
+      }
+      const block = formatDiagnosticsPromptBlock(diagnostics);
+      if (!block) return;
+      await provider.sendPromptToChat({
+        prompt: `Fix these editor diagnostics:\n\n${block}`,
+      });
+    }),
+    vscode.commands.registerCommand(
+      FIX_DIAGNOSTIC_COMMAND,
+      async (uri?: vscode.Uri, range?: vscode.Range, diagnostics?: readonly vscode.Diagnostic[]) => {
+        const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+        if (!targetUri || targetUri.scheme !== "file") {
+          void vscode.window.showInformationMessage("Open a local file with diagnostics to fix with AlphaCode.");
+          return;
+        }
+        const items = ideContext.collectDocumentDiagnostics(targetUri, diagnostics);
+        if (items.length === 0) {
+          void vscode.window.showInformationMessage("No errors or warnings found at this location.");
+          return;
+        }
+        const block = formatDiagnosticsPromptBlock(items);
+        if (!block) return;
+        let snippet;
+        if (range) {
+          try {
+            const doc = await vscode.workspace.openTextDocument(targetUri);
+            snippet = ideContext.createRangeSnippet(doc, range);
+          } catch {
+            // Document unavailable; continue with diagnostic details alone.
+          }
+        }
+        await provider.sendPromptToChat({
+          prompt: `Fix this diagnostic issue:\n\n${block}`,
+          ...(snippet ? { snippet } : {}),
+        });
+      },
+    ),
   );
 
   const openOnStartup = vscode.workspace.getConfiguration("alphacode").get<boolean>("openOnStartup", false);

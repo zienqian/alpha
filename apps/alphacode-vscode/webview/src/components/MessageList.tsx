@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, Loader2 } from "lucide-react";
+import { ArrowDown, Check, Copy, GitFork, Loader2, RotateCcw } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { HistoryMessage, ModelActivity } from "../../../src/shared/protocol";
@@ -10,9 +10,13 @@ interface MessageListProps {
   readonly busy: boolean;
   readonly phase: string;
   readonly modelActivity?: ModelActivity;
+  readonly canMutateSession?: boolean;
   readonly onOpenFile: (path: string, line?: number) => void;
+  readonly onOpenDiff?: (path: string) => void;
   readonly onOpenExternal: (url: string) => void;
   readonly onCopyText: (text: string) => void;
+  readonly onForkAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
+  readonly onRewindAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
 }
 
 function CopyButton({ text, onCopy }: { readonly text: string; readonly onCopy: (t: string) => void }) {
@@ -22,13 +26,14 @@ function CopyButton({ text, onCopy }: { readonly text: string; readonly onCopy: 
       type="button"
       className="ac-icon-btn ac-icon-btn--sm"
       title={copied ? "Copied" : "Copy"}
+      aria-label={copied ? "Copied" : "Copy"}
       onClick={() => {
         onCopy(text);
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
     >
-      {copied ? <Check size={12} strokeWidth={1.8} /> : <Copy size={12} strokeWidth={1.6} />}
+      {copied ? <Check size={12} strokeWidth={1.8} aria-hidden="true" /> : <Copy size={12} strokeWidth={1.6} aria-hidden="true" />}
     </button>
   );
 }
@@ -59,11 +64,12 @@ function activityLabel(phase: string, activity?: ModelActivity): string {
 }
 
 type RenderEntry =
-  | { readonly kind: "message"; readonly message: HistoryMessage }
+  | { readonly kind: "message"; readonly message: HistoryMessage; readonly userTurnIndex?: number }
   | { readonly kind: "tools"; readonly id: string; readonly items: readonly HistoryMessage[] };
 
-function groupMessages(messages: readonly HistoryMessage[]): RenderEntry[] {
+function groupMessages(messages: readonly HistoryMessage[]): { entries: RenderEntry[]; totalUserTurns: number } {
   const entries: RenderEntry[] = [];
+  let userTurnIndex = 0;
   for (const message of messages) {
     if (message.role === "tool" && message.tool) {
       const last = entries[entries.length - 1];
@@ -77,9 +83,14 @@ function groupMessages(messages: readonly HistoryMessage[]): RenderEntry[] {
     if (message.role === "assistant" && !message.text.trim() && !message.note) {
       continue;
     }
-    entries.push({ kind: "message", message });
+    if (message.role === "user") {
+      entries.push({ kind: "message", message, userTurnIndex });
+      userTurnIndex++;
+    } else {
+      entries.push({ kind: "message", message });
+    }
   }
-  return entries;
+  return { entries, totalUserTurns: userTurnIndex };
 }
 
 export function MessageList({
@@ -87,15 +98,25 @@ export function MessageList({
   busy,
   phase,
   modelActivity,
+  canMutateSession = false,
   onOpenFile,
+  onOpenDiff,
   onOpenExternal,
   onCopyText,
+  onForkAtMessage,
+  onRewindAtMessage,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const [confirmRewind, setConfirmRewind] = useState<{ messageId: string; turnIndex: number } | null>(null);
+  const [mutating, setMutating] = useState(false);
 
-  const entries = groupMessages(messages);
+  const { entries, totalUserTurns } = groupMessages(messages);
+
+  useEffect(() => {
+    if (!canMutateSession) setConfirmRewind(null);
+  }, [canMutateSession]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -133,6 +154,7 @@ export function MessageList({
                       key={item.id}
                       tool={item.tool}
                       onOpenFile={path => onOpenFile(path)}
+                      onOpenDiff={onOpenDiff}
                     />
                   ) : null,
                 )}
@@ -140,14 +162,88 @@ export function MessageList({
             );
           }
 
-          const { message } = entry;
+          const { message, userTurnIndex } = entry;
           if (message.role === "user") {
+            const turnIndex = userTurnIndex ?? 0;
+            const targetId = message.sourceId || message.id;
+            const isConfirmingRewind = confirmRewind?.messageId === targetId && confirmRewind.turnIndex === turnIndex;
+            const removedTurns = Math.max(1, totalUserTurns - turnIndex);
             return (
-              <div key={message.id} className="ac-msg-user">
-                <div className="ac-msg-user-copy">
-                  <CopyButton text={message.text} onCopy={onCopyText} />
+              <div key={message.id} className="ac-msg-user-wrap">
+                <div className="ac-msg-user">
+                  <div className="ac-msg-user-actions">
+                    <CopyButton text={message.text} onCopy={onCopyText} />
+                    {onForkAtMessage && (
+                      <button
+                        type="button"
+                        className="ac-icon-btn ac-icon-btn--sm"
+                        title="Fork thread from this turn"
+                        aria-label="Fork thread from this turn"
+                        disabled={!canMutateSession || mutating}
+                        onClick={() => {
+                          setMutating(true);
+                          void onForkAtMessage(targetId, turnIndex).finally(() => setMutating(false));
+                        }}
+                      >
+                        <GitFork size={12} strokeWidth={1.6} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onRewindAtMessage && (
+                      <button
+                        type="button"
+                        className="ac-icon-btn ac-icon-btn--sm"
+                        title="Rewind to before this turn"
+                        aria-label="Rewind to before this turn"
+                        disabled={!canMutateSession || mutating}
+                        onClick={() => setConfirmRewind(prev =>
+                          prev?.messageId === targetId ? null : { messageId: targetId, turnIndex },
+                        )}
+                      >
+                        <RotateCcw size={12} strokeWidth={1.6} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  {message.text}
                 </div>
-                {message.text}
+
+                {isConfirmingRewind && onRewindAtMessage && (
+                  <div
+                    className="ac-rewind-confirm"
+                    role="region"
+                    aria-label="Confirm rewind"
+                    onKeyDown={e => {
+                      if (e.key === "Escape") setConfirmRewind(null);
+                    }}
+                  >
+                    <span className="ac-rewind-confirm-text">
+                      Rewind before turn {turnIndex + 1}? Removes {removedTurns}{" "}
+                      {removedTurns === 1 ? "turn" : "turns"} and restores this prompt to the composer.
+                    </span>
+                    <div className="ac-rewind-confirm-actions">
+                      <button
+                        type="button"
+                        className="ac-btn-ghost"
+                        disabled={mutating}
+                        onClick={() => setConfirmRewind(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-btn-danger"
+                        disabled={mutating}
+                        onClick={() => {
+                          setMutating(true);
+                          void onRewindAtMessage(targetId, turnIndex)
+                            .then(() => setConfirmRewind(null))
+                            .finally(() => setMutating(false));
+                        }}
+                      >
+                        {mutating ? "Rewinding…" : "Rewind session"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           }

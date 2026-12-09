@@ -63,6 +63,11 @@
         "category": "AlphaCode"
       },
       {
+        "command": "alphacode.addDiagnosticsToChat",
+        "title": "Fix Active File Diagnostics with AlphaCode",
+        "category": "AlphaCode"
+      },
+      {
         "command": "alphacode.reconnectServer",
         "title": "Reconnect Local App Server",
         "category": "AlphaCode",
@@ -155,6 +160,11 @@
         {
           "command": "alphacode.addSelectionToChat",
           "group": "alphacode@1",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "alphacode.addDiagnosticsToChat",
+          "group": "alphacode@2",
           "when": "resourceScheme == file"
         }
       ],

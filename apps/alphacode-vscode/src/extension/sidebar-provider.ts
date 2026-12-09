@@ -3,14 +3,18 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import type {
   BootstrapPayload,
+  ForkSessionOptions,
   HostToWebviewMessage,
   InteractionMode,
   PermissionMode,
+  PrefillPromptPayload,
   ProjectInfo,
   ProviderCatalog,
   QueueAction,
   ReasoningEffort,
   RequestReceipt,
+  RewindSessionOptions,
+  RewindSessionResult,
   RpcMethod,
   SessionInfo,
   SessionSearchResult,
@@ -112,6 +116,16 @@ export class AlphaCodeSidebarProvider implements vscode.WebviewViewProvider, vsc
       this.sendToSurface(target, { type: "ide:addSnippet", snippet });
     } else {
       this.pendingStartupActions.push({ type: "ide:addSnippet", snippet });
+    }
+  }
+
+  async sendPromptToChat(payload: PrefillPromptPayload): Promise<void> {
+    await this.focusSidebar();
+    const target = this.getActiveWebview();
+    if (target) {
+      this.sendToSurface(target, { type: "ide:prefillPrompt", payload });
+    } else {
+      this.pendingStartupActions.push({ type: "ide:prefillPrompt", payload });
     }
   }
 
@@ -332,7 +346,13 @@ export class AlphaCodeSidebarProvider implements vscode.WebviewViewProvider, vsc
       }
 
       case "ide:openDiff": {
-        await this.ideContext.openDiff(message.path);
+        try {
+          await this.ideContext.openDiff(message.path);
+        } catch (error) {
+          void vscode.window.showWarningMessage(
+            `AlphaCode could not open diff for "${message.path}": ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
         break;
       }
 
@@ -475,6 +495,26 @@ export class AlphaCodeSidebarProvider implements vscode.WebviewViewProvider, vsc
       case "deleteSession": {
         const sessionId = String(params.sessionId ?? "");
         return await this.serverBridge.requestJson<{ ok: true }>(encodeSessionPath(sessionId), "DELETE");
+      }
+
+      case "forkSession": {
+        const sessionId = String(params.sessionId ?? "");
+        const options = (params.options ?? {}) as ForkSessionOptions;
+        return await this.serverBridge.requestJson<SessionView>(
+          `${encodeSessionPath(sessionId)}/fork`,
+          "POST",
+          options,
+        );
+      }
+
+      case "rewindSession": {
+        const sessionId = String(params.sessionId ?? "");
+        const options = (params.options ?? {}) as RewindSessionOptions;
+        return await this.serverBridge.requestJson<RewindSessionResult>(
+          `${encodeSessionPath(sessionId)}/rewind`,
+          "POST",
+          options,
+        );
       }
 
       case "sendMessage": {
