@@ -1,0 +1,200 @@
+{
+  "name": "alphacode-vscode",
+  "displayName": "AlphaCode – AI Coding Agent",
+  "description": "Local-first AI coding agent sidebar for Visual Studio Code, connected to the shared AlphaCode App Server.",
+  "publisher": "alphacode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "vscode": "^1.96.2"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "alphacode",
+    "ai",
+    "agent",
+    "coding",
+    "chat",
+    "sidebar"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:alphacode.sidebarView",
+    "onView:alphacode.sidebarSecondaryView"
+  ],
+  "main": "./dist/extension.cjs",
+  "icon": "resources/alphacode-icon.png",
+  "contributes": {
+    "commands": [
+      {
+        "command": "alphacode.openSidebar",
+        "title": "Open AlphaCode Sidebar",
+        "category": "AlphaCode",
+        "icon": {
+          "light": "resources/alphacode-light.svg",
+          "dark": "resources/alphacode-dark.svg"
+        }
+      },
+      {
+        "command": "alphacode.newChat",
+        "title": "New Chat",
+        "category": "AlphaCode",
+        "icon": "$(plus)"
+      },
+      {
+        "command": "alphacode.openInEditorTab",
+        "title": "Open AlphaCode in Editor Tab",
+        "category": "AlphaCode",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "alphacode.addSelectionToChat",
+        "title": "Add Selection to AlphaCode Chat",
+        "category": "AlphaCode"
+      },
+      {
+        "command": "alphacode.addFileToChat",
+        "title": "Add File to AlphaCode Chat",
+        "category": "AlphaCode"
+      },
+      {
+        "command": "alphacode.reconnectServer",
+        "title": "Reconnect Local App Server",
+        "category": "AlphaCode",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "alphacode.openSidebar",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a"
+      },
+      {
+        "command": "alphacode.addSelectionToChat",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorTextFocus"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "AlphaCode",
+      "properties": {
+        "alphacode.bunPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the Bun executable used to start or discover the shared AlphaCode App Server. Leave empty to use bun from PATH."
+        },
+        "alphacode.repositoryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the AlphaCode repository root containing apps/alphacode-app-server. Auto-detected when developing inside the monorepo."
+        },
+        "alphacode.databasePath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a custom AlphaCode SQLite session database. Leave empty to use the default shared database."
+        },
+        "alphacode.openOnStartup": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically focus the AlphaCode sidebar when VS Code finishes starting up."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "alphacodeViewContainer",
+          "title": "AlphaCode",
+          "icon": "resources/alphacode-sidebar.svg",
+          "when": "alphacode.doesNotSupportSecondarySidebar"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "alphacodeSecondaryViewContainer",
+          "title": "AlphaCode",
+          "icon": "resources/alphacode-sidebar.svg",
+          "when": "!alphacode.doesNotSupportSecondarySidebar"
+        }
+      ]
+    },
+    "views": {
+      "alphacodeViewContainer": [
+        {
+          "id": "alphacode.sidebarView",
+          "type": "webview",
+          "name": "AlphaCode",
+          "when": "alphacode.doesNotSupportSecondarySidebar"
+        }
+      ],
+      "alphacodeSecondaryViewContainer": [
+        {
+          "id": "alphacode.sidebarSecondaryView",
+          "type": "webview",
+          "name": "AlphaCode",
+          "when": "!alphacode.doesNotSupportSecondarySidebar"
+        }
+      ]
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "alphacode.openSidebar",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "alphacode.addSelectionToChat",
+          "group": "alphacode@1",
+          "when": "resourceScheme == file"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "alphacode.addFileToChat",
+          "group": "2_chat",
+          "order": 2,
+          "when": "resourceScheme == file"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "dev:webview": "vite --config vite.config.ts",
+    "build:extension": "bun scripts/build-extension.ts",
+    "build:webview": "vite build --config vite.config.ts",
+    "build": "bun run build:extension && bun run build:webview",
+    "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit && bun --bun run tsrs -p tsconfig.webview.json --noEmit",
+    "lint": "bun --bun run eslint src webview/src scripts test vite.config.ts",
+    "test": "bun test ./test"
+  },
+  "dependencies": {
+    "lucide-react": "1.70.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/vscode": "^1.96.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "vite": "8.3.6"
+  },
+  "nx": {
+    "tags": [
+      "layer:vscode"
+    ]
+  }
+}
