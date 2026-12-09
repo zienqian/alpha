@@ -9,8 +9,11 @@ import {
   buildEvalReport,
   computeCacheKey,
   createAlphaMockAdapter,
+  createAlphaSdkAdapter,
   createDiskCache,
+  createScriptedModel,
   createTaskSandbox,
+  diagnoseHarnessEvolution,
   parseAlphaCliJsonl,
   parseClaudeStreamJson,
   parseCodexJsonl,
@@ -311,5 +314,136 @@ describe('end-to-end 0-token real AlphaCode harness diagnostic', () => {
     expect(ids.size).toBe(EVAL_TASKS.length);
     expect(EVAL_TASKS.filter(t => t.tier === 'L1').length).toBe(3);
     expect(EVAL_TASKS.filter(t => t.tier === 'L2').length).toBe(6);
+  });
+
+  test('detects loopGuardBlocks and repeatedFailingCalls across consecutive errors', () => {
+    const metrics = analyzeFriction([
+      { index: 0, rawName: 'edit_file', kind: 'edit', targetPath: 'src/a.ts', status: 'error', errorCode: 'TEXT_NOT_FOUND' },
+      { index: 1, rawName: 'edit_file', kind: 'edit', targetPath: 'src/a.ts', status: 'error', errorCode: 'TEXT_NOT_FOUND' },
+      { index: 2, rawName: 'edit_file', kind: 'edit', targetPath: 'src/a.ts', status: 'denied', errorCode: 'LOOP_GUARD_BLOCKED' },
+      { index: 3, rawName: 'read_file', kind: 'read', targetPath: 'src/a.ts', status: 'ok' },
+      { index: 4, rawName: 'edit_file', kind: 'edit', targetPath: 'src/a.ts', status: 'error', errorCode: 'TEXT_NOT_FOUND' },
+    ]);
+
+    expect(metrics.loopGuardBlocks).toBe(1);
+    expect(metrics.repeatedFailingCalls).toBe(2);
+    expect(metrics.toolErrors).toBe(4);
+  });
+
+  test('captures real loop-guard interventions, budget_exceeded status, and telemetry in alpha-sdk', async () => {
+    const task = selectTasks({ ids: ['L1-01-bugfix-single'] })[0]!;
+    const badEditArgs = {
+      path: 'src/discount.ts',
+      oldText: 'DOES_NOT_EXIST_IN_FILE',
+      newText: 'replacement',
+    };
+    const mockLoopAdapter = createAlphaMockAdapter({
+      'L1-01-bugfix-single': [
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 600, outputTokens: 20 },
+          toolCalls: [{ id: 'r1', name: 'read_file', arguments: { path: 'src/discount.ts' } }],
+        }),
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 900, outputTokens: 30 },
+          toolCalls: [{ id: 'e1', name: 'edit_file', arguments: badEditArgs }],
+        }),
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 1100, outputTokens: 30 },
+          toolCalls: [{ id: 'e2', name: 'edit_file', arguments: badEditArgs }],
+        }),
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 1300, outputTokens: 30 },
+          toolCalls: [{ id: 'e3', name: 'edit_file', arguments: badEditArgs }],
+        }),
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 1400, outputTokens: 30 },
+          toolCalls: [{ id: 'e4', name: 'edit_file', arguments: badEditArgs }],
+        }),
+        () => ({
+          outcome: 'completed',
+          text: 'Stopped after loop guard.',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { inputTokens: 1500, outputTokens: 20 },
+        }),
+      ],
+    });
+
+    const loopRes = await runEvalSuite({
+      tasks: [task],
+      adapters: [mockLoopAdapter],
+      budget: { defaultTaskTimeoutMs: 30_000 },
+      useCache: false,
+    });
+    const loopRec = loopRes.records[0]!;
+    expect(loopRec.friction.loopGuardBlocks).toBe(1);
+    expect(loopRec.friction.repeatedFailingCalls).toBe(3);
+    expect(loopRec.run.telemetry?.loopGuard?.repeatedCallNudges).toBeGreaterThanOrEqual(1);
+    expect(loopRec.run.telemetry?.loopGuard?.repeatedCallBlocks).toBe(1);
+    expect(typeof loopRec.run.telemetry?.avgFirstTextMs).toBe('number');
+
+    const loopReport = buildEvalReport([loopRec]);
+    expect(loopReport.findings.map(f => f.id)).toContain('ALPHA-DOOM-LOOP');
+    expect(loopReport.aggregates[0]?.totalLoopGuardBlocks).toBe(1);
+    const md = renderMarkdownReport(loopReport);
+    expect(md).toContain('Loop/Repeat-Fail');
+    expect(md).toContain('1/3');
+
+    // Verify maxModelCalls exhaustion maps to budget_exceeded
+    const tightModel = createScriptedModel({
+      'L1-01-bugfix-single': [
+        () => ({
+          outcome: 'tool_calls',
+          text: '',
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 400, outputTokens: 20 },
+          toolCalls: [{ id: 'r1', name: 'read_file', arguments: { path: 'src/discount.ts' } }],
+        }),
+      ],
+    }, () => 'L1-01-bugfix-single');
+    const tightAdapter = createAlphaSdkAdapter({
+      modelId: 'mock-tight',
+      model: tightModel,
+      maxModelCalls: 1,
+    });
+    const budgetRes = await runEvalSuite({
+      tasks: [task],
+      adapters: [tightAdapter],
+      budget: { defaultTaskTimeoutMs: 30_000 },
+      useCache: false,
+    });
+    expect(budgetRes.records[0]?.run.status).toBe('budget_exceeded');
+
+    // Verify retry and low-cache-hit diagnostics
+    const retryAndLowCacheFindings = diagnoseHarnessEvolution([
+      {
+        ...loopRec,
+        run: {
+          ...loopRec.run,
+          status: 'completed',
+          usage: { inputTokens: 4000, outputTokens: 200, cacheReadTokens: 200 },
+          telemetry: { retryCount: 3, avgFirstTextMs: 420, cacheHitRate: 0.05 },
+        },
+        friction: analyzeFriction([]),
+      },
+    ]);
+    const ids = retryAndLowCacheFindings.map(f => f.id);
+    expect(ids).toContain('ALPHA-MODEL-RETRIES');
+    expect(ids).toContain('ALPHA-LOW-CACHE-HIT');
   });
 });

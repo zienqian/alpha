@@ -27,6 +27,8 @@ export function analyzeFriction(events: readonly NormalizedToolEvent[]): Frictio
   let redundantReads = 0;
   let postCommandRereads = 0;
   let toolErrors = 0;
+  let loopGuardBlocks = 0;
+  let repeatedFailingCalls = 0;
   let errorRecoveryTurns = 0;
   const errorCodeCounts: Record<string, number> = {};
   const shellFallbacks: { category: 'search' | 'mkdir' | 'read' | 'edit'; command: string }[] = [];
@@ -34,6 +36,7 @@ export function analyzeFriction(events: readonly NormalizedToolEvent[]): Frictio
   // Track previously read ranges per file so reading disjoint line slices (pagination) is not miscounted as redundant.
   const seenFiles = new Map<string, { state: 'fresh' | 'self_edited' | 'after_command'; ranges: { startLine: number; endLine: number }[] }>();
   let previousErrored = false;
+  let lastFailedSignature: string | undefined;
 
   const overlaps = (
     existing: readonly { startLine: number; endLine: number }[],
@@ -44,17 +47,25 @@ export function analyzeFriction(events: readonly NormalizedToolEvent[]): Frictio
   };
 
   for (const event of events) {
+    const pathKey = normalizePath(event.targetPath);
+    const callSignature = `${event.kind}:${pathKey ?? ''}:${(event.command ?? '').trim()}`;
+
     if (event.status === 'error' || event.status === 'denied') {
       toolErrors++;
       const code = event.errorCode ?? (event.status === 'denied' ? 'DENIED' : 'UNKNOWN_ERROR');
       errorCodeCounts[code] = (errorCodeCounts[code] ?? 0) + 1;
+      if (code === 'LOOP_GUARD_BLOCKED') loopGuardBlocks++;
+      if (lastFailedSignature === callSignature) {
+        repeatedFailingCalls++;
+      } else {
+        lastFailedSignature = callSignature;
+      }
       if (!previousErrored) errorRecoveryTurns++;
       previousErrored = true;
     } else {
       previousErrored = false;
+      lastFailedSignature = undefined;
     }
-
-    const pathKey = normalizePath(event.targetPath);
 
     switch (event.kind) {
       case 'read': {
@@ -126,6 +137,8 @@ export function analyzeFriction(events: readonly NormalizedToolEvent[]): Frictio
     redundantReads,
     postCommandRereads,
     toolErrors,
+    loopGuardBlocks,
+    repeatedFailingCalls,
     errorCodeCounts,
     shellFallbacks,
     errorRecoveryTurns,

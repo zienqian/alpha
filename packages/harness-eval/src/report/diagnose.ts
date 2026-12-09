@@ -9,6 +9,16 @@ function isAlphaHarness(harness: string): boolean {
   return harness === 'alpha-sdk' || harness === 'alpha-cli' || harness === 'mock';
 }
 
+export function computeRecordCacheHitRate(rec: EvalRecord): number | null {
+  if (typeof rec.run.telemetry?.cacheHitRate === 'number') {
+    return rec.run.telemetry.cacheHitRate;
+  }
+  const cacheRead = rec.run.usage.cacheReadTokens;
+  const input = rec.run.usage.inputTokens;
+  if (cacheRead === undefined || input === undefined || input <= 0) return null;
+  return Math.min(1, Math.max(0, cacheRead / input));
+}
+
 export function aggregateRecords(records: readonly EvalRecord[]): HarnessAggregate[] {
   const byKey = new Map<string, EvalRecord[]>();
   for (const rec of records) {
@@ -30,27 +40,46 @@ export function aggregateRecords(records: readonly EvalRecord[]): HarnessAggrega
       : first.run.harness;
     const totalRuns = list.length;
     const passedRuns = list.filter(r => r.verification.passed).length;
+    const budgetExceededRuns = list.filter(r => r.run.status === 'budget_exceeded').length;
     const avg = (sum: number) => (totalRuns > 0 ? Math.round((sum / totalRuns) * 100) / 100 : 0);
 
     const hasCache = list.some(r => r.run.usage.cacheReadTokens !== undefined);
     const hasCost = list.some(r => r.run.usage.totalCostUsd !== undefined);
+    const totalInputTokens = list.reduce((s, r) => s + (r.run.usage.inputTokens ?? 0), 0);
+    const totalCacheReadTokens = hasCache ? list.reduce((s, r) => s + (r.run.usage.cacheReadTokens ?? 0), 0) : null;
+    const avgCacheHitRate = totalCacheReadTokens !== null && totalInputTokens > 0
+      ? Math.min(1, Math.max(0, Math.round((totalCacheReadTokens / totalInputTokens) * 1000) / 1000))
+      : null;
+
+    const firstTextSamples = list
+      .map(r => r.run.telemetry?.avgFirstTextMs)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const avgFirstTextMs = firstTextSamples.length > 0
+      ? Math.round(firstTextSamples.reduce((s, v) => s + v, 0) / firstTextSamples.length)
+      : null;
 
     out.push({
       harness,
       model: first.run.model,
       totalRuns,
       passedRuns,
+      budgetExceededRuns,
       passRate: totalRuns > 0 ? passedRuns / totalRuns : 0,
       avgWallClockMs: Math.round(avg(list.reduce((s, r) => s + r.run.wallClockMs, 0))),
       avgModelCalls: avg(list.reduce((s, r) => s + r.run.modelCalls, 0)),
       avgToolCalls: avg(list.reduce((s, r) => s + r.friction.totalToolCalls, 0)),
-      totalInputTokens: list.reduce((s, r) => s + (r.run.usage.inputTokens ?? 0), 0),
+      totalInputTokens,
       totalOutputTokens: list.reduce((s, r) => s + (r.run.usage.outputTokens ?? 0), 0),
-      totalCacheReadTokens: hasCache ? list.reduce((s, r) => s + (r.run.usage.cacheReadTokens ?? 0), 0) : null,
+      totalCacheReadTokens,
+      avgCacheHitRate,
       totalCostUsd: hasCost ? Number(list.reduce((s, r) => s + (r.run.usage.totalCostUsd ?? 0), 0).toFixed(4)) : null,
+      totalRetries: list.reduce((s, r) => s + (r.run.telemetry?.retryCount ?? 0), 0),
+      avgFirstTextMs,
       totalRedundantReads: list.reduce((s, r) => s + r.friction.redundantReads, 0),
       totalPostCommandRereads: list.reduce((s, r) => s + r.friction.postCommandRereads, 0),
       totalToolErrors: list.reduce((s, r) => s + r.friction.toolErrors, 0),
+      totalLoopGuardBlocks: list.reduce((s, r) => s + (r.friction.loopGuardBlocks ?? 0), 0),
+      totalRepeatedFailingCalls: list.reduce((s, r) => s + (r.friction.repeatedFailingCalls ?? 0), 0),
       totalShellFallbacks: list.reduce((s, r) => s + r.friction.shellFallbacks.length, 0),
       avgDiffLines: avg(list.reduce((s, r) => s + r.verification.diff.addedLines + r.verification.diff.removedLines, 0)),
     });
@@ -224,7 +253,7 @@ export function diagnoseHarnessEvolution(records: readonly EvalRecord[]): Evolut
     });
   }
 
-  // 7. Prompt caching observability gap (vs Codex / Claude Code)
+  // 7. Prompt caching observability & hit-rate diagnostics
   const alphaHasCache = alphaRecords.some(r => r.run.usage.cacheReadTokens !== undefined);
   const peerHasCache = peerRecords.some(r => r.run.usage.cacheReadTokens !== undefined);
   if (!alphaHasCache && peerHasCache) {
@@ -242,6 +271,76 @@ export function diagnoseHarnessEvolution(records: readonly EvalRecord[]): Evolut
         'packages/provider/src/protocols/responses.ts:38-70',
       ],
       recommendation: '在 provider 协议层解析 cache_read / cache_write / cached_tokens 并透传至 adk-trace；为 Anthropic 请求的 system prompt、tools 与历史前缀注入 ephemeral cache_control，大幅降低多轮真实账单成本与 TTFT。',
+    });
+  } else if (alphaHasCache) {
+    const alphaTotalInput = alphaRecords.reduce((s, r) => s + (r.run.usage.inputTokens ?? 0), 0);
+    const alphaTotalCacheRead = alphaRecords.reduce((s, r) => s + (r.run.usage.cacheReadTokens ?? 0), 0);
+    const hitRate = alphaTotalInput > 0 ? alphaTotalCacheRead / alphaTotalInput : 0;
+    if (alphaTotalInput >= 2000 && hitRate < 0.25) {
+      findings.push({
+        id: 'ALPHA-LOW-CACHE-HIT',
+        severity: 'P1',
+        category: 'cost-efficiency',
+        title: `AlphaCode Prompt Cache 命中率偏低（${Math.round(hitRate * 100)}%）`,
+        evidence: [
+          `累计输入 ${alphaTotalInput} tokens，其中仅 ${alphaTotalCacheRead} tokens 命中缓存（< 25% 阈值）。`,
+          ...alphaRecords.map(r => {
+            const rate = computeRecordCacheHitRate(r);
+            return `${r.taskId}: cacheHit=${rate === null ? 'N/A' : `${Math.round(rate * 100)}%`} (in=${r.run.usage.inputTokens ?? 0}, cacheRead=${r.run.usage.cacheReadTokens ?? 0})`;
+          }),
+        ],
+        suspectedCodeLocations: [
+          'packages/provider/src/protocols/anthropic.ts',
+          'packages/adk-memory/src/plugin.ts',
+          'packages/coding-agent/src/instructions.ts',
+        ],
+        recommendation: '检查 system prompt、工具定义或 memory index 是否在多轮运行中发生前缀抖动，确保稳定前缀在前、动态状态通过瞬态注入或尾部追加。',
+      });
+    }
+  }
+
+  // 8. Doom-loop & turn-budget exhaustion detection
+  const loopGuardBlocks = alphaRecords.reduce((s, r) => s + (r.friction.loopGuardBlocks ?? 0), 0);
+  const repeatedFailingCalls = alphaRecords.reduce((s, r) => s + (r.friction.repeatedFailingCalls ?? 0), 0);
+  const budgetExceededRuns = alphaRecords.filter(r => r.run.status === 'budget_exceeded').length;
+  if (loopGuardBlocks > 0 || repeatedFailingCalls >= 2 || budgetExceededRuns > 0) {
+    const affected = alphaRecords
+      .filter(r => (r.friction.loopGuardBlocks ?? 0) > 0 || (r.friction.repeatedFailingCalls ?? 0) > 0 || r.run.status === 'budget_exceeded')
+      .map(r => `${r.taskId}: status=${r.run.status}, loopBlocks=${r.friction.loopGuardBlocks ?? 0}, repeatFails=${r.friction.repeatedFailingCalls ?? 0}`);
+    findings.push({
+      id: 'ALPHA-DOOM-LOOP',
+      severity: loopGuardBlocks > 0 || budgetExceededRuns > 0 ? 'P0' : 'P1',
+      category: 'harness-reliability',
+      title: '检测到重复失败工具调用循环（Doom-Loop）或轮次预算耗尽',
+      evidence: [
+        `触发 ${loopGuardBlocks} 次 Loop-Guard 硬熔断、${repeatedFailingCalls} 次连续重复失败调用、${budgetExceededRuns} 次预算耗尽（budget_exceeded）。`,
+        ...affected,
+      ],
+      suspectedCodeLocations: [
+        'packages/coding-agent/src/loop-guard-plugin.ts',
+        'packages/coding-agent/src/instructions.ts',
+      ],
+      recommendation: '分析对应任务的 rawLog 与 loopGuardInterventions，优化工具错误提示的 actionable guidance（如直接返回上下文行号或约束说明），防止模型在无效假设上反复重试。',
+    });
+  }
+
+  // 9. Model retry / transport resilience overhead
+  const totalRetries = alphaRecords.reduce((s, r) => s + (r.run.telemetry?.retryCount ?? 0), 0);
+  if (totalRetries > 0) {
+    const retryTasks = alphaRecords
+      .filter(r => (r.run.telemetry?.retryCount ?? 0) > 0)
+      .map(r => `${r.taskId}: retries=${r.run.telemetry?.retryCount ?? 0}, avgTTFT=${r.run.telemetry?.avgFirstTextMs ?? 'N/A'}ms`);
+    findings.push({
+      id: 'ALPHA-MODEL-RETRIES',
+      severity: totalRetries >= 3 ? 'P1' : 'P2',
+      category: 'reliability',
+      title: `模型请求出现 ${totalRetries} 次重试，拖慢端到端时延`,
+      evidence: retryTasks,
+      suspectedCodeLocations: [
+        'packages/adk/src/core/internal/run.ts',
+        'packages/provider/src/http.ts',
+      ],
+      recommendation: '检查 trace 详情中的 model.retry 错误码与退避延迟，区分上游限流与请求体超限/超时问题。',
     });
   }
 

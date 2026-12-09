@@ -86,3 +86,32 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --bun run --cwd apps/alphacode-app-server test` — PASS (171/171 tests across 33 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/traces.test.tsx test/app.test.tsx test/session-chat.test.tsx` — PASS (41/41 tests across 3 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/traces.test.tsx test/i18n.test.tsx` — PASS (9/9 tests across 2 files)
+
+---
+
+## 2026-12-10 00:29 (Asia/Shanghai) — Eval: Loop-Guard / Cache-Hit / TTFT Telemetry & Baseline-vs-Candidate Regression Gate
+
+- **Direction / Category**: Eval & Benchmarking (`@alpha/harness-eval`) — rotated away from `@alpha/coding-agent` (Run 1), `@alpha/adk-context` / Web & CLI UX (Run 2), and `@alpha/adk-trace` / Trace Inspector (Run 3).
+- **External Inspiration (X / Trending Open-Source Agents)**:
+  - **Meta-Harness / Harbor / SWE-bench CI Regression Gates**: Automated baseline-vs-candidate comparison (`compareEvalReports` + `harness-eval compare --fail-on-regression`) to catch `PASS -> FAIL` regressions, token blowups, and new P0 findings before shipping harness or prompt edits.
+  - **Doom-Loop & Trajectory Efficiency Grading (OpenCode / Cline / Laminar / Freehand)**: Grading not only final test pass/fail, but also runtime `loopGuard` interventions, consecutive repeated failing tool calls, model retry overhead, TTFT (`avgFirstTextMs`), and prompt-cache hit rates.
+- **Bundled Changes**:
+  - **Contracts & Friction Grader** ([`packages/harness-eval/src/contracts.ts`](../packages/harness-eval/src/contracts.ts), [`packages/harness-eval/src/graders/friction.ts`](../packages/harness-eval/src/graders/friction.ts)):
+    - Added `LoopGuardTelemetry`, `RunTelemetry` (`retryCount`, `avgFirstTextMs`, `cacheHitRate`, `loopGuard`), and comparison report contracts (`EvalComparisonReport`, `CompareReportsOptions`, `HarnessComparisonDelta`, `TaskComparisonEntry`).
+    - Extended `FrictionMetrics` and `analyzeFriction` with `loopGuardBlocks` (`LOOP_GUARD_BLOCKED`) and cross-harness `repeatedFailingCalls` (consecutive identical failing tool calls).
+  - **Alpha SDK Adapter Telemetry & Bugfix** ([`packages/harness-eval/src/adapters/alpha-sdk.ts`](../packages/harness-eval/src/adapters/alpha-sdk.ts)):
+    - Wired `createCodingAgent`'s `loopGuard.onIntervention` into `alpha-sdk` telemetry (`repeatedCallNudges`, `repeatedCallBlocks`, `errorStreakNudges`, `budgetWarnings`) and exported `loopGuardInterventions` in `rawLog`.
+    - Extracted `retryCount`, `avgFirstTextMs`, and `cacheHitRate` from `@alpha/adk-trace` snapshots.
+    - Fixed `extractAlphaToolEvents` overriding `LOOP_GUARD_BLOCKED` with `'DENIED'` on `execution === 'denied'`, and mapped ADK `result.status === 'limited'` accurately to `'budget_exceeded'`.
+  - **Diagnostics & Markdown Reporting** ([`packages/harness-eval/src/report/diagnose.ts`](../packages/harness-eval/src/report/diagnose.ts), [`packages/harness-eval/src/report/markdown.ts`](../packages/harness-eval/src/report/markdown.ts)):
+    - Extended `HarnessAggregate` with `budgetExceededRuns`, `avgCacheHitRate`, `totalRetries`, `avgFirstTextMs`, `totalLoopGuardBlocks`, and `totalRepeatedFailingCalls`.
+    - Added `ALPHA-DOOM-LOOP`, `ALPHA-MODEL-RETRIES`, and `ALPHA-LOW-CACHE-HIT` findings and surfaced Cache Hit %, Retries, TTFT, and Loop/Repeat-Fail columns in `renderMarkdownReport`.
+  - **Baseline-vs-Candidate Comparison & CLI** ([`packages/harness-eval/src/report/compare.ts`](../packages/harness-eval/src/report/compare.ts), [`packages/harness-eval/src/cli.ts`](../packages/harness-eval/src/cli.ts), [`packages/harness-eval/src/index.ts`](../packages/harness-eval/src/index.ts)):
+    - Added `compareEvalReports`, `renderComparisonMarkdown`, and the `harness-eval compare <baseline.json> <candidate.json>` CLI command (`--fail-on-regression`, `--max-pass-rate-drop`, `--max-token-regression`, `--allow-new-p0`, `--harness`, `--out-md`, `--json`).
+  - **Tests**: Added [`packages/harness-eval/test/compare.test.ts`](../packages/harness-eval/test/compare.test.ts) and extended [`packages/harness-eval/test/eval.test.ts`](../packages/harness-eval/test/eval.test.ts).
+- **Verification**:
+  - `bun --bun run nx run-many -t build,typecheck,lint,test -p @alpha/harness-eval --skip-nx-cache` — PASS (11/11 tasks)
+  - `bun --bun run --cwd packages/harness-eval lint` — PASS (0 errors, 0 warnings)
+  - `bun --bun run --cwd packages/harness-eval test ./test --timeout 30000` — PASS (19/19 tests, 116 assertions across 3 files)
+  - `bun --no-env-file --conditions=alpha-source packages/harness-eval/src/cli.ts mock-demo` — PASS (1/1 PASS, 70% cache hit, 0/0 loop/repeat-fail)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/harness-eval @alpha/coding-agent @alpha/adk-trace` — PASS (10/10 tasks)

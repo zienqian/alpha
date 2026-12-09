@@ -107,6 +107,20 @@ export interface VerificationResult {
   readonly diff: SandboxDiffSummary;
 }
 
+export interface LoopGuardTelemetry {
+  readonly repeatedCallNudges: number;
+  readonly repeatedCallBlocks: number;
+  readonly errorStreakNudges: number;
+  readonly budgetWarnings: number;
+}
+
+export interface RunTelemetry {
+  readonly retryCount?: number;
+  readonly avgFirstTextMs?: number | null;
+  readonly cacheHitRate?: number | null;
+  readonly loopGuard?: LoopGuardTelemetry;
+}
+
 export interface FrictionMetrics {
   readonly totalToolCalls: number;
   readonly readCalls: number;
@@ -121,6 +135,10 @@ export interface FrictionMetrics {
   readonly postCommandRereads: number;
   /** Tool calls that returned an error or were denied. */
   readonly toolErrors: number;
+  /** Tool calls hard-blocked by loop-guard (`LOOP_GUARD_BLOCKED`). */
+  readonly loopGuardBlocks: number;
+  /** Consecutive failing/denied calls with identical kind, targetPath, and command (cross-harness doom-loop signal). */
+  readonly repeatedFailingCalls: number;
   /** Breakdown of error codes (e.g. FILE_NOT_READ, TEXT_NOT_FOUND, RESULT_TOO_LARGE). */
   readonly errorCodeCounts: Readonly<Record<string, number>>;
   /** Shell commands used as fallback for search/mkdir/file-edit/file-read (rg, grep, mkdir, sed, cat, etc.). */
@@ -138,6 +156,7 @@ export interface HarnessRunOutput {
   readonly wallClockMs: number;
   readonly modelCalls: number;
   readonly usage: UsageMetrics;
+  readonly telemetry?: RunTelemetry;
   readonly toolEvents: readonly NormalizedToolEvent[];
   readonly finalMessage: string;
   readonly rawLog: string;
@@ -199,6 +218,7 @@ export interface HarnessAggregate {
   readonly model: string;
   readonly totalRuns: number;
   readonly passedRuns: number;
+  readonly budgetExceededRuns: number;
   readonly passRate: number;
   readonly avgWallClockMs: number;
   readonly avgModelCalls: number;
@@ -206,10 +226,15 @@ export interface HarnessAggregate {
   readonly totalInputTokens: number;
   readonly totalOutputTokens: number;
   readonly totalCacheReadTokens: number | null;
+  readonly avgCacheHitRate: number | null;
   readonly totalCostUsd: number | null;
+  readonly totalRetries: number;
+  readonly avgFirstTextMs: number | null;
   readonly totalRedundantReads: number;
   readonly totalPostCommandRereads: number;
   readonly totalToolErrors: number;
+  readonly totalLoopGuardBlocks: number;
+  readonly totalRepeatedFailingCalls: number;
   readonly totalShellFallbacks: number;
   readonly avgDiffLines: number;
 }
@@ -219,4 +244,83 @@ export interface EvalReport {
   readonly records: readonly EvalRecord[];
   readonly aggregates: readonly HarnessAggregate[];
   readonly findings: readonly EvolutionFinding[];
+}
+
+export type TaskTransitionKind =
+  | 'regression'
+  | 'fixed'
+  | 'unchanged_pass'
+  | 'unchanged_fail'
+  | 'added'
+  | 'removed';
+
+export interface TaskComparisonEntry {
+  readonly taskId: string;
+  readonly dimension: HarnessDimension;
+  readonly harness: string;
+  readonly model: string;
+  readonly transition: TaskTransitionKind;
+  readonly baselinePassed: boolean | null;
+  readonly candidatePassed: boolean | null;
+  readonly baselineStatus?: HarnessRunOutput['status'];
+  readonly candidateStatus?: HarnessRunOutput['status'];
+  readonly modelCallsDelta: number | null;
+  readonly toolCallsDelta: number | null;
+  readonly tokensDelta: number | null;
+  readonly toolErrorsDelta: number | null;
+  readonly redundantReadsDelta: number | null;
+  readonly wallClockMsDelta: number | null;
+}
+
+export interface HarnessComparisonDelta {
+  readonly harness: string;
+  readonly model: string;
+  readonly baselineRuns: number;
+  readonly candidateRuns: number;
+  readonly passRateDelta: number;
+  readonly avgModelCallsDelta: number;
+  readonly avgToolCallsDelta: number;
+  readonly totalTokensDelta: number;
+  readonly totalTokensDeltaPct: number | null;
+  readonly cacheHitRateDelta: number | null;
+  readonly avgFirstTextMsDelta: number | null;
+  readonly retriesDelta: number;
+  readonly toolErrorsDelta: number;
+  readonly redundantReadsDelta: number;
+  readonly loopGuardBlocksDelta: number;
+  readonly repeatedFailingCallsDelta: number;
+  readonly avgWallClockMsDelta: number;
+}
+
+export interface CompareReportsOptions {
+  /** Optional harness filter (e.g. 'alpha-sdk') if reports contain multiple harnesses. */
+  readonly harness?: string;
+  /** Maximum allowed pass-rate drop (0..1) before failing regression gate. Default: 0. */
+  readonly maxPassRateDrop?: number;
+  /** Maximum allowed relative total-token increase (e.g. 0.25 for +25%) before failing gate. */
+  readonly maxTokenRegressionPct?: number;
+  /** Fail gate if any individual task transitions from PASS to FAIL. Default: true. */
+  readonly failOnTaskRegression?: boolean;
+  /** Fail gate if candidate introduces new P0 findings absent in baseline. Default: true. */
+  readonly failOnNewP0Findings?: boolean;
+}
+
+export interface EvalComparisonReport {
+  readonly generatedAt: string;
+  readonly gate: {
+    readonly passed: boolean;
+    readonly failures: readonly string[];
+  };
+  readonly summary: {
+    readonly regressions: number;
+    readonly fixed: number;
+    readonly unchangedPass: number;
+    readonly unchangedFail: number;
+    readonly added: number;
+    readonly removed: number;
+    readonly newFindings: readonly string[];
+    readonly resolvedFindings: readonly string[];
+  };
+  readonly harnessDeltas: readonly HarnessComparisonDelta[];
+  readonly taskTransitions: readonly TaskComparisonEntry[];
 }

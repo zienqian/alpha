@@ -1,4 +1,5 @@
 import type { EvalReport } from '../contracts';
+import { computeRecordCacheHitRate } from './diagnose';
 
 function pct(value: number): string {
   return `${Math.round(value * 100)}%`;
@@ -14,15 +15,19 @@ export function renderMarkdownReport(report: EvalReport): string {
   // 1. Scorecard
   lines.push('## 1. Harness Scorecard');
   lines.push('');
-  lines.push('| Harness | Model | Pass | Avg Calls | Avg Tools | Input / Output Tokens | Cache Read | Redundant Reads (Post-Cmd) | Tool Errors | Shell Fallbacks | Avg Latency |');
-  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| Harness | Model | Pass | Avg Calls | Avg Tools | Input / Output Tokens | Cache Read (Hit%) | Retries | Avg TTFT | Redundant Reads (Post-Cmd) | Tool Errors | Loop/Repeat-Fail | Shell Fallbacks | Avg Latency |');
+  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const agg of report.aggregates) {
-    const cacheStr = agg.totalCacheReadTokens === null ? 'N/A' : String(agg.totalCacheReadTokens);
+    const cacheStr = agg.totalCacheReadTokens === null
+      ? 'N/A'
+      : `${agg.totalCacheReadTokens}${agg.avgCacheHitRate !== null ? ` (${pct(agg.avgCacheHitRate)})` : ''}`;
     const callsStr = agg.avgModelCalls === 0 && agg.avgToolCalls > 0 ? 'N/A' : String(agg.avgModelCalls);
+    const ttftStr = agg.avgFirstTextMs === null ? '-' : `${agg.avgFirstTextMs} ms`;
+    const loopStr = `${agg.totalLoopGuardBlocks}/${agg.totalRepeatedFailingCalls}`;
     lines.push(
       `| ${agg.harness} | ${agg.model} | ${agg.passedRuns}/${agg.totalRuns} (${pct(agg.passRate)}) | ${callsStr} | ${agg.avgToolCalls}`
-      + ` | ${agg.totalInputTokens} / ${agg.totalOutputTokens} | ${cacheStr}`
-      + ` | ${agg.totalRedundantReads} (${agg.totalPostCommandRereads}) | ${agg.totalToolErrors} | ${agg.totalShellFallbacks} | ${agg.avgWallClockMs} ms |`,
+      + ` | ${agg.totalInputTokens} / ${agg.totalOutputTokens} | ${cacheStr} | ${agg.totalRetries} | ${ttftStr}`
+      + ` | ${agg.totalRedundantReads} (${agg.totalPostCommandRereads}) | ${agg.totalToolErrors} | ${loopStr} | ${agg.totalShellFallbacks} | ${agg.avgWallClockMs} ms |`,
     );
   }
   lines.push('');
@@ -30,16 +35,22 @@ export function renderMarkdownReport(report: EvalReport): string {
   // 2. Task Matrix
   lines.push('## 2. Task-by-Task Results');
   lines.push('');
-  lines.push('| Task | Dimension | Harness | Status | Calls | Tools | Errors | Rereads | Shell Fallback | Tokens (In/Out) | Time |');
-  lines.push('| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| Task | Dimension | Harness | Status | Calls | Tools | Errors | Loop | Rereads | Shell Fallback | Tokens (In/Out) | Cache% | Retries/TTFT | Time |');
+  lines.push('| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const rec of report.records) {
     const harnessLabel = rec.run.adapterVariant ? `${rec.run.harness}:${rec.run.adapterVariant}` : rec.run.harness;
     const badge = rec.verification.passed ? 'PASS' : `FAIL (${rec.run.status})`;
     const callsStr = rec.run.modelCalls === 0 && rec.friction.totalToolCalls > 0 ? 'N/A' : String(rec.run.modelCalls);
     const tokStr = `${rec.run.usage.inputTokens ?? '-'} / ${rec.run.usage.outputTokens ?? '-'}`;
+    const cacheHit = computeRecordCacheHitRate(rec);
+    const cacheStr = cacheHit === null ? '-' : pct(cacheHit);
+    const retryCount = rec.run.telemetry?.retryCount ?? 0;
+    const ttft = rec.run.telemetry?.avgFirstTextMs;
+    const retryTtftStr = ttft !== undefined && ttft !== null ? `${retryCount}/${ttft}ms` : String(retryCount);
+    const loopCount = `${rec.friction.loopGuardBlocks ?? 0}/${rec.friction.repeatedFailingCalls ?? 0}`;
     lines.push(
       `| ${rec.taskId} | ${rec.dimension} | ${harnessLabel} | ${badge} | ${callsStr} | ${rec.friction.totalToolCalls}`
-      + ` | ${rec.friction.toolErrors} | ${rec.friction.redundantReads} | ${rec.friction.shellFallbacks.length} | ${tokStr} | ${rec.run.wallClockMs} ms |`,
+      + ` | ${rec.friction.toolErrors} | ${loopCount} | ${rec.friction.redundantReads} | ${rec.friction.shellFallbacks.length} | ${tokStr} | ${cacheStr} | ${retryTtftStr} | ${rec.run.wallClockMs} ms |`,
     );
   }
   lines.push('');

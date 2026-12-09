@@ -11,9 +11,18 @@ import {
   readFileTool,
   runCommandTool,
   type CodingContext,
+  type LoopGuardIntervention,
+  type LoopGuardOptions,
 } from '@alpha/coding-agent';
 import { createProvider, type Credential, type LanguageModel, type ThinkingLevel } from '@alpha/provider';
-import type { HarnessAdapter, HarnessRunContext, HarnessRunOutput, NormalizedToolEvent, NormalizedToolKind } from '../contracts';
+import type {
+  HarnessAdapter,
+  HarnessRunContext,
+  HarnessRunOutput,
+  LoopGuardTelemetry,
+  NormalizedToolEvent,
+  NormalizedToolKind,
+} from '../contracts';
 
 export type AlphaProviderAdapterKind = 'openai-responses' | 'openai-completions' | 'anthropic-messages';
 
@@ -35,6 +44,7 @@ export interface AlphaSdkAdapterOptions {
   readonly thinkingLevel?: ThinkingLevel;
   readonly maxModelCalls?: number | null;
   readonly maxToolCalls?: number | null;
+  readonly loopGuard?: false | LoopGuardOptions;
 }
 
 function mapAlphaToolKind(name: string): NormalizedToolKind {
@@ -79,6 +89,14 @@ export function extractAlphaToolEvents(messages: readonly Message[], durationByC
         if (res.execution === 'denied') {
           status = 'denied';
           errorCode = 'DENIED';
+          try {
+            const parsed = JSON.parse(res.content) as { ok?: boolean; code?: string };
+            if (parsed && typeof parsed === 'object' && parsed.ok === false && typeof parsed.code === 'string') {
+              errorCode = parsed.code;
+            }
+          } catch {
+            // Keep default DENIED code when content is not structured JSON.
+          }
         } else if (res.execution === 'failed' || res.execution === 'outcome_unknown') {
           status = 'error';
           errorCode = res.execution.toUpperCase();
@@ -218,6 +236,13 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         auto: true,
       });
 
+      const loopGuardInterventions: LoopGuardIntervention[] = [];
+      let repeatedCallNudges = 0;
+      let repeatedCallBlocks = 0;
+      let errorStreakNudges = 0;
+      let budgetWarnings = 0;
+      const userLoopGuard = options.loopGuard;
+
       const model = buildLanguageModel(options);
       const agent = await createCodingAgent({
         model,
@@ -233,6 +258,19 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
           maxModelCalls: options.maxModelCalls ?? 32,
           maxToolCalls: options.maxToolCalls ?? 80,
         },
+        loopGuard: userLoopGuard === false
+          ? false
+          : {
+            ...userLoopGuard,
+            onIntervention(event) {
+              loopGuardInterventions.push(event);
+              if (event.kind === 'repeated_call_nudge') repeatedCallNudges++;
+              else if (event.kind === 'repeated_call_blocked') repeatedCallBlocks++;
+              else if (event.kind === 'error_streak_nudge') errorStreakNudges++;
+              else if (event.kind === 'budget_warning') budgetWarnings++;
+              try { userLoopGuard?.onIntervention?.(event); } catch { /* observer error */ }
+            },
+          },
         policy: { decide: () => 'allow' },
         plugins: [
           contextManager.plugin<CodingContext<undefined>>(),
@@ -277,7 +315,11 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
             totalCacheWrite += result.usage.cacheWriteTokens;
           }
           if (result.status !== 'completed') {
-            status = controller.signal.aborted ? 'timeout' : 'failed';
+            status = controller.signal.aborted
+              ? 'timeout'
+              : result.status === 'limited'
+                ? 'budget_exceeded'
+                : 'failed';
             errorText = result.status === 'failed'
               ? `${result.error.code}: ${result.error.message}`
               : `${result.status}${result.reason ? `: ${result.reason}` : ''}`;
@@ -295,22 +337,43 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
 
       const page = await traceStore.list(scope, { limit: 100 });
       const traceSnapshots = [];
+      let totalRetries = 0;
+      const firstTextSamples: number[] = [];
       for (const item of page.items) {
         const snap = await traceStore.read(scope, item.traceId);
         if (!snap) continue;
         traceSnapshots.push(snap);
         totalModelCalls += snap.summary.totalModelCalls;
+        const spanRetries = snap.spans.reduce((acc, s) => acc + (s.retryCount ?? 0), 0);
+        totalRetries += snap.summary.retryCount ?? spanRetries;
         for (const span of snap.spans) {
           if (span.kind === 'tool' && span.callId && span.durationMs !== null) {
             durationByCallId.set(span.callId, span.durationMs);
           }
+          if (span.kind === 'model' && typeof span.firstTextMs === 'number') {
+            firstTextSamples.push(span.firstTextMs);
+          }
         }
       }
+
+      const avgFirstTextMs = firstTextSamples.length > 0
+        ? Math.round(firstTextSamples.reduce((a, b) => a + b, 0) / firstTextSamples.length)
+        : null;
+      const cacheHitRate = hasCacheRead && totalInput > 0
+        ? Math.min(1, Math.max(0, totalCacheRead / totalInput))
+        : null;
+      const loopGuard: LoopGuardTelemetry = {
+        repeatedCallNudges,
+        repeatedCallBlocks,
+        errorStreakNudges,
+        budgetWarnings,
+      };
 
       const toolEvents = extractAlphaToolEvents(agent.state.messages, durationByCallId);
       const rawLog = JSON.stringify({
         messages: agent.state.messages,
         traces: traceSnapshots.map(s => s.summary),
+        ...(loopGuardInterventions.length > 0 ? { loopGuardInterventions } : {}),
       }, null, 2);
 
       await agent.close();
@@ -332,6 +395,12 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
             ...(hasCacheWrite ? { cacheWriteTokens: totalCacheWrite } : {}),
           }
           : {},
+        telemetry: {
+          retryCount: totalRetries,
+          avgFirstTextMs,
+          cacheHitRate,
+          loopGuard,
+        },
         toolEvents,
         finalMessage,
         rawLog,

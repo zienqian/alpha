@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { BudgetLimits, HarnessAdapter, TaskTier } from './contracts';
 import { createAlphaCliAdapter } from './adapters/alpha-cli';
@@ -7,6 +7,7 @@ import { createClaudeCliAdapter } from './adapters/claude-cli';
 import { createCodexCliAdapter } from './adapters/codex-cli';
 import { createAlphaMockAdapter } from './adapters/mock';
 import { createDiskCache } from './budget';
+import { compareEvalReports, renderComparisonMarkdown, type ComparableReportInput } from './report/compare';
 import { buildEvalReport } from './report/diagnose';
 import { renderMarkdownReport } from './report/markdown';
 import { runEvalSuite } from './runner';
@@ -17,7 +18,7 @@ import { loadSweBenchInstances } from './swebench/loader';
 import { runSweBenchSuite } from './swebench/runner';
 
 interface ParsedOptions {
-  command: 'list' | 'doctor' | 'run' | 'mock-demo' | 'swebench' | 'help';
+  command: 'list' | 'doctor' | 'run' | 'mock-demo' | 'swebench' | 'compare' | 'help';
   subcommand?: string;
   tier: TaskTier | 'all';
   tasks: string[];
@@ -44,6 +45,14 @@ interface ParsedOptions {
   maxUsd?: number;
   timeoutMs: number;
   outDir: string;
+  compareFiles: string[];
+  compareHarness?: string;
+  failOnRegression: boolean;
+  maxPassRateDrop?: number;
+  maxTokenRegressionPct?: number;
+  allowNewP0: boolean;
+  outMd?: string;
+  json: boolean;
 }
 
 function parseArgs(argv: readonly string[]): ParsedOptions {
@@ -65,11 +74,23 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     ids: [],
     timeoutMs: 120_000,
     outDir: resolve(process.cwd(), '.eval-results'),
+    compareFiles: [],
+    failOnRegression: false,
+    allowNewP0: false,
+    json: false,
   };
 
   let idx = 0;
   const first = argv[0];
-  if (first === 'list' || first === 'doctor' || first === 'run' || first === 'mock-demo' || first === 'swebench' || first === 'help') {
+  if (
+    first === 'list'
+    || first === 'doctor'
+    || first === 'run'
+    || first === 'mock-demo'
+    || first === 'swebench'
+    || first === 'compare'
+    || first === 'help'
+  ) {
     opts.command = first;
     idx = 1;
     if (first === 'swebench' && argv[1] && !argv[1].startsWith('-')) {
@@ -85,6 +106,7 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     if (arg === '--tier') opts.tier = next() as TaskTier | 'all';
     else if (arg === '--tasks') opts.tasks = next().split(',').map(s => s.trim()).filter(Boolean);
     else if (arg === '--harnesses') opts.harnesses = next().split(',').map(s => s.trim()).filter(Boolean);
+    else if (arg === '--harness') opts.compareHarness = next();
     else if (arg === '--model' || arg === '-m') opts.model = next();
     else if (arg === '--alpha-model') opts.alphaModel = next();
     else if (arg === '--alpha-adapter') opts.alphaAdapter = next() as AlphaProviderAdapterKind;
@@ -108,7 +130,14 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     else if (arg === '--max-usd') opts.maxUsd = Number(next()) || undefined;
     else if (arg === '--timeout-ms') opts.timeoutMs = Number(next()) || 120_000;
     else if (arg === '--out') opts.outDir = resolve(process.cwd(), next());
+    else if (arg === '--fail-on-regression') opts.failOnRegression = true;
+    else if (arg === '--max-pass-rate-drop') opts.maxPassRateDrop = Number(next());
+    else if (arg === '--max-token-regression') opts.maxTokenRegressionPct = Number(next());
+    else if (arg === '--allow-new-p0') opts.allowNewP0 = true;
+    else if (arg === '--out-md') opts.outMd = resolve(process.cwd(), next());
+    else if (arg === '--json') opts.json = true;
     else if (arg === '-h' || arg === '--help') opts.command = 'help';
+    else if (opts.command === 'compare' && !arg.startsWith('-')) opts.compareFiles.push(resolve(process.cwd(), arg));
   }
   return opts;
 }
@@ -163,6 +192,7 @@ function printHelp(): void {
     '  doctor                   Check available harnesses & CLIs (0 tokens)',
     '  mock-demo                Run a 0-token demonstration against the REAL AlphaCode harness',
     '  run                      Plan (dry-run by default) or execute (--execute) a paired eval run',
+    '  compare <base> <cand>    Compare two report.json files for pass/token/friction regressions',
     '  swebench pool            List all 20 curated open-source SWE-bench pool instances (4 categories x 5)',
     '  swebench sample          Preview a stratified random sample from the pool (0 tokens, prints --seed)',
     '  swebench run             Plan (dry-run) or execute (--execute) sampled open-source SWE-bench tasks',
@@ -190,6 +220,15 @@ function printHelp(): void {
     '  --max-usd <amount>              Hard cap on reported USD cost',
     '  --no-cache                      Ignore cached run records',
     '  --out <dir>                     Output directory (default: .eval-results)',
+    '',
+    'Flags for `compare <baseline.json> <candidate.json>`:',
+    '  --harness <name>                Filter both reports to one harness',
+    '  --fail-on-regression            Exit non-zero if the regression gate fails',
+    '  --max-pass-rate-drop <ratio>    Allowed pass-rate drop (default: 0)',
+    '  --max-token-regression <ratio>  Max allowed relative token increase (e.g. 0.25)',
+    '  --allow-new-p0                  Do not fail gate on new P0 findings',
+    '  --out-md <file>                 Write Markdown comparison report to a file',
+    '  --json                          Print JSON comparison report instead of Markdown',
   ].join('\n'));
 }
 
@@ -307,6 +346,39 @@ async function main(): Promise<void> {
 
   if (opts.command === 'mock-demo') {
     await runMockDemo(opts.outDir);
+    return;
+  }
+
+  if (opts.command === 'compare') {
+    const [basePath, candPath] = opts.compareFiles;
+    if (!basePath || !candPath) {
+      throw new Error('Usage: harness-eval compare <baseline.json> <candidate.json> [--fail-on-regression]');
+    }
+    const [baseRaw, candRaw] = await Promise.all([readFile(basePath, 'utf8'), readFile(candPath, 'utf8')]);
+    const baseline = JSON.parse(baseRaw) as ComparableReportInput;
+    const candidate = JSON.parse(candRaw) as ComparableReportInput;
+    if (!Array.isArray(baseline?.records) || !Array.isArray(candidate?.records)) {
+      throw new Error('Both baseline and candidate JSON files must contain a `records` array.');
+    }
+    const comparison = compareEvalReports(baseline, candidate, {
+      harness: opts.compareHarness,
+      ...(opts.maxPassRateDrop !== undefined && Number.isFinite(opts.maxPassRateDrop)
+        ? { maxPassRateDrop: opts.maxPassRateDrop }
+        : {}),
+      ...(opts.maxTokenRegressionPct !== undefined && Number.isFinite(opts.maxTokenRegressionPct)
+        ? { maxTokenRegressionPct: opts.maxTokenRegressionPct }
+        : {}),
+      failOnNewP0Findings: !opts.allowNewP0,
+    });
+    const markdown = renderComparisonMarkdown(comparison);
+    if (opts.outMd) {
+      await mkdir(dirname(opts.outMd), { recursive: true });
+      await writeFile(opts.outMd, markdown, 'utf8');
+    }
+    console.log(opts.json ? JSON.stringify(comparison, null, 2) : markdown);
+    if (opts.failOnRegression && !comparison.gate.passed) {
+      process.exitCode = 1;
+    }
     return;
   }
 

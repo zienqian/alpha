@@ -10,7 +10,8 @@ export { createClaudeCliAdapter, parseClaudeStreamJson, type ClaudeCliAdapterOpt
 export { createAlphaMockAdapter, createScriptedModel, type MockStep } from './adapters/mock';
 export { EVAL_TASKS, selectTasks } from './tasks/suite';
 export { runEvalSuite, type RunSuiteOptions, type RunSuiteOutput, type DryRunPlanItem } from './runner';
-export { aggregateRecords, buildEvalReport, diagnoseHarnessEvolution } from './report/diagnose';
+export { aggregateRecords, buildEvalReport, computeRecordCacheHitRate, diagnoseHarnessEvolution } from './report/diagnose';
+export { compareEvalReports, renderComparisonMarkdown, type ComparableReportInput } from './report/compare';
 export { renderMarkdownReport } from './report/markdown';
 export { SWEBENCH_POOL, type SweBenchCategory, type SweBenchDatasetName, type SweBenchPoolEntry, type SweBenchInstance, type SweBenchPrediction } from './swebench/pool';
 export { createSeededRng, sampleSweBenchPool, type SamplePoolOptions, type SamplePoolResult } from './swebench/sampler';
