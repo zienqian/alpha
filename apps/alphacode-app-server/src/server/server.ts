@@ -14,7 +14,7 @@ import { createSecurity, fail, jsonBody, requiredString, secret } from "./securi
 import { createSkillRoutes } from "./skills";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
 import { sessionFile } from "./files";
-import { readWorkspaceGitSnapshot } from "./git";
+import { applyWorkspaceGitFileAction, readWorkspaceGitSnapshot } from "./git";
 import { artifactDocument, artifactForPath, documentWrites } from './artifacts';
 import { documentResponse } from "./document-response";
 import {
@@ -545,25 +545,43 @@ export async function startServer(options: ServerOptions) {
         }
         return sessionFile(config.workspaceRoot, url);
       }
-      const projectGitMatch = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
+      const projectGitMatch = /^\/api\/projects\/([^/]+)\/git(?:\/(action))?$/.exec(path);
       if (projectGitMatch?.[1]) {
-        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
         const projectId = decodeURIComponent(projectGitMatch[1]);
+        const gitAction = projectGitMatch[2];
         if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
         const config = registry.configs.get(projectId);
         if (!config) return fail(404, "PROJECT_NOT_FOUND");
-        return Response.json(await readWorkspaceGitSnapshot(config.workspaceRoot));
+        if (!gitAction) {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          return Response.json(await readWorkspaceGitSnapshot(config.workspaceRoot));
+        }
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        const body = await jsonBody(request);
+        return Response.json(await applyWorkspaceGitFileAction(config.workspaceRoot, {
+          action: body.action,
+          path: body.path,
+        }));
       }
-      const sessionGitMatch = /^\/api\/sessions\/([^/]+)\/git$/.exec(path);
+      const sessionGitMatch = /^\/api\/sessions\/([^/]+)\/git(?:\/(action))?$/.exec(path);
       if (sessionGitMatch?.[1]) {
-        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
         const id = decodeURIComponent(sessionGitMatch[1]);
+        const gitAction = sessionGitMatch[2];
         const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
         const projectId = entry?.projectId ?? saved?.projectId;
         const workspaceRoot = entry?.chat.workspaceRoot ?? saved?.config.workspaceRoot;
         if (!projectId || !workspaceRoot) return fail(404, "SESSION_NOT_FOUND");
         if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
-        return Response.json(await readWorkspaceGitSnapshot(workspaceRoot));
+        if (!gitAction) {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          return Response.json(await readWorkspaceGitSnapshot(workspaceRoot));
+        }
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        const body = await jsonBody(request);
+        return Response.json(await applyWorkspaceGitFileAction(workspaceRoot, {
+          action: body.action,
+          path: body.path,
+        }));
       }
       const projectMatch = /^\/api\/projects\/([^/]+)$/.exec(path);
       if (projectMatch?.[1]) {

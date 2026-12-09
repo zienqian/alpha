@@ -179,3 +179,32 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --cwd apps/alphacode-app-server test` — PASS (174/174 tests, 1599 assertions across 32 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/slash-palette.test.tsx test/i18n.test.tsx` — PASS (7/7 tests across 2 files)
   - `bun --cwd apps/alphacode test` — 73/74 pass across 19 files (only pre-existing `launcher.test.ts` fails under Windows `zh-CN` locale expecting `"Set ADK_MODEL"`)
+
+
+---
+
+## 2026-12-10 01:32 (Asia/Shanghai) — Workspace Code Review UX & Git Actions: Interactive Diff Review Workbench
+
+- **Direction / Category**: Workspace Code Review UX & Git File Actions (`@alpha/alphacode-app-server`, `@alpha/alphacode-web`, i18n) — rotated away from Agent Harness (`@alpha/coding-agent`), Context Engineering (`/compact`), Observability/Trace Inspector, Eval (`@alpha/harness-eval`), Provider Transport, and Memory Engine (`@alpha/adk-memory`).
+- **External Inspiration (X / Trending Open-Source Agents)**:
+  - **"Implementation Sandwich" Right-Side Review Loop (Cursor / Codex App / Claude Code Diff Sidebar)**: Shifting human review from read-only raw patches to an actionable review workbench where developers filter changed files, inspect dual-column line numbers and status semantics, stage/unstage or safely discard individual files, and send a specific file back into chat for targeted fixes.
+  - **Safe Destructive Confirmation & Accessibility Polish (`better-ui`, `better-accessibility`, `better-writing`)**: Non-nested semantic `<article>` file cards, color+glyph+badge status indicators (WCAG 1.4.1), inline explicit confirmation before discarding uncommitted edits or deleting untracked files, and persistent `role="status"` live announcements.
+- **Bundled Changes**:
+  - **Server Git File Actions & Path Safety** ([`apps/alphacode-app-server/src/server/git.ts`](../apps/alphacode-app-server/src/server/git.ts), [`apps/alphacode-app-server/src/server/server.ts`](../apps/alphacode-app-server/src/server/server.ts)):
+    - Added `GitFileAction` (`stage` | `unstage` | `discard`), `GitActionError`, strict relative path validation (blocking path traversal, absolute paths, NUL/newlines, `.git/**`, and non-repo roots), and `applyWorkspaceGitFileAction` returning the refreshed `WorkspaceGitSnapshot`.
+    - Handled edge cases across tracked modifications, staged-new files (`git rm -f`), initial repositories without `HEAD` (`git rm --cached`), and untracked files (safe `lstat` non-directory check before removal).
+    - Exposed `POST /api/projects/:id/git/action` and `POST /api/sessions/:id/git/action` with existing project-busy and scope checks.
+  - **Unified Diff Parser & Syntax Highlighting** ([`apps/alphacode-web/src/features/sessions/diff-utils.ts`](../apps/alphacode-web/src/features/sessions/diff-utils.ts), [`apps/alphacode-web/src/features/sessions/workspace-diff.css`](../apps/alphacode-web/src/features/sessions/workspace-diff.css), [`apps/alphacode-web/src/features/sessions/git-api.ts`](../apps/alphacode-web/src/features/sessions/git-api.ts)):
+    - Added `parseUnifiedDiff` computing exact old/new line numbers per hunk, cleanly stripping repeated `diff --git` headers when staged and unstaged diffs are concatenated, and applying `lowlight` syntax highlighting for context lines via shared OKLCH token styles.
+    - Added `filterChangedFiles`, `countGitFileBuckets`, `statusBadgeLetter`, and client API `applyWorkspaceGitFileAction`.
+  - **Interactive Web Diff Review Workbench & i18n** ([`apps/alphacode-web/src/features/sessions/workspace-diff-sheet.tsx`](../apps/alphacode-web/src/features/sessions/workspace-diff-sheet.tsx), [`apps/alphacode-web/src/i18n/locales/en/sessions.json`](../apps/alphacode-web/src/i18n/locales/en/sessions.json), [`apps/alphacode-web/src/i18n/locales/zh-CN/sessions.json`](../apps/alphacode-web/src/i18n/locales/zh-CN/sessions.json), [`apps/alphacode-web/src/i18n/resources.d.ts`](../apps/alphacode-web/src/i18n/resources.d.ts), [`apps/alphacode-web/src/i18n/review.json`](../apps/alphacode-web/src/i18n/review.json)):
+    - Added file path search filter with empty-filter recovery, `All / Staged / Unstaged` bucket tabs with counts, and header `Expand all / Collapse all` toggle.
+    - Upgraded file diff cards to semantic `<article aria-label={path}>` regions with status letters (`M`/`A`/`D`/`R`/`U`), `Staged` badges, dual-column `tabular-nums` line-number gutters, per-file `Stage` / `Unstage`, `Ask AlphaCode` (injects file reference into current session draft and focuses composer), `Copy path`, and inline two-step `Discard` confirmation (`Escape` to cancel).
+    - Fixed stale `notGitRepoHint` copy in both `en` and `zh-CN` catalogs to accurately reference `/init`.
+  - **Tests**: Extended [`apps/alphacode-app-server/test/git-snapshot.test.ts`](../apps/alphacode-app-server/test/git-snapshot.test.ts), [`apps/alphacode-web/test/fixtures/session-api.ts`](../apps/alphacode-web/test/fixtures/session-api.ts), and [`apps/alphacode-web/test/workspace-diff-sheet.test.tsx`](../apps/alphacode-web/test/workspace-diff-sheet.test.tsx), and added [`apps/alphacode-web/test/diff-utils.test.ts`](../apps/alphacode-web/test/diff-utils.test.ts).
+- **Verification**:
+  - `bun run i18n:check` — PASS (0 errors)
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server @alpha/alphacode-web --skip-nx-cache` — PASS (14/14 tasks)
+  - `bun --bun run nx run-many -t typecheck -p @alpha/alphacode-app alphacode-vscode @alpha/alphacode` — PASS (13/13 tasks)
+  - `bun test apps/alphacode-app-server/test/git-snapshot.test.ts` — PASS (4/4 tests, 39 assertions; full `alphacode-app-server` suite 175/175 other tests passed alongside)
+  - `bun --bun run --cwd apps/alphacode-web vitest run test/diff-utils.test.ts test/workspace-diff-sheet.test.tsx test/i18n.test.tsx test/app.test.tsx test/session-chat.test.tsx` — PASS (46/46 tests across 5 files)

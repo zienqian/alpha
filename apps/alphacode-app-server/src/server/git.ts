@@ -1,7 +1,13 @@
-import { readFile, stat } from "node:fs/promises";
-import { resolve, sep } from "node:path";
+import { lstat, readFile, rm, stat } from "node:fs/promises";
+import { isAbsolute, posix, resolve, sep } from "node:path";
 
 export type GitFileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "copied" | "unmerged";
+export type GitFileAction = "stage" | "unstage" | "discard";
+
+export interface GitFileActionInput {
+  readonly action: GitFileAction;
+  readonly path: string;
+}
 
 export interface GitChangedFile {
   path: string;
@@ -26,29 +32,47 @@ export interface WorkspaceGitSnapshot {
   truncated: boolean;
 }
 
+export class GitActionError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message?: string) {
+    super(message ?? code);
+    this.name = "GitActionError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const VALID_GIT_ACTIONS = new Set<string>(["stage", "unstage", "discard"]);
+
 const MAX_FILES = 60;
 const MAX_LINES_PER_FILE = 400;
 const MAX_UNTRACKED_BYTES = 48 * 1024;
 const GIT_TIMEOUT_MS = 8_000;
 
-async function runGit(args: readonly string[], cwd: string): Promise<{ code: number; stdout: string }> {
+async function runGit(args: readonly string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
     const proc = Bun.spawn(["git", "-c", "core.quotepath=false", ...args], {
       cwd,
       stdout: "pipe",
-      stderr: "ignore",
+      stderr: "pipe",
     });
     const timer = setTimeout(() => {
       try { proc.kill(); } catch { /* ignore */ }
     }, GIT_TIMEOUT_MS);
     try {
-      const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      return { code, stdout };
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      return { code, stdout, stderr };
     } finally {
       clearTimeout(timer);
     }
   } catch {
-    return { code: 127, stdout: "" };
+    return { code: 127, stdout: "", stderr: "" };
   }
 }
 
@@ -253,4 +277,114 @@ export async function readWorkspaceGitSnapshot(workspaceRoot: string): Promise<W
     files,
     truncated: truncatedList || files.some(file => file.truncated),
   };
+}
+
+function validateRelativeGitPath(workspaceRoot: string, rawPath: unknown): { relPath: string; fullPath: string } {
+  if (typeof rawPath !== "string") {
+    throw new GitActionError(400, "INVALID_PATH");
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\0\r\n]/.test(trimmed)) {
+    throw new GitActionError(400, "INVALID_PATH");
+  }
+  if (trimmed.startsWith("/") || trimmed.startsWith("\\") || /^[a-zA-Z]:/.test(trimmed) || isAbsolute(trimmed)) {
+    throw new GitActionError(400, "INVALID_PATH");
+  }
+  const normalized = posix.normalize(trimmed.replace(/\\/g, "/"));
+  if (
+    !normalized
+    || normalized === "."
+    || normalized === ".."
+    || normalized.startsWith("../")
+    || normalized === ".git"
+    || normalized.startsWith(".git/")
+  ) {
+    throw new GitActionError(400, "INVALID_PATH");
+  }
+  const root = resolve(workspaceRoot);
+  const fullPath = resolve(root, normalized);
+  if (!fullPath.startsWith(`${root}${sep}`)) {
+    throw new GitActionError(400, "INVALID_PATH");
+  }
+  return { relPath: normalized, fullPath };
+}
+
+export async function applyWorkspaceGitFileAction(
+  workspaceRoot: string,
+  input: { readonly action: unknown; readonly path: unknown },
+): Promise<WorkspaceGitSnapshot> {
+  if (typeof input.action !== "string" || !VALID_GIT_ACTIONS.has(input.action)) {
+    throw new GitActionError(400, "INVALID_GIT_ACTION");
+  }
+  const action = input.action as GitFileAction;
+  const { relPath, fullPath } = validateRelativeGitPath(workspaceRoot, input.path);
+
+  const probe = await runGit(["rev-parse", "--is-inside-work-tree"], workspaceRoot);
+  if (probe.code !== 0 || probe.stdout.trim() !== "true") {
+    throw new GitActionError(400, "NOT_A_GIT_REPO");
+  }
+
+  if (action === "stage") {
+    const res = await runGit(["add", "--all", "--", relPath], workspaceRoot);
+    if (res.code !== 0) {
+      throw new GitActionError(422, "GIT_ACTION_FAILED", res.stderr.trim() || "Failed to stage file");
+    }
+    return readWorkspaceGitSnapshot(workspaceRoot);
+  }
+
+  if (action === "unstage") {
+    const hasHead = (await runGit(["rev-parse", "--verify", "HEAD"], workspaceRoot)).code === 0;
+    const res = hasHead
+      ? await runGit(["reset", "HEAD", "--", relPath], workspaceRoot)
+      : await runGit(["rm", "--cached", "--quiet", "--", relPath], workspaceRoot);
+    if (res.code !== 0) {
+      throw new GitActionError(422, "GIT_ACTION_FAILED", res.stderr.trim() || "Failed to unstage file");
+    }
+    return readWorkspaceGitSnapshot(workspaceRoot);
+  }
+
+  // discard: revert tracked files (staged or unstaged) back to HEAD, or remove untracked / staged-new files safely.
+  const statusRes = await runGit(["status", "--porcelain=v1", "-uall", "--", relPath], workspaceRoot);
+  const entries = parsePorcelainStatus(statusRes.stdout);
+  const matching = entries.find(entry => entry.path === relPath);
+
+  if (!matching) {
+    return readWorkspaceGitSnapshot(workspaceRoot);
+  }
+
+  if (matching.status === "untracked") {
+    try {
+      const info = await lstat(fullPath);
+      if (info.isDirectory()) {
+        throw new GitActionError(400, "INVALID_PATH", "Refusing to discard a directory");
+      }
+      await rm(fullPath, { force: true });
+    } catch (error) {
+      if (error instanceof GitActionError) throw error;
+      throw new GitActionError(422, "GIT_ACTION_FAILED", "Failed to remove untracked file");
+    }
+    return readWorkspaceGitSnapshot(workspaceRoot);
+  }
+
+  const inHead = (await runGit(["cat-file", "-e", `HEAD:${relPath}`], workspaceRoot)).code === 0;
+  if (inHead) {
+    if (matching.staged) {
+      const resetRes = await runGit(["reset", "HEAD", "--", relPath], workspaceRoot);
+      if (resetRes.code !== 0) {
+        throw new GitActionError(422, "GIT_ACTION_FAILED", resetRes.stderr.trim() || "Failed to reset staged file");
+      }
+    }
+    const checkoutRes = await runGit(["checkout", "--", relPath], workspaceRoot);
+    if (checkoutRes.code !== 0) {
+      throw new GitActionError(422, "GIT_ACTION_FAILED", checkoutRes.stderr.trim() || "Failed to restore file");
+    }
+    return readWorkspaceGitSnapshot(workspaceRoot);
+  }
+
+  // Staged brand-new file that does not exist in HEAD yet.
+  const rmRes = await runGit(["rm", "-f", "--", relPath], workspaceRoot);
+  if (rmRes.code !== 0) {
+    throw new GitActionError(422, "GIT_ACTION_FAILED", rmRes.stderr.trim() || "Failed to discard staged new file");
+  }
+  return readWorkspaceGitSnapshot(workspaceRoot);
 }

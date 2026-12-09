@@ -32,6 +32,59 @@ export function mockSessionApi() {
     presetModels: [{ id: "offline-model", label: "Default" }],
     providers: [],
   };
+  const gitFiles: Array<{
+    path: string;
+    status: "modified" | "added" | "deleted" | "renamed" | "untracked" | "copied" | "unmerged";
+    staged: boolean;
+    unstaged: boolean;
+    additions: number;
+    deletions: number;
+    diff: string;
+  }> = [
+    {
+      path: "src/app.tsx",
+      status: "modified",
+      staged: false,
+      unstaged: true,
+      additions: 12,
+      deletions: 4,
+      diff: [
+        "diff --git a/src/app.tsx b/src/app.tsx",
+        "--- a/src/app.tsx",
+        "+++ b/src/app.tsx",
+        "@@ -10,4 +10,6 @@",
+        " export function App() {",
+        "-  return <OldView />;",
+        "+  return <NewView />;",
+        " }",
+      ].join("\n"),
+    },
+    {
+      path: "src/features/git-api.ts",
+      status: "untracked",
+      staged: false,
+      unstaged: true,
+      additions: 6,
+      deletions: 0,
+      diff: [
+        "--- /dev/null",
+        "+++ b/src/features/git-api.ts",
+        "@@ -0,0 +1,2 @@",
+        "+export const ready = true;",
+      ].join("\n"),
+    },
+  ];
+  const buildGitSnapshot = () => ({
+    isGitRepo: true,
+    workspaceRoot: "/repo/alpha",
+    branch: "main",
+    headSha: "7300453",
+    clean: gitFiles.length === 0,
+    totalAdditions: gitFiles.reduce((sum, item) => sum + item.additions, 0),
+    totalDeletions: gitFiles.reduce((sum, item) => sum + item.deletions, 0),
+    truncated: false,
+    files: gitFiles.map(item => ({ ...item })),
+  });
   const infos: SessionInfo[] = demoFolders.flatMap((folder) => folder.sessions.map((session) => ({
     id: session.id, projectId: folder.id, workspaceRoot: folder.path, title: session.title,
     updatedAt: "2026-11-09T01:00:00.000Z", status: "ready",
@@ -182,52 +235,36 @@ export function mockSessionApi() {
       };
       return Response.json(providerCatalog);
     }
-    const gitMatch = /^\/api\/(sessions|projects)\/([^/]+)\/git$/.exec(pathname);
-    if (gitMatch?.[1] && gitMatch[2] && (init.method ?? "GET") === "GET") {
-      return Response.json({
-        isGitRepo: true,
-        workspaceRoot: "/repo/alpha",
-        branch: "main",
-        headSha: "7300453",
-        clean: false,
-        totalAdditions: 18,
-        totalDeletions: 4,
-        truncated: false,
-        files: [
-          {
-            path: "src/app.tsx",
-            status: "modified",
-            staged: false,
-            unstaged: true,
-            additions: 12,
-            deletions: 4,
-            diff: [
-              "diff --git a/src/app.tsx b/src/app.tsx",
-              "--- a/src/app.tsx",
-              "+++ b/src/app.tsx",
-              "@@ -10,4 +10,6 @@",
-              " export function App() {",
-              "-  return <OldView />;",
-              "+  return <NewView />;",
-              " }",
-            ].join("\n"),
-          },
-          {
-            path: "src/features/git-api.ts",
-            status: "untracked",
-            staged: false,
-            unstaged: true,
-            additions: 6,
-            deletions: 0,
-            diff: [
-              "--- /dev/null",
-              "+++ b/src/features/git-api.ts",
-              "@@ -0,0 +1,2 @@",
-              "+export const ready = true;",
-            ].join("\n"),
-          },
-        ],
-      });
+    const gitMatch = /^\/api\/(sessions|projects)\/([^/]+)\/git(?:\/(action))?$/.exec(pathname);
+    if (gitMatch?.[1] && gitMatch[2]) {
+      const gitAction = gitMatch[3];
+      if (!gitAction && (init.method ?? "GET") === "GET") {
+        return Response.json(buildGitSnapshot());
+      }
+      if (gitAction === "action" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { action: "stage" | "unstage" | "discard"; path: string };
+        const index = gitFiles.findIndex(item => item.path === body.path);
+        if (index >= 0) {
+          const current = gitFiles[index]!;
+          if (body.action === "stage") {
+            gitFiles[index] = {
+              ...current,
+              status: current.status === "untracked" ? "added" : current.status,
+              staged: true,
+              unstaged: false,
+            };
+          } else if (body.action === "unstage") {
+            gitFiles[index] = {
+              ...current,
+              staged: false,
+              unstaged: true,
+            };
+          } else if (body.action === "discard") {
+            gitFiles.splice(index, 1);
+          }
+        }
+        return Response.json(buildGitSnapshot());
+      }
     }
     if (pathname === "/api/skills" && (init.method ?? "GET") === "GET") {
       return Response.json({

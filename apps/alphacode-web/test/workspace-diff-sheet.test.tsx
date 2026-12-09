@@ -78,4 +78,74 @@ describe("Phase 4: Workspace Git Summary Popover -> Docked Diff Sidebar and Revi
     fireEvent.click(screen.getByRole("button", { name: "切换右侧变更栏" }));
     expect(screen.queryByRole("complementary", { name: "工作区变更" })).toBeNull();
   });
+
+  it("supports filtering, stage/unstage, inline discard confirmation, expand/collapse all, and ask-in-chat", async () => {
+    mockSessionApi();
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "项目说明与约定" }));
+    await screen.findByRole("heading", { name: "开发约定" }, { timeout: 5000 });
+
+    // Open docked diff sidebar
+    fireEvent.click(screen.getByRole("button", { name: "切换右侧变更栏" }));
+    const sidebar = await screen.findByRole("complementary", { name: "工作区变更" });
+    expect(await within(sidebar).findByText("2 个变更文件 · +18 -4")).toBeTruthy();
+
+    // Filter files by path search and clear filter when empty
+    const filterInput = within(sidebar).getByRole("searchbox", { name: "筛选变更文件" });
+    fireEvent.change(filterInput, { target: { value: "git-api" } });
+    expect(within(sidebar).queryByRole("button", { name: /app\.tsx/ })).toBeNull();
+    expect(within(sidebar).getByRole("button", { name: /git-api\.ts/ })).toBeTruthy();
+
+    fireEvent.change(filterInput, { target: { value: "nonexistent" } });
+    expect(within(sidebar).getByText("没有匹配“nonexistent”的变更文件。")).toBeTruthy();
+    fireEvent.click(within(sidebar).getByText("清除筛选"));
+    expect(within(sidebar).getByRole("button", { name: /app\.tsx/ })).toBeTruthy();
+
+    // Collapse all & expand all diffs
+    fireEvent.click(within(sidebar).getByRole("button", { name: "折叠全部差异" }));
+    expect(within(sidebar).queryByText("+export const ready = true;")).toBeNull();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "展开全部差异" }));
+    expect(within(sidebar).getByText("+export const ready = true;")).toBeTruthy();
+
+    // Stage src/app.tsx -> moves to Staged tab and displays Staged badge
+    const appCard = within(sidebar).getByRole("article", { name: "src/app.tsx" });
+    fireEvent.click(within(appCard).getByRole("button", { name: "暂存文件" }));
+    await waitFor(() => {
+      expect(within(appCard).getByRole("button", { name: "取消暂存" })).toBeTruthy();
+    });
+    fireEvent.click(within(sidebar).getByRole("button", { name: /已暂存 1/ }));
+    expect(within(sidebar).getByRole("button", { name: /app\.tsx/ })).toBeTruthy();
+    expect(within(sidebar).queryByRole("button", { name: /git-api\.ts/ })).toBeNull();
+
+    // Unstage src/app.tsx and return to All
+    const stagedAppCard = within(sidebar).getByRole("article", { name: "src/app.tsx" });
+    fireEvent.click(within(stagedAppCard).getByRole("button", { name: "取消暂存" }));
+    await waitFor(() => {
+      expect(within(sidebar).getByText("没有符合当前筛选条件的变更文件。")).toBeTruthy();
+    });
+    fireEvent.click(within(sidebar).getByRole("button", { name: /全部 2/ }));
+
+    // Ask AlphaCode about src/app.tsx populates the chat draft
+    const refreshedAppCard = within(sidebar).getByRole("article", { name: "src/app.tsx" });
+    fireEvent.click(within(refreshedAppCard).getByRole("button", { name: "向 AlphaCode 询问此文件" }));
+    await waitFor(() => {
+      expect(editorInput().textContent).toContain("src/app.tsx");
+    });
+
+    // Discard requires explicit inline confirmation; cancelling preserves file, confirming removes it
+    const gitApiCard = within(sidebar).getByRole("article", { name: "src/features/git-api.ts" });
+    fireEvent.click(within(gitApiCard).getByRole("button", { name: "放弃文件更改" }));
+    expect(within(gitApiCard).getByText("放弃 src/features/git-api.ts 的未提交更改？")).toBeTruthy();
+    expect(within(gitApiCard).getByText("此操作无法撤销，该未跟踪文件将被永久删除。")).toBeTruthy();
+    fireEvent.click(within(gitApiCard).getByRole("button", { name: "取消" }));
+    expect(within(gitApiCard).queryByText("放弃 src/features/git-api.ts 的未提交更改？")).toBeNull();
+
+    fireEvent.click(within(gitApiCard).getByRole("button", { name: "放弃文件更改" }));
+    fireEvent.click(within(gitApiCard).getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => {
+      expect(within(sidebar).getByText("1 个变更文件 · +12 -4")).toBeTruthy();
+    });
+    expect(within(sidebar).queryByRole("button", { name: /git-api\.ts/ })).toBeNull();
+  });
 });

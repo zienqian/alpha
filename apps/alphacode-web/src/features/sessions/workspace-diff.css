@@ -1,0 +1,103 @@
+/* Syntax highlighting for Workspace Diff Sidebar rows (lowlight / hljs classes).
+   Colors mirror the Trace Inspector OKLCH palette so code reads consistently across surfaces. */
+
+.workspace-diff-code .hljs-keyword,
+.workspace-diff-code .hljs-selector-tag,
+.workspace-diff-code .hljs-built_in {
+  color: oklch(0.52 0.16 255);
+}
+
+.workspace-diff-code .hljs-string,
+.workspace-diff-code .hljs-addition {
+  color: oklch(0.48 0.14 155);
+}
+
+.workspace-diff-code .hljs-comment,
+.workspace-diff-code .hljs-quote {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.workspace-diff-code .hljs-number,
+.workspace-diff-code .hljs-literal {
+  color: oklch(0.54 0.16 30);
+}
+
+.workspace-diff-code .hljs-title,
+.workspace-diff-code .hljs-section,
+.workspace-diff-code .hljs-title\.function_ {
+  color: oklch(0.52 0.14 280);
+}
+
+.workspace-diff-code .hljs-attr,
+.workspace-diff-code .hljs-attribute {
+  color: oklch(0.52 0.12 60);
+}
+
+.workspace-diff-code .hljs-variable,
+.workspace-diff-code .hljs-template-variable {
+  color: oklch(0.54 0.14 20);
+}
+
+.workspace-diff-code .hljs-type,
+.workspace-diff-code .hljs-title\.class_ {
+  color: oklch(0.5 0.14 200);
+}
+
+.workspace-diff-code .hljs-deletion {
+  color: oklch(0.52 0.2 25);
+}
+
+.workspace-diff-code .hljs-meta,
+.workspace-diff-code .hljs-tag {
+  color: var(--muted-foreground);
+}
+
+.workspace-diff-code .hljs-name {
+  color: oklch(0.52 0.16 255);
+}
+
+.dark .workspace-diff-code .hljs-keyword,
+.dark .workspace-diff-code .hljs-selector-tag,
+.dark .workspace-diff-code .hljs-built_in {
+  color: oklch(0.72 0.14 255);
+}
+
+.dark .workspace-diff-code .hljs-string,
+.dark .workspace-diff-code .hljs-addition {
+  color: oklch(0.72 0.14 155);
+}
+
+.dark .workspace-diff-code .hljs-number,
+.dark .workspace-diff-code .hljs-literal {
+  color: oklch(0.74 0.14 30);
+}
+
+.dark .workspace-diff-code .hljs-title,
+.dark .workspace-diff-code .hljs-section,
+.dark .workspace-diff-code .hljs-title\.function_ {
+  color: oklch(0.74 0.12 280);
+}
+
+.dark .workspace-diff-code .hljs-attr,
+.dark .workspace-diff-code .hljs-attribute {
+  color: oklch(0.74 0.1 60);
+}
+
+.dark .workspace-diff-code .hljs-variable,
+.dark .workspace-diff-code .hljs-template-variable {
+  color: oklch(0.74 0.12 20);
+}
+
+.dark .workspace-diff-code .hljs-type,
+.dark .workspace-diff-code .hljs-title\.class_ {
+  color: oklch(0.74 0.12 200);
+}
+
+.dark .workspace-diff-code .hljs-deletion {
+  color: oklch(0.72 0.18 25);
+}
+
+.dark .workspace-diff-code .hljs-name {
+  color: oklch(0.72 0.14 255);
+}

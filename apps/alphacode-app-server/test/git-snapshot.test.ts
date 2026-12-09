@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readWorkspaceGitSnapshot } from "../src/server/git";
+import { applyWorkspaceGitFileAction, GitActionError, readWorkspaceGitSnapshot } from "../src/server/git";
 
 const dirs: string[] = [];
 
@@ -78,5 +78,68 @@ describe("readWorkspaceGitSnapshot", () => {
     expect(notesFile?.diff).toContain("+# Hello");
     expect(dirtySnap.totalAdditions).toBe(4);
     expect(dirtySnap.totalDeletions).toBe(1);
+  });
+});
+
+describe("applyWorkspaceGitFileAction", () => {
+  test("stages, unstages, and discards tracked and untracked files cleanly", async () => {
+    const dir = await makeTempDir();
+    await git(dir, ["init", "-b", "main"]);
+    await git(dir, ["config", "user.email", "test@alphacode.dev"]);
+    await git(dir, ["config", "user.name", "AlphaCode Test"]);
+
+    await writeFile(join(dir, "app.ts"), "const a = 1;\nconst b = 2;\n");
+    await git(dir, ["add", "app.ts"]);
+    await git(dir, ["commit", "-m", "initial"]);
+
+    await writeFile(join(dir, "app.ts"), "const a = 1;\nconst b = 99;\n");
+    await writeFile(join(dir, "scratch.ts"), "export const draft = true;\n");
+
+    // Stage modified tracked file
+    const afterStage = await applyWorkspaceGitFileAction(dir, { action: "stage", path: "app.ts" });
+    const stagedApp = afterStage.files.find(file => file.path === "app.ts");
+    expect(stagedApp?.staged).toBe(true);
+    expect(stagedApp?.unstaged).toBe(false);
+
+    // Unstage modified tracked file
+    const afterUnstage = await applyWorkspaceGitFileAction(dir, { action: "unstage", path: "app.ts" });
+    const unstagedApp = afterUnstage.files.find(file => file.path === "app.ts");
+    expect(unstagedApp?.staged).toBe(false);
+    expect(unstagedApp?.unstaged).toBe(true);
+
+    // Discard tracked file even if staged first
+    await applyWorkspaceGitFileAction(dir, { action: "stage", path: "app.ts" });
+    const afterDiscardTracked = await applyWorkspaceGitFileAction(dir, { action: "discard", path: "app.ts" });
+    expect(afterDiscardTracked.files.find(file => file.path === "app.ts")).toBeUndefined();
+    expect((await readFile(join(dir, "app.ts"), "utf8")).replace(/\r\n/g, "\n")).toBe("const a = 1;\nconst b = 2;\n");
+
+    // Discard untracked file deletes it safely
+    const afterDiscardUntracked = await applyWorkspaceGitFileAction(dir, { action: "discard", path: "scratch.ts" });
+    expect(afterDiscardUntracked.clean).toBe(true);
+    expect(afterDiscardUntracked.files).toEqual([]);
+
+    // Stage brand-new file then discard removes it from index and working tree
+    await writeFile(join(dir, "staged-new.ts"), "export const fresh = 1;\n");
+    const stagedNewSnap = await applyWorkspaceGitFileAction(dir, { action: "stage", path: "staged-new.ts" });
+    expect(stagedNewSnap.files.find(file => file.path === "staged-new.ts")?.staged).toBe(true);
+    const afterDiscardNew = await applyWorkspaceGitFileAction(dir, { action: "discard", path: "staged-new.ts" });
+    expect(afterDiscardNew.clean).toBe(true);
+  });
+
+  test("rejects path traversal, .git paths, invalid actions, and non-git directories", async () => {
+    const plainDir = await makeTempDir();
+    await expect(applyWorkspaceGitFileAction(plainDir, { action: "stage", path: "a.ts" }))
+      .rejects.toMatchObject({ status: 400, code: "NOT_A_GIT_REPO" });
+
+    const dir = await makeTempDir();
+    await git(dir, ["init", "-b", "main"]);
+    await expect(applyWorkspaceGitFileAction(dir, { action: "push", path: "a.ts" }))
+      .rejects.toBeInstanceOf(GitActionError);
+    await expect(applyWorkspaceGitFileAction(dir, { action: "discard", path: "../outside.txt" }))
+      .rejects.toMatchObject({ status: 400, code: "INVALID_PATH" });
+    await expect(applyWorkspaceGitFileAction(dir, { action: "discard", path: ".git/config" }))
+      .rejects.toMatchObject({ status: 400, code: "INVALID_PATH" });
+    await expect(applyWorkspaceGitFileAction(dir, { action: "stage", path: "/etc/passwd" }))
+      .rejects.toMatchObject({ status: 400, code: "INVALID_PATH" });
   });
 });

@@ -1,14 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Copy,
   FileCode2,
   FileDiff,
   GitBranch,
   GitCompareArrows,
+  MessageSquarePlus,
+  Minus,
   PanelRight,
+  Plus,
   RefreshCw,
+  Search,
+  Undo2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,15 +26,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
-import { useSharedWorkspace } from "./workspace-state";
 import {
+  countGitFileBuckets,
+  filterChangedFiles,
+  parseUnifiedDiff,
+  statusBadgeLetter,
+  type DiffLineKind,
+  type GitFilterTab,
+} from "./diff-utils";
+import {
+  applyWorkspaceGitFileAction,
   getWorkspaceGitSnapshot,
   type GitChangedFile,
+  type GitFileAction,
   type GitFileStatus,
   type GitScope,
 } from "./git-api";
-
-const GIT_HEADER_LINE_RE = /^(?:diff --git |index |--- |\+\+\+ |(?:new|deleted|old) (?:file )?mode |similarity index |(?:rename|copy) (?:from|to) )/;
+import { emptyDraft, useSharedWorkspace } from "./workspace-state";
+import "./workspace-diff.css";
 
 function gitQueryKey(scope: GitScope | undefined) {
   return scope ? (["workspace-git", scope.kind, scope.id] as const) : (["workspace-git", "none"] as const);
@@ -44,29 +62,18 @@ function repoBaseName(workspaceRoot: string | undefined): string {
   return parts.at(-1) ?? workspaceRoot;
 }
 
-function extractCleanPatchLines(diff: string): string[] {
-  if (!diff) return [];
-  const raw = diff.split(/\r?\n/);
-  const cleaned: string[] = [];
-  let inBody = false;
-  for (const line of raw) {
-    if (!inBody) {
-      if (GIT_HEADER_LINE_RE.test(line)) continue;
-      inBody = true;
-    }
-    cleaned.push(line);
-  }
-  while (cleaned.length > 0 && cleaned[cleaned.length - 1] === "") {
-    cleaned.pop();
-  }
-  return cleaned;
+function diffRowClass(kind: DiffLineKind): string {
+  if (kind === "hunk") return "bg-muted/60 text-muted-foreground";
+  if (kind === "add") return "bg-status-success-bg/70 text-status-success";
+  if (kind === "del") return "bg-status-danger-bg/70 text-status-danger";
+  if (kind === "meta") return "bg-muted/30 text-muted-foreground italic";
+  return "text-foreground/90";
 }
 
-function diffLineClass(line: string): string {
-  if (line.startsWith("@@")) return "bg-muted/60 py-1 text-[11px] text-muted-foreground";
-  if (line.startsWith("+")) return "bg-status-success-bg/70 text-status-success";
-  if (line.startsWith("-")) return "bg-status-danger-bg/70 text-status-danger";
-  return "text-foreground/90";
+function statusToneClass(status: GitFileStatus): string {
+  if (status === "deleted" || status === "unmerged") return "text-status-danger";
+  if (status === "added" || status === "untracked") return "text-status-success";
+  return "text-status-warning";
 }
 
 function StatusDot({ status }: { status: GitFileStatus }) {
@@ -75,13 +82,27 @@ function StatusDot({ status }: { status: GitFileStatus }) {
       aria-hidden="true"
       className={cn(
         "inline-block size-1.5 shrink-0 rounded-full",
-        status === "deleted"
+        status === "deleted" || status === "unmerged"
           ? "bg-status-danger"
           : status === "added" || status === "untracked"
             ? "bg-status-success"
             : "bg-status-warning",
       )}
     />
+  );
+}
+
+function StatusGlyph({ status }: { status: GitFileStatus }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex size-4 shrink-0 items-center justify-center rounded text-[10px] font-semibold tracking-tight",
+        statusToneClass(status),
+      )}
+    >
+      {statusBadgeLetter(status)}
+    </span>
   );
 }
 
@@ -236,6 +257,11 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
                         <span className="min-w-0 flex-1 truncate text-foreground/90" title={file.path}>
                           {name}
                         </span>
+                        {file.staged && (
+                          <span className="shrink-0 rounded bg-status-success-bg/80 px-1 py-0.5 text-[10px] font-medium text-status-success">
+                            {t("sessions:git.stagedBadge")}
+                          </span>
+                        )}
                         <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium tabular-nums">
                           {file.additions > 0 && <span className="text-status-success">{`+${file.additions}`}</span>}
                           {file.deletions > 0 && <span className="text-status-danger">{`-${file.deletions}`}</span>}
@@ -286,48 +312,214 @@ function CollapsibleFileDiffCard({
   file,
   expanded,
   highlighted,
+  busy,
+  confirmingDiscard,
+  copied,
   truncatedNotice,
   onToggle,
+  onStage,
+  onUnstage,
+  onRequestDiscard,
+  onConfirmDiscard,
+  onCancelDiscard,
+  onAskAboutFile,
+  onCopyPath,
   cardRef,
 }: {
   file: GitChangedFile;
   expanded: boolean;
   highlighted: boolean;
+  busy: boolean;
+  confirmingDiscard: boolean;
+  copied: boolean;
   truncatedNotice?: string;
   onToggle: () => void;
-  cardRef?: (node: HTMLDivElement | null) => void;
+  onStage: () => void;
+  onUnstage: () => void;
+  onRequestDiscard: () => void;
+  onConfirmDiscard: () => void;
+  onCancelDiscard: () => void;
+  onAskAboutFile: () => void;
+  onCopyPath: () => void;
+  cardRef?: (node: HTMLElement | null) => void;
 }) {
   const { t } = useTranslation();
   const { dir, name } = splitFilePath(file.path);
-  const lines = useMemo(() => extractCleanPatchLines(file.diff), [file.diff]);
+  const lines = useMemo(
+    () => (expanded ? parseUnifiedDiff(file.diff, file.path) : []),
+    [expanded, file.diff, file.path],
+  );
 
   return (
-    <div
+    <article
       ref={cardRef}
+      aria-label={file.path}
       className={cn(
         "overflow-hidden rounded-xl border border-border/80 bg-card transition-shadow",
         highlighted && "border-foreground/25 shadow-xs",
       )}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/50"
-      >
-        {expanded
-          ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-        <StatusDot status={file.status} />
-        <span className="min-w-0 flex-1 truncate" title={file.path}>
-          <span className="font-medium text-foreground">{name}</span>
-          {dir && <span className="ms-1.5 text-muted-foreground">{dir}</span>}
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
-          {file.additions > 0 && <span className="text-status-success">{`+${file.additions}`}</span>}
-          {file.deletions > 0 && <span className="text-status-danger">{`-${file.deletions}`}</span>}
-        </span>
-      </button>
+      <div className="flex items-center gap-1 px-2 py-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-xs transition-colors hover:bg-accent/50"
+        >
+          {expanded
+            ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+          <StatusGlyph status={file.status} />
+          <span className="min-w-0 flex-1 truncate" title={file.path}>
+            <span className="font-medium text-foreground">{name}</span>
+            {dir && <span className="ms-1.5 text-muted-foreground">{dir}</span>}
+          </span>
+          {file.staged && (
+            <span className="shrink-0 rounded-md bg-status-success-bg/80 px-1.5 py-0.5 text-[10px] font-medium text-status-success">
+              {t("sessions:git.stagedBadge")}
+            </span>
+          )}
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
+            {file.additions > 0 && <span className="text-status-success">{`+${file.additions}`}</span>}
+            {file.deletions > 0 && <span className="text-status-danger">{`-${file.deletions}`}</span>}
+          </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          {file.unstaged && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={busy}
+                  aria-label={t("sessions:git.stageFile")}
+                  onClick={onStage}
+                  className="text-muted-foreground hover:text-status-success"
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("sessions:git.stageFile")}</TooltipContent>
+            </Tooltip>
+          )}
+          {file.staged && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={busy}
+                  aria-label={t("sessions:git.unstageFile")}
+                  onClick={onUnstage}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <Minus className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("sessions:git.unstageFile")}</TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                disabled={busy}
+                aria-label={t("sessions:git.askAboutFile")}
+                onClick={onAskAboutFile}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <MessageSquarePlus className="size-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("sessions:git.askAboutFile")}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={copied ? t("sessions:git.copiedPath") : t("sessions:git.copyPath")}
+                onClick={onCopyPath}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                {copied
+                  ? <Check className="size-3.5 text-status-success" aria-hidden="true" />
+                  : <Copy className="size-3" aria-hidden="true" />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{copied ? t("sessions:git.copiedPath") : t("sessions:git.copyPath")}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                disabled={busy}
+                aria-expanded={confirmingDiscard}
+                aria-label={t("sessions:git.discardFile")}
+                onClick={confirmingDiscard ? onCancelDiscard : onRequestDiscard}
+                className={cn(
+                  "text-muted-foreground hover:text-status-danger",
+                  confirmingDiscard && "bg-status-danger-bg/70 text-status-danger",
+                )}
+              >
+                <Undo2 className="size-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("sessions:git.discardFile")}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {confirmingDiscard && (
+        <div
+          role="region"
+          aria-label={t("sessions:git.discardConfirmTitle", { path: file.path })}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              onCancelDiscard();
+            }
+          }}
+          className="border-t border-status-danger/25 bg-status-danger-bg/45 px-3 py-2.5 text-xs"
+        >
+          <p className="font-medium text-foreground">
+            {t("sessions:git.discardConfirmTitle", { path: file.path })}
+          </p>
+          <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+            {file.status === "untracked"
+              ? t("sessions:git.discardConfirmUntrackedBody")
+              : t("sessions:git.discardConfirmBody")}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <Button
+              type="button"
+              variant="destructive"
+              size="xs"
+              disabled={busy}
+              onClick={onConfirmDiscard}
+            >
+              {t("sessions:git.discardConfirmAction")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={onCancelDiscard}
+            >
+              {t("sessions:cancelEdit")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {expanded && (
         <div className="border-t border-separator/70 bg-background/60">
@@ -337,11 +529,41 @@ function CollapsibleFileDiffCard({
             </div>
           ) : (
             <div className="overflow-x-auto font-mono text-[11.5px] leading-[1.6]">
-              <div className="min-w-fit py-1.5">
+              <div className="min-w-fit py-1">
                 {lines.map((line, index) => (
-                  <div key={index} className={cn("whitespace-pre px-3.5", diffLineClass(line))}>
-                    {line || " "}
-                  </div>
+                  line.kind === "hunk" ? (
+                    <div
+                      key={index}
+                      className={cn("flex items-baseline whitespace-pre px-3 py-1 text-[11px]", diffRowClass(line.kind))}
+                    >
+                      <span className="truncate">{line.raw}</span>
+                    </div>
+                  ) : (
+                    <div key={index} className={cn("flex items-stretch", diffRowClass(line.kind))}>
+                      <span
+                        aria-hidden="true"
+                        className="w-8 shrink-0 select-none pe-1.5 text-right text-[10.5px] text-muted-foreground/65 tabular-nums"
+                      >
+                        {line.oldLine ?? ""}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-8 shrink-0 select-none border-e border-separator/50 pe-2 text-right text-[10.5px] text-muted-foreground/65 tabular-nums"
+                      >
+                        {line.newLine ?? ""}
+                      </span>
+                      {line.kind === "context" && line.highlightedHtml !== undefined ? (
+                        <span className="workspace-diff-code min-w-0 flex-1 whitespace-pre ps-2.5 pe-3.5">
+                          {line.prefix}
+                          <span dangerouslySetInnerHTML={{ __html: line.highlightedHtml }} />
+                        </span>
+                      ) : (
+                        <span className="workspace-diff-code min-w-0 flex-1 whitespace-pre ps-2.5 pe-3.5">
+                          {line.raw || " "}
+                        </span>
+                      )}
+                    </div>
+                  )
                 ))}
               </div>
               {file.truncated && truncatedNotice && (
@@ -353,12 +575,13 @@ function CollapsibleFileDiffCard({
           )}
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
 /**
- * Docked right-hand Changes & Diff sidebar panel (Codex-style tab header + floating pill toolbar + collapsible file cards).
+ * Docked right-hand Changes & Diff Review Workbench (Codex-style tab header + filter/search toolbar
+ * + interactive collapsible file cards with line numbers, syntax highlighting, stage/unstage/discard, and ask-in-chat).
  * Sits inline beside the main conversation on desktop without blocking overlays.
  */
 export function WorkspaceDiffSidebar({
@@ -375,8 +598,19 @@ export function WorkspaceDiffSidebar({
   onSelectPath: (path: string | null) => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const shared = useSharedWorkspace();
+  const filterInputId = useId();
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [filterQuery, setFilterQuery] = useState("");
+  const [filterTab, setFilterTab] = useState<GitFilterTab>("all");
+  const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const copyTimerRef = useRef<number | undefined>(undefined);
 
   const query = useQuery({
     queryKey: gitQueryKey(scope),
@@ -389,12 +623,23 @@ export function WorkspaceDiffSidebar({
     retry: false,
   });
 
-  const snapshot = query.data;
-  const files = snapshot?.files ?? [];
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+  }, []);
 
-  // When a file is explicitly chosen from the Changes summary popover, ensure it is expanded and scrolled into view.
+  const snapshot = query.data;
+  const files = useMemo(() => snapshot?.files ?? [], [snapshot?.files]);
+  const buckets = useMemo(() => countGitFileBuckets(files), [files]);
+  const visibleFiles = useMemo(
+    () => filterChangedFiles(files, filterTab, filterQuery),
+    [files, filterTab, filterQuery],
+  );
+
+  // When a file is explicitly chosen from the Changes summary popover, ensure it is visible, expanded, and scrolled into view.
   useEffect(() => {
     if (!open || !selectedPath) return;
+    setFilterTab("all");
+    setFilterQuery("");
     setCollapsedPaths(previous => {
       if (!previous.has(selectedPath)) return previous;
       const next = new Set(previous);
@@ -419,13 +664,89 @@ export function WorkspaceDiffSidebar({
     else if (selectedPath === filePath) onSelectPath(null);
   };
 
+  const allVisibleCollapsed = visibleFiles.length > 0 && visibleFiles.every(file => collapsedPaths.has(file.path));
+
+  const toggleAllCards = () => {
+    setCollapsedPaths(previous => {
+      const next = new Set(previous);
+      if (allVisibleCollapsed) {
+        for (const file of visibleFiles) next.delete(file.path);
+      } else {
+        for (const file of visibleFiles) next.add(file.path);
+      }
+      return next;
+    });
+  };
+
+  const runFileAction = async (filePath: string, action: GitFileAction) => {
+    if (!scope || busyPath) return;
+    setBusyPath(filePath);
+    setActionError(null);
+    try {
+      const updated = await applyWorkspaceGitFileAction(scope, { action, path: filePath });
+      queryClient.setQueryData(gitQueryKey(scope), updated);
+      if (confirmDiscardPath === filePath) setConfirmDiscardPath(null);
+      if (action === "discard" && selectedPath === filePath) onSelectPath(null);
+      setStatusMessage(
+        action === "stage"
+          ? t("sessions:git.stagedStatus", { path: filePath })
+          : action === "unstage"
+            ? t("sessions:git.unstagedStatus", { path: filePath })
+            : t("sessions:git.discardedStatus", { path: filePath }),
+      );
+    } catch {
+      setActionError(t("sessions:git.actionFailed", { path: filePath }));
+    } finally {
+      setBusyPath(null);
+    }
+  };
+
+  const handleAskAboutFile = (filePath: string) => {
+    const targetSessionId = shared.selectedSessionId;
+    if (!targetSessionId) return;
+    shared.draftStore.set(previous => {
+      const current = previous[targetSessionId] ?? emptyDraft;
+      const trimmed = current.text.trim();
+      const nextText = trimmed
+        ? `${current.text.trimEnd()}\n\`${filePath}\` `
+        : t("sessions:git.askFileTemplate", { path: filePath });
+      return {
+        ...previous,
+        [targetSessionId]: {
+          ...current,
+          text: nextText,
+        },
+      };
+    });
+    shared.setFocusTarget(previous => ({ sessionId: targetSessionId, count: previous.count + 1 }));
+  };
+
+  const handleCopyPath = async (filePath: string) => {
+    try {
+      await navigator.clipboard.writeText(filePath);
+      setCopiedPath(filePath);
+      setStatusMessage(t("sessions:git.copiedPath"));
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPath(current => (current === filePath ? null : current));
+      }, 1500);
+    } catch {
+      // Clipboard unavailable in this environment.
+    }
+  };
+
   if (!open) return null;
 
   return (
     <aside
       aria-label={t("sessions:git.title")}
-      className="fixed inset-y-0 end-0 z-40 flex h-full w-full max-w-md flex-col border-s border-separator bg-background shadow-(--shadow-overlay) md:static md:z-auto md:w-[440px] md:max-w-none md:shrink-0 md:shadow-none xl:w-[500px]"
+      className="fixed inset-y-0 end-0 z-40 flex h-full w-full max-w-md flex-col border-s border-separator bg-background shadow-(--shadow-overlay) md:static md:z-auto md:w-[460px] md:max-w-none md:shrink-0 md:shadow-none xl:w-[520px]"
     >
+      {/* Persistent polite live region for action announcements (WCAG 4.1.3) */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {statusMessage}
+      </div>
+
       {/* 40px top header aligns with SessionCanvas tabbar; Codex-style active tab pill */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5">
         <div className="inline-flex h-7 items-center gap-2 rounded-lg bg-muted/80 ps-2.5 pe-1.5 text-[13px] font-medium text-foreground">
@@ -446,26 +767,48 @@ export function WorkspaceDiffSidebar({
           </Tooltip>
         </div>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-muted-foreground hover:text-foreground"
-              disabled={query.isFetching || !scope}
-              aria-label={t("sessions:git.refresh")}
-              onClick={() => void query.refetch()}
-            >
-              <RefreshCw className={cn("size-3.5", query.isFetching && "motion-safe:animate-spin")} aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("sessions:git.refresh")}</TooltipContent>
-        </Tooltip>
+        <div className="flex items-center gap-1">
+          {snapshot?.isGitRepo && visibleFiles.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                  aria-label={allVisibleCollapsed ? t("sessions:git.expandAll") : t("sessions:git.collapseAll")}
+                  onClick={toggleAllCards}
+                >
+                  {allVisibleCollapsed
+                    ? <ChevronsUpDown className="size-3.5" aria-hidden="true" />
+                    : <ChevronsDownUp className="size-3.5" aria-hidden="true" />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{allVisibleCollapsed ? t("sessions:git.expandAll") : t("sessions:git.collapseAll")}</TooltipContent>
+            </Tooltip>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-muted-foreground hover:text-foreground"
+                disabled={query.isFetching || !scope}
+                aria-label={t("sessions:git.refresh")}
+                onClick={() => void query.refetch()}
+              >
+                <RefreshCw className={cn("size-3.5", query.isFetching && "motion-safe:animate-spin")} aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("sessions:git.refresh")}</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
 
       {/* Minimal branch + diff stats strip */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2.5 pb-2">
         {snapshot?.isGitRepo && snapshot.branch && (
           <span className="inline-flex h-7 max-w-44 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)]">
             <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -485,8 +828,80 @@ export function WorkspaceDiffSidebar({
         </span>
       </div>
 
+      {/* Compact file filter & staged/unstaged segmentation toolbar */}
+      {snapshot?.isGitRepo && !snapshot.clean && (
+        <div className="shrink-0 space-y-2 border-b border-separator/70 px-3 pb-2.5">
+          <div className="relative flex items-center">
+            <label htmlFor={filterInputId} className="sr-only">
+              {t("sessions:git.filterFilesLabel")}
+            </label>
+            <Search className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+            <input
+              id={filterInputId}
+              type="search"
+              value={filterQuery}
+              onChange={event => setFilterQuery(event.target.value)}
+              placeholder={t("sessions:git.filterFilesPlaceholder")}
+              className="h-8 w-full rounded-lg border border-border/80 bg-card ps-8 pe-7 text-xs text-foreground placeholder:text-muted-foreground/80 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                aria-label={t("sessions:git.clearFilter")}
+                onClick={() => setFilterQuery("")}
+                className="absolute end-1.5 inline-flex size-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("sessions:git.changedFiles")}>
+            {([
+              { id: "all", label: t("sessions:git.filterAll"), count: buckets.all },
+              { id: "staged", label: t("sessions:git.filterStaged"), count: buckets.staged },
+              { id: "unstaged", label: t("sessions:git.filterUnstaged"), count: buckets.unstaged },
+            ] as const).map(tab => {
+              const active = filterTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilterTab(tab.id)}
+                  className={cn(
+                    "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors tabular-nums",
+                    active
+                      ? "border-foreground/20 bg-accent text-foreground"
+                      : "border-transparent bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  <span className="text-[10.5px] opacity-75">{tab.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Action error banner */}
+      {actionError && (
+        <div role="alert" className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-lg border border-status-danger/30 bg-status-danger-bg/60 px-2.5 py-1.5 text-xs text-status-danger">
+          <span className="min-w-0 flex-1">{actionError}</span>
+          <button
+            type="button"
+            aria-label={t("common:close")}
+            onClick={() => setActionError(null)}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-status-danger/80 hover:bg-status-danger-bg hover:text-status-danger"
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Main diff body — single smooth scrollable column of collapsible file cards */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-4">
         {query.isPending ? (
           <div role="status" aria-label={t("sessions:git.loading")} className="space-y-2.5 pt-1">
             <Skeleton className="h-10 w-full rounded-xl" />
@@ -511,9 +926,29 @@ export function WorkspaceDiffSidebar({
             <p className="text-sm font-medium text-foreground">{t("sessions:git.cleanTitle")}</p>
             <p className="max-w-xs text-xs text-muted-foreground">{t("sessions:git.cleanHint")}</p>
           </div>
+        ) : visibleFiles.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2.5 p-8 text-center">
+            <Search className="size-5 text-muted-foreground/60" aria-hidden="true" />
+            <p className="text-xs text-muted-foreground">
+              {filterQuery.trim()
+                ? t("sessions:git.noMatchingQuery", { query: filterQuery.trim() })
+                : t("sessions:git.noMatchingFiles")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFilterQuery("");
+                setFilterTab("all");
+              }}
+            >
+              {t("sessions:git.clearFilter")}
+            </Button>
+          </div>
         ) : (
           <div className="space-y-2.5">
-            {files.map(file => {
+            {visibleFiles.map(file => {
               const expanded = !collapsedPaths.has(file.path);
               return (
                 <CollapsibleFileDiffCard
@@ -521,8 +956,18 @@ export function WorkspaceDiffSidebar({
                   file={file}
                   expanded={expanded}
                   highlighted={selectedPath === file.path}
+                  busy={busyPath === file.path}
+                  confirmingDiscard={confirmDiscardPath === file.path}
+                  copied={copiedPath === file.path}
                   truncatedNotice={t("sessions:git.truncated")}
                   onToggle={() => toggleCard(file.path)}
+                  onStage={() => void runFileAction(file.path, "stage")}
+                  onUnstage={() => void runFileAction(file.path, "unstage")}
+                  onRequestDiscard={() => setConfirmDiscardPath(file.path)}
+                  onConfirmDiscard={() => void runFileAction(file.path, "discard")}
+                  onCancelDiscard={() => setConfirmDiscardPath(null)}
+                  onAskAboutFile={() => handleAskAboutFile(file.path)}
+                  onCopyPath={() => void handleCopyPath(file.path)}
                   cardRef={node => {
                     if (node) cardRefs.current.set(file.path, node);
                     else cardRefs.current.delete(file.path);
