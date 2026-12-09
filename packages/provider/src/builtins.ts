@@ -1,11 +1,24 @@
 import { resolveCredential } from './credentials';
 import { createHttpModel } from './http';
 import { resolveConfiguredHeaders } from './http-headers';
-import type { AdapterContext, Credential, HeaderValue, Json, LanguageModel, ModelMetadata } from './types';
+import type { AdapterContext, AnthropicPromptCacheTtl, Credential, HeaderValue, Json, LanguageModel, ModelMetadata } from './types';
 
 export function createBuiltinModel(adapter: string, providerName: string, modelId: string, options: Readonly<Record<string, Json>>, context: AdapterContext, metadata: ModelMetadata): LanguageModel {
   // Validated once when constructing the immutable configuration snapshot.
-  const settings = options as unknown as { apiKey?: Credential; accessToken?: Credential; baseURL?: string; headers?: Readonly<Record<string, HeaderValue>>; queryParams?: Record<string, string>; maxOutputTokens?: number; maxTokensField?: 'max_tokens' | 'max_completion_tokens'; promptCaching?: boolean };
+  const settings = options as unknown as {
+    apiKey?: Credential;
+    accessToken?: Credential;
+    baseURL?: string;
+    headers?: Readonly<Record<string, HeaderValue>>;
+    queryParams?: Record<string, string>;
+    maxOutputTokens?: number;
+    maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+    promptCaching?: boolean;
+    promptCacheTtl?: AnthropicPromptCacheTtl;
+    streamIncludeUsage?: boolean;
+    promptCacheKey?: string;
+    streamIdleTimeoutMs?: number;
+  };
   const protocol = adapter === 'anthropic-messages' ? 'anthropic' : adapter === 'openai-completions' ? 'completions' : 'responses';
   return createHttpModel({
     provider: providerName,
@@ -18,6 +31,10 @@ export function createBuiltinModel(adapter: string, providerName: string, modelI
     maxOutputTokens: settings.maxOutputTokens,
     maxTokensField: settings.maxTokensField,
     promptCaching: settings.promptCaching,
+    promptCacheTtl: settings.promptCacheTtl,
+    streamIncludeUsage: settings.streamIncludeUsage,
+    promptCacheKey: settings.promptCacheKey,
+    streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     metadata,
     fetch: context.fetch,
   });

@@ -33,8 +33,9 @@ function completions(): StreamCodec {
     }
     const event = json(data);
     if (event.error) return responseFailed();
+    if (event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) usage = event.usage;
+    if (event.choices == null && event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) return {};
     if (!Array.isArray(event.choices)) return responseError();
-    if (event.usage) usage = event.usage;
     const choice = event.choices[0];
     if (!choice) return {};
     if (!choice.delta || typeof choice.delta !== 'object') return responseError();

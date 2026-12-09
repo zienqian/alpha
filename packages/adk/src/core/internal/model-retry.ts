@@ -1,10 +1,21 @@
 import { record } from './json';
 
 export const maxModelRetries = 5;
+export const maxRetryDelayMs = 60_000;
 
-export function retryableModelError(cause: unknown): cause is { code: string; status?: number } {
+const retryableStatuses = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524, 529]);
+
+export function retryableModelError(cause: unknown): cause is { code: string; status?: number; retryAfterMs?: number } {
   return record(cause) && cause.code === 'REQUEST_FAILED'
-    && (cause.status === undefined || (typeof cause.status === 'number' && [408, 429, 500, 502, 503, 504].includes(cause.status)));
+    && (cause.status === undefined || (typeof cause.status === 'number' && retryableStatuses.has(cause.status)));
+}
+
+export function computeRetryDelayMs(attemptIndex: number, cause: { retryAfterMs?: number }): number {
+  const baseDelayMs = 1000 * 2 ** attemptIndex;
+  if (typeof cause.retryAfterMs === 'number' && Number.isFinite(cause.retryAfterMs) && cause.retryAfterMs >= 0) {
+    return Math.min(maxRetryDelayMs, Math.max(baseDelayMs, Math.ceil(cause.retryAfterMs)));
+  }
+  return baseDelayMs;
 }
 
 export function waitForRetry(delayMs: number, signal: AbortSignal): Promise<void> {

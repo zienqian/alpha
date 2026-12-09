@@ -711,3 +711,141 @@ test('multimodal user content parts encode cleanly across completions, responses
     await assert.rejects(() => model.generate({ messages: [{ role: 'user', content: invalidContent }] }), { code: 'INVALID_INPUT' });
   }
 });
+
+test('OpenAI completions streaming requests usage by default, decodes DeepSeek/proxy cache fields, and can disable stream_options', async () => {
+  const bodies = [];
+  const sseChunks = [
+    { choices: [{ delta: { content: 'hi' }, finish_reason: null }] },
+    { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    // Usage-only trailing chunk with choices omitted (common on compatible gateways)
+    { usage: { prompt_tokens: 1000, completion_tokens: 25, prompt_cache_hit_tokens: 800, cache_creation_input_tokens: 50 } },
+    '[DONE]',
+  ].map(e => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join('');
+  const provider = createProvider({ providers: {
+    defaultUsage: { adapter: 'openai-completions', options: { baseURL: 'https://example.invalid/v1', apiKey: { value: 'k' } }, models: { chat: { id: 'deepseek-chat' } } },
+    noUsage: { adapter: 'openai-completions', options: { baseURL: 'https://example.invalid/v1', apiKey: { value: 'k' }, streamIncludeUsage: false }, models: { chat: { id: 'local' } } },
+  } }, { fetch: async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(sseChunks);
+  } });
+
+  const withUsage = await collect(provider.use('defaultUsage', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.deepEqual(bodies[0].stream_options, { include_usage: true });
+  assert.deepEqual(withUsage.at(-1).result.usage, {
+    inputTokens: 1000,
+    outputTokens: 25,
+    cacheReadTokens: 800,
+    cacheWriteTokens: 50,
+  });
+
+  await collect(provider.use('noUsage', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal('stream_options' in bodies[1], false);
+});
+
+test('Anthropic promptCacheTtl 1h sets ttl breakpoints and merges beta header; OpenAI promptCacheKey routes sessions', async () => {
+  const captured = [];
+  const provider = createProvider({ providers: {
+    anth1h: {
+      adapter: 'anthropic-messages',
+      options: { baseURL: 'https://anthropic.invalid/v1', apiKey: { value: 'k' }, maxOutputTokens: 128, promptCacheTtl: '1h', headers: { 'anthropic-beta': 'interleaved-thinking-2025-05-14' } },
+      models: { chat: { id: 'claude' } },
+    },
+    anth5m: {
+      adapter: 'anthropic-messages',
+      options: { baseURL: 'https://anthropic.invalid/v1', apiKey: { value: 'k' }, maxOutputTokens: 128, promptCacheTtl: '5m' },
+      models: { chat: { id: 'claude' } },
+    },
+    comp: {
+      adapter: 'openai-completions',
+      options: { baseURL: 'https://api.openai.com/v1', apiKey: { value: 'k' }, promptCacheKey: 'session-default' },
+      models: { chat: { id: 'gpt' } },
+    },
+    resp: {
+      adapter: 'openai-responses',
+      options: { baseURL: 'https://api.openai.com/v1', apiKey: { value: 'k' }, promptCacheKey: 'resp-default' },
+      models: { chat: { id: 'gpt' } },
+    },
+  } }, { fetch: async (url, init) => {
+    captured.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    if (String(url).includes('messages')) return reply({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] });
+    if (String(url).includes('/responses')) return reply({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] });
+    return reply({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
+  } });
+
+  await provider.use('anth1h', 'chat').generate({
+    messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }],
+    tools: [{ name: 'read', inputSchema: { type: 'object' } }],
+  });
+  assert.deepEqual(captured[0].body.system[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+  assert.deepEqual(captured[0].body.tools[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+  assert.deepEqual(captured[0].body.messages[0].content[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+  assert.equal(captured[0].headers.get('anthropic-beta'), 'interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11');
+
+  await provider.use('anth5m', 'chat').generate({ messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }] });
+  assert.deepEqual(captured[1].body.system[0].cache_control, { type: 'ephemeral' });
+  assert.equal(captured[1].headers.get('anthropic-beta'), null);
+
+  await provider.use('comp', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(captured[2].body.prompt_cache_key, 'session-default');
+  await provider.use('comp', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }], promptCacheKey: 'override-key' });
+  assert.equal(captured[3].body.prompt_cache_key, 'override-key');
+
+  await provider.use('resp', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(captured[4].body.prompt_cache_key, 'resp-default');
+
+  // Anthropic rejects OpenAI promptCacheKey on input, and invalid keys fail validation
+  await assert.rejects(() => provider.use('anth5m', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }], promptCacheKey: 'k' }), { code: 'INVALID_INPUT' });
+  await assert.rejects(() => provider.use('comp', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }], promptCacheKey: 'bad\nkey' }), { code: 'INVALID_INPUT' });
+  assert.throws(() => createProvider({ providers: { p: { adapter: 'anthropic-messages', options: { apiKey: { value: 'k' }, promptCacheTtl: '2h' }, models: { m: { id: 'c' } } } } }), { code: 'CONFIG_INVALID' });
+  assert.throws(() => createProvider({ providers: { p: { adapter: 'openai-completions', options: { apiKey: { value: 'k' }, streamIdleTimeoutMs: 0 }, models: { m: { id: 'c' } } } } }), { code: 'CONFIG_INVALID' });
+});
+
+test('HTTP errors parse retry-after-ms, retry-after seconds/date, and sanitized request IDs without leaking bodies', async () => {
+  const futureDate = new Date(Date.now() + 5000).toUTCString();
+  const cases = [
+    [{ status: 429, headers: { 'retry-after-ms': '2500', 'x-request-id': 'req_abc-123' } }, (e) => e.status === 429 && e.retryAfterMs === 2500 && e.requestId === 'req_abc-123'],
+    [{ status: 529, headers: { 'retry-after': '4', 'anthropic-request-id': 'req_anth_99' } }, (e) => e.status === 529 && e.retryAfterMs === 4000 && e.requestId === 'req_anth_99'],
+    [{ status: 503, headers: { 'retry-after': futureDate, 'x-request-id': 'bad id with spaces' } }, (e) => e.status === 503 && e.retryAfterMs >= 1000 && e.retryAfterMs <= 6000 && e.requestId === undefined],
+    [{ status: 429, headers: { 'retry-after': 'not-a-date' } }, (e) => e.status === 429 && e.retryAfterMs === undefined],
+  ];
+  for (const [init, check] of cases) {
+    const model = createProvider(config(), { getEnv: () => 'secret', fetch: async () => new Response('top-secret-error-prose', init) }).use('local', 'chat');
+    await assert.rejects(() => model.generate({ messages: [{ role: 'user', content: 'hi' }] }), (e) => e instanceof ProviderError && e.code === 'REQUEST_FAILED' && !e.message.includes('top-secret') && check(e));
+  }
+});
+
+test('streamIdleTimeoutMs aborts stalled SSE streams cleanly and resets on incoming chunks or keepalives', async () => {
+  let cancelled = false;
+  const stalledStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'start' }, finish_reason: null }] })}\n\n`));
+    },
+    cancel() { cancelled = true; },
+  });
+  const stalledProvider = createProvider({ providers: {
+    local: { adapter: 'openai-completions', options: { baseURL: 'https://example.invalid/v1', apiKey: { value: 'k' }, streamIdleTimeoutMs: 40 }, models: { chat: { id: 'm' } } },
+  } }, { fetch: async () => new Response(stalledStream) });
+  await assert.rejects(
+    () => collect(stalledProvider.use('local', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] })),
+    (e) => e instanceof ProviderError && e.code === 'REQUEST_FAILED' && e.message.includes('timed out'),
+  );
+  assert.equal(cancelled, true);
+
+  // Active stream with keepalives within the idle window completes normally
+  const liveStream = new ReadableStream({
+    async start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(enc.encode(': keepalive\n\n'));
+      await new Promise(r => setTimeout(r, 20));
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'alive' }, finish_reason: 'stop' }] })}\n\n`));
+      await new Promise(r => setTimeout(r, 20));
+      controller.enqueue(enc.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  const liveProvider = createProvider({ providers: {
+    local: { adapter: 'openai-completions', options: { baseURL: 'https://example.invalid/v1', apiKey: { value: 'k' }, streamIdleTimeoutMs: 80 }, models: { chat: { id: 'm' } } },
+  } }, { fetch: async () => new Response(liveStream) });
+  const events = await collect(liveProvider.use('local', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(events.at(-1).result.text, 'alive');
+});

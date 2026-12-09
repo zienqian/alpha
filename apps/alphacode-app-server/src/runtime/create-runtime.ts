@@ -35,15 +35,21 @@ import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, session
 function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   for (const turn of turns) {
     inputTokens += turn.run.usage?.inputTokens ?? 0;
     outputTokens += turn.run.usage?.outputTokens ?? 0;
+    cacheReadTokens += turn.run.usage?.cacheReadTokens ?? 0;
+    cacheWriteTokens += turn.run.usage?.cacheWriteTokens ?? 0;
   }
   return {
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
     turns: turns.length,
+    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
   };
 }
 
@@ -85,6 +91,16 @@ export interface RuntimeTeamOptions {
   readonly extraPlugins?: readonly Plugin<CodingContext<undefined>>[];
 }
 
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
+
+function isOfficialOpenAiBaseUrl(baseURL: string): boolean {
+  try {
+    return new URL(baseURL).hostname.toLowerCase() === "api.openai.com";
+  } catch {
+    return false;
+  }
+}
+
 export async function createRuntime(config: AppConfig, options: {
   approve?: RequestApproval;
   provider?: CreateProviderOptions;
@@ -108,6 +124,8 @@ export async function createRuntime(config: AppConfig, options: {
   let memoryPrimaryScope: MemoryScope | undefined;
   let activeModel: LanguageModel | undefined;
   const configDir = config.configDirectory ?? globalConfigDirectory();
+  const sessionId = config.sessionId ?? options.draftSessionId ?? randomUUID();
+  const sessionPromptCacheKey = `alphacode:${sessionId}`;
   const buildModelWithAdapter = (
     modelId: string,
     adapter: ProviderAdapterKind,
@@ -121,7 +139,12 @@ export async function createRuntime(config: AppConfig, options: {
         providers: {
           main: {
             adapter: "anthropic-messages",
-            options: { baseURL, apiKey, maxOutputTokens: maxOutputTokens ?? config.maxOutputTokens ?? 8192 },
+            options: {
+              baseURL,
+              apiKey,
+              maxOutputTokens: maxOutputTokens ?? config.maxOutputTokens ?? 8192,
+              streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+            },
             models: { chat: { id: modelId } },
           },
         },
@@ -132,7 +155,12 @@ export async function createRuntime(config: AppConfig, options: {
         providers: {
           main: {
             adapter: "openai-responses",
-            options: { baseURL, apiKey },
+            options: {
+              baseURL,
+              apiKey,
+              promptCacheKey: sessionPromptCacheKey,
+              streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+            },
             models: { chat: { id: modelId } },
           },
         },
@@ -142,7 +170,12 @@ export async function createRuntime(config: AppConfig, options: {
       providers: {
         main: {
           adapter: "openai-completions",
-          options: { baseURL, apiKey },
+          options: {
+            baseURL,
+            apiKey,
+            ...(isOfficialOpenAiBaseUrl(baseURL) ? { promptCacheKey: sessionPromptCacheKey } : {}),
+            streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+          },
           models: { chat: { id: modelId } },
         },
       },
@@ -171,7 +204,6 @@ export async function createRuntime(config: AppConfig, options: {
     const defaultCredential: Credential = config.noAuth ? { none: true } : { env: config.apiKeyEnv };
     return buildModelWithAdapter(modelId, defaultAdapter, config.baseURL, defaultCredential, config.maxOutputTokens);
   };
-  const sessionId = config.sessionId ?? options.draftSessionId ?? randomUUID();
   const uploads = options.uploads ?? createUploadStore(defaultUploadsDirectory(config.databasePath));
   const uploadScope = sessionUploadScope(sessionId);
   const urlForAttachment = (id: string) => sessionUploadUrl(sessionId, id);

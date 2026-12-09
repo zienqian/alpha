@@ -30,3 +30,11 @@ defineProviderConfig({ providers: { invalid: { adapter: 'anthropic-messages', op
 defineProviderConfig({ providers: { codex: { adapter: 'openai-codex-responses', options: { apiKey: { env: 'KEY' } }, models: { main: { id: 'id' } } } } });
 // @ts-expect-error Model input modalities are constrained.
 defineProviderConfig({ providers: { primary: { adapter: 'openai-responses', options: { apiKey: { env: 'KEY' } }, models: { chat: { id: 'id', input: ['smell'] } } } } });
+defineProviderConfig({ providers: {
+  anth: { adapter: 'anthropic-messages', options: { apiKey: { env: 'KEY' }, promptCacheTtl: '1h', streamIdleTimeoutMs: 60_000 }, models: { m: { id: 'claude' } } },
+  comp: { adapter: 'openai-completions', options: { apiKey: { env: 'KEY' }, streamIncludeUsage: false, promptCacheKey: 'sess-1', streamIdleTimeoutMs: 60_000 }, models: { m: { id: 'gpt' } } },
+  resp: { adapter: 'openai-responses', options: { apiKey: { env: 'KEY' }, promptCacheKey: 'sess-1', streamIdleTimeoutMs: 60_000 }, models: { m: { id: 'gpt' } } },
+} });
+provider.use('primary', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }], promptCacheKey: 'sess-1' });
+// @ts-expect-error Anthropic prompt cache TTL only supports 5m or 1h.
+defineProviderConfig({ providers: { anth: { adapter: 'anthropic-messages', options: { apiKey: { env: 'KEY' }, promptCacheTtl: '2h' }, models: { m: { id: 'claude' } } } } });

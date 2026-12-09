@@ -60,6 +60,8 @@ export interface SessionUsage {
   readonly outputTokens: number;
   readonly totalTokens: number;
   readonly turns: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
 }
 
 /** Transient model activity; never persisted as conversation content. Times are Unix ms. */

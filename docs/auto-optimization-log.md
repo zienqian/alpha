@@ -89,6 +89,36 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 
 ---
 
+## 2026-12-10 00:37 (Asia/Shanghai) — Provider Layer & Transport Resilience: Prompt Caching Controls, Streaming Usage, Retry-After / 529 Recovery & Session Cache Persistence Fix
+
+- **Direction / Category**: Provider Layer, Model Transport Resilience & Session Usage Persistence (`@alpha/provider`, `@alpha/adk`, `@alpha/adk-session`, `@alpha/alphacode-app-server`) — rotated away from Agent Harness (`@alpha/coding-agent`), Context Engineering (`/compact`), and Observability/Trace Inspector.
+- **External Inspiration (X / Trending Open-Source Agents)**:
+  - **Prompt Cache Stability & Extended TTL (Claude Code / OpenCode / Codex X discussions)**: Long-running and multi-worktree coding agent sessions suffer cache expiration/misses without Anthropic `1h` prompt-cache TTL (`extended-cache-ttl-2025-04-11`) and OpenAI session-scoped `prompt_cache_key` routing.
+  - **Production LLM Transport Hardening (Claude Code / OpenCode / Cline)**: Handling Anthropic HTTP `529` (`overloaded_error`), edge gateway `520`/`522`/`524` errors, `Retry-After` / `retry-after-ms` rate-limit headers, SSE idle stall timeouts, and OpenAI-compatible `stream_options: { include_usage: true }` (plus DeepSeek/proxy cache token fields) so autonomous runs recover reliably and report accurate usage & cache hit rates.
+- **Bundled Changes**:
+  - **Provider Transport, Streaming Usage & Prompt-Cache Controls** ([`packages/provider/src/http.ts`](../packages/provider/src/http.ts), [`packages/provider/src/sse.ts`](../packages/provider/src/sse.ts), [`packages/provider/src/errors.ts`](../packages/provider/src/errors.ts), [`packages/provider/src/types.ts`](../packages/provider/src/types.ts), [`packages/provider/src/builtin-options.ts`](../packages/provider/src/builtin-options.ts), [`packages/provider/src/builtins.ts`](../packages/provider/src/builtins.ts), [`packages/provider/src/protocols/anthropic.ts`](../packages/provider/src/protocols/anthropic.ts), [`packages/provider/src/protocols/completions.ts`](../packages/provider/src/protocols/completions.ts), [`packages/provider/src/protocols/shared.ts`](../packages/provider/src/protocols/shared.ts), [`packages/provider/src/protocols/official-types.ts`](../packages/provider/src/protocols/official-types.ts), [`packages/provider/src/stream-codecs.ts`](../packages/provider/src/stream-codecs.ts), [`packages/provider/src/index.ts`](../packages/provider/src/index.ts)):
+    - Parsed `retry-after-ms`, numeric `retry-after` seconds, and HTTP-date `retry-after` plus sanitized `x-request-id` / `request-id` / `anthropic-request-id` onto `ProviderError` without leaking response body prose.
+    - Added configurable `streamIdleTimeoutMs` to all built-in adapters and `readSse(...)` to abort stalled SSE streams cleanly into retryable `REQUEST_FAILED` errors while resetting on incoming chunks and SSE keepalives.
+    - Enabled `stream_options: { include_usage: true }` by default for `openai-completions` streaming (opt-out via `streamIncludeUsage: false`), accepted trailing usage-only chunks with omitted `choices`, and decoded DeepSeek (`prompt_cache_hit_tokens`) and proxy cache-write (`cache_write_tokens` / `cache_creation_input_tokens`) fields.
+    - Added Anthropic `promptCacheTtl?: '5m' | '1h'` (setting `ttl: '1h'` on cache breakpoints and merging `extended-cache-ttl-2025-04-11` into `anthropic-beta`) and OpenAI `promptCacheKey` (option + per-request override on `completions` / `responses` / `codex-responses`).
+  - **ADK Model Retry Policy** ([`packages/adk/src/core/internal/model-retry.ts`](../packages/adk/src/core/internal/model-retry.ts), [`packages/adk/src/core/internal/model-gateway.ts`](../packages/adk/src/core/internal/model-gateway.ts)):
+    - Expanded retryable transient HTTP status codes to include Anthropic `529` and Cloudflare `520`/`522`/`524`.
+    - Added `computeRetryDelayMs` honoring `ProviderError.retryAfterMs` when larger than exponential backoff, safely clamped to `60_000ms` while preserving exact default backoff `[1000, 2000, 4000, 8000, 16000]`.
+  - **ADK Session Persistence Bugfix & App Server Wiring** ([`packages/adk-session/src/internal/codec.ts`](../packages/adk-session/src/internal/codec.ts), [`apps/alphacode-app-server/src/chat/contracts.ts`](../apps/alphacode-app-server/src/chat/contracts.ts), [`apps/alphacode-app-server/src/runtime/create-runtime.ts`](../apps/alphacode-app-server/src/runtime/create-runtime.ts), [`apps/alphacode-app-server/src/personal/router.ts`](../apps/alphacode-app-server/src/personal/router.ts)):
+    - Fixed `adk-session` codec rejecting `cacheReadTokens` and `cacheWriteTokens` in `turn.run.usage` and assistant `message.usage` with `SESSION_FORMAT_INVALID`, which previously broke session persistence whenever providers reported cached token counts.
+    - Accumulated optional `cacheReadTokens` and `cacheWriteTokens` on `SessionUsage` in `sumSessionUsage`.
+    - Configured `streamIdleTimeoutMs: 120_000` across coding-agent and Alfi runtimes, and wired session-scoped `promptCacheKey` (`alphacode:<sessionId>`) for `openai-responses` and official `api.openai.com` `openai-completions` endpoints.
+  - **Tests**: Extended [`packages/provider/test/provider.test.js`](../packages/provider/test/provider.test.js), [`packages/provider/test/types.ts`](../packages/provider/test/types.ts), [`packages/adk/test/model-retry.test.js`](../packages/adk/test/model-retry.test.js), [`packages/adk-session/test/session.test.js`](../packages/adk-session/test/session.test.js), and [`apps/alphacode-app-server/test/providers.test.ts`](../apps/alphacode-app-server/test/providers.test.ts).
+- **Verification**:
+  - `bun --bun run nx run-many -t build,typecheck,lint -p @alpha/provider @alpha/adk @alpha/adk-session @alpha/alphacode-app-server` — PASS
+  - `bun --bun run nx run-many -t typecheck -p @alpha/coding-agent @alpha/adk-context @alpha/adk-memory @alpha/adk-trace @alpha/alphacode @alpha/alphacode-web @alpha/alphacode-app alphacode-vscode @alpha/cloud-brain` — PASS (19/19 tasks)
+  - `bun --bun run nx run @alpha/provider:test` — PASS (35/35 tests)
+  - `bun --bun run nx run @alpha/adk:test` — PASS (117/117 tests across 12 files)
+  - `bun --cwd packages/adk-session test` — PASS (54/54 tests across 7 files)
+  - `bun --cwd apps/alphacode-app-server test` — PASS (172/172 tests across 33 files)
+
+---
+
 ## 2026-12-10 00:29 (Asia/Shanghai) — Eval: Loop-Guard / Cache-Hit / TTFT Telemetry & Baseline-vs-Candidate Regression Gate
 
 - **Direction / Category**: Eval & Benchmarking (`@alpha/harness-eval`) — rotated away from `@alpha/coding-agent` (Run 1), `@alpha/adk-context` / Web & CLI UX (Run 2), and `@alpha/adk-trace` / Trace Inspector (Run 3).

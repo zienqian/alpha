@@ -10,7 +10,7 @@ const timestamp = (v: unknown) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\
 const hash = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 function usage(v: unknown) {
   if (v === undefined) return;
-  keys(v, ['inputTokens', 'outputTokens'], F);
+  keys(v, ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'], F);
   for (const count of Object.values(v)) ensure(integer(count), F);
 }
 export function validateRun(value: unknown): asserts value is RunResult {

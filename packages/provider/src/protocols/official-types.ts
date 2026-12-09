@@ -21,7 +21,7 @@ export type OpenAIResponseInput =
   | { role: 'user'; content: string | OpenAIResponseUserContentPart[] }
   | { type: 'function_call_output'; call_id: string; output: string }
   | { type: 'function_call'; call_id: string; name: string; arguments: string };
-export type AnthropicCacheControl = { type: 'ephemeral' };
+export type AnthropicCacheControl = { type: 'ephemeral'; ttl?: '5m' | '1h' };
 export type AnthropicSystemBlock = { type: 'text'; text: string; cache_control?: AnthropicCacheControl };
 export type AnthropicMessageBlock =
   | { type: 'text'; text: string; cache_control?: AnthropicCacheControl }
@@ -34,6 +34,8 @@ export interface OpenAIChatCompletionRequest {
   max_tokens?: number;
   temperature?: number;
   tools?: Array<{ type: 'function'; function: { name: string; description?: string; parameters: JsonObject } }>;
+  stream_options?: { include_usage?: boolean };
+  prompt_cache_key?: string;
 }
 
 export interface OpenAIResponseRequest {
@@ -43,6 +45,7 @@ export interface OpenAIResponseRequest {
   previous_response_id?: string;
   temperature?: number;
   tools?: Array<{ type: 'function'; name: string; description?: string; parameters: JsonObject }>;
+  prompt_cache_key?: string;
 }
 
 export interface AnthropicMessageRequest {

@@ -325,3 +325,125 @@ test("Custom providers: Anthropic Messages max_tokens, /new inherits default, ba
   }
 });
 
+test("Runtime wires stream_options include_usage on completions and session-scoped prompt_cache_key on OpenAI responses", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-provider-resilience-"));
+  const dbPath = join(dir, "sessions.db");
+  const workspace = join(dir, "workspace");
+  const configDir = join(dir, "config");
+  await Bun.write(join(workspace, "README.md"), "# resilience\n");
+
+  const capturedCompletions: Array<Record<string, unknown>> = [];
+  const capturedResponses: Array<Record<string, unknown>> = [];
+
+  const upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
+        const body = await request.json() as Record<string, unknown>;
+        capturedCompletions.push(body);
+        if (!body.stream) {
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: "Resilience Title" } }],
+            usage: { prompt_tokens: 10, completion_tokens: 3 },
+          });
+        }
+        const sse = [
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "Cached reply" }, finish_reason: null }] })}`,
+          `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}`,
+          `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 600, completion_tokens: 15, prompt_cache_hit_tokens: 450 } })}`,
+          "data: [DONE]",
+          "",
+        ].join("\n\n");
+        return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.pathname === "/v1/responses" && request.method === "POST") {
+        const body = await request.json() as Record<string, unknown>;
+        capturedResponses.push(body);
+        if (!body.stream) {
+          return Response.json({
+            status: "completed",
+            output: [{ type: "message", content: [{ type: "output_text", text: "Responses Title" }] }],
+          });
+        }
+        const sse = [
+          `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Responses OK" })}`,
+          `data: ${JSON.stringify({
+            type: "response.completed",
+            response: {
+              status: "completed",
+              output: [{ type: "message", content: [{ type: "output_text", text: "Responses OK" }] }],
+              usage: { input_tokens: 500, output_tokens: 12, input_tokens_details: { cached_tokens: 400 } },
+            },
+          })}`,
+          "",
+        ].join("\n\n");
+        return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: join(dir, "server"),
+    configDirectory: configDir,
+  });
+
+  try {
+    const client = createNativeClient({ origin: server.origin, token: server.token });
+    const compView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "deepseek-chat",
+        adapter: "openai-completions",
+        baseURL: `${upstream.url.origin}/v1`,
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        permissionMode: "auto",
+        traceEnabled: false,
+      },
+    });
+    const compChat = remoteChat(client, compView);
+    await waitFor(() => compChat.state.connection === "connected");
+    await compChat.send("Check streaming usage");
+    await waitFor(() => !compChat.state.busy && compChat.state.messages.some(m => m.text === "Cached reply"));
+    await waitFor(() => (compChat.state.sessionUsage?.inputTokens ?? 0) === 600);
+
+    const streamCall = capturedCompletions.find(body => body.stream === true);
+    expect(streamCall?.stream_options).toEqual({ include_usage: true });
+    expect("prompt_cache_key" in (streamCall ?? {})).toBe(false);
+    expect(compChat.state.sessionUsage?.inputTokens).toBe(600);
+    expect(compChat.state.sessionUsage?.cacheReadTokens).toBe(450);
+    await compChat.close();
+
+    const respView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "gpt-5.4",
+        adapter: "openai-responses",
+        baseURL: `${upstream.url.origin}/v1`,
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        permissionMode: "auto",
+        traceEnabled: false,
+      },
+    });
+    const respChat = remoteChat(client, respView);
+    await waitFor(() => respChat.state.connection === "connected");
+    await respChat.send("Check responses cache key");
+    await waitFor(() => !respChat.state.busy && respChat.state.messages.some(m => m.text === "Responses OK"));
+
+    const respStreamCall = capturedResponses.find(body => body.stream === true);
+    expect(respStreamCall?.prompt_cache_key).toBe(`alphacode:${respView.session.id}`);
+    await respChat.close();
+  } finally {
+    await server.close();
+    await upstream.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

@@ -27,6 +27,8 @@ export interface GenerateInput {
   signal?: AbortSignal;
   /** Continue a stored Responses API response; send only new input messages. */
   previousResponseId?: string;
+  /** Stable routing key for OpenAI prompt caching (completions and responses protocols). */
+  promptCacheKey?: string;
 }
 export interface GenerateResult {
   /** Normalized outcome; inspect before treating text or tool calls as complete. */
@@ -75,30 +77,45 @@ export interface LanguageModel {
 }
 export type Credential = { readonly env: string } | { readonly value: string } | { readonly none: true };
 export type HeaderValue = string | { readonly env: string };
+export type AnthropicPromptCacheTtl = '5m' | '1h';
 export interface CommonOptions {
   readonly apiKey: Credential;
   readonly baseURL?: string;
   readonly headers?: Readonly<Record<string, HeaderValue>>;
+  /** Abort a streaming response if no bytes arrive within this many milliseconds. */
+  readonly streamIdleTimeoutMs?: number;
 }
 export interface AnthropicOptions extends CommonOptions {
   readonly apiKey: Exclude<Credential, { readonly none: true }>;
   readonly maxOutputTokens?: number;
   /** Inject ephemeral cache_control breakpoints on system, tools, and conversation prefix. Defaults to true. */
   readonly promptCaching?: boolean;
+  /** Ephemeral prompt cache lifetime ('5m' default, or '1h' with extended cache TTL beta header). */
+  readonly promptCacheTtl?: AnthropicPromptCacheTtl;
 }
 export interface OpenAICompletionsOptions extends CommonOptions {
   readonly queryParams?: Readonly<Record<string, string>>;
   /** Select the output-token field expected by the endpoint. Defaults to max_tokens for compatibility. */
   readonly maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  /** Request final token usage (including cached_tokens) on streaming responses via stream_options. Defaults to true. */
+  readonly streamIncludeUsage?: boolean;
+  /** Default prompt_cache_key sent to improve OpenAI prompt cache routing. */
+  readonly promptCacheKey?: string;
 }
 export interface OpenAIResponsesOptions extends CommonOptions {
   readonly queryParams?: Readonly<Record<string, string>>;
+  /** Default prompt_cache_key sent to improve OpenAI prompt cache routing. */
+  readonly promptCacheKey?: string;
 }
 /** A user-authorized OAuth access token; the application owns login and renewal. */
 export interface OpenAICodexResponsesOptions {
   readonly accessToken: Exclude<Credential, { readonly none: true }>;
   readonly baseURL?: string;
   readonly headers?: Readonly<Record<string, HeaderValue>>;
+  /** Abort a streaming response if no bytes arrive within this many milliseconds. */
+  readonly streamIdleTimeoutMs?: number;
+  /** Default prompt_cache_key sent to improve OpenAI prompt cache routing. */
+  readonly promptCacheKey?: string;
 }
 export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 export interface ModelMetadata {

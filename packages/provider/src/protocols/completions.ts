@@ -38,7 +38,13 @@ function decode(data: unknown): GenerateResult {
   const payload = data as {
     error?: unknown;
     choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string; refusal?: string }> | null; refusal?: string | null; tool_calls?: Array<{ type?: string; id?: string; function?: { name?: string; arguments?: unknown } }> }; finish_reason?: string | null }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+      prompt_cache_hit_tokens?: number;
+      cache_creation_input_tokens?: number;
+    };
   };
   if (!payload || typeof payload !== 'object') return responseError();
   if (payload.error) return responseFailed();
@@ -71,7 +77,8 @@ function decode(data: unknown): GenerateResult {
   });
   const textValue = text.join('');
   const outcome = refused ? 'refused' : incomplete ? 'incomplete' : toolCalls.length ? 'tool_calls' : reason === 'stop' && textValue ? 'completed' : 'unknown';
-  const cached = payload.usage?.prompt_tokens_details?.cached_tokens;
+  const cached = payload.usage?.prompt_tokens_details?.cached_tokens ?? payload.usage?.prompt_cache_hit_tokens;
+  const cacheWrite = payload.usage?.prompt_tokens_details?.cache_write_tokens ?? payload.usage?.cache_creation_input_tokens;
   return {
     outcome, text: textValue, toolCalls, finishReason: reason,
     ...(refusals.length ? { refusal: refusals.join('') } : {}),
@@ -81,6 +88,7 @@ function decode(data: unknown): GenerateResult {
         inputTokens: payload.usage.prompt_tokens,
         outputTokens: payload.usage.completion_tokens,
         ...(cached !== undefined ? { cacheReadTokens: cached } : {}),
+        ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
       }
       : undefined,
   };

@@ -116,3 +116,21 @@ test('startup failure releases Session binding; manager and Session never own Ag
   assert.equal(agent.state.status, 'idle'); await agent.close(); await f.manager.close();
   assert.equal(agent.state.status, 'closed'); await f.store.close();
 });
+
+test('persists and reloads prompt cache token usage (cacheReadTokens and cacheWriteTokens) on runs and assistant messages', async () => {
+  const cachedUsage = { inputTokens: 1200, outputTokens: 45, cacheReadTokens: 900, cacheWriteTokens: 150 };
+  const f = fixture({ model: model({ ...answer('cached reply'), usage: cachedUsage }) });
+  const { session, agent } = await f.create();
+  const result = await agent.prompt('hello');
+  assert.equal(result.status, 'completed');
+  assert.equal(session.state.persistence.status, 'saved');
+  const snap = await session.getSnapshot();
+  assert.deepEqual(snap.data.turns[0].run.usage, cachedUsage);
+  const assistant = snap.data.turns[0].messages.find(m => m.role === 'assistant');
+  assert.deepEqual(assistant.usage, cachedUsage);
+  await agent.close();
+  const reopened = await f.open(session.id);
+  const reopenedSnap = await reopened.session.getSnapshot();
+  assert.deepEqual(reopenedSnap.data.turns[0].run.usage, cachedUsage);
+  await f.close(); await f.store.close();
+});

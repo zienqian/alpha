@@ -29,12 +29,24 @@ export function parseArguments(value: unknown): JsonObject {
   return parsed as JsonObject;
 }
 
+export function isValidPromptCacheKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || value.length > 256) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
 export function validateInput(input: GenerateInput): void {
   if (!input || !Array.isArray(input.messages) || input.messages.length === 0) inputError();
   if (input.maxOutputTokens !== undefined && (!Number.isInteger(input.maxOutputTokens) || input.maxOutputTokens <= 0)) inputError();
   if (input.thinkingLevel !== undefined && !['minimal', 'low', 'medium', 'high', 'xhigh'].includes(input.thinkingLevel)) inputError();
   if (input.temperature !== undefined && (typeof input.temperature !== 'number' || !Number.isFinite(input.temperature))) inputError();
   if (input.previousResponseId !== undefined && (typeof input.previousResponseId !== 'string' || !input.previousResponseId.trim())) inputError();
+  if (input.promptCacheKey !== undefined && !isValidPromptCacheKey(input.promptCacheKey)) inputError();
   const names = new Set<string>();
   if (input.tools !== undefined && !Array.isArray(input.tools)) inputError();
   for (const tool of input.tools ?? []) {

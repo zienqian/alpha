@@ -60,3 +60,42 @@ test('stop during retry backoff cancels without making another request', async (
     assert.equal(model.inputs.length, 1);
   } finally { await agent.close(); }
 });
+
+for (const status of [529, 520, 522, 524]) test(`retries transient HTTP ${status} (overloaded / gateway)`, async () => {
+  const model = fakeModel(() => { throw new ProviderError('REQUEST_FAILED', 'Overloaded', { status }); }, answer('recovered'));
+  const agent = await createAgent(options(model));
+  const retries = [];
+  agent.subscribe(event => { if (event.type === 'model.retry') retries.push(event); });
+  try {
+    const result = await agent.prompt('go');
+    assert.equal(result.status, 'completed');
+    assert.equal(model.inputs.length, 2);
+    assert.equal(retries.length, 1);
+    assert.equal(retries[0].status, status);
+    assert.equal(retries[0].delayMs, 1000);
+  } finally { await agent.close(); }
+});
+
+test('honors Retry-After delay when larger than base backoff and clamps excessive Retry-After values', async () => {
+  const cases = [
+    [2500, 2500],
+    [200, 1000],
+    [300_000, 60_000],
+  ];
+  for (const [retryAfterMs, expectedDelayMs] of cases) {
+    const model = fakeModel(() => { throw new ProviderError('REQUEST_FAILED', 'Rate limited', { status: 429, retryAfterMs }); }, answer('ok'));
+    const agent = await createAgent(options(model));
+    const retries = [];
+    agent.subscribe(event => {
+      if (event.type === 'model.retry') {
+        retries.push(event);
+        agent.abort();
+      }
+    });
+    try {
+      assert.equal((await agent.prompt('go')).status, 'cancelled');
+      assert.equal(retries.length, 1);
+      assert.equal(retries[0].delayMs, expectedDelayMs);
+    } finally { await agent.close(); }
+  }
+});

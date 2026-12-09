@@ -7,7 +7,7 @@ import { bytes, createId, record, textBytes } from './json';
 import { createAssistant } from './messages';
 import { prepareContext } from './prepare-context';
 import { estimateContextTokens } from '../model-context';
-import { maxModelRetries, retryableModelError, waitForRetry } from './model-retry';
+import { computeRetryDelayMs, maxModelRetries, retryableModelError, waitForRetry } from './model-retry';
 
 export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: string, tools: readonly Tool<C>[], hooks: Hooks<C>, steeringSignal: AbortSignal, provider?: ModelContextProvider): Promise<AssistantMessage | undefined> {
   return run.operate(async () => {
@@ -87,7 +87,7 @@ export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: st
           check();
           // Retry only this uncommitted model request; completed tools remain in history.
           if (!candidate && retryableModelError(cause) && transientRetries < maxModelRetries && modelCallId) {
-            const delayMs = 1000 * 2 ** transientRetries++;
+            const delayMs = computeRetryDelayMs(transientRetries++, cause);
             ended = true;
             run.emit({ type: 'model.end', modelCallId, outcome: 'failed' }, { errorCode: cause.code });
             run.emit({ type: 'model.retry', modelCallId, attempt: transientRetries, maxAttempts: maxModelRetries,

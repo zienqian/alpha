@@ -220,7 +220,7 @@ function buildModelWithAdapter(
       providers: {
         alfi: {
           adapter: "anthropic-messages",
-          options: { baseURL, apiKey, maxOutputTokens: maxOutputTokens ?? 8192 },
+          options: { baseURL, apiKey, maxOutputTokens: maxOutputTokens ?? 8192, streamIdleTimeoutMs: 120_000 },
           models: { main: { id: modelId } },
         },
       },
@@ -231,7 +231,7 @@ function buildModelWithAdapter(
       providers: {
         alfi: {
           adapter: "openai-responses",
-          options: { baseURL, apiKey },
+          options: { baseURL, apiKey, streamIdleTimeoutMs: 120_000 },
           models: { main: { id: modelId } },
         },
       },
@@ -241,7 +241,7 @@ function buildModelWithAdapter(
     providers: {
       alfi: {
         adapter: "openai-completions",
-        options: { baseURL, apiKey },
+        options: { baseURL, apiKey, streamIdleTimeoutMs: 120_000 },
         models: { main: { id: modelId } },
       },
     },

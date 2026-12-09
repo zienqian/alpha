@@ -1,4 +1,4 @@
-import type { GenerateInput, GenerateResult, Json, Message, ToolCall } from '../types';
+import type { AnthropicPromptCacheTtl, GenerateInput, GenerateResult, Json, Message, ToolCall } from '../types';
 import { inputError, parseArguments, responseError, responseFailed } from './shared';
 import type { Protocol } from './shared';
 import type { AnthropicMessageRequest, AnthropicMessageBlock } from './official-types';
@@ -39,20 +39,24 @@ function encode(modelId: string, input: GenerateInput, defaultMaxOutputTokens?: 
   } satisfies AnthropicMessageRequest;
 }
 
-const EPHEMERAL_CACHE = { type: 'ephemeral' as const };
+export const ANTHROPIC_EXTENDED_CACHE_TTL_BETA = 'extended-cache-ttl-2025-04-11';
+
+function cacheControl(ttl?: AnthropicPromptCacheTtl): { type: 'ephemeral'; ttl?: '1h' } {
+  return ttl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+}
 
 /**
  * Injects up to 3 Anthropic prompt-cache breakpoints:
  * 1) system prompt, 2) final tool definition, 3) final block of the latest user/tool_result turn.
  */
-export function applyAnthropicPromptCaching(body: Record<string, unknown>): void {
+export function applyAnthropicPromptCaching(body: Record<string, unknown>, ttl?: AnthropicPromptCacheTtl): void {
   if (typeof body.system === 'string' && body.system.length > 0) {
-    body.system = [{ type: 'text', text: body.system, cache_control: { ...EPHEMERAL_CACHE } }];
+    body.system = [{ type: 'text', text: body.system, cache_control: cacheControl(ttl) }];
   }
   if (Array.isArray(body.tools) && body.tools.length > 0) {
     const lastTool = body.tools[body.tools.length - 1];
     if (lastTool && typeof lastTool === 'object') {
-      (lastTool as Record<string, unknown>).cache_control = { ...EPHEMERAL_CACHE };
+      (lastTool as Record<string, unknown>).cache_control = cacheControl(ttl);
     }
   }
   if (Array.isArray(body.messages)) {
@@ -63,7 +67,7 @@ export function applyAnthropicPromptCaching(body: Record<string, unknown>): void
       if (lastBlock && typeof lastBlock === 'object') {
         const type = (lastBlock as { type?: unknown }).type;
         if (type === 'text' || type === 'image' || type === 'tool_result') {
-          (lastBlock as Record<string, unknown>).cache_control = { ...EPHEMERAL_CACHE };
+          (lastBlock as Record<string, unknown>).cache_control = cacheControl(ttl);
         }
       }
       break;
