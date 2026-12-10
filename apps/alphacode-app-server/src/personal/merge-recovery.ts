@@ -20,6 +20,16 @@ async function inspectPrepared(checkpoint: MergeCheckpoint): Promise<"merged" | 
   return "retry";
 }
 
+/** Shared read-only reconciliation for both personal tasks and team channels. */
+export async function inspectMergeCheckpoint(checkpoint: MergeCheckpoint): Promise<"merged" | "retry" | "uncertain"> {
+  if (!["prepared", "merged", "cleaned"].includes(checkpoint.phase)
+    || !checkpoint.repoRoot || !checkpoint.targetRef?.startsWith("refs/heads/")
+    || !/^[0-9a-f]{40,64}$/.test(checkpoint.targetHead) || !/^[0-9a-f]{40,64}$/.test(checkpoint.sourceHead)) {
+    throw new Error("INVALID_MERGE_JOURNAL");
+  }
+  return checkpoint.phase === "prepared" ? inspectPrepared(checkpoint) : "merged";
+}
+
 /** Read Git facts, repair only SQLite. Startup never merges, aborts or deletes. */
 export async function recoverPersonalMerges(store: PersonalStore, onlyTaskId?: string): Promise<void> {
   for (const { taskId, checkpoint } of store.listMergeJournals()) {
@@ -27,12 +37,7 @@ export async function recoverPersonalMerges(store: PersonalStore, onlyTaskId?: s
     const task = store.getTask(taskId);
     if (!task) continue;
     try {
-      if (!["prepared", "merged", "cleaned"].includes(checkpoint.phase)
-        || !checkpoint.repoRoot || !checkpoint.targetRef?.startsWith("refs/heads/")
-        || !/^[0-9a-f]{40,64}$/.test(checkpoint.targetHead) || !/^[0-9a-f]{40,64}$/.test(checkpoint.sourceHead)) {
-        throw new Error("INVALID_MERGE_JOURNAL");
-      }
-      const outcome = checkpoint.phase === "prepared" ? await inspectPrepared(checkpoint) : "merged";
+      const outcome = await inspectMergeCheckpoint(checkpoint);
       if (outcome === "merged") {
         store.settleMergeJournal(taskId, {
           status: "completed", pendingConfirm: null,

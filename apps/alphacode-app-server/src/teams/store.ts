@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import type { MergeCheckpoint } from "../personal/worktree";
 import type {
   TeamChannelMode,
   TeamDeliverMeta,
@@ -261,6 +262,10 @@ export interface TeamsStore {
   updateRoom(id: string, patch: Partial<Omit<TeamRoomRecord, "id" | "createdAt">>): TeamRoomRecord | undefined;
   deleteRoom(id: string): boolean;
   findChannelByPr(prNumber: number): TeamRoomRecord | undefined;
+  listMergeJournals(): { roomId: string; checkpoint: MergeCheckpoint }[];
+  saveMergeJournal(roomId: string, checkpoint: MergeCheckpoint): void;
+  clearMergeJournal(roomId: string): void;
+  settleMergeJournal(roomId: string, patch: Parameters<TeamsStore["updateRoom"]>[1], message: TeamMessageRecord): TeamRoomRecord;
 
   appendMessage(message: TeamMessageRecord): TeamMessageRecord;
   listMessages(roomId: string, limit?: number): TeamMessageRecord[];
@@ -289,8 +294,14 @@ export function createTeamsStore(options: {
 
   const db = new Database(dbPath, { create: true });
   db.run("PRAGMA journal_mode = WAL");
+  db.run("PRAGMA synchronous = FULL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run(`
+    CREATE TABLE IF NOT EXISTS team_merge_journal (
+      room_id TEXT PRIMARY KEY,
+      checkpoint_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS team_employees (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -557,7 +568,7 @@ export function createTeamsStore(options: {
 
   // Mark any leftover running channels interrupted only if needed? Keep running status resumable cleanly.
 
-  return {
+  const store: TeamsStore = {
     teamsDir,
     culturePath,
     employeeDir,
@@ -702,6 +713,27 @@ export function createTeamsStore(options: {
     createRoom,
     getRoom,
 
+    listMergeJournals() {
+      return db.query<{ room_id: string; checkpoint_json: string }, []>("SELECT * FROM team_merge_journal").all()
+        .map(row => ({ roomId: row.room_id, checkpoint: parseJson<MergeCheckpoint | null>(row.checkpoint_json, null) ?? {} as MergeCheckpoint }));
+    },
+    saveMergeJournal(roomId, checkpoint) {
+      db.query("INSERT INTO team_merge_journal VALUES (?1, ?2) ON CONFLICT(room_id) DO UPDATE SET checkpoint_json = excluded.checkpoint_json")
+        .run(roomId, JSON.stringify(checkpoint));
+    },
+    clearMergeJournal(roomId) {
+      db.query("DELETE FROM team_merge_journal WHERE room_id = ?1").run(roomId);
+    },
+    settleMergeJournal(roomId, patch, message) {
+      return db.transaction(() => {
+        const next = store.updateRoom(roomId, patch);
+        if (!next) throw new Error("TEAM_ROOM_NOT_FOUND");
+        store.appendMessage(message);
+        store.clearMergeJournal(roomId);
+        return next;
+      })();
+    },
+
     listRooms(opts) {
       const clauses: string[] = [];
       const params: (string | number)[] = [];
@@ -768,6 +800,7 @@ export function createTeamsStore(options: {
     },
 
     deleteRoom(id) {
+      if (store.listMergeJournals().some(entry => entry.roomId === id)) throw new Error("MERGE_RECOVERY_REQUIRED");
       const existing = getRoom(id);
       if (!existing) return false;
       const children = db.query<{ id: string }, [string]>("SELECT id FROM team_rooms WHERE parent_room_id = ?").all(id);
@@ -849,4 +882,5 @@ export function createTeamsStore(options: {
       db.close(true);
     },
   };
+  return store;
 }
