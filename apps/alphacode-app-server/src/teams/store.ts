@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { MergeCheckpoint } from "../personal/worktree";
@@ -245,6 +246,12 @@ export interface TeamClosureJournal {
   readonly phase: "prepared" | "cleaned";
 }
 
+export interface TeamPendingWorklog {
+  readonly roomId: string;
+  readonly employeeId: string;
+  readonly entry: TeamWorklogEntry;
+}
+
 export interface TeamsStore {
   readonly teamsDir: string;
   readonly culturePath: string;
@@ -261,6 +268,8 @@ export interface TeamsStore {
   appendWorklog(employeeId: string, entry: TeamWorklogEntry): void;
   readWorklog(employeeId: string, limit?: number): TeamWorklogEntry[];
   removeWorklogByRoom(roomId: string): void;
+  listPendingWorklogs(roomId?: string): TeamPendingWorklog[];
+  completeWorklog(roomId: string, employeeId: string): void;
 
   createRoom(room: TeamRoomRecord): TeamRoomRecord;
   getRoom(id: string): TeamRoomRecord | undefined;
@@ -308,6 +317,12 @@ export function createTeamsStore(options: {
   db.run("PRAGMA synchronous = FULL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run(`
+    CREATE TABLE IF NOT EXISTS team_worklog_outbox (
+      room_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      entry_json TEXT NOT NULL,
+      PRIMARY KEY (room_id, employee_id)
+    );
     CREATE TABLE IF NOT EXISTS team_closure_journal (
       room_id TEXT PRIMARY KEY,
       action TEXT NOT NULL CHECK(action IN ('closed', 'delete')),
@@ -678,7 +693,54 @@ export function createTeamsStore(options: {
     appendWorklog(employeeId, entry) {
       const dir = employeeDir(employeeId);
       mkdirSync(dir, { recursive: true });
-      appendFileSync(join(dir, "worklog.jsonl"), `${JSON.stringify(entry)}\n`, "utf8");
+      const file = join(dir, "worklog.jsonl");
+      if (!entry.roomId || entry.outcome !== "merged") {
+        appendFileSync(file, `${JSON.stringify(entry)}\n`, "utf8");
+        return;
+      }
+      // The file may have been written before an outbox acknowledgement was
+      // committed. Inspect all history (not the profile's last 20 entries).
+      let current = "";
+      try { current = readFileSync(file, "utf8"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      const alreadyWritten = current.split(/\r?\n/).some(line => {
+        try {
+          const saved = JSON.parse(line) as TeamWorklogEntry | null;
+          return saved?.roomId === entry.roomId && saved?.outcome === "merged";
+        } catch { return false; }
+      });
+      if (alreadyWritten) return;
+      // Replace instead of appending: a process crash cannot leave half a JSON
+      // record attached to the previous line. Keep legacy/malformed lines intact.
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      try {
+        const fd = openSync(temporary, "wx");
+        try {
+          writeFileSync(fd, `${current}${current && !current.endsWith("\n") ? "\n" : ""}${JSON.stringify(entry)}\n`, "utf8");
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
+        renameSync(temporary, file);
+      } finally { rmSync(temporary, { force: true }); }
+    },
+
+    listPendingWorklogs(roomId) {
+      const rows = roomId === undefined
+        ? db.query<{ room_id: string; employee_id: string; entry_json: string }, []>("SELECT * FROM team_worklog_outbox ORDER BY room_id, employee_id").all()
+        : db.query<{ room_id: string; employee_id: string; entry_json: string }, [string]>("SELECT * FROM team_worklog_outbox WHERE room_id = ? ORDER BY employee_id").all(roomId);
+      return rows.map(row => ({ roomId: row.room_id, employeeId: row.employee_id, entry: JSON.parse(row.entry_json) as TeamWorklogEntry }));
+    },
+
+    completeWorklog(roomId, employeeId) {
+      db.transaction(() => {
+        db.query("DELETE FROM team_worklog_outbox WHERE room_id = ? AND employee_id = ?").run(roomId, employeeId);
+        const id = `worklog-recovered:${roomId}`;
+        if (!db.query("SELECT 1 FROM team_worklog_outbox WHERE room_id = ? LIMIT 1").get(roomId)
+          && !store.getMessage(id)
+          && db.query("SELECT 1 FROM team_messages WHERE room_id = ? AND id GLOB 'worklog-pending:*' LIMIT 1").get(roomId)) {
+          store.appendMessage({ id, roomId, authorKind: "system", authorId: "system",
+            content: "成员履历已全部补记完成。", createdAt: new Date().toISOString() });
+        }
+      })();
     },
 
     readWorklog(employeeId, limit = 20) {
@@ -773,6 +835,14 @@ export function createTeamsStore(options: {
         const next = store.updateRoom(roomId, patch);
         if (!next) throw new Error("TEAM_ROOM_NOT_FOUND");
         store.appendMessage(message);
+        if (next.status === "merged") {
+          const entry: TeamWorklogEntry = { timestamp: message.createdAt, title: next.title, roomId,
+            projectId: next.projectId, prNumber: next.ghPrNumber, outcome: "merged", summary: message.content };
+          for (const employeeId of next.memberIds) {
+            db.query("INSERT OR IGNORE INTO team_worklog_outbox (room_id, employee_id, entry_json) VALUES (?, ?, ?)")
+              .run(roomId, employeeId, JSON.stringify(entry));
+          }
+        }
         store.clearMergeJournal(roomId);
         return next;
       })();
@@ -855,6 +925,7 @@ export function createTeamsStore(options: {
             || store.listClosureJournals().some(entry => entry.roomId === roomId)) throw new Error("CHANNEL_RECOVERY_REQUIRED");
           db.run("DELETE FROM team_messages WHERE room_id = ?", [roomId]);
           db.run("DELETE FROM team_pr_sync_state WHERE room_id = ?", [roomId]);
+          db.run("DELETE FROM team_worklog_outbox WHERE room_id = ?", [roomId]);
           db.run("DELETE FROM team_rooms WHERE id = ?", [roomId]);
         }
         return true;

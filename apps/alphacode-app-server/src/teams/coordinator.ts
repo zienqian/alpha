@@ -47,6 +47,7 @@ import type {
 import { createGhBridge, type GhBridge } from "./gh-bridge";
 import { createHrService, type HrService } from "./hr";
 import { recoverTeamMerges } from "./merge-recovery";
+import { recoverTeamWorklogs } from "./worklog-recovery";
 import { channelRecovery, listRecoveryChannels } from "./recovery-view";
 import { cleanupChannelWorktree, recoverTeamClosures } from "./closure-recovery";
 import { createTeamsStore, type TeamsStore } from "./store";
@@ -1398,7 +1399,7 @@ export function createTeamsService(options: {
     room: TeamRoomRecord,
     outcome: "merged" | "closed",
     closeReason?: string,
-    opts?: { readonly skipWorktreeCleanup?: boolean; readonly cleanupError?: string; readonly localMerge?: boolean },
+    opts?: { readonly skipWorktreeCleanup?: boolean; readonly cleanupError?: string },
   ): Promise<TeamRoomRecord> {
     // Admission already verified that workers have finished; clear stale cancellation state.
     abortChannel(room.id);
@@ -1438,27 +1439,13 @@ export function createTeamsService(options: {
       content: summary,
       createdAt: now,
     };
-    const next = opts?.localMerge
+    const next = outcome === "merged"
       ? store.settleMergeJournal(room.id, patch, message)
-      : closing ? store.settleClosureJournal(room.id, patch, message, !cleanupError)
-        : (store.updateRoom(room.id, patch) ?? room);
-    if (!opts?.localMerge && !closing) store.appendMessage(message);
+      : store.settleClosureJournal(room.id, patch, message, !cleanupError);
     // Retrying cleanup must not repeat taste distillation or external notices.
     if (closing && room.status === "closed") { notify(); return next; }
 
-    if (outcome === "merged") {
-      for (const memberId of room.memberIds) {
-        store.appendWorklog(memberId, {
-          timestamp: now,
-          title: room.title,
-          roomId: room.id,
-          projectId: room.projectId,
-          prNumber: room.ghPrNumber,
-          outcome,
-          summary,
-        });
-      }
-    }
+    if (outcome === "merged") recoverTeamWorklogs(store, room.id);
 
     // Phase 2: Taste distillation into culture.md (deduplicated & capped at 80 lines).
     const distilled = await distillCultureFromOutcome({
@@ -2702,15 +2689,22 @@ export function createTeamsService(options: {
     return room;
   }
 
-  const recovery = recoverTeamMerges(store).then(() => recoverTeamClosures(store)).finally(() => {
+  const recovery = recoverTeamMerges(store).then(() => {
+    recoverTeamClosures(store);
+    recoverTeamWorklogs(store);
+  }).finally(() => {
     recovering = false;
     notify();
   });
 
-  // Background lightweight PR watcher (runs only when there are open PR channels).
+  // Retry committed file projections even when all PR channels are archived.
   const prPollMs = options.prPollIntervalMs ?? DEFAULT_PR_POLL_MS;
   const prTimer = setInterval(() => {
-    if (closed) return;
+    if (closed || recovering) return;
+    if (store.listPendingWorklogs().length > 0) {
+      recoverTeamWorklogs(store);
+      notify();
+    }
     const openChannels = store.listRooms({ kind: "channel", activeOnly: true }).filter(c => c.ghPrNumber && c.ghPrState === "open");
     if (openChannels.length === 0) return;
     const job = (async () => {
@@ -3486,6 +3480,7 @@ export function createTeamsService(options: {
         if (!room || room.kind !== "channel") return { ok: false, message: "ROOM_NOT_FOUND" };
         const hadJournal = store.listMergeJournals().some(entry => entry.roomId === roomId);
         await recoverTeamMerges(store, roomId);
+        recoverTeamWorklogs(store, roomId);
         const updated = store.getRoom(roomId);
         const unresolved = store.listMergeJournals().some(entry => entry.roomId === roomId);
         const outcome = unresolved ? "unresolved" : !hadJournal ? "unchanged" : updated?.status === "merged" ? "merged" : "retry";
@@ -3510,6 +3505,7 @@ export function createTeamsService(options: {
           return { ok: false, message: `未找到频道 ${roomId}。` };
         }
         if ((room.status === "merged" || room.status === "closed") && !(pendingClose && outcome === "closed")) {
+          recoverTeamWorklogs(store, roomId);
           return { ok: room.status === outcome, room, message: `频道已归档（${room.status}）。` };
         }
         if (outcome === "merged" && room.worktreePath && room.workspaceRoot && room.worktreeBranch) {
@@ -3526,7 +3522,7 @@ export function createTeamsService(options: {
             if (!merged.error?.startsWith("MERGE_ABORT_FAILED")) store.clearMergeJournal(room.id);
             return { ok: false, room, message: `本地合并失败：${merged.error ?? "merge_failed"}` };
           }
-          const settled = await settleChannelPr(room, "merged", reason, { skipWorktreeCleanup: true, cleanupError: merged.cleanupError, localMerge: true });
+          const settled = await settleChannelPr(room, "merged", reason, { skipWorktreeCleanup: true, cleanupError: merged.cleanupError });
           return { ok: true, room: settled, message: merged.cleanupError
             ? `本地分支已合并并归档频道「${room.title}」，但临时工作区清理失败：${merged.cleanupError}`
             : `已将本地分支合入主分支并归档频道「${room.title}」。` };
@@ -3629,6 +3625,7 @@ export function createTeamsService(options: {
           return { ok: true, room: settled, message: "已继续关闭频道，请查看结项消息中的清理结果。" };
         }
         if (room.status === "merged" || room.status === "closed") {
+          recoverTeamWorklogs(store, room.id);
           return { ok: room.status === (action === "merge" ? "merged" : "closed"), room, message: `频道已归档（${room.status}）。` };
         }
         if (action === "merge") {

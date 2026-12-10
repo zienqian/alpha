@@ -1,6 +1,21 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Web 首次发送准备与回归基线
+## 当前轮次：2026-12-10，Teams 成员履历可靠补记
+
+- 工作目录 `C:/Users/ziyang/project/alpha`，基线 `e54e679`；初查 T3 仅本轮活动，保留 `teams.test.ts` 原有状态与六份 HTML 原型。祖先与仓库未发现适用 AGENTS.md。
+- **状态：实现与验证完成，本轮结项。** 修改 `src/teams/store.ts`、`coordinator.ts`、新增 `worklog-recovery.ts`、新增 `test/teams-worklog-recovery.test.ts`，以及 Teams 恢复专项测试与服务端 README。
+- 独立 Bun 子进程在第一位成员文件写入后退出（86），旧实现 **0 pass / 1 fail**，重启已 merged 但后续成员履历永久缺失，日志 `.nx/autonomous-worklog-red.log`。
+- `.teams.db` 新增 `team_worklog_outbox`；本地/远端合并与恢复结项把成员快照、标题、项目、PR、时间和摘要与终态/消息原子提交。逐成员确认，单文件错误不影响其他成员，完成提示与最后待办确认原子提交。
+- JSONL 按频道/merged 去重，检查全部历史，临时文件 fsync 后替换；保留旧记录及畸形行，重复投递不改写已有同频道履历。启动、45 秒原有周期、HTTP 对账及重复结项均尝试补记；不调用模型、Git 或重放外部通知。失败原因与补记完成以去重频道消息呈现。
+- 删除意图存在时停止该频道补记，防止清理后文件复生；成功删除在同一事务清掉待办。无新依赖、无 Web 改动；culture 蒸馏留待下一阶段。
+- 最终新增专项 **7 pass / 0 fail，66 assertions**（`.nx/autonomous-worklog-targeted-final.log`），覆盖独立进程退出、部分成员失败、真实 20ms 周期重试、HTTP 补记、待办确认失败、旧履历超过 20 条、事务回滚、删除失败后重启/重试、超过 100 频道与畸形旧行保留。已有合并/关闭/在线恢复 **36 pass / 0 fail，509 assertions，70.22 秒**（`.nx/autonomous-worklog-recovery.log`），新增真实 Git 崩溃恢复履历断言。
+- Nx build/typecheck/lint 最终通过 **11 个含依赖任务**，0 errors / 55 条既有 warnings，无新增警告；初次 nullable 类型错误已修复（`.nx/autonomous-worklog-checks-verified.log`）。最后的完成消息/待办确认事务调整已再次跑专项和 Nx 检查。
+- 完整服务端 **351 pass / 0 fail，53 文件，3633 assertions，323.18 秒**（`.nx/autonomous-worklog-full.log`）；覆盖 Teams HTTP、真实 Git 与独立子进程、个人调度/恢复、会话与服务升级。全量运行期间最后的确认事务收口另以最终专项验证；`git diff --check` 通过。
+- 本轮为可靠性改造，不主张性能收益。未使用真实模型/用户数据库，未推送、发布或重启用户服务；不提供外部 JSONL 编辑者的跨进程锁，不追溯没有日志/待办的历史缺失。永久文件错误需修复权限/目录/空间；待办不阻止服务正常退出，下次启动继续。物理断电依赖底层持久化，未模拟。
+- 回退：整体 revert `fix(teams): recover member worklogs from durable outbox`；新增表可保留，回退前应先清完待办，旧版忽略它们。不要删真实库或工作区。
+- 下一轮优先级：**P1 culture 蒸馏幂等补记**（持久化反馈及生成结果，避免恢复重复调用/覆盖）；**P1 首次创建丢响应的服务端幂等创建**；**P2 搜索/SSE 规模测量**。本轮履历方案不要重复实现。
+
+## 上一轮：2026-12-10，Web 首次发送准备与回归基线
 
 - 状态：**实现与验证完成，本轮结项。**。工作目录 `C:/Users/ziyang/project/alpha`，基线 `3c19d8d`；T3 初查仅本轮活动，保留服务端 `teams.test.ts` 与六份 HTML 原型。无适用 AGENTS.md，未使用落后的 T3 worktree。
 

@@ -104,11 +104,14 @@ test("Teams restart completes a local merge after a crash between cleanup and ro
     expect(service.store.getRoom(f.room.id)?.status).toBe("merged");
     expect(service.store.getRoom(f.room.id)?.worktreePath).toBeUndefined();
     expect(service.store.listMergeJournals()).toHaveLength(0);
+    expect(service.store.readWorklog("coder").filter(entry => entry.roomId === f.room.id)).toHaveLength(1);
+    expect(service.store.listPendingWorklogs()).toHaveLength(0);
     expect(service.store.listMessages(f.room.id).filter(m => m.content.includes("恢复本地合并结项"))).toHaveLength(1);
     await service.close();
     const second = f.service();
     await second.getState();
     expect(second.store.listMessages(f.room.id).filter(m => m.content.includes("恢复本地合并结项"))).toHaveLength(1);
+    expect(second.store.readWorklog("coder").filter(entry => entry.roomId === f.room.id)).toHaveLength(1);
   } finally { await f.close(); }
 }, 30_000);
 

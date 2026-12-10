@@ -830,3 +830,10 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 - **基线**：测试 Provider 补齐，进度断言限定消息列表，非空草稿断言验证真实侧栏恢复；保留全部旧测试并新增 9 项回归。
 - **验证**：完整 Web **347/347、59 文件、134.32 秒**；最终专项 **9/9**。Nx build/typecheck/lint 成功，0 errors、28 条既有 warnings；diff 检查通过。无性能收益主张，无发布/真实模型/真实库操作；未做浏览器视觉验收。
 - **续接与回退**：后续优先 Teams 履历/culture 幂等补记，再验证创建响应丢失的服务端幂等边界。整体 revert `fix(web): preserve first-send settings across preparation retries` 可回退。详情见 [自主迭代记录](autonomous-iteration.md)。
+
+## 2026-12-10 — Teams 成员履历可恢复补记
+
+- **问题与证据**：频道先保存 merged 再逐成员写 JSONL；独立子进程写完首位成员后退出，旧实现重启丢失后续成员履历，新增回归 0 pass / 1 fail。
+- **实现**：逐成员 outbox 与终态/结项消息原子提交；文件 fsync 后原子替换，按频道和 merged 去重，成功写入才确认。启动、45 秒周期、HTTP 对账与重复结项均补记，不重放 Git、模型或通知；删除意图暂停补记，成功删除清除待办。
+- **验证**：最终专项 7/7、66 assertions；原合并/关闭/在线恢复套件 36/36、509 assertions，包含新增真实 Git 恢复履历断言。完整服务端 351/351、53 文件、3633 assertions、323.18 秒。Nx build/typecheck/lint 的 11 个含依赖任务通过，0 errors / 55 条既有 warnings。详细日志与验证顺序见 [自主迭代记录](autonomous-iteration.md)。
+- **边界与后续**：本地可靠性改造，无性能收益主张，无外部发布/真实库操作。无新依赖，新增表兼容现有数据；不追溯无日志历史、不提供外部文件编辑者事务锁。回退前先处理待办，然后整体 revert `fix(teams): recover member worklogs from durable outbox`；下一阶段为 culture 蒸馏幂等补记。
