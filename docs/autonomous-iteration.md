@@ -1,6 +1,37 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，个人代码任务合并崩溃恢复
+## 当前轮次：2026-12-10，日历调度与频率一致性
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `4e017a8`。已跟踪文件初始干净，保留六份未跟踪 HTML；祖先和仓库内无适用 AGENTS.md，T3 仅本轮活动。T3 worktree 落后，继续使用用户指定主仓库。
+- 状态：**实现及验证完成，本轮结项**。接续上一轮 P1 稀疏日期与频率策略，未扩展到其他开发方向。
+
+### 实际改动
+
+- 将表达式解析与时间计算从 scheduler 拆为 `personal/schedule-expression.ts`，保留原导出入口。使用独立于 DST 的公历日期枚举，覆盖 400 年周期；修复超过 366 天的闰日、非闰世纪，以及仅星期日闰日的 40 年间隔。
+- 拒绝永远不存在的日期；修复星号步进日字段与星期组合的交集语义，以及星期日 `7` 的范围/步进展开。自然周期与 cron 统一名义 5 分钟下限，校验小时及相邻日期边界，不错误拒绝不相邻执行日；只缓存有界的校验结果，不共享可变字段集合。
+- 日历计算使用服务时区；不存在的时刻/整日跳过，回拨重复时刻只取首次；自然间隔仍按实际经过时间。非法参考时间和越界结果返回 undefined。无新增依赖、数据库迁移或公共协议变更。
+- 启动时修复缺失/非法 nextRunAt、重算未来日历时刻，保留有效逾期计划的一次补跑。旧无效表达式及启用标记保留，但清除下次时间、不派发、不保活；可以暂停或修改修复，恢复/手动执行时返回明确的 400 错误。
+- Web 管理界面补充跨年年份、服务时区/频率双语说明，并禁用无效计划的立即运行；模型工具同步说明约束。README 记录完整语义、兼容策略及边界。
+
+### 验证
+
+- 原实现新增的 6 组回归全部失败，确认了日期、频率、字段语义和异常日期问题。
+- 新增 10 项表达式测试及 3 项生命周期测试；时区覆盖 New York、Lord Howe、Apia，4 次独立 Bun 子进程执行，防止修改全局时区影响其他测试；用独立逐分钟算法对照 60 个连续发生点。
+- 完整服务端测试 **302 pass / 0 fail，50 文件，2954 assertions，237.89 秒**。包含真实 Git、进程恢复、61 秒 shell、30 秒后台调度、HTTP、服务更新和 Teams。日志 `.nx/autonomous-calendar-tests.log`。
+- 全量测试加载后补强了 40 年日期间隔、月边界频率和旧计划 HTTP 修复场景；最终针对性验证 **3 pass / 0 fail，47 assertions**，日志 `.nx/autonomous-calendar-final-regressions.log`；最终表达式/生命周期 **25 pass / 0 fail，238 assertions**，日志 `.nx/autonomous-calendar-unit-final.log`。
+- Web 定时计划修复流程和 i18n 测试 **5 pass / 0 fail，2 文件**；验证未来年份、无效状态、频率提示及编辑后恢复运行。日志 `.nx/autonomous-calendar-web-tests.log`。
+- Nx build/typecheck/lint 的 14 个任务均打印成功；Nx 汇总后未退出，已确认仅残留本轮进程并结束。随后服务端 build/typecheck/lint、Web build/typecheck/lint 及最终变更测试类型检查均正常退出 0。服务端 55、Web 28 条既有 lint warning；变更核心与测试文件单独 lint 无警告。日志 `.nx/autonomous-calendar-checks.log`、`.nx/autonomous-calendar-server-final.log`、`.nx/autonomous-calendar-web-final.log`。
+- 国际化首次检查要求重新生成类型，已生成并复核双语、更新 review；最终 i18n-check 退出 0，0 errors（既有 147 warnings、39 例外及 skills 页面拼接提示）。`git diff --check` 通过。
+
+### 边界、回退与下一轮
+
+- 本轮为功能正确性改造，无性能收益主张。仅本地开发与提交；未推送、发布、重启用户服务或操作真实任务库。用户的六份 HTML 原型保持不变。
+- 名义最小间隔不保证 DST 跳变、逾期补跑或手动执行的实际间隔；计划仍共享服务时区，没有独立时区/操作系统唤醒能力。升级后旧的过密计划需要修改，数据仍在。
+- 按本轮提交 `fix(personal): make calendar schedules reachable and frequency-consistent` 整体 revert 可回退，无 schema 回退；恢复旧版也会恢复旧的 cron 行为及频率漏洞，回退前应检查受影响计划，不要删除数据库。
+- **P1（下一轮）**：异常合并恢复的用户操作入口。前轮已有 journal/启动对账，但用户仍需根据摘要手动检查并重启；优先补“查看证据→保留现场→显式重新对账”的可恢复流程，不能绕过未结日志保护。
+- **P2**：SSE 全量快照与历史搜索的可重复规模测量，再决定性能改造；Teams 结项日志可独立接续。
+
+## 上一轮：2026-12-10，个人代码任务合并崩溃恢复
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `0b1b8cc`；T3 worktree 落后，继续按指定路径工作。
 - 初始检查：已跟踪文件干净，保留六份未跟踪 HTML 原型；T3 仅本轮活动，无重叠开发；未发现适用 AGENTS.md。已有 CLI/服务在运行，本轮未重启用户服务、未修改真实任务数据。

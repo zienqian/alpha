@@ -761,7 +761,7 @@ export function createPersonalService(options: {
           action: { type: "string", enum: ["list", "create", "pause", "resume", "delete", "run_now"] },
           name: { type: "string" },
           prompt: { type: "string" },
-          schedule: { type: "string", description: "支持 daily 09:00、weekdays 09:00、weekly mon 09:00、every 30m、every 2h 或 5 段 cron（如 0 9 * * 1-5）" },
+          schedule: { type: "string", description: "支持 daily 09:00、weekdays 09:00、weekly mon 09:00、every 30m、every 2h 或 5 段 cron（如 0 9 * * 1-5）；按服务所在时区执行，日期须存在，计划时刻至少相隔 5 分钟" },
           projectId: { type: "string" },
           autoArchiveNoop: { type: "boolean" },
           scheduleId: { type: "string" },

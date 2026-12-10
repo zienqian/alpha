@@ -306,18 +306,58 @@ test("Personal Schedules HTTP API and manage_schedule tool work end-to-end with 
     const projectId = connected.session.projectId;
 
     // 1. Invalid expression returns HTTP 400 INVALID_SCHEDULE_EXPRESSION.
-    const invalidRes = await fetch(`${server.origin}/api/personal/schedules`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: server.origin,
-        "Sec-Fetch-Site": "same-origin",
-      },
-      body: JSON.stringify({ name: "Bad", prompt: "Check", expression: "every 1m" }),
-      proxy: false,
+    for (const expression of ["every 1m", "* * * * *", "*/7 * * * *", "0 9 31 4 *"]) {
+      const invalidRes = await fetch(`${server.origin}/api/personal/schedules`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: server.origin,
+          "Sec-Fetch-Site": "same-origin",
+        },
+        body: JSON.stringify({ name: "Bad", prompt: "Check", expression }),
+        proxy: false,
+      });
+      expect(invalidRes.status).toBe(400);
+      expect(((await invalidRes.json()) as { code: string }).code).toBe("INVALID_SCHEDULE_EXPRESSION");
+    }
+
+    const leap = await browser.request<{ schedule: PersonalScheduleView }>("/api/personal/schedules", {
+      name: "Leap day", prompt: "Check", expression: "0 9 29 2 *",
     });
-    expect(invalidRes.status).toBe(400);
-    expect(((await invalidRes.json()) as { code: string }).code).toBe("INVALID_SCHEDULE_EXPRESSION");
+    expect(leap.schedule.valid).toBe(true);
+    const nextLeap = new Date(leap.schedule.nextRunAt ?? "");
+    expect(nextLeap.getMonth()).toBe(1);
+    expect(nextLeap.getDate()).toBe(29);
+    expect(nextLeap.getHours()).toBe(9);
+    expect(nextLeap.getTime()).toBeGreaterThan(Date.now());
+    const invalidPatch = await fetch(`${server.origin}/api/personal/schedules/${leap.schedule.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ expression: "0 9 30 2 *" }), proxy: false,
+    });
+    expect(invalidPatch.status).toBe(400);
+    const afterInvalidPatch = await browser.request<{ schedules: PersonalScheduleView[] }>("/api/personal/schedules");
+    expect(afterInvalidPatch.schedules.find(s => s.id === leap.schedule.id)?.expression).toBe("0 9 29 2 *");
+
+    // Legacy records remain editable, but neither resume nor manual run bypasses validation.
+    const legacyStore = createPersonalStore(`${paths.database}.personal.db`);
+    try {
+      legacyStore.updateSchedule(leap.schedule.id, { scheduleJson: JSON.stringify({ expression: "* * * * *" }) });
+    } finally { legacyStore.close(); }
+    for (const action of ["run", "resume"]) {
+      const invalidLegacy = await fetch(`${server.origin}/api/personal/schedules/${leap.schedule.id}${action === "run" ? "/run" : ""}`, {
+        method: action === "run" ? "POST" : "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+        body: JSON.stringify(action === "run" ? {} : { enabled: true }), proxy: false,
+      });
+      expect(invalidLegacy.status).toBe(400);
+      expect((await invalidLegacy.json() as { code: string }).code).toBe("INVALID_SCHEDULE_EXPRESSION");
+    }
+    const repairedLegacy = await fetch(`${server.origin}/api/personal/schedules/${leap.schedule.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ expression: "0 9 29 2 *", enabled: true }), proxy: false,
+    });
+    expect(repairedLegacy.status).toBe(200);
+    expect((await repairedLegacy.json() as { schedule: PersonalScheduleView }).schedule.valid).toBe(true);
 
     // 2. Create schedule via POST /api/personal/schedules.
     const created = await browser.request<{ schedule: PersonalScheduleView }>("/api/personal/schedules", {

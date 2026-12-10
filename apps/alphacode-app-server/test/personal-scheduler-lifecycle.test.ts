@@ -230,3 +230,73 @@ test("cancelling a scheduled task clears its running state and allows another ru
     expect(f.scheduler.getView(f.schedule.id)?.running).toBe(true);
   } finally { await f.close(); }
 });
+
+test("restart preserves invalid legacy schedules without dispatching or keeping the server alive", async () => {
+  const f = fixture();
+  try {
+    await f.scheduler.close();
+    f.store.updateSchedule(f.schedule.id, {
+      scheduleJson: JSON.stringify({ expression: "* * * * *", lastRunStatus: "running", lastTaskId: "missing-worker" }),
+      nextRunAt: "2026-12-10T07:59:00.000Z",
+    });
+    const restarted = createPersonalScheduler(f.options);
+    try {
+      expect(restarted.getView(f.schedule.id)).toMatchObject({ valid: false, enabled: true, expression: "* * * * *", lastRunStatus: "failed" });
+      expect(restarted.getView(f.schedule.id)?.nextRunAt).toBeUndefined();
+      expect(restarted.hasPendingSchedules()).toBe(false);
+      expect(await restarted.tick()).toBe(0);
+      expect(await restarted.runNow(f.schedule.id)).toMatchObject({ ok: false, code: "INVALID_SCHEDULE_EXPRESSION" });
+      expect(f.calls).toHaveLength(0);
+      expect(() => restarted.update(f.schedule.id, { enabled: true })).toThrow();
+      expect(restarted.update(f.schedule.id, { name: "Retained", enabled: false })).toMatchObject({ enabled: false, name: "Retained" });
+      const repaired = restarted.update(f.schedule.id, { expression: "*/5 * * * *", enabled: true });
+      expect(repaired).toMatchObject({ valid: true, enabled: true });
+      expect(repaired?.nextRunAt).toBe("2026-12-10T08:05:00.000Z");
+      expect(restarted.hasPendingSchedules()).toBe(true);
+    } finally { await restarted.close(); }
+  } finally { await f.close(); }
+});
+
+test("leap-day schedules keep their next occurrence across create, restart, pause and resume", async () => {
+  const f = fixture();
+  try {
+    const next = new Date(2028, 1, 29, 9).toISOString();
+    const leap = f.scheduler.create({ name: "Leap", prompt: "Inspect", expression: "0 9 29 2 *" });
+    expect(leap.nextRunAt).toBe(next);
+    await f.scheduler.close();
+    f.store.deleteSchedule(f.schedule.id);
+    f.store.updateSchedule(leap.id, { nextRunAt: null }); // Legacy search window found no date.
+    const restarted = createPersonalScheduler(f.options);
+    try {
+      expect(restarted.getView(leap.id)?.nextRunAt).toBe(next);
+      expect(restarted.hasPendingSchedules()).toBe(true);
+      expect(await restarted.tick()).toBe(0);
+      restarted.update(leap.id, { enabled: false });
+      expect(restarted.hasPendingSchedules()).toBe(false);
+      expect(restarted.update(leap.id, { enabled: true })?.nextRunAt).toBe(next);
+      expect(() => restarted.update(leap.id, { expression: "0 9 31 4 *" })).toThrow();
+      expect(restarted.getView(leap.id)?.expression).toBe("0 9 29 2 *");
+    } finally { await restarted.close(); }
+  } finally { await f.close(); }
+});
+
+test("startup repairs malformed timestamps and future calendar slots but preserves due catch-up", async () => {
+  const f = fixture();
+  try {
+    const future = f.scheduler.create({ name: "Future", prompt: "Inspect", expression: "0 9 29 2 *" });
+    const due = f.scheduler.create({ name: "Due", prompt: "Inspect", expression: "daily 09:00" });
+    await f.scheduler.close();
+    f.store.updateSchedule(f.schedule.id, { nextRunAt: "broken-date" });
+    f.store.updateSchedule(future.id, { nextRunAt: "2027-02-28T09:00:00.000Z" });
+    f.store.updateSchedule(due.id, { nextRunAt: "2026-12-09T01:00:00.000Z" });
+    const restarted = createPersonalScheduler(f.options);
+    try {
+      expect(restarted.getView(f.schedule.id)?.nextRunAt).toBe("2026-12-10T08:30:00.000Z");
+      expect(restarted.getView(future.id)?.nextRunAt).toBe(new Date(2028, 1, 29, 9).toISOString());
+      expect(restarted.getView(due.id)?.nextRunAt).toBe("2026-12-09T01:00:00.000Z");
+      expect(await restarted.tick()).toBe(1);
+      expect(f.calls.map(call => call.title)).toEqual(["Due"]);
+      expect(await restarted.tick()).toBe(0);
+    } finally { await restarted.close(); }
+  } finally { await f.close(); }
+});

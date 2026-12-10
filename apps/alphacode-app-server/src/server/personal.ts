@@ -159,6 +159,7 @@ export function createPersonalRoutes(options: {
       if (!result.ok) {
         if (result.code === "SCHEDULE_NOT_FOUND") return fail(404, "SCHEDULE_NOT_FOUND");
         if (result.code === "SCHEDULE_ALREADY_RUNNING") return fail(409, "SCHEDULE_ALREADY_RUNNING");
+        if (result.code === "INVALID_SCHEDULE_EXPRESSION") return fail(400, result.code);
         if (result.code === "MODEL_REQUIRED") return fail(409, "MODEL_REQUIRED");
         return fail(500, result.code ?? "SCHEDULE_DISPATCH_FAILED");
       }

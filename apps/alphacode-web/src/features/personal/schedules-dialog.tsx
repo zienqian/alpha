@@ -66,6 +66,7 @@ function formatScheduleTime(iso: string | undefined, locale: string): string | n
   if (Number.isNaN(date.getTime())) return null;
   try {
     return new Intl.DateTimeFormat(locale, {
+      ...(date.getFullYear() !== new Date().getFullYear() ? { year: "numeric" as const } : {}),
       month: "short",
       day: "numeric",
       hour: "2-digit",
@@ -619,7 +620,7 @@ export function AlfiSchedulesDialog({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={item.running || isStarting}
+                        disabled={!item.valid || item.running || isStarting}
                         onClick={() => void handleRunNow(item)}
                         className="h-7 px-2 text-xs"
                       >

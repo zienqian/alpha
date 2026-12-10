@@ -7,349 +7,17 @@ import type {
 } from "./contracts";
 import type { PersonalOrchestrator, WorkerEventNotice } from "./orchestrator";
 import type { PersonalStore } from "./store";
+import { computeNextRunAt, parseScheduleExpression } from "./schedule-expression";
+
+export { computeNextRunAt, parseScheduleExpression } from "./schedule-expression";
+export type { ParsedScheduleKind, ParsedSchedule, ParseScheduleResult } from "./schedule-expression";
 
 const defaultPollIntervalMs = 30_000;
-const minIntervalMinutes = 5;
-const maxIntervalMinutes = 7 * 24 * 60;
-const maxCronSearchDays = 366;
-
-const weekdayAliases: Readonly<Record<string, number>> = Object.freeze({
-  sun: 0,
-  sunday: 0,
-  mon: 1,
-  monday: 1,
-  tue: 2,
-  tues: 2,
-  tuesday: 2,
-  wed: 3,
-  wednesday: 3,
-  thu: 4,
-  thur: 4,
-  thurs: 4,
-  thursday: 4,
-  fri: 5,
-  friday: 5,
-  sat: 6,
-  saturday: 6,
-});
-
-const weekdayCanonical = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
-
-export type ParsedScheduleKind = "interval" | "daily" | "weekdays" | "weekends" | "weekly" | "cron";
-
-export type ParsedSchedule =
-  | {
-      readonly ok: true;
-      readonly kind: "interval";
-      readonly canonical: string;
-      readonly intervalMinutes: number;
-    }
-  | {
-      readonly ok: true;
-      readonly kind: "daily" | "weekdays" | "weekends" | "weekly";
-      readonly canonical: string;
-      readonly hour: number;
-      readonly minute: number;
-      readonly weekdays: ReadonlySet<number>;
-    }
-  | {
-      readonly ok: true;
-      readonly kind: "cron";
-      readonly canonical: string;
-      readonly minutes: ReadonlySet<number>;
-      readonly hours: ReadonlySet<number>;
-      readonly daysOfMonth: ReadonlySet<number>;
-      readonly months: ReadonlySet<number>;
-      readonly daysOfWeek: ReadonlySet<number>;
-      readonly domWildcard: boolean;
-      readonly dowWildcard: boolean;
-    };
-
-export type ParseScheduleResult = ParsedSchedule | { readonly ok: false; readonly error: string };
 
 interface SchedulePayload {
   expression: string;
   lastRunStatus?: PersonalScheduleRunStatus;
   lastTaskId?: string;
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-function parseTimeOfDay(raw: string): { hour: number; minute: number } | undefined {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
-  if (!match) return undefined;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    return undefined;
-  }
-  return { hour, minute };
-}
-
-function parseCronToken(token: string, min: number, max: number, isDow: boolean): number | undefined {
-  const lower = token.toLowerCase();
-  if (isDow && Object.hasOwn(weekdayAliases, lower)) {
-    return weekdayAliases[lower];
-  }
-  if (!/^\d+$/.test(token)) return undefined;
-  const num = Number(token);
-  if (isDow && num === 7) return 0;
-  if (!Number.isInteger(num) || num < min || num > max) return undefined;
-  return num;
-}
-
-function parseCronField(
-  field: string,
-  min: number,
-  max: number,
-  isDow = false,
-): { values: Set<number>; wildcard: boolean } | undefined {
-  const values = new Set<number>();
-  const trimmed = field.trim();
-  if (!trimmed) return undefined;
-  const wildcard = trimmed === "*";
-
-  for (const rawPart of trimmed.split(",")) {
-    const part = rawPart.trim();
-    if (!part) return undefined;
-    const stepParts = part.split("/");
-    if (stepParts.length > 2) return undefined;
-
-    let step = 1;
-    if (stepParts.length === 2) {
-      const stepStr = stepParts[1] ?? "";
-      if (!/^\d+$/.test(stepStr)) return undefined;
-      step = Number(stepStr);
-      if (!Number.isInteger(step) || step <= 0 || step > max - min + 1) return undefined;
-    }
-
-    const base = stepParts[0] ?? "";
-    if (base === "*") {
-      for (let v = min; v <= max; v += step) {
-        values.add(isDow && v === 7 ? 0 : v);
-      }
-      continue;
-    }
-
-    if (base.includes("-")) {
-      const rangeParts = base.split("-");
-      if (rangeParts.length !== 2) return undefined;
-      const rawStart = rangeParts[0] ?? "";
-      const rawEnd = rangeParts[1] ?? "";
-      const start = parseCronToken(rawStart, min, max, isDow);
-      // Allow 0-7 or 5-7 for Sunday in day-of-week ranges.
-      const end = isDow && rawEnd === "7" ? 7 : parseCronToken(rawEnd, min, max, isDow);
-      if (start === undefined || end === undefined || end < start) return undefined;
-      for (let v = start; v <= end; v += step) {
-        values.add(isDow && v === 7 ? 0 : v);
-      }
-      continue;
-    }
-
-    const single = parseCronToken(base, min, max, isDow);
-    if (single === undefined) return undefined;
-    if (stepParts.length === 2) {
-      for (let v = single; v <= max; v += step) {
-        values.add(isDow && v === 7 ? 0 : v);
-      }
-    } else {
-      values.add(single);
-    }
-  }
-
-  return values.size > 0 ? { values, wildcard } : undefined;
-}
-
-export function parseScheduleExpression(raw: string): ParseScheduleResult {
-  const normalized = raw.trim().replace(/\s+/g, " ");
-  if (!normalized || normalized.length > 120) {
-    return { ok: false, error: "Schedule expression is empty or too long." };
-  }
-
-  const lower = normalized.toLowerCase();
-
-  if (lower === "hourly") {
-    return { ok: true, kind: "interval", canonical: "every 1h", intervalMinutes: 60 };
-  }
-
-  const intervalMatch = /^every\s+(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/.exec(lower);
-  if (intervalMatch?.[1] && intervalMatch[2]) {
-    const amount = Number(intervalMatch[1]);
-    const isHour = intervalMatch[2].startsWith("h");
-    const minutes = isHour ? amount * 60 : amount;
-    if (!Number.isFinite(minutes) || minutes < minIntervalMinutes || minutes > maxIntervalMinutes) {
-      return {
-        ok: false,
-        error: `Interval must be between ${minIntervalMinutes}m and ${maxIntervalMinutes / 60}h.`,
-      };
-    }
-    const canonical = isHour ? `every ${amount}h` : `every ${amount}m`;
-    return { ok: true, kind: "interval", canonical, intervalMinutes: minutes };
-  }
-
-  const dailyMatch = /^daily\s+(\d{1,2}:\d{2})$/.exec(lower);
-  if (dailyMatch?.[1]) {
-    const time = parseTimeOfDay(dailyMatch[1]);
-    if (!time) return { ok: false, error: "Invalid time of day (expected HH:MM, 00:00–23:59)." };
-    return {
-      ok: true,
-      kind: "daily",
-      canonical: `daily ${pad2(time.hour)}:${pad2(time.minute)}`,
-      hour: time.hour,
-      minute: time.minute,
-      weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
-    };
-  }
-
-  const weekdaysMatch = /^weekdays\s+(\d{1,2}:\d{2})$/.exec(lower);
-  if (weekdaysMatch?.[1]) {
-    const time = parseTimeOfDay(weekdaysMatch[1]);
-    if (!time) return { ok: false, error: "Invalid time of day (expected HH:MM, 00:00–23:59)." };
-    return {
-      ok: true,
-      kind: "weekdays",
-      canonical: `weekdays ${pad2(time.hour)}:${pad2(time.minute)}`,
-      hour: time.hour,
-      minute: time.minute,
-      weekdays: new Set([1, 2, 3, 4, 5]),
-    };
-  }
-
-  const weekendsMatch = /^weekends\s+(\d{1,2}:\d{2})$/.exec(lower);
-  if (weekendsMatch?.[1]) {
-    const time = parseTimeOfDay(weekendsMatch[1]);
-    if (!time) return { ok: false, error: "Invalid time of day (expected HH:MM, 00:00–23:59)." };
-    return {
-      ok: true,
-      kind: "weekends",
-      canonical: `weekends ${pad2(time.hour)}:${pad2(time.minute)}`,
-      hour: time.hour,
-      minute: time.minute,
-      weekdays: new Set([0, 6]),
-    };
-  }
-
-  const weeklyMatch = /^weekly\s+([a-z]+)\s+(\d{1,2}:\d{2})$/.exec(lower);
-  if (weeklyMatch?.[1] && weeklyMatch[2]) {
-    const dow = weekdayAliases[weeklyMatch[1]];
-    const time = parseTimeOfDay(weeklyMatch[2]);
-    if (dow === undefined || !time) {
-      return { ok: false, error: "Expected weekly <mon..sun> HH:MM (for example: weekly mon 09:00)." };
-    }
-    return {
-      ok: true,
-      kind: "weekly",
-      canonical: `weekly ${weekdayCanonical[dow]} ${pad2(time.hour)}:${pad2(time.minute)}`,
-      hour: time.hour,
-      minute: time.minute,
-      weekdays: new Set([dow]),
-    };
-  }
-
-  const cronFields = normalized.split(" ");
-  if (cronFields.length === 5) {
-    const [minField = "", hourField = "", domField = "", monthField = "", dowField = ""] = cronFields;
-    const minutes = parseCronField(minField, 0, 59, false);
-    const hours = parseCronField(hourField, 0, 23, false);
-    const daysOfMonth = parseCronField(domField, 1, 31, false);
-    const months = parseCronField(monthField, 1, 12, false);
-    const daysOfWeek = parseCronField(dowField, 0, 7, true);
-    if (!minutes || !hours || !daysOfMonth || !months || !daysOfWeek) {
-      return { ok: false, error: "Invalid 5-field cron expression." };
-    }
-    return {
-      ok: true,
-      kind: "cron",
-      canonical: cronFields.join(" "),
-      minutes: minutes.values,
-      hours: hours.values,
-      daysOfMonth: daysOfMonth.values,
-      months: months.values,
-      daysOfWeek: daysOfWeek.values,
-      domWildcard: daysOfMonth.wildcard,
-      dowWildcard: daysOfWeek.wildcard,
-    };
-  }
-
-  return {
-    ok: false,
-    error: "Use daily HH:MM, weekdays HH:MM, weekly <day> HH:MM, every <N>m/h, or 5-field cron.",
-  };
-}
-
-export function computeNextRunAt(raw: string, from: Date = new Date()): string | undefined {
-  const parsed = parseScheduleExpression(raw);
-  if (!parsed.ok) return undefined;
-
-  if (parsed.kind === "interval") {
-    return new Date(from.getTime() + parsed.intervalMinutes * 60_000).toISOString();
-  }
-
-  if (parsed.kind !== "cron") {
-    for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
-      const candidate = new Date(
-        from.getFullYear(),
-        from.getMonth(),
-        from.getDate() + dayOffset,
-        parsed.hour,
-        parsed.minute,
-        0,
-        0,
-      );
-      if (candidate.getTime() <= from.getTime()) continue;
-      if (parsed.weekdays.has(candidate.getDay())) {
-        return candidate.toISOString();
-      }
-    }
-    return undefined;
-  }
-
-  // Start at the next whole minute strictly after `from`.
-  const cursor = new Date(from.getTime());
-  cursor.setSeconds(0, 0);
-  cursor.setMinutes(cursor.getMinutes() + 1);
-
-  const deadline = from.getTime() + maxCronSearchDays * 24 * 60 * 60_000;
-  while (cursor.getTime() <= deadline) {
-    const month = cursor.getMonth() + 1;
-    if (!parsed.months.has(month)) {
-      cursor.setMonth(cursor.getMonth() + 1, 1);
-      cursor.setHours(0, 0, 0, 0);
-      continue;
-    }
-
-    const domMatch = parsed.daysOfMonth.has(cursor.getDate());
-    const dowMatch = parsed.daysOfWeek.has(cursor.getDay());
-    const dayMatches = parsed.domWildcard && parsed.dowWildcard
-      ? true
-      : parsed.domWildcard
-        ? dowMatch
-        : parsed.dowWildcard
-          ? domMatch
-          : domMatch || dowMatch;
-
-    if (!dayMatches) {
-      cursor.setDate(cursor.getDate() + 1);
-      cursor.setHours(0, 0, 0, 0);
-      continue;
-    }
-
-    if (!parsed.hours.has(cursor.getHours())) {
-      cursor.setHours(cursor.getHours() + 1, 0, 0, 0);
-      continue;
-    }
-
-    if (!parsed.minutes.has(cursor.getMinutes())) {
-      cursor.setMinutes(cursor.getMinutes() + 1, 0, 0);
-      continue;
-    }
-
-    return cursor.toISOString();
-  }
-
-  return undefined;
 }
 
 export function parseSchedulePayload(scheduleJson: string): SchedulePayload {
@@ -483,6 +151,7 @@ export function createPersonalScheduler(options: {
     const now = getNow();
     for (const record of options.store.listSchedules()) {
       const payload = parseSchedulePayload(record.scheduleJson);
+      const parsed = parseScheduleExpression(payload.expression);
       // The service recovers interrupted workers before creating the scheduler.
       // Never leave stale running badges or replay a previously admitted slot.
       if (payload.lastRunStatus === "running" || (payload.lastTaskId && recoveringTaskIds.has(payload.lastTaskId))) {
@@ -498,10 +167,15 @@ export function createPersonalScheduler(options: {
               ? { nextRunAt: computeNextRunAt(payload.expression, now) ?? null } : {}),
         });
       }
-      if (!record.enabled || record.nextRunAt) continue;
-      const nextRunAt = computeNextRunAt(payload.expression, now);
-      if (nextRunAt) {
-        options.store.updateSchedule(record.id, { nextRunAt });
+      if (!record.enabled || !parsed.ok) {
+        if (record.nextRunAt) options.store.updateSchedule(record.id, { nextRunAt: null });
+        continue;
+      }
+      const due = record.nextRunAt ? Date.parse(record.nextRunAt) : NaN;
+      // Preserve due slots for catch-up and interval anchors. Re-evaluate future
+      // calendar slots under the current timezone and corrected date semantics.
+      if (!Number.isFinite(due) || (parsed.kind !== "interval" && due > now.getTime())) {
+        options.store.updateSchedule(record.id, { nextRunAt: computeNextRunAt(payload.expression, now) ?? null });
       }
     }
   }
@@ -596,7 +270,11 @@ export function createPersonalScheduler(options: {
         if (!schedule) continue;
         if (!schedule.enabled || runningScheduleIds.has(schedule.id)) continue;
         const payload = parseSchedulePayload(schedule.scheduleJson);
-        if (!schedule.nextRunAt) {
+        if (!parseScheduleExpression(payload.expression).ok) {
+          if (schedule.nextRunAt) options.store.updateSchedule(schedule.id, { nextRunAt: null });
+          continue;
+        }
+        if (!schedule.nextRunAt || !Number.isFinite(Date.parse(schedule.nextRunAt))) {
           const computed = computeNextRunAt(payload.expression, now);
           if (computed) options.store.updateSchedule(schedule.id, { nextRunAt: computed });
           continue;
@@ -664,6 +342,12 @@ export function createPersonalScheduler(options: {
           throw Object.assign(new Error(parsed.error), { status: 400, code: "INVALID_SCHEDULE_EXPRESSION" });
         }
         nextExpression = parsed.canonical;
+      }
+      if (patch.enabled === true) {
+        const parsed = parseScheduleExpression(nextExpression);
+        if (!parsed.ok) {
+          throw Object.assign(new Error(parsed.error), { status: 400, code: "INVALID_SCHEDULE_EXPRESSION" });
+        }
       }
 
       const nextName = patch.name !== undefined ? patch.name.trim().slice(0, 120) : existing.name;
