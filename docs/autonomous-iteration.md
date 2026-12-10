@@ -1,6 +1,36 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，worktree 合并确认与结项一致性
+## 当前轮次：2026-12-10，个人代码任务合并崩溃恢复
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `0b1b8cc`；T3 worktree 落后，继续按指定路径工作。
+- 初始检查：已跟踪文件干净，保留六份未跟踪 HTML 原型；T3 仅本轮活动，无重叠开发；未发现适用 AGENTS.md。已有 CLI/服务在运行，本轮未重启用户服务、未修改真实任务数据。
+- 状态：实现及全量验证完成，本轮结项，可继续下一阶段。修改范围为 personal worktree/store/orchestrator/router/scheduler、恢复模块及测试和文档。
+- 先复现：子进程在真实 Git 合并及清理之后、任务状态写入之前异常退出，原代码重启仍显示 waiting_confirm（新增回归 1 fail）。
+
+### 实际改动
+
+- SQLite 新增独立 `personal_merge_journal` 表，FULL 同步保存 prepared/merged/cleaned 阶段、原目标 ref 和双方 SHA。任务完成与日志删除原子提交，不改已有任务表或公共协议，不新增依赖。
+- 合并使用已记录的 SHA；个人任务要求目标具名分支，detached HEAD 明确拒绝。日志保存失败即停止后续 Git/清理；已存在未对账日志时拒绝重新合并、保留确认或取消，防止失败路径覆盖证据及删除工作区。
+- 启动只读 Git 对账：根据已成功日志或提交祖先关系补记完成；未执行合并且原目标未变化、无未完成操作时恢复确认；不确定则 interrupted、保留日志和现场。对账不会合并、abort 或删除。用户切换分支、脏工作区不受影响，原目标 ref 仍是对账依据；人工处理后下次启动重新对账。
+- 启动对账参与保活、关闭及新操作等待；调度器在对账后恢复计划结果，支持前次失败、人工修复后再恢复完成。清理未确认时保留资源引用和摘要，正常合并的清理失败也持久化摘要。
+- README 说明恢复策略、具名分支要求、人工检查入口和兼容边界。
+
+### 验证
+
+- 原实现新增回归 1 fail，复现真实 Git 合并/清理完成后，子进程在任务写库前退出导致的幽灵确认。
+- 恢复测试覆盖独立 Bun 子进程在四个阶段直接 `process.exit(86)`（绕过关闭/finally）、三个阶段日志写入异常、启动立即关闭、超过任务列表默认页数、当前分支改变及脏文件、目标推进/未完成 merge/仓库不可用、显式重试、重复重启、调度结果及人工修复后再次对账。不是物理断电试验。
+- 最终 `NX_DAEMON=false NX_TUI=false bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server --skip-nx-cache --output-style=static`：11 个任务通过，既有 55 条 lint warning，无新增错误。`git diff --check` 通过。
+- 完整服务端测试 **289 pass / 0 fail，49 文件，2751 assertions，234.69 秒**，包含全部新增 **13 项恢复回归、171 assertions** 及原有真实 Git 合并、61 秒 shell 执行、30 秒巡检、服务更新与 Teams 集成。日志 `.nx/autonomous-merge-recovery-tests.log`；最终构建/类型/lint 日志 `.nx/autonomous-merge-recovery-final-checks.log`。
+
+### 边界、回退与下一轮
+
+- 本轮为可靠性改造，无性能收益主张。未重启用户运行中的服务，未操作真实任务库；仅本地开发和提交，无推送/发布，保留六份原型。
+- 不提供跨外部 Git 客户端事务锁。真实断电依赖 Git、SQLite、文件系统实际持久化；无法证明时保留现场。Teams 及升级前无日志的个人任务中断不自动恢复；异常恢复当前在任务摘要提示人工检查，未新增专门修复 UI。
+- 按本轮提交 `fix(personal): reconcile interrupted worktree merges from durable journal` 整体 revert 可回退代码。新增表可保留，旧版忽略；回退前须检查并处理未结日志，避免旧版绕过本轮恢复保护。不要删除任务库或日志来“修复”。
+- **P1（下一轮）**：cron 稀疏日期及频率策略，接续既有 366 天搜索上限与自然间隔/cron 频率规则不一致的证据。
+- **P2**：异常合并恢复操作入口、Teams 结项日志；SSE 全量快照/会话搜索规模测量后再决定性能改造。
+
+## 上一轮：2026-12-10，worktree 合并确认与结项一致性
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `7b5a4c2`。T3 提供的 worktree 落后于 main，本轮按指定路径直接修改主仓库。
 - 初始检查：已跟踪文件干净，保留六份未跟踪 HTML 原型；T3 活动线程列表只有本轮，无重叠开发任务；祖先和仓库内未发现适用 AGENTS.md。

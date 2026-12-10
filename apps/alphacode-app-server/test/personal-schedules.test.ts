@@ -116,6 +116,7 @@ test("PersonalScheduler ticks due schedules, prevents overlapping runs, and supp
   let taskSeq = 0;
 
   const stubOrchestrator: PersonalOrchestrator = {
+    async ready() { /* No startup work. */ },
     async dispatchTask(input) {
       dispatched.push(input);
       taskSeq++;

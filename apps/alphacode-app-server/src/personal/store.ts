@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { MergeCheckpoint } from "./worktree";
 import type {
   PersonalConnectorRecord,
   PersonalConnectorStatus,
@@ -150,6 +151,10 @@ function toScheduleRecord(row: ScheduleRow): PersonalScheduleRecord {
 }
 
 export interface PersonalStore {
+  listMergeJournals(): { taskId: string; checkpoint: MergeCheckpoint }[];
+  saveMergeJournal(taskId: string, checkpoint: MergeCheckpoint): void;
+  clearMergeJournal(taskId: string): void;
+  settleMergeJournal(taskId: string, patch: Parameters<PersonalStore["updateTask"]>[1]): void;
   getMeta(key: string): string | undefined;
   setMeta(key: string, value: string): void;
   createTask(task: PersonalTaskRecord): PersonalTaskRecord;
@@ -194,8 +199,15 @@ export function createPersonalStore(filename: string): PersonalStore {
   mkdirSync(dirname(filename), { recursive: true });
   const db = new Database(filename, { create: true, strict: true });
   db.exec("PRAGMA journal_mode = WAL;");
+  // Merge intent must reach durable storage before Git or worktree cleanup.
+  db.exec("PRAGMA synchronous = FULL;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_merge_journal (
+      task_id TEXT PRIMARY KEY,
+      checkpoint_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS personal_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -292,7 +304,24 @@ export function createPersonalStore(filename: string): PersonalStore {
   const qGetSchedule = db.query<ScheduleRow, [string]>("SELECT * FROM personal_schedules WHERE id = ?1");
   const qDeleteSchedule = db.query("DELETE FROM personal_schedules WHERE id = ?1");
 
-  return {
+  const store: PersonalStore = {
+    listMergeJournals() {
+      return db.query<{ task_id: string; checkpoint_json: string }, []>("SELECT * FROM personal_merge_journal").all()
+        .map(row => ({ taskId: row.task_id, checkpoint: JSON.parse(row.checkpoint_json) as MergeCheckpoint }));
+    },
+    saveMergeJournal(taskId, checkpoint) {
+      db.query("INSERT INTO personal_merge_journal VALUES (?1, ?2) ON CONFLICT(task_id) DO UPDATE SET checkpoint_json = excluded.checkpoint_json")
+        .run(taskId, JSON.stringify(checkpoint));
+    },
+    clearMergeJournal(taskId) {
+      db.query("DELETE FROM personal_merge_journal WHERE task_id = ?1").run(taskId);
+    },
+    settleMergeJournal(taskId, patch) {
+      db.transaction(() => {
+        store.updateTask(taskId, patch);
+        store.clearMergeJournal(taskId);
+      })();
+    },
     getMeta(key) {
       return qGetMeta.get(key)?.value;
     },
@@ -505,4 +534,5 @@ export function createPersonalStore(filename: string): PersonalStore {
       db.close();
     },
   };
+  return store;
 }

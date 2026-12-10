@@ -811,3 +811,13 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 - **验证**：原实现 7 项失败回归复现，新增 16 项回归通过（真实 Git、pre-merge-commit hook 控制关闭边界、SQLite 历史持久化）；Nx build/typecheck/lint 11 个任务成功，既有 55 条 lint warning；完整服务测试 **276/276，48 文件，2580 assertions，203.90 秒** 通过，`git diff --check` 通过。
 - **边界**：无新依赖/schema 迁移，无外部推送或发布，保留六份 HTML 原型。互斥覆盖服务进程内 Git 合并入口，不提供外部 Git 客户端锁或断电事务原子性。
 - **下一轮与回退**：优先补强杀/断电后 Git 与 SQLite 结项对账，再处理 cron 稀疏日期和频率策略；按本轮本地提交整体 revert 可回退。详见 [自主迭代记录](autonomous-iteration.md)。
+
+---
+
+## 2026-12-10 — 自主深度迭代：个人代码任务合并崩溃恢复
+
+- **接续问题**：上一轮 P1。Git 合并及临时资源清理后、SQLite 更新前异常退出，重启留下无法完成的确认。用真实 Git 仓库和子进程退出先复现 1 项失败回归。
+- **实现**：独立 SQLite 合并日志保存原目标分支、双方 SHA 及 prepared/merged/cleaned 阶段；任务结项与日志删除原子提交。启动依据日志/Git 提交关系只读对账，确定成功则补记完成，未开始则恢复确认，不确定则 interrupted 并保留现场。日志写失败阻止后续变更，未对账任务不允许误取消/重试；关闭、保活、个人操作及调度结果等待恢复。
+- **验证**：新增 13 项恢复回归，包括四个独立进程退出阶段、三个写库失败阶段、重复启动/立即关闭、分支切换/用户脏文件、仓库失联/已有 merge、显式重试及人工修复后调度结果恢复；最终 Nx build/typecheck/lint 11 任务成功，既有 55 warnings。完整服务端测试 **289/289，49 文件，2751 assertions，234.69 秒**。详细证据见 [自主迭代记录](autonomous-iteration.md)。
+- **边界**：仅本地提交，未发布或重启用户服务；无新依赖，新增表兼容既有任务数据。不是物理断电验证，不提供跨存储原子事务或外部 Git 锁；Teams 及升级前无日志的中断不覆盖。回退前先处理未结日志，新增表可保留供重新升级时对账。
+- **下一轮**：P1 cron 稀疏日期及频率规则；P2 异常恢复操作入口、Teams 结项日志及 SSE/搜索规模测量。

@@ -13,6 +13,7 @@ import type {
   PersonalTaskRecord,
 } from "./contracts";
 import type { PersonalStore } from "./store";
+import { recoverPersonalMerges } from "./merge-recovery";
 import {
   allocateTaskWorkspace,
   cleanupTaskWorktree,
@@ -72,6 +73,7 @@ interface ActiveWorker {
 }
 
 export interface PersonalOrchestrator {
+  ready(): Promise<void>;
   dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord>;
   steerTask(taskId: string, instruction: string): Promise<{ ok: boolean; status?: string }>;
   cancelTask(taskId: string): Promise<{ ok: boolean; status?: string }>;
@@ -114,6 +116,14 @@ export function createPersonalOrchestrator(options: {
   const confirmations = new Map<string, { confirmId: string; choice: string; result: Promise<ConfirmResult> }>();
   let closed = false;
   let closing: Promise<void> | undefined;
+  let recovering = options.store.listMergeJournals().length > 0;
+  const recovery = recovering ? Promise.resolve().then(() => recoverPersonalMerges(options.store)).finally(() => {
+    recovering = false;
+    options.onChanged?.();
+  }) : undefined;
+  // Callers observe startup failures through ready(); avoid an unhandled
+  // rejection if no client connects before the service shuts down.
+  void recovery?.catch(() => undefined);
 
   function stopWorker(worker: ActiveWorker, reason: NonNullable<ActiveWorker["stopReason"]>) {
     // The first stop request owns the outcome. Shutdown must not turn a user's
@@ -386,6 +396,7 @@ export function createPersonalOrchestrator(options: {
   }
 
   async function dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord> {
+    if (recovery) await recovery;
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
     const resolved = await options.resolveBaseConfig(input.projectId);
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
@@ -476,8 +487,12 @@ export function createPersonalOrchestrator(options: {
           worktreePath: task.worktreePath,
           worktreeBranch: task.worktreeBranch,
           commitMessage: `alfi: ${task.title}`,
+          checkpoint: checkpoint => options.store.saveMergeJournal(task.id, checkpoint),
         });
         if (!merged.ok) {
+          // An abort failure leaves an ambiguous Git operation. Keep its intent
+          // and block destructive follow-ups until restart reconciliation.
+          if (!merged.error?.startsWith("MERGE_ABORT_FAILED")) options.store.clearMergeJournal(task.id);
           options.store.updateTask(task.id, {
             status: "waiting_confirm",
             resultSummary: merged.error ?? "MERGE_FAILED",
@@ -489,11 +504,13 @@ export function createPersonalOrchestrator(options: {
             replyText: `合并未完成（${merged.error ?? "MERGE_FAILED"}），已保留分支 ${task.worktreeBranch} 和确认入口，处理后可重试或选择保留。`,
           };
         }
-        const updated = options.store.updateTask(task.id, {
+        options.store.settleMergeJournal(task.id, {
           status: "completed",
           pendingConfirm: null,
           ...(merged.cleanupError ? {} : { worktreePath: null, worktreeBranch: null }),
+          ...(merged.cleanupError ? { resultSummary: `${task.resultSummary ? `${task.resultSummary}\n` : ""}改动已合并，但临时工作区清理失败：${merged.cleanupError}` } : {}),
         });
+        const updated = options.store.getTask(task.id);
         options.onChanged?.();
         return {
           ok: true,
@@ -527,6 +544,7 @@ export function createPersonalOrchestrator(options: {
   }
 
   return {
+    ready() { return recovery ?? Promise.resolve(); },
     dispatchTask(input) {
       const pending = dispatchTask(input).finally(() => { dispatches.delete(pending); });
       dispatches.add(pending);
@@ -544,6 +562,7 @@ export function createPersonalOrchestrator(options: {
     },
 
     async cancelTask(taskId) {
+      if (recovery) await recovery;
       let task = options.store.getTask(taskId);
       if (!task) return { ok: false };
       const confirmation = confirmations.get(task.id);
@@ -557,6 +576,7 @@ export function createPersonalOrchestrator(options: {
       }
       const pending = cancellations.get(task.id);
       if (pending) return pending;
+      if (options.store.listMergeJournals().some(entry => entry.taskId === task.id)) return { ok: false, status: task.status };
       if (task.status === "cancelled") return { ok: true, status: task.status };
       if (closed || !["queued", "running", "waiting_confirm"].includes(task.status)) return { ok: false, status: task.status };
       const cancellation = cancelTask(task).finally(() => { cancellations.delete(task.id); });
@@ -565,6 +585,7 @@ export function createPersonalOrchestrator(options: {
     },
 
     async resolveConfirm(taskId, confirmId, choice) {
+      if (recovery) await recovery;
       if (closed) return { ok: false, replyText: "服务正在关闭，请稍后重试。" };
       const pending = confirmations.get(taskId);
       if (pending) {
@@ -575,6 +596,9 @@ export function createPersonalOrchestrator(options: {
       const task = options.store.getTask(taskId);
       if (!task || task.status !== "waiting_confirm" || cancellations.has(taskId) || active.get(taskId)?.stopReason || task.pendingConfirm?.id !== confirmId) {
         return { ok: false, replyText: "这个确认已经过期了。" };
+      }
+      if (options.store.listMergeJournals().some(entry => entry.taskId === task.id)) {
+        return { ok: false, task, replyText: "上次合并结果尚未对账，请重启服务并检查任务状态；已保留工作区。" };
       }
       if (!task.pendingConfirm.options.some(option => option.id === choice)) {
         return { ok: false, replyText: "请选择这个确认提供的选项。" };
@@ -610,7 +634,7 @@ export function createPersonalOrchestrator(options: {
     },
 
     hasActiveWork() {
-      return active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
+      return recovering || active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
     },
 
     close() {
@@ -625,6 +649,7 @@ export function createPersonalOrchestrator(options: {
         stopWorker(worker, "interrupted");
       }
       closing = (async () => {
+        await recovery;
         await Promise.allSettled([...dispatches]);
         await Promise.allSettled([...inFlightRuns, ...cancellations.values(), ...[...confirmations.values()].map(pending => pending.result)]);
         options.onChanged?.();

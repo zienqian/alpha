@@ -1253,6 +1253,7 @@ export function createPersonalService(options: {
   }
 
   async function ensureReady() {
+    await orchestrator.ready();
     if (agent && session && !modelDirty) return;
     if (modelDirty && !busy) {
       modelDirty = false;

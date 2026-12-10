@@ -20,6 +20,7 @@ function fixture(dispatch?: (task: PersonalTaskRecord, scheduler: PersonalSchedu
   const now = new Date("2026-12-10T08:00:00.000Z");
   const calls: DispatchTaskInput[] = [];
   const orchestrator: PersonalOrchestrator = {
+    async ready() { /* No startup work. */ },
     async dispatchTask(input) {
       calls.push(input);
       const task = store.createTask({

@@ -5,6 +5,23 @@ import type { PersonalIsolationMode, PersonalTaskKind } from "./contracts";
 const shortIdPattern = /^[a-z0-9_-]{4,24}$/;
 const merges = new Map<string, Promise<unknown>>();
 
+export interface MergeCheckpoint {
+  readonly phase: "prepared" | "merged" | "cleaned";
+  readonly repoRoot: string;
+  readonly targetRef: string;
+  readonly targetHead: string;
+  readonly sourceHead: string;
+}
+
+interface MergeInput {
+  workspaceRoot: string;
+  worktreePath: string;
+  worktreeBranch: string;
+  commitMessage: string;
+  /** Must durably persist before returning; exceptions stop further mutations. */
+  checkpoint?: (checkpoint: MergeCheckpoint) => void;
+}
+
 export interface GitResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -126,12 +143,7 @@ export async function listWorktreeChangedFiles(worktreePath: string, baseCommit?
   return [...files].slice(0, 12);
 }
 
-export async function mergeTaskWorktree(input: {
-  workspaceRoot: string;
-  worktreePath: string;
-  worktreeBranch: string;
-  commitMessage: string;
-}): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
+export async function mergeTaskWorktree(input: MergeInput): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
   const repo = await inspectGitRepo(input.workspaceRoot);
   if (!repo) return { ok: false, error: "NOT_A_GIT_REPO" };
 
@@ -150,12 +162,7 @@ export async function mergeTaskWorktree(input: {
   }
 }
 
-async function mergeIntoWorkspace(repoRoot: string, input: {
-  workspaceRoot: string;
-  worktreePath: string;
-  worktreeBranch: string;
-  commitMessage: string;
-}): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
+async function mergeIntoWorkspace(repoRoot: string, input: MergeInput): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
   // Never abort somebody else's merge/rebase, or include their staged edits in
   // our merge commit. Recheck after acquiring the per-target lock.
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]) {
@@ -185,7 +192,16 @@ async function mergeIntoWorkspace(repoRoot: string, input: {
     }
   }
 
-  const merge = await runGit(repoRoot, ["merge", "--no-ff", "--no-edit", input.worktreeBranch]);
+  const targetRef = await runGit(repoRoot, ["symbolic-ref", "--quiet", "HEAD"]);
+  const targetHead = await runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]);
+  const sourceHead = await runGit(input.worktreePath, ["rev-parse", "--verify", "HEAD"]);
+  if (targetHead.exitCode !== 0 || sourceHead.exitCode !== 0) return { ok: false, error: "MERGE_HEAD_UNAVAILABLE" };
+  // Detached HEAD has no stable ref to inspect after a crash / later checkout.
+  if (input.checkpoint && targetRef.exitCode !== 0) return { ok: false, error: "MERGE_TARGET_DETACHED" };
+  const checkpoint: MergeCheckpoint = { phase: "prepared", repoRoot, targetRef: targetRef.stdout.trim(),
+    targetHead: targetHead.stdout.trim(), sourceHead: sourceHead.stdout.trim() };
+  input.checkpoint?.(checkpoint);
+  const merge = await runGit(repoRoot, ["merge", "--no-ff", "--no-edit", checkpoint.sourceHead]);
   if (merge.exitCode !== 0) {
     const mergeHead = await runGit(repoRoot, ["rev-parse", "--verify", "MERGE_HEAD"]);
     if (mergeHead.exitCode === 0) {
@@ -195,6 +211,7 @@ async function mergeIntoWorkspace(repoRoot: string, input: {
     return { ok: false, error: merge.stderr.trim() || merge.stdout.trim() || "MERGE_CONFLICT" };
   }
 
+  input.checkpoint?.({ ...checkpoint, phase: "merged" });
   try {
     await cleanupTaskWorktree({ workspaceRoot: repoRoot, worktreePath: input.worktreePath, worktreeBranch: input.worktreeBranch });
   } catch (error) {
@@ -202,6 +219,7 @@ async function mergeIntoWorkspace(repoRoot: string, input: {
     // into a retryable merge or erase the remaining resource references.
     return { ok: true, cleanupError: error instanceof Error ? error.message : String(error) };
   }
+  input.checkpoint?.({ ...checkpoint, phase: "cleaned" });
   return { ok: true };
 }
 

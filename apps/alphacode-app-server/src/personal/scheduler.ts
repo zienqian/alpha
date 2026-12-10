@@ -453,6 +453,7 @@ export function createPersonalScheduler(options: {
   let closed = false;
   let suspended = false;
   let ticking = false;
+  const recoveringTaskIds = new Set(options.store.listMergeJournals().map(entry => entry.taskId));
 
   function toView(record: PersonalScheduleRecord): PersonalScheduleView {
     const payload = parseSchedulePayload(record.scheduleJson);
@@ -484,7 +485,7 @@ export function createPersonalScheduler(options: {
       const payload = parseSchedulePayload(record.scheduleJson);
       // The service recovers interrupted workers before creating the scheduler.
       // Never leave stale running badges or replay a previously admitted slot.
-      if (payload.lastRunStatus === "running") {
+      if (payload.lastRunStatus === "running" || (payload.lastTaskId && recoveringTaskIds.has(payload.lastTaskId))) {
         const task = payload.lastTaskId ? options.store.getTask(payload.lastTaskId) : undefined;
         const lastRunStatus = task?.status === "completed"
           ? (record.autoArchiveNoop && isScheduleNoopResult(task.resultSummary) ? "noop" : "completed")
@@ -513,6 +514,7 @@ export function createPersonalScheduler(options: {
   }
 
   async function dispatch(record: PersonalScheduleRecord, now: Date, manual: boolean): Promise<RunScheduleResult> {
+    if (initialization) await initialization;
     if (closed || suspended) return { ok: false, code: "SCHEDULER_UNAVAILABLE" };
     if (runningScheduleIds.has(record.id)) {
       return { ok: false, code: "SCHEDULE_ALREADY_RUNNING", schedule: toView(record) };
@@ -563,7 +565,14 @@ export function createPersonalScheduler(options: {
     }
   }
 
-  backfillNextRunTimes();
+  // Recover Git settlement before deriving persisted schedule outcomes. Without
+  // this barrier a successfully merged task is permanently labelled failed.
+  let initializing = recoveringTaskIds.size > 0;
+  const initialization = initializing ? options.orchestrator.ready().then(() => {
+    backfillNextRunTimes();
+  }).finally(() => { initializing = false; }) : undefined;
+  void initialization?.catch(() => undefined);
+  if (!initialization) backfillNextRunTimes();
 
   const timer = pollMs > 0
     ? setInterval(() => {
@@ -573,6 +582,7 @@ export function createPersonalScheduler(options: {
   timer?.unref?.();
 
   async function tick(nowDate?: Date): Promise<number> {
+    if (initialization) await initialization;
     if (closed || suspended || ticking) return 0;
     ticking = true;
     let triggered = 0;
@@ -752,7 +762,7 @@ export function createPersonalScheduler(options: {
     },
 
     hasRunningSchedules() {
-      return dispatches.size > 0 || runningScheduleIds.size > 0;
+      return initializing || dispatches.size > 0 || runningScheduleIds.size > 0;
     },
 
     hasPendingSchedules() {
@@ -768,6 +778,7 @@ export function createPersonalScheduler(options: {
     async close() {
       closed = true;
       if (timer) clearInterval(timer);
+      await initialization;
       await Promise.allSettled([...dispatches]);
     },
   };
