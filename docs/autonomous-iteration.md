@@ -1,6 +1,14 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，创建中断诊断与显式续接
+## 当前轮次：2026-12-10，Web 会话创建恢复
+
+- **状态：实现与验证完成，本轮结项。** 目录 `C:/Users/ziyang/project/alpha`；与上一轮协调后接续服务端提交 `6486c90`，只改 Web 与两份迭代记录。无适用 AGENTS.md；用户 `teams.test.ts` 与六份 HTML 原型保留。
+- 设置页新增可搜索、默认折叠的会话创建恢复区。按需分页发现 pending，手动检查 Git 证据及原因，明确续接原会话；成功显式打开，不自动导航或发送消息。原工作区/分支和错误保留，失败强制重检，busy/blocked/deleted 不提供续接。
+- 新增 **13 项恢复集成通过**，覆盖原会话打开、重复提交、未知结果、分页失败、卸载/重挂载及过期诊断。冻结代码完整 Web **363 pass / 0 fail，60文件、83.33秒，退出0**；最终 Nx Web build/typecheck/lint/i18n-check 共7项含依赖任务通过，0 lint errors / 28既有warnings。日志 `.nx/autonomous-creation-web-{targeted,full,final-checks}.log`。
+- 当前范围：`apps/alphacode-web/src/features/{sessions/api.ts,settings/{settings-page,session-creation-recovery}.tsx}`、settings 双语资源/类型/审阅戳、独立专项、Web README 和 [详细记录](session-creation-recovery-web-iteration.md)。仅本轮11文件本地提交。**下一轮 P1：SSE 同会话长历史、多客户端可重复规模测量**，再判断共享投影或增量的收益。恢复服务端及 Web 入口已完成，不重复改造。P2：后续有浏览器验证任务时补窄屏长路径与实际键盘检查。
+- 独立源码审核及设计一致性检查通过；沿用现有组件/语义 token，未做浏览器视觉验证。技能 launcher 下载失败；已直接读取 Web 子目录 PRODUCT/DESIGN，旧文档漂移未修改。回退本轮 `feat(web): recover interrupted session creations from settings` 即可；无数据/依赖/schema 变更。无性能收益主张、外部发布或用户服务重启。
+
+## 上一轮：2026-12-10，创建中断诊断与显式续接
 
 - **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`；已与上一轮协调，待 SSE 提交 `b9c71f4` 后才接共享路由和文档。无适用 AGENTS.md，保留用户 `teams.test.ts` 与六份 HTML 原型。
 - 实现创建收据有界游标分页、只读 Git 原因诊断、按持久化标识显式续接。复用原创建 single-flight、项目准入、删除抑制和关闭等待，不要求用户保留原请求参数，不创建/重建/删除 Git 资源。诊断与原自动恢复共用同一证据检查。

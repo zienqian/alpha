@@ -300,6 +300,34 @@ export const createSession = (projectId?: string, options?: { readonly worktree?
     ...(options?.requestId ? { requestId: options.requestId } : {}),
     ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
   });
+export interface SessionCreationReceipt {
+  requestId: string;
+  projectId: string;
+  sessionId: string;
+  createdAt: string;
+  status: "pending" | "ready" | "deleted";
+}
+export type SessionCreationBlockReason = "repository_unavailable" | "repository_mismatch"
+  | "path_unavailable" | "path_mismatch" | "registration_missing" | "locked" | "detached"
+  | "prunable" | "branch_mismatch" | "git_check_failed" | "checkout_mismatch"
+  | "repository_metadata_mismatch" | "history_mismatch" | "missing_evidence" | "project_missing";
+export interface SessionCreationDiagnostic extends SessionCreationReceipt {
+  worktree?: SessionWorktree;
+  recovery:
+    | { state: "available"; reason: "verified" }
+    | { state: "blocked"; reason: SessionCreationBlockReason }
+    | { state: "busy"; reason: "operation_in_progress" }
+    | { state: "ready"; reason: "creation_complete" }
+    | { state: "deleted"; reason: "creation_deleted" };
+}
+export interface SessionCreationPage { creations: SessionCreationReceipt[]; nextCursor: string | null }
+export const listSessionCreations = (signal: AbortSignal, after?: string) =>
+  requestJson<SessionCreationPage>(`/api/session-creations?${new URLSearchParams({ limit: "25", ...(after ? { after } : {}) })}`, signal);
+export const diagnoseSessionCreation = (id: string, signal: AbortSignal) =>
+  requestJson<SessionCreationDiagnostic>(`/api/session-creations/${encodeURIComponent(id)}`, signal);
+export const recoverSessionCreation = (id: string) =>
+  requestJson<SessionView>(`/api/session-creations/${encodeURIComponent(id)}/recover`, AbortSignal.timeout(30_000), {});
+
 export const getSessionWorktree = (id: string, signal: AbortSignal = AbortSignal.timeout(15_000)) =>
   requestJson<SessionWorktreeResponse>(`${sessionPath(id)}/worktree`, signal);
 export const mergeSessionWorktree = (id: string, options?: { readonly commitMessage?: string; readonly cleanup?: boolean }) =>
