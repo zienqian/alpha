@@ -166,5 +166,29 @@
   "teamsStageDeliver": "交付",
   "teamsStageReply": "回复",
   "teamsStageConflictFix": "解冲突",
-  "teamsStagePrReview": "PR 评论处理"
+  "teamsStagePrReview": "PR 评论处理",
+  "themeSwitched": "已切换为{{mode}}主题",
+  "shortcuts": {
+    "title": "快捷键",
+    "description": "使用键盘快速切换会话、打开面板与执行常用工作区操作。",
+    "or": "或",
+    "groupWorkspace": "工作区与导航",
+    "groupComposer": "会话与输入框",
+    "groupPalette": "命令面板内",
+    "commandPalette": "打开命令面板与会话搜索",
+    "newChat": "新建聊天",
+    "toggleSidebar": "切换侧栏",
+    "toggleDiff": "切换工作区差异",
+    "openSettings": "打开设置",
+    "openShortcuts": "显示快捷键列表",
+    "sendMessage": "发送或加入待发送队列",
+    "newLine": "插入换行",
+    "slashCommands": "唤起斜杠命令与技能",
+    "mentionFiles": "提及工作区文件",
+    "dismissOverlay": "关闭弹窗或面板",
+    "paletteNewChat": "新建聊天",
+    "paletteOpenFolder": "打开项目文件夹",
+    "paletteNavigate": "上下切换选项",
+    "paletteSelect": "执行选中命令或打开会话"
+  }
 }

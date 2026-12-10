@@ -167,5 +167,29 @@
   "teamsStageDeliver": "Deliver",
   "teamsStageReply": "Reply",
   "teamsStageConflictFix": "Resolve conflict",
-  "teamsStagePrReview": "PR review"
+  "teamsStagePrReview": "PR review",
+  "themeSwitched": "Theme switched to {{mode}}",
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "description": "Navigate sessions, open workspace panels, and run commands without leaving the keyboard.",
+    "or": "or",
+    "groupWorkspace": "Workspace",
+    "groupComposer": "Session and composer",
+    "groupPalette": "Command palette",
+    "commandPalette": "Open command palette and search",
+    "newChat": "Start a new chat",
+    "toggleSidebar": "Toggle sidebar",
+    "toggleDiff": "Toggle workspace diff",
+    "openSettings": "Open settings",
+    "openShortcuts": "Show keyboard shortcuts",
+    "sendMessage": "Send or queue message",
+    "newLine": "Insert new line",
+    "slashCommands": "Open slash commands and skills",
+    "mentionFiles": "Mention workspace files",
+    "dismissOverlay": "Close dialog or panel",
+    "paletteNewChat": "Start a new chat",
+    "paletteOpenFolder": "Open project folder",
+    "paletteNavigate": "Move selection",
+    "paletteSelect": "Run selected command or open session"
+  }
 }

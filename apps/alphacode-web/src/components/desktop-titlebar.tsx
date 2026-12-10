@@ -1,6 +1,18 @@
 import { useEffect } from "react";
 import type { ThemeMode } from "@/components/theme-provider";
 
+export type DesktopCommand =
+  | "new-chat"
+  | "new-worktree-chat"
+  | "open-project"
+  | "command-palette"
+  | "toggle-sidebar"
+  | "toggle-diff"
+  | "open-settings"
+  | "open-skills"
+  | "open-alfi"
+  | "keyboard-shortcuts";
+
 declare global {
   interface Window {
     alphacodeDesktop?: {
@@ -9,6 +21,7 @@ declare global {
       selectDirectory?: () => Promise<string | null>;
       notify?: (notification: { sessionId: string; title: string; kind: "completed" | "approval" | "failed" }) => void;
       onNotificationClick?: (listener: (sessionId: string) => void) => () => void;
+      onCommand?: (listener: (command: DesktopCommand) => void) => () => void;
       setAppearance: (appearance: { color: string; symbolColor: string; theme?: ThemeMode }) => void;
     };
   }
@@ -18,7 +31,7 @@ declare global {
 // colors (including OKLCH/color-mix) to sRGB without broadening that IPC API.
 export function desktopColor(value: string): string | undefined {
   if (/^#[\da-f]{6}$/i.test(value)) return value;
-  if (!CSS.supports("color", value)) return;
+  if (typeof CSS === "undefined" || !CSS.supports("color", value)) return;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -51,10 +64,12 @@ export function DesktopTitlebar() {
     // CSS hot updates do not rerun the theme provider. Refresh native window
     // controls after Vite applies styles so their foreground stays synchronized.
     const hot = import.meta.hot;
-    if (!hot) return;
+    if (!hot || typeof hot.on !== "function") return;
     const refresh = () => syncDesktopAppearance();
     hot.on("vite:afterUpdate", refresh);
-    return () => hot.off("vite:afterUpdate", refresh);
+    return () => {
+      if (typeof hot.off === "function") hot.off("vite:afterUpdate", refresh);
+    };
   }, []);
 
   return null;

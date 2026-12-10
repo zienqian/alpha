@@ -7,7 +7,9 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createBackend } from "./backend";
 import { withBundledCommands } from "./cli-command";
+import type { DesktopCommand } from "./commands";
 import { installCliCommand } from "./install-cli";
+import { buildApplicationMenuTemplate } from "./menu";
 import { applicationContentSecurityPolicy, applicationURL, assetPath, databaseArgument, developmentURL, documentPath, externalURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
 
 const applicationName = "AlphaCode";
@@ -30,42 +32,51 @@ const chinese = () => app.getLocale().startsWith("zh");
 const label = (zh: string, en: string) => chinese() ? zh : en;
 const focus = () => { if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); };
 
+function sendDesktopCommand(command: DesktopCommand) {
+  if (window && !window.isDestroyed()) {
+    focus();
+    window.webContents.send("desktop:command", command);
+    return;
+  }
+  if (!opening) {
+    opening = createWindow().then(() => {
+      if (window && !window.isDestroyed()) {
+        window.webContents.send("desktop:command", command);
+      }
+    }).finally(() => { opening = undefined; });
+  }
+}
+
+async function handleInstallCliCommand() {
+  try {
+    const result = await installCliCommand({ root: join(process.resourcesPath, "runtime"), home: app.getPath("home") });
+    await dialog.showMessageBox({ type: "info", title: applicationName,
+      message: result.kind === "existing"
+        ? label("保留已安装的 CLI", "Using your existing CLI")
+        : label("终端命令已安装", "Terminal command installed"),
+      detail: result.kind === "existing"
+        ? label(`已有命令未被修改：\n${result.command}`, `Your existing command was left unchanged:\n${result.command}`)
+        : label(`重新打开终端后运行 alphacode。\n${result.command}`, `Open a new terminal and run alphacode.\n${result.command}`),
+    });
+  } catch (error) {
+    await dialog.showMessageBox({ type: "error", title: applicationName,
+      message: label("无法安装终端命令", "Could not install the terminal command"),
+      detail: error instanceof Error && error.message === "UNSUPPORTED_SHELL"
+        ? label("当前 Shell 尚不支持自动配置。可手动将 ~/.alphacode/bin 加入 PATH。", "This shell does not support automatic setup. Add ~/.alphacode/bin to PATH manually.")
+        : label("请检查用户目录和 Shell 配置文件的写入权限，然后重试。", "Check write access to your home directory and shell configuration, then retry."),
+    });
+  }
+}
+
 function installMenu() {
-  const menu: MenuItemConstructorOptions[] = [
-    ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
-    { label: label("编辑", "Edit"), submenu: [
-      { role: "undo" }, { role: "redo" }, { type: "separator" },
-      { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
-    ] },
-    { label: label("视图", "View"), submenu: [
-      { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" },
-      { role: "togglefullscreen" }, ...(!app.isPackaged ? [{ role: "toggleDevTools" as const }] : []),
-    ] },
-    { label: label("窗口", "Window"), submenu: [{ role: "minimize" }, { role: "close" }] },
-    ...(app.isPackaged ? [{ label: label("工具", "Tools"), submenu: [{
-      label: label("安装 alphacode 终端命令…", "Install alphacode Terminal Command…"),
-      click: async () => {
-        try {
-          const result = await installCliCommand({ root: join(process.resourcesPath, "runtime"), home: app.getPath("home") });
-          await dialog.showMessageBox({ type: "info", title: applicationName,
-            message: result.kind === "existing"
-              ? label("保留已安装的 CLI", "Using your existing CLI")
-              : label("终端命令已安装", "Terminal command installed"),
-            detail: result.kind === "existing"
-              ? label(`已有命令未被修改：\n${result.command}`, `Your existing command was left unchanged:\n${result.command}`)
-              : label(`重新打开终端后运行 alphacode。\n${result.command}`, `Open a new terminal and run alphacode.\n${result.command}`),
-          });
-        } catch (error) {
-          await dialog.showMessageBox({ type: "error", title: applicationName,
-            message: label("无法安装终端命令", "Could not install the terminal command"),
-            detail: error instanceof Error && error.message === "UNSUPPORTED_SHELL"
-              ? label("当前 Shell 尚不支持自动配置。可手动将 ~/.alphacode/bin 加入 PATH。", "This shell does not support automatic setup. Add ~/.alphacode/bin to PATH manually.")
-              : label("请检查用户目录和 Shell 配置文件的写入权限，然后重试。", "Check write access to your home directory and shell configuration, then retry."),
-          });
-        }
-      },
-    }] }] : []),
-  ];
+  const menu = buildApplicationMenuTemplate({
+    platform: process.platform,
+    locale: app.getLocale(),
+    isPackaged: app.isPackaged,
+    applicationName,
+    onCommand: sendDesktopCommand,
+    onInstallCli: app.isPackaged ? () => { void handleInstallCliCommand(); } : undefined,
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 }
 

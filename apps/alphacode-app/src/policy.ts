@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
+export { DESKTOP_COMMANDS, isDesktopCommand, type DesktopCommand } from "./commands";
 
 export const applicationURL = "alphacode-app://app/";
 
@@ -48,7 +49,9 @@ export function documentPath(value: string, development?: string) {
 export function assetPath(directory: string, pathname: string) {
   const decoded = decodeURIComponent(pathname);
   if (decoded.includes("\0") || decoded.includes("\\")) throw new Error("INVALID_ASSET_PATH");
-  const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?)?$/.test(decoded);
+  const segments = decoded.split("/").filter(Boolean);
+  if (segments.some(segment => segment === "." || segment === "..")) throw new Error("INVALID_ASSET_PATH");
+  const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?|teams\/(?:channels|employees)\/[^/]+\/?)?$/.test(decoded);
   const file = resolve(directory, appRoute ? "index.html" : `.${decoded}`);
   const within = relative(directory, file);
   if (!within || within.startsWith("..") || isAbsolute(within)) throw new Error("INVALID_ASSET_PATH");

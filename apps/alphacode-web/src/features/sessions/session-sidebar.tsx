@@ -1,7 +1,8 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Folder, Hash, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { Folder, Hash, Keyboard, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import type { TeamsStateView } from "@/features/teams/api";
 import { TeamAvatar } from "@/features/teams/team-avatar";
@@ -54,19 +55,33 @@ interface SessionSidebarProps {
   onOpenChannel?: (roomId: string) => void;
   onDeleteChannel?: (roomId: string) => Promise<void> | void;
   onOpenEmployee?: (employeeId: string) => void;
+  searchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
+  onOpenShortcuts?: () => void;
+  shortcutsOpen?: boolean;
+  onToggleDiff?: () => void;
+  onExportCurrentSession?: () => void;
+  onCycleTheme?: () => void;
+  themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
+  const searchOpen = controlledSearchOpen ?? uncontrolledSearchOpen;
+  const setSearchOpen = (next: boolean | ((previous: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(searchOpen) : next;
+    if (onSearchOpenChange) onSearchOpenChange(resolved);
+    else setUncontrolledSearchOpen(resolved);
+  };
   const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (activeChannelId || activeEmployeeId ? "channels" : "projects"));
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchReturnTarget = useRef<HTMLButtonElement | null>(null);
   const folderTriggers = useRef(new Map<string, HTMLButtonElement>());
   const folderFocusRequest = useRef<string | null>(null);
-  const { setOpenMobile, isMobile, openMobile, state, setOpen } = useSidebar();
+  const { setOpenMobile, isMobile, openMobile, state, setOpen, toggleSidebar } = useSidebar();
   const compact = !isMobile && state === "collapsed";
   const activeFolderId = selectedFolderId ?? folders.find((folder) => folder.sessions.some((session) => session.id === selectedSessionId))?.id;
 
@@ -96,15 +111,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   }, [activeFolderId]);
 
   useEffect(() => {
+    if (onSearchOpenChange) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setSearchOpen((previous) => !previous);
+        setUncontrolledSearchOpen((previous) => !previous);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [onSearchOpenChange]);
 
   function setFolderOpen(folderId: string, open: boolean) {
     setCollapsedFolders((previous) => {
@@ -178,7 +194,10 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             </TooltipTrigger><TooltipContent side="right">{t("sessions:retryList")}</TooltipContent></Tooltip>}
           </nav>
         </SidebarContent>
-        <SidebarFooter className="items-center px-1.5 py-2.5">
+        <SidebarFooter className="items-center gap-1.5 px-1.5 py-2.5">
+          {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:shortcuts.title")} aria-haspopup="dialog" aria-expanded={Boolean(shortcutsOpen)} onClick={onOpenShortcuts}><Keyboard aria-hidden="true" /></Button>
+          </TooltipTrigger><TooltipContent side="right">{t("workspace:shortcuts.title")}</TooltipContent></Tooltip>}
           <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("settings:title")} aria-current={settingsActive ? "page" : undefined} onClick={onOpenSettings}><Settings aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("settings:title")}</TooltipContent></Tooltip>
@@ -392,16 +411,40 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         </ScrollArea>
       </SidebarContent>
       <SidebarFooter className="px-(--sidebar-inset) py-2">
-        <Button variant="ghost" size="sm"
-          className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
-          aria-current={settingsActive ? "page" : undefined} onClick={() => { onOpenSettings(); setOpenMobile(false); }}>
-          <Settings className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span>{t("settings:title")}</span>
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm"
+            className="sidebar-nav-link h-8.5 min-w-0 flex-1 justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+            aria-current={settingsActive ? "page" : undefined} onClick={() => { onOpenSettings(); setOpenMobile(false); }}>
+            <Settings className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span className="truncate">{t("settings:title")}</span>
+          </Button>
+          {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm"
+              className="shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+              aria-label={t("workspace:shortcuts.title")} aria-haspopup="dialog" aria-expanded={Boolean(shortcutsOpen)}
+              onClick={() => { onOpenShortcuts(); setOpenMobile(false); }}>
+              <Keyboard className="size-icon" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="top">{t("workspace:shortcuts.title")}</TooltipContent></Tooltip>}
+        </div>
       </SidebarFooter>
       </>}
     </Sidebar>
     <SessionSearch open={searchOpen} onOpenChange={setSearchOpen} folders={folders}
       onNewSession={() => startSession()} onOpenFolder={openProjectDialog}
+      onNewWorktreeSession={onNewWorktreeSession && activeFolderId ? () => {
+        setFolderOpen(activeFolderId, true);
+        void onNewWorktreeSession(activeFolderId);
+        setOpenMobile(false);
+      } : undefined}
+      onToggleDiff={onToggleDiff ? () => { onToggleDiff(); setOpenMobile(false); } : undefined}
+      onExportSession={onExportCurrentSession ? () => { onExportCurrentSession(); setOpenMobile(false); } : undefined}
+      onOpenSettings={() => { onOpenSettings(); setOpenMobile(false); }}
+      onOpenSkills={onOpenSkills ? () => { onOpenSkills(); setOpenMobile(false); } : undefined}
+      onOpenAlfi={onOpenAlfi ? () => { onOpenAlfi(); setOpenMobile(false); } : undefined}
+      onToggleSidebar={() => toggleSidebar()}
+      onCycleTheme={onCycleTheme}
+      themeMode={themeMode}
+      onOpenShortcuts={onOpenShortcuts ? () => { onOpenShortcuts(); setOpenMobile(false); } : undefined}
       onSelectSession={(id) => { onSelectSession(id); setOpenMobile(false); }}
       onCloseFocus={() => {
         const target = searchReturnTarget.current;

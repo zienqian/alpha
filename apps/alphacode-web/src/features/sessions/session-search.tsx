@@ -1,14 +1,19 @@
 import { useTranslation } from "@/i18n/react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Command } from "cmdk";
 import { Dialog } from "radix-ui";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { commandSurfaceMotion, exitTransition, surfaceTransition } from "@/lib/motion";
-import { FolderOpen, MessageCircle, Search, SquarePen, X } from "lucide-react";
+import {
+  Blocks, Download, FileDiff, FolderOpen, GitBranch, Keyboard, MessageCircle,
+  PanelLeft, Search, Settings, Sparkles, SquarePen, SunMoon, X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSessionSearch } from "@/features/sessions/application/use-session-search";
 import type { SessionFolder } from "@/features/sessions/types";
+import type { ThemeMode } from "@/components/theme-provider";
+import { formatCompactShortcut, isMacPlatform } from "@/lib/keyboard";
 import "./session-search.css";
 
 export function Highlight({ text, query }: { text: string; query: string }) {
@@ -32,12 +37,60 @@ interface SessionSearchProps {
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onOpenFolder: () => void;
+  onNewWorktreeSession?: () => void;
+  onToggleDiff?: () => void;
+  onExportSession?: () => void;
+  onOpenSettings?: () => void;
+  onOpenSkills?: () => void;
+  onOpenAlfi?: () => void;
+  onToggleSidebar?: () => void;
+  onCycleTheme?: () => void;
+  themeMode?: ThemeMode;
+  onOpenShortcuts?: () => void;
   onCloseFocus: () => void;
+}
+
+interface PaletteAction {
+  id: string;
+  label: string;
+  icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  shortcutKeys?: readonly string[];
+  /** Single-key Mod+<key> accelerator inside the palette (no Shift). */
+  modKey?: string;
+  /** Mod+Shift+<key> accelerator inside the palette. */
+  modShiftKey?: string;
+  keywords?: string;
+  onSelect: () => void;
 }
 
 const roleLabels = { user: "sessions:role.user", assistant: "sessions:role.assistant", tool: "sessions:role.tool" } as const;
 
-export function SessionSearch({ open, onOpenChange, folders, onSelectSession, onNewSession, onOpenFolder, onCloseFocus }: SessionSearchProps) {
+function matchesAction(action: PaletteAction, normalized: string): boolean {
+  if (!normalized) return true;
+  const needle = normalized.toLocaleLowerCase();
+  if (action.label.toLocaleLowerCase().includes(needle)) return true;
+  return action.keywords ? action.keywords.toLocaleLowerCase().includes(needle) : false;
+}
+
+export function SessionSearch({
+  open,
+  onOpenChange,
+  folders,
+  onSelectSession,
+  onNewSession,
+  onOpenFolder,
+  onNewWorktreeSession,
+  onToggleDiff,
+  onExportSession,
+  onOpenSettings,
+  onOpenSkills,
+  onOpenAlfi,
+  onToggleSidebar,
+  onCycleTheme,
+  themeMode,
+  onOpenShortcuts,
+  onCloseFocus,
+}: SessionSearchProps) {
   const { t } = useTranslation();
   // Presence retains the exiting subtree; restore focus using current sidebar state.
   const closeFocusRef = useRef(onCloseFocus);
@@ -68,8 +121,22 @@ export function SessionSearch({ open, onOpenChange, folders, onSelectSession, on
         <m.div {...commandSurfaceMotion}>
         <Dialog.Title className="sr-only">{t("sessions:search")}</Dialog.Title>
         <Dialog.Description id="session-search-description" className="sr-only">{t("sessions:searchDescription")}</Dialog.Description>
-        <SearchContent folders={folders} onSelect={(id) => { onOpenChange(false); onSelectSession(id); }}
-          onNewSession={() => runAfterClose(onNewSession)} onOpenFolder={() => runAfterClose(onOpenFolder)} />
+        <SearchContent
+          folders={folders}
+          onSelect={(id) => { onOpenChange(false); onSelectSession(id); }}
+          onNewSession={() => runAfterClose(onNewSession)}
+          onOpenFolder={() => runAfterClose(onOpenFolder)}
+          onNewWorktreeSession={onNewWorktreeSession ? () => runAfterClose(onNewWorktreeSession) : undefined}
+          onToggleDiff={onToggleDiff ? () => runAfterClose(onToggleDiff) : undefined}
+          onExportSession={onExportSession ? () => runAfterClose(onExportSession) : undefined}
+          onOpenSettings={onOpenSettings ? () => runAfterClose(onOpenSettings) : undefined}
+          onOpenSkills={onOpenSkills ? () => runAfterClose(onOpenSkills) : undefined}
+          onOpenAlfi={onOpenAlfi ? () => runAfterClose(onOpenAlfi) : undefined}
+          onToggleSidebar={onToggleSidebar ? () => runAfterClose(onToggleSidebar) : undefined}
+          onCycleTheme={onCycleTheme ? () => runAfterClose(onCycleTheme) : undefined}
+          themeMode={themeMode}
+          onOpenShortcuts={onOpenShortcuts ? () => runAfterClose(onOpenShortcuts) : undefined}
+        />
         </m.div>
       </Dialog.Content>
     </Dialog.Portal>}
@@ -77,26 +144,177 @@ export function SessionSearch({ open, onOpenChange, folders, onSelectSession, on
   </Dialog.Root>;
 }
 
-function SearchContent({ folders, onSelect, onNewSession, onOpenFolder }: {
-  folders: SessionFolder[]; onSelect: (id: string) => void; onNewSession: () => void; onOpenFolder: () => void;
+function ActionItems({ actions, mac }: { actions: readonly PaletteAction[]; mac: boolean }) {
+  return <>
+    {actions.map(action => (
+      <Command.Item
+        key={action.id}
+        value={`action:${action.id}`}
+        onMouseDown={(event) => event.preventDefault()}
+        onSelect={action.onSelect}
+      >
+        <action.icon className="search-result-icon" aria-hidden={true} />
+        <span className="search-result-title">{action.label}</span>
+        {action.shortcutKeys ? (
+          <kbd className="search-action-shortcut" aria-hidden="true">
+            {formatCompactShortcut(action.shortcutKeys, mac)}
+          </kbd>
+        ) : null}
+      </Command.Item>
+    ))}
+  </>;
+}
+
+function SearchContent({
+  folders,
+  onSelect,
+  onNewSession,
+  onOpenFolder,
+  onNewWorktreeSession,
+  onToggleDiff,
+  onExportSession,
+  onOpenSettings,
+  onOpenSkills,
+  onOpenAlfi,
+  onToggleSidebar,
+  onCycleTheme,
+  themeMode,
+  onOpenShortcuts,
+}: {
+  folders: SessionFolder[];
+  onSelect: (id: string) => void;
+  onNewSession: () => void;
+  onOpenFolder: () => void;
+  onNewWorktreeSession?: () => void;
+  onToggleDiff?: () => void;
+  onExportSession?: () => void;
+  onOpenSettings?: () => void;
+  onOpenSkills?: () => void;
+  onOpenAlfi?: () => void;
+  onToggleSidebar?: () => void;
+  onCycleTheme?: () => void;
+  themeMode?: ThemeMode;
+  onOpenShortcuts?: () => void;
 }) {
   const { t } = useTranslation();
   const { input, setInput, normalized, setComposing, waiting, results, search, clear } = useSessionSearch(folders);
   const inputRef = useRef<HTMLInputElement>(null);
-  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-  const actions = [
-    { id: "new-chat", label: t("sessions:searchNewChat"), icon: SquarePen, key: "N", onSelect: onNewSession },
-    { id: "open-folder", label: t("sessions:searchOpenFolder"), icon: FolderOpen, key: "O", onSelect: onOpenFolder },
+  const mac = isMacPlatform();
+
+  const quickActions: PaletteAction[] = [
+    {
+      id: "new-chat",
+      label: t("sessions:searchNewChat"),
+      icon: SquarePen,
+      shortcutKeys: ["Mod", "N"],
+      modKey: "n",
+      keywords: t("sessions:paletteKeywords.newChat"),
+      onSelect: onNewSession,
+    },
+    {
+      id: "open-folder",
+      label: t("sessions:searchOpenFolder"),
+      icon: FolderOpen,
+      shortcutKeys: ["Mod", "O"],
+      modKey: "o",
+      keywords: t("sessions:paletteKeywords.openFolder"),
+      onSelect: onOpenFolder,
+    },
+    ...(onNewWorktreeSession ? [{
+      id: "new-worktree",
+      label: t("sessions:paletteNewWorktree"),
+      icon: GitBranch,
+      keywords: t("sessions:paletteKeywords.newWorktree"),
+      onSelect: onNewWorktreeSession,
+    }] : []),
+    ...(onToggleDiff ? [{
+      id: "toggle-diff",
+      label: t("sessions:paletteToggleDiff"),
+      icon: FileDiff,
+      shortcutKeys: ["Mod", "Shift", "D"],
+      modShiftKey: "d",
+      keywords: t("sessions:paletteKeywords.toggleDiff"),
+      onSelect: onToggleDiff,
+    }] : []),
+    ...(onExportSession ? [{
+      id: "export-session",
+      label: t("sessions:paletteExportSession"),
+      icon: Download,
+      keywords: t("sessions:paletteKeywords.exportSession"),
+      onSelect: onExportSession,
+    }] : []),
   ];
-  const visibleActions = actions.filter(action => !normalized || action.label.toLocaleLowerCase().includes(normalized.toLocaleLowerCase()));
+
+  const themeLabel = themeMode === "dark"
+    ? t("sessions:paletteThemeDark")
+    : themeMode === "light"
+      ? t("sessions:paletteThemeLight")
+      : t("sessions:paletteThemeSystem");
+
+  const workspaceActions: PaletteAction[] = [
+    ...(onOpenSettings ? [{
+      id: "open-settings",
+      label: t("sessions:paletteOpenSettings"),
+      icon: Settings,
+      shortcutKeys: ["Mod", ","],
+      modKey: ",",
+      keywords: t("sessions:paletteKeywords.openSettings"),
+      onSelect: onOpenSettings,
+    }] : []),
+    ...(onOpenSkills ? [{
+      id: "open-skills",
+      label: t("sessions:paletteOpenSkills"),
+      icon: Blocks,
+      keywords: t("sessions:paletteKeywords.openSkills"),
+      onSelect: onOpenSkills,
+    }] : []),
+    ...(onOpenAlfi ? [{
+      id: "open-alfi",
+      label: t("sessions:paletteOpenAlfi"),
+      icon: Sparkles,
+      keywords: t("sessions:paletteKeywords.openAlfi"),
+      onSelect: onOpenAlfi,
+    }] : []),
+    ...(onToggleSidebar ? [{
+      id: "toggle-sidebar",
+      label: t("sessions:paletteToggleSidebar"),
+      icon: PanelLeft,
+      shortcutKeys: ["Mod", "B"],
+      keywords: t("sessions:paletteKeywords.toggleSidebar"),
+      onSelect: onToggleSidebar,
+    }] : []),
+    ...(onCycleTheme ? [{
+      id: "cycle-theme",
+      label: t("sessions:paletteCycleTheme", { mode: themeLabel }),
+      icon: SunMoon,
+      keywords: t("sessions:paletteKeywords.cycleTheme"),
+      onSelect: onCycleTheme,
+    }] : []),
+    ...(onOpenShortcuts ? [{
+      id: "keyboard-shortcuts",
+      label: t("sessions:paletteKeyboardShortcuts"),
+      icon: Keyboard,
+      shortcutKeys: ["Mod", "/"],
+      modKey: "/",
+      keywords: t("sessions:paletteKeywords.keyboardShortcuts"),
+      onSelect: onOpenShortcuts,
+    }] : []),
+  ];
+
+  const visibleQuickActions = quickActions.filter(action => matchesAction(action, normalized));
+  const visibleWorkspaceActions = workspaceActions.filter(action => matchesAction(action, normalized));
+  const allActions = [...quickActions, ...workspaceActions];
 
   // Results are already matched against full history by the server. Let cmdk own
   // selection/accessibility without filtering or reordering those results again.
   return <Command label={t("sessions:searchContent")} shouldFilter={false} loop vimBindings={false} className="session-search-command"
     onKeyDown={(event) => {
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey)) return;
-      const action = actions.find(item => item.key.toLowerCase() === event.key.toLowerCase());
-      if (action) { event.preventDefault(); action.onSelect(); }
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      const lower = event.key.toLowerCase();
+      const action = event.shiftKey
+        ? allActions.find(item => item.modShiftKey === lower)
+        : allActions.find(item => item.modKey === lower);
+      if (action) { event.preventDefault(); event.stopPropagation(); action.onSelect(); }
     }}>
     <div className="search-input-row">
       <Search className="search-input-icon" aria-hidden="true" />
@@ -109,13 +327,11 @@ function SearchContent({ folders, onSelect, onNewSession, onOpenFolder }: {
       <Dialog.Close asChild><Button variant="ghost" size="sm" aria-label={t("sessions:closeSearch")} className="search-close"><kbd>Esc</kbd></Button></Dialog.Close>
     </div>
     <Command.List label={t("sessions:searchResults")} aria-busy={waiting}>
-      {visibleActions.length > 0 && <Command.Group heading={t("sessions:quickActions")}>
-        {visibleActions.map(action => <Command.Item key={action.id} value={`action:${action.id}`}
-          onMouseDown={(event) => event.preventDefault()} onSelect={action.onSelect}>
-          <action.icon className="search-result-icon" aria-hidden="true" />
-          <span className="search-result-title">{action.label}</span>
-          <kbd className="search-action-shortcut" aria-hidden="true">{modifier}{action.key}</kbd>
-        </Command.Item>)}
+      {visibleQuickActions.length > 0 && <Command.Group heading={t("sessions:quickActions")}>
+        <ActionItems actions={visibleQuickActions} mac={mac} />
+      </Command.Group>}
+      {normalized && visibleWorkspaceActions.length > 0 && <Command.Group heading={t("sessions:workspaceActions")}>
+        <ActionItems actions={visibleWorkspaceActions} mac={mac} />
       </Command.Group>}
       {waiting ? <Command.Loading label={t("sessions:searchingLabel")} className="search-state">{t("sessions:searching")}</Command.Loading>
         : <div role="status" aria-live="polite" className="sr-only">
@@ -146,6 +362,9 @@ function SearchContent({ folders, onSelect, onNewSession, onOpenFolder }: {
             </p>)}
           </div>
         </Command.Item>)}
+      </Command.Group>}
+      {!normalized && visibleWorkspaceActions.length > 0 && <Command.Group heading={t("sessions:workspaceActions")}>
+        <ActionItems actions={visibleWorkspaceActions} mac={mac} />
       </Command.Group>}
     </Command.List>
   </Command>;

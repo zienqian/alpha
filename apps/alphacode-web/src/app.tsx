@@ -1,12 +1,15 @@
-import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
 import { X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DesktopTitlebar } from "@/components/desktop-titlebar";
+import { DesktopTitlebar, type DesktopCommand } from "@/components/desktop-titlebar";
 import { HistoryNavigation } from "@/components/history-navigation";
+import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
+import { useTheme, type ThemeMode } from "@/components/theme-provider";
+import { hasOpenModalDialog, isEditableTarget, matchWorkspaceShortcut } from "@/lib/keyboard";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
 import { SessionPage } from "@/features/sessions/session-page";
 import { SessionWorktreeBar } from "@/features/sessions/session-worktree-bar";
@@ -31,8 +34,50 @@ function SkillsPage() {
   return <SkillsMarket initialProjectId={workspace.selectedFolder?.id} showHeader={false} />;
 }
 
+function WorkspaceCommandBridge({
+  onCommand,
+}: {
+  onCommand: (command: DesktopCommand, toggleSidebar: () => void) => void;
+}) {
+  const { toggleSidebar } = useSidebar();
+  const handlerRef = useRef(onCommand);
+  const toggleRef = useRef(toggleSidebar);
+  useEffect(() => { handlerRef.current = onCommand; }, [onCommand]);
+  useEffect(() => { toggleRef.current = toggleSidebar; }, [toggleSidebar]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = matchWorkspaceShortcut(event, {
+        inEditable: isEditableTarget(event.target),
+        modalOpen: hasOpenModalDialog(),
+      });
+      if (!action) return;
+      event.preventDefault();
+      handlerRef.current(action, toggleRef.current);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = window.alphacodeDesktop?.onCommand?.(command => {
+      handlerRef.current(command, toggleRef.current);
+    });
+    return () => { unsubscribe?.(); };
+  }, []);
+
+  return null;
+}
+
+const NEXT_THEME: Record<ThemeMode, ThemeMode> = {
+  system: "light",
+  light: "dark",
+  dark: "system",
+};
+
 function WorkspaceLayout() {
   const { t } = useTranslation();
+  const { theme, setTheme } = useTheme();
   const workspace = useSessionWorkspace();
   useSessionNotifications();
   const location = useLocation();
@@ -52,6 +97,9 @@ function WorkspaceLayout() {
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
   const [teamsState, setTeamsState] = useState<TeamsStateView | null>(null);
   const [teamsSubscribed, setTeamsSubscribed] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
   useEffect(() => {
     if (teamOpen) setTeamsSubscribed(true);
@@ -84,16 +132,86 @@ function WorkspaceLayout() {
     document.title = `${viewTitle} · AlphaCode`;
   }, [alfiOpen, teamOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
-  const openPage = (pathname: "/alfi" | "/settings" | "/skills") => {
+  const openPage = useCallback((pathname: "/alfi" | "/settings" | "/skills") => {
     if (location.pathname !== pathname) void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
-  };
-  const returnToSession = () => workspace.selectSession(selectedSessionId);
+  }, [location.pathname, navigate, selectedSessionId, workspace.isLocal]);
+  const returnToSession = useCallback(() => workspace.selectSession(selectedSessionId), [workspace, selectedSessionId]);
   const gitScope: GitScope | undefined = !workspace.isLocal
     ? { kind: "session", id: selectedSessionId }
     : (selectedFolder?.path ? { kind: "project", id: selectedFolder.id } : undefined);
 
+  const toggleDiff = useCallback(() => {
+    if (!gitScope) return;
+    if (!sessionOpen) returnToSession();
+    workspace.setDiffSheetOpen(open => !open);
+  }, [gitScope, sessionOpen, returnToSession, workspace]);
+
+  const cycleTheme = useCallback(() => {
+    const next = NEXT_THEME[theme];
+    setTheme(next);
+    const label = next === "dark"
+      ? t("sessions:paletteThemeDark")
+      : next === "light"
+        ? t("sessions:paletteThemeLight")
+        : t("sessions:paletteThemeSystem");
+    setStatusAnnouncement(t("workspace:themeSwitched", { mode: label }));
+  }, [theme, setTheme, t]);
+
+  const handleWorkspaceCommand = useCallback((command: DesktopCommand, toggleSidebar: () => void) => {
+    switch (command) {
+      case "command-palette":
+        setShortcutsOpen(false);
+        setSearchOpen(prev => !prev);
+        break;
+      case "keyboard-shortcuts":
+        setSearchOpen(false);
+        setShortcutsOpen(prev => !prev);
+        break;
+      case "new-chat":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        workspace.newSession(selectedFolder?.id);
+        break;
+      case "new-worktree-chat":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        if (selectedFolder?.id) void workspace.newWorktreeSession(selectedFolder.id);
+        break;
+      case "open-project":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        workspace.setProjectDialogOpen(true);
+        break;
+      case "toggle-sidebar":
+        toggleSidebar();
+        break;
+      case "toggle-diff":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        toggleDiff();
+        break;
+      case "open-settings":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        openPage("/settings");
+        break;
+      case "open-skills":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        openPage("/skills");
+        break;
+      case "open-alfi":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        openPage("/alfi");
+        break;
+    }
+  }, [workspace, selectedFolder?.id, toggleDiff, openPage]);
+
   return <SidebarProvider mobileMode="inline" className="workspace-shell h-dvh min-h-0 overflow-hidden"
     style={{ "--sidebar-width": "var(--workspace-sidebar-width, 16.5rem)", "--sidebar-width-icon": "3.5rem" } as CSSProperties}>
+    <WorkspaceCommandBridge onCommand={handleWorkspaceCommand} />
+    <div role="status" aria-live="polite" className="sr-only">{statusAnnouncement}</div>
     <a href={`#${contentId}`} onClick={event => { event.preventDefault(); document.getElementById(contentId)?.focus(); }}
       className="sr-only z-50 rounded-lg bg-background px-3 py-2 text-xs font-medium shadow-(--shadow-overlay) focus:not-sr-only focus:fixed focus:top-2 focus:start-2">
       {sessionOpen ? t("sessions:skip") : t("common:skipContent")}</a>
@@ -117,10 +235,19 @@ function WorkspaceLayout() {
       onOpenEmployee={employeeId => void navigate(`/teams/employees/${encodeURIComponent(employeeId)}`)}
       onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
       onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
+      searchOpen={searchOpen}
+      onSearchOpenChange={open => { if (open) setShortcutsOpen(false); setSearchOpen(open); }}
+      shortcutsOpen={shortcutsOpen}
+      onOpenShortcuts={() => { setSearchOpen(false); setShortcutsOpen(true); }}
+      onToggleDiff={gitScope ? toggleDiff : undefined}
+      onExportCurrentSession={!workspace.isLocal && selectedSessionId ? () => workspace.setExportSessionId(selectedSessionId) : undefined}
+      onCycleTheme={cycleTheme}
+      themeMode={theme}
       onAddToCanvas={id => { experiments.setAddition({ sessionId: id }); workspace.selectSession(selectedSessionId); }}
       loading={workspace.index.isPending && workspace.projects.isPending} error={workspace.index.error ?? workspace.projects.error} refreshing={workspace.index.isFetching || workspace.projects.isFetching}
       onRefresh={() => { void workspace.index.refetch(); void workspace.projects.refetch(); }} />
     <CreateProjectDialog open={workspace.projectDialogOpen} onOpenChange={workspace.setProjectDialogOpen} onCreate={workspace.addProject} />
+    <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     <SessionExportDialog
       sessionId={workspace.exportSessionId}
       sessionTitle={folders.flatMap(folder => folder.sessions).find(session => session.id === workspace.exportSessionId)?.title}

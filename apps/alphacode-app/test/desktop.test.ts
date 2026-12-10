@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { forwardRequest, parseDescriptor } from "../src/backend";
-import { applicationContentSecurityPolicy, assetPath, databaseArgument, developmentURL, documentPath, externalURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "../src/policy";
+import { buildApplicationMenuTemplate } from "../src/menu";
+import { applicationContentSecurityPolicy, assetPath, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
 
 test('document links map from the trusted desktop origin to a browser route without exposing credentials', () => {
   const path = '/api/sessions/s/files?path=C%3A%2Fdoc.html&mode=open&replyId=reply#section';
@@ -46,13 +47,13 @@ test("only the application's scheme and host can reach the desktop bridge", () =
 test("local assets cannot escape the Web build directory", () => {
   const root = resolve("web");
   expect(assetPath(root, "/")).toBe(resolve(root, "index.html"));
-  for (const route of ["/settings", "/settings/", "/skills", "/skills/"]) {
+  for (const route of ["/alfi", "/alfi/", "/settings", "/settings/", "/skills", "/skills/", "/teams/channels/room-1", "/teams/channels/room-1/", "/teams/employees/emp-1"]) {
     expect(assetPath(root, route)).toBe(resolve(root, "index.html"));
     expect(isApplicationURL(`alphacode-app://app${route}`)).toBe(true);
   }
   expect(assetPath(root, "/assets/app.js")).toBe(resolve(root, "assets/app.js"));
   expect(assetPath(root, "/api/missing")).toBe(resolve(root, "api/missing"));
-  for (const path of ["/../secret", "/%2e%2e/secret", "/%5c..%5csecret", "/%00", "/%ZZ"]) expect(() => assetPath(root, path)).toThrow();
+  for (const path of ["/../secret", "/%2e%2e/secret", "/%5c..%5csecret", "/teams/channels/%2e%2e", "/%00", "/%ZZ"]) expect(() => assetPath(root, path)).toThrow();
   expect(databaseArgument(["--database", "sessions.db"])).toBe(resolve("sessions.db"));
   expect(() => databaseArgument(["--database"])).toThrow("DATABASE_REQUIRED");
 });
@@ -140,4 +141,71 @@ test("desktop notifications are suppressed while the user is focused in the wind
   expect(shouldShowNotification(win({ focused: true, visible: true, minimized: true }), true)).toBe(true);
   expect(shouldShowNotification(win({ destroyed: true, focused: false }), true)).toBe(false);
   expect(shouldShowNotification(win({ focused: false }), false)).toBe(false);
+});
+
+test("desktop command allowlist validates only known commands", () => {
+  for (const command of DESKTOP_COMMANDS) {
+    expect(isDesktopCommand(command)).toBe(true);
+  }
+  for (const invalid of ["", "eval", "exec", "open-devtools", null, undefined, 42, {}]) {
+    expect(isDesktopCommand(invalid)).toBe(false);
+  }
+});
+
+test("application menu builds platform-appropriate accelerators, localized labels, and dispatches commands", () => {
+  const received: DesktopCommand[] = [];
+  let installCliClicked = 0;
+
+  const macMenu = buildApplicationMenuTemplate({
+    platform: "darwin",
+    locale: "en-US",
+    isPackaged: true,
+    applicationName: "AlphaCode",
+    onCommand: command => received.push(command),
+    onInstallCli: () => { installCliClicked += 1; },
+  });
+  expect(macMenu.map(item => item.label)).toEqual(["AlphaCode", "File", "Edit", "View", "Window", "Tools", "Help"]);
+
+  const appSubmenu = macMenu[0]?.submenu as Electron.MenuItemConstructorOptions[];
+  const settingsItem = appSubmenu.find(item => item.accelerator === "CmdOrCtrl+,");
+  expect(settingsItem?.label).toBe("Settings…");
+  settingsItem?.click?.({} as never, undefined, {} as never);
+
+  const fileSubmenu = macMenu[1]?.submenu as Electron.MenuItemConstructorOptions[];
+  expect(fileSubmenu.some(item => item.accelerator === "CmdOrCtrl+N")).toBe(true);
+  expect(fileSubmenu.some(item => item.accelerator === "CmdOrCtrl+Shift+N")).toBe(true);
+  expect(fileSubmenu.some(item => item.accelerator === "CmdOrCtrl+O")).toBe(true);
+  expect(fileSubmenu.some(item => item.accelerator === "CmdOrCtrl+,")).toBe(false);
+
+  const viewSubmenu = macMenu[3]?.submenu as Electron.MenuItemConstructorOptions[];
+  const paletteItem = viewSubmenu.find(item => item.accelerator === "CmdOrCtrl+K");
+  const diffItem = viewSubmenu.find(item => item.accelerator === "CmdOrCtrl+Shift+D");
+  expect(paletteItem?.label).toBe("Command Palette & Search…");
+  expect(diffItem?.label).toBe("Toggle Workspace Diff");
+  expect(viewSubmenu.some(item => item.role === "toggleDevTools")).toBe(false);
+  paletteItem?.click?.({} as never, undefined, {} as never);
+  diffItem?.click?.({} as never, undefined, {} as never);
+
+  const toolsSubmenu = macMenu[5]?.submenu as Electron.MenuItemConstructorOptions[];
+  toolsSubmenu[0]?.click?.({} as never, undefined, {} as never);
+  expect(installCliClicked).toBe(1);
+
+  const helpSubmenu = macMenu[6]?.submenu as Electron.MenuItemConstructorOptions[];
+  const shortcutsItem = helpSubmenu.find(item => item.accelerator === "CmdOrCtrl+/");
+  expect(shortcutsItem?.label).toBe("Keyboard Shortcuts");
+  shortcutsItem?.click?.({} as never, undefined, {} as never);
+  expect(received).toEqual(["open-settings", "command-palette", "toggle-diff", "keyboard-shortcuts"]);
+
+  const winMenu = buildApplicationMenuTemplate({
+    platform: "win32",
+    locale: "zh-CN",
+    isPackaged: false,
+    applicationName: "AlphaCode",
+    onCommand: command => received.push(command),
+  });
+  expect(winMenu.map(item => item.label)).toEqual(["文件", "编辑", "视图", "窗口", "帮助"]);
+  const winFileSubmenu = winMenu[0]?.submenu as Electron.MenuItemConstructorOptions[];
+  expect(winFileSubmenu.some(item => item.accelerator === "CmdOrCtrl+," && item.label === "设置…")).toBe(true);
+  const winViewSubmenu = winMenu[2]?.submenu as Electron.MenuItemConstructorOptions[];
+  expect(winViewSubmenu.some(item => item.role === "toggleDevTools")).toBe(true);
 });
