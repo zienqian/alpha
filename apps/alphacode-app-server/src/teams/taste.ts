@@ -53,13 +53,21 @@ function normalizeCultureLines(markdown: string): string {
   return [...head, ...tail].join("\n").trim();
 }
 
-export async function distillCultureFromOutcome(input: {
+interface CultureInput {
   readonly store: TeamsStore;
   readonly outcome: "merged" | "closed";
   readonly room: TeamRoomRecord;
   readonly feedback?: string;
   readonly askModel?: (prompt: string) => Promise<string | undefined>;
-}): Promise<{ updated: boolean; rule?: string; culture: string }> {
+}
+
+export function fallbackCultureRule(input: Pick<CultureInput, "outcome" | "room" | "feedback">): string | undefined {
+  const feedback = input.feedback?.trim().replace(/\s+/g, " ");
+  return input.outcome === "closed" && feedback
+    ? `避免方向（源自关闭「${input.room.title.replace(/\s+/g, " ")}」）：${feedback.slice(0, 80)}` : undefined;
+}
+
+export async function generateCultureRule(input: CultureInput): Promise<string | undefined> {
   const current = input.store.readCulture();
   const feedback = input.feedback?.trim() ?? "";
 
@@ -84,20 +92,27 @@ export async function distillCultureFromOutcome(input: {
     }
   }
 
-  if (!candidateRule && input.outcome === "closed" && feedback) {
-    candidateRule = `避免方向（源自关闭「${input.room.title}」）：${feedback.slice(0, 80)}`;
-  }
+  return candidateRule ?? fallbackCultureRule(input);
+}
 
-  if (!candidateRule) {
+export function applyCultureRule(store: TeamsStore, rule: string | undefined): { updated: boolean; rule?: string; culture: string } {
+  // Read after generation has finished: another channel or a human may have
+  // updated this shared file while we awaited the model. No await during apply.
+  const current = store.readCulture();
+  if (!rule) {
     return { updated: false, culture: current };
   }
 
-  const normalized = normalizeCultureLines(`${current.trim()}\n- ${candidateRule}`);
+  const normalized = normalizeCultureLines(`${current.trim()}\n- ${rule}`);
   if (normalized === current.trim()) {
     return { updated: false, culture: current };
   }
-  input.store.writeCulture(normalized);
-  return { updated: true, rule: candidateRule, culture: input.store.readCulture() };
+  store.writeCulture(normalized);
+  return { updated: true, rule, culture: store.readCulture() };
+}
+
+export async function distillCultureFromOutcome(input: CultureInput): Promise<{ updated: boolean; rule?: string; culture: string }> {
+  return applyCultureRule(input.store, await generateCultureRule(input));
 }
 
 function slugifySkillName(raw: string): string {

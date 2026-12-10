@@ -252,6 +252,15 @@ export interface TeamPendingWorklog {
   readonly entry: TeamWorklogEntry;
 }
 
+export interface TeamCultureOutcome {
+  readonly roomId: string;
+  readonly outcome: "merged" | "closed";
+  readonly room: TeamRoomRecord;
+  readonly feedback: string;
+  readonly phase: "pending" | "generating" | "ready";
+  readonly rule: string | null;
+}
+
 export interface TeamsStore {
   readonly teamsDir: string;
   readonly culturePath: string;
@@ -259,6 +268,11 @@ export interface TeamsStore {
   employeeSkillsDir(employeeId: string): string;
   readCulture(): string;
   writeCulture(markdown: string): void;
+  prepareCultureOutcome(room: TeamRoomRecord, outcome: "merged" | "closed", feedback?: string): void;
+  listPendingCulture(roomId?: string): TeamCultureOutcome[];
+  claimCultureGeneration(roomId: string): boolean;
+  saveCultureRule(roomId: string, rule: string | null): void;
+  completeCulture(roomId: string): void;
   listEmployees(options?: { readonly includeDormant?: boolean }): TeamEmployeeRecord[];
   getEmployee(id: string): TeamEmployeeRecord | undefined;
   upsertEmployee(employee: TeamEmployeeRecord): TeamEmployeeRecord;
@@ -283,7 +297,7 @@ export interface TeamsStore {
   settleMergeJournal(roomId: string, patch: Parameters<TeamsStore["updateRoom"]>[1], message: TeamMessageRecord): TeamRoomRecord;
 
   listClosureJournals(): TeamClosureJournal[];
-  saveClosureJournal(entry: TeamClosureJournal): void;
+  saveClosureJournal(entry: TeamClosureJournal, feedback?: string): void;
   settleClosureJournal(roomId: string, patch: Parameters<TeamsStore["updateRoom"]>[1], message: TeamMessageRecord, cleaned: boolean): TeamRoomRecord;
   finishDeletion(roomId: string): void;
 
@@ -317,6 +331,13 @@ export function createTeamsStore(options: {
   db.run("PRAGMA synchronous = FULL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run(`
+    CREATE TABLE IF NOT EXISTS team_culture_outbox (
+      room_id TEXT PRIMARY KEY,
+      outcome TEXT NOT NULL CHECK(outcome IN ('merged', 'closed')),
+      payload_json TEXT NOT NULL,
+      phase TEXT NOT NULL CHECK(phase IN ('pending', 'generating', 'ready', 'done')),
+      rule TEXT
+    );
     CREATE TABLE IF NOT EXISTS team_worklog_outbox (
       room_id TEXT NOT NULL,
       employee_id TEXT NOT NULL,
@@ -608,14 +629,64 @@ export function createTeamsStore(options: {
     readCulture() {
       try {
         return readFileSync(culturePath, "utf8");
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         return DEFAULT_CULTURE;
       }
     },
 
     writeCulture(markdown) {
       const lines = markdown.trim().split(/\r?\n/).slice(0, 80);
-      writeFileSync(culturePath, `${lines.join("\n")}\n`, "utf8");
+      const temporary = `${culturePath}.${randomUUID()}.tmp`;
+      try {
+        const fd = openSync(temporary, "wx");
+        try {
+          writeFileSync(fd, `${lines.join("\n")}\n`, "utf8");
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
+        renameSync(temporary, culturePath);
+      } finally { rmSync(temporary, { force: true }); }
+    },
+
+    prepareCultureOutcome(room, outcome, feedback) {
+      if (!feedback?.trim()) return;
+      // Keep the accepted feedback immutable across cleanup/reconciliation retries.
+      // A rejected merge may later be explicitly closed with different feedback.
+      db.query(`INSERT INTO team_culture_outbox VALUES (?, ?, ?, 'pending', NULL)
+        ON CONFLICT(room_id) DO UPDATE SET outcome = excluded.outcome, payload_json = excluded.payload_json
+        WHERE team_culture_outbox.phase = 'pending' AND team_culture_outbox.outcome != excluded.outcome`)
+        .run(room.id, outcome, JSON.stringify({ room, feedback: feedback.trim() }));
+    },
+
+    listPendingCulture(roomId) {
+      const rows = roomId === undefined
+        ? db.query<{ room_id: string; outcome: TeamCultureOutcome["outcome"]; payload_json: string; phase: TeamCultureOutcome["phase"]; rule: string | null }, []>(
+          "SELECT * FROM team_culture_outbox WHERE phase != 'done' ORDER BY room_id").all()
+        : db.query<{ room_id: string; outcome: TeamCultureOutcome["outcome"]; payload_json: string; phase: TeamCultureOutcome["phase"]; rule: string | null }, [string]>(
+          "SELECT * FROM team_culture_outbox WHERE phase != 'done' AND room_id = ?").all(roomId);
+      return rows.map(row => ({ ...JSON.parse(row.payload_json) as Pick<TeamCultureOutcome, "room" | "feedback">,
+        roomId: row.room_id, outcome: row.outcome, phase: row.phase, rule: row.rule }));
+    },
+
+    claimCultureGeneration(roomId) {
+      return db.query("UPDATE team_culture_outbox SET phase = 'generating' WHERE room_id = ? AND phase = 'pending'").run(roomId).changes === 1;
+    },
+
+    saveCultureRule(roomId, rule) {
+      db.query("UPDATE team_culture_outbox SET phase = 'ready', rule = ? WHERE room_id = ? AND phase IN ('pending', 'generating')")
+        .run(rule, roomId);
+    },
+
+    completeCulture(roomId) {
+      db.transaction(() => {
+        const pending = store.listPendingCulture(roomId)[0];
+        if (pending?.phase !== "ready") return;
+        const id = `culture-complete:${roomId}`;
+        if (!store.getMessage(id)) store.appendMessage({ id, roomId, authorKind: "system", authorId: "system",
+          content: pending.rule ? `品味宪章 culture.md 已保存（已有相同规则时不重复追加）：${pending.rule}` : "本次反馈已归档，未新增团队品味规则。",
+          createdAt: new Date().toISOString() });
+        db.query("UPDATE team_culture_outbox SET phase = 'done' WHERE room_id = ?").run(roomId);
+      })();
     },
 
     listEmployees(opts) {
@@ -797,9 +868,13 @@ export function createTeamsStore(options: {
       return db.query<{ room_id: string; action: TeamClosureJournal["action"]; phase: TeamClosureJournal["phase"] }, []>(
         "SELECT * FROM team_closure_journal").all().map(row => ({ roomId: row.room_id, action: row.action, phase: row.phase }));
     },
-    saveClosureJournal(entry) {
-      db.query("INSERT INTO team_closure_journal VALUES (?1, ?2, ?3) ON CONFLICT(room_id) DO UPDATE SET action = excluded.action, phase = excluded.phase")
-        .run(entry.roomId, entry.action, entry.phase);
+    saveClosureJournal(entry, feedback) {
+      db.transaction(() => {
+        db.query("INSERT INTO team_closure_journal VALUES (?1, ?2, ?3) ON CONFLICT(room_id) DO UPDATE SET action = excluded.action, phase = excluded.phase")
+          .run(entry.roomId, entry.action, entry.phase);
+        const room = store.getRoom(entry.roomId);
+        if (entry.action === "closed" && room) store.prepareCultureOutcome(room, "closed", feedback);
+      })();
     },
     settleClosureJournal(roomId, patch, message, cleaned) {
       return db.transaction(() => {
@@ -926,6 +1001,7 @@ export function createTeamsStore(options: {
           db.run("DELETE FROM team_messages WHERE room_id = ?", [roomId]);
           db.run("DELETE FROM team_pr_sync_state WHERE room_id = ?", [roomId]);
           db.run("DELETE FROM team_worklog_outbox WHERE room_id = ?", [roomId]);
+          db.run("DELETE FROM team_culture_outbox WHERE room_id = ?", [roomId]);
           db.run("DELETE FROM team_rooms WHERE id = ?", [roomId]);
         }
         return true;

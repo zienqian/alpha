@@ -1,6 +1,21 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Teams 成员履历可靠补记
+## 当前轮次：2026-12-10，Teams 反馈沉淀恢复
+
+- 工作目录 `C:/Users/ziyang/project/alpha`，基线 `54c149f`；初查 T3 仅本轮活动，无适用 AGENTS.md；保留 `teams.test.ts` 既有状态和六份 HTML 原型。
+- **状态：实现与验证完成，本轮结项。** 修改 `teams/store.ts`、`taste.ts`、`coordinator.ts`，新增 `culture-recovery.ts` 和 `teams-culture-recovery.test.ts`，更新服务端 README。下一轮已开始独立会话创建幂等性，双方约定避开对方文件和共享暂存区，本轮仅提交自己的七个文件。
+- 已复现关闭终态提交后进程退出导致反馈丢失、并发模型生成覆盖规则，两项旧代码测试均失败（`.nx/autonomous-culture-red.log`）。
+- 已实现反馈/生成结果持久化、无模型的重启补记、读取最新规则后原子替换、删除抑制、周期重试和去重完成提示。最终 14 项专项已通过（103 assertions），覆盖真实离线模型协议、生成时互斥和服务退出等待。build/typecheck/lint 已通过，0 errors / 55 条既有 warnings。
+- 实现细节：新增 `team_culture_outbox`，保存原反馈/频道快照，pending → generating → ready → done；本地关闭与关闭意图同事务，Git/远端 PR 操作前保存反馈。终态匹配才生成/应用，生成结果先落库、文件后写入，完成提示与确认同事务。保留 done 收据阻止重复结项重新生成，删除频道时清除收据。
+- 恢复不重复模型调用：已保存结果原样复用；未保存结果的关闭用原反馈回退，合并仅归档反馈、不推断原则。写文件前重读最新 culture，保持原 80 行上限和条目去重，fsync 临时文件后替换；读权限/IO 错误不再伪装成默认文档。无新依赖，无 Web 修改。
+- 专项包含五个独立 Bun 子进程退出位置（关闭意图、终态、模型认领、生成结果、文件替换）、并发模型与人工编辑、真实 20ms 周期补记、写入/确认失败与事务回滚、删除抑制、超过 100 频道、真实离线模型请求期间互斥和关闭等待、NONE 结果不重写。
+- 工程验证日志：`.nx/autonomous-culture-targeted-final.log`（14 pass / 0 fail，103 assertions，8.30 秒）、`.nx/autonomous-culture-final-checks.log`、`.nx/autonomous-culture-final-types-lint.log`、`.nx/autonomous-culture-build-final.log`。初次 Nx 依赖构建/typecheck 通过，测试空函数触发两项 lint 错误已修；Nx 汇总后未退出，只结束核对过 PID/父进程/命令的本轮残留 Bun，后续直接跑现有 Bun 包脚本均退出 0。新增 fetch 替身的类型/unused 问题也已修复，最终无新增警告。
+- 最终完整服务端 **365 pass / 0 fail，54 文件，3736 assertions，332.90 秒**，退出 0（`.nx/autonomous-culture-full-verified.log`）；覆盖新专项、真实 Git/独立进程崩溃、Teams HTTP、个人调度恢复、独立服务、升级回退等。首轮全量 364 pass / 1 fail：运行中最后一处提示文案修改造成旧 store 模块与新断言混用；冻结代码完整重跑后全部通过。`git diff --check` 和暂存区检查通过。
+- 边界：没有性能收益主张、真实模型或用户数据库操作、推送/发布/服务重启；假定单服务拥有数据库，不与外部文件编辑者加事务锁，物理断电未模拟。模型已执行但结果未落库时不保证恢复该输出；反馈原文保留。规则已写但确认前被外部删除时，会再加入。外部通知仍不补发，已沉淀规则不随频道删除回滚。
+- 回退：整体 revert 本轮 `fix(teams): persist and recover outcome culture feedback`；新增表可保留，回退前清完待办，旧版忽略待办。不要删真实数据库或现场。
+- 后续优先级：**P1 首次会话创建响应丢失的幂等性**，Web `api.ts` 的 `createSession` 未携带请求标识，服务端 `server.ts` 的 `POST /api/sessions` 每次直接 `createEntry`/创建 worktree；先写 HTTP 丢响应回归。**P2 搜索/SSE 规模测量**。Teams 履历/规则补记均已实现，不重复改造。
+
+## 上一轮：2026-12-10，Teams 成员履历可靠补记
 
 - 工作目录 `C:/Users/ziyang/project/alpha`，基线 `e54e679`；初查 T3 仅本轮活动，保留 `teams.test.ts` 原有状态与六份 HTML 原型。祖先与仓库未发现适用 AGENTS.md。
 - **状态：实现与验证完成，本轮结项。** 修改 `src/teams/store.ts`、`coordinator.ts`、新增 `worklog-recovery.ts`、新增 `test/teams-worklog-recovery.test.ts`，以及 Teams 恢复专项测试与服务端 README。
