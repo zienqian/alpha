@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { MergeCheckpoint } from "../personal/worktree";
@@ -239,6 +239,12 @@ const SEED_EMPLOYEES: readonly Omit<TeamEmployeeRecord, "dmRoomId" | "lastActive
   },
 ];
 
+export interface TeamClosureJournal {
+  readonly roomId: string;
+  readonly action: "closed" | "delete";
+  readonly phase: "prepared" | "cleaned";
+}
+
 export interface TeamsStore {
   readonly teamsDir: string;
   readonly culturePath: string;
@@ -266,6 +272,11 @@ export interface TeamsStore {
   saveMergeJournal(roomId: string, checkpoint: MergeCheckpoint): void;
   clearMergeJournal(roomId: string): void;
   settleMergeJournal(roomId: string, patch: Parameters<TeamsStore["updateRoom"]>[1], message: TeamMessageRecord): TeamRoomRecord;
+
+  listClosureJournals(): TeamClosureJournal[];
+  saveClosureJournal(entry: TeamClosureJournal): void;
+  settleClosureJournal(roomId: string, patch: Parameters<TeamsStore["updateRoom"]>[1], message: TeamMessageRecord, cleaned: boolean): TeamRoomRecord;
+  finishDeletion(roomId: string): void;
 
   appendMessage(message: TeamMessageRecord): TeamMessageRecord;
   listMessages(roomId: string, limit?: number): TeamMessageRecord[];
@@ -297,6 +308,11 @@ export function createTeamsStore(options: {
   db.run("PRAGMA synchronous = FULL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run(`
+    CREATE TABLE IF NOT EXISTS team_closure_journal (
+      room_id TEXT PRIMARY KEY,
+      action TEXT NOT NULL CHECK(action IN ('closed', 'delete')),
+      phase TEXT NOT NULL CHECK(phase IN ('prepared', 'cleaned'))
+    );
     CREATE TABLE IF NOT EXISTS team_merge_journal (
       room_id TEXT PRIMARY KEY,
       checkpoint_json TEXT NOT NULL
@@ -702,16 +718,44 @@ export function createTeamsStore(options: {
             }
           });
           if (kept.length !== lines.length) {
-            writeFileSync(file, kept.length > 0 ? `${kept.join("\n")}\n` : "", "utf8");
+            const temporary = `${file}.${process.pid}.tmp`;
+            writeFileSync(temporary, kept.length > 0 ? `${kept.join("\n")}\n` : "", "utf8");
+            renameSync(temporary, file);
           }
         } catch {
-          // Ignore individual file error.
+          throw new Error(`WORKLOG_CLEANUP_FAILED: ${file}`);
         }
       }
     },
 
     createRoom,
     getRoom,
+
+    listClosureJournals() {
+      return db.query<{ room_id: string; action: TeamClosureJournal["action"]; phase: TeamClosureJournal["phase"] }, []>(
+        "SELECT * FROM team_closure_journal").all().map(row => ({ roomId: row.room_id, action: row.action, phase: row.phase }));
+    },
+    saveClosureJournal(entry) {
+      db.query("INSERT INTO team_closure_journal VALUES (?1, ?2, ?3) ON CONFLICT(room_id) DO UPDATE SET action = excluded.action, phase = excluded.phase")
+        .run(entry.roomId, entry.action, entry.phase);
+    },
+    settleClosureJournal(roomId, patch, message, cleaned) {
+      return db.transaction(() => {
+        const next = store.updateRoom(roomId, patch);
+        if (!next) throw new Error("TEAM_ROOM_NOT_FOUND");
+        if (!store.getMessage(message.id)) store.appendMessage(message);
+        if (cleaned) db.query("DELETE FROM team_closure_journal WHERE room_id = ?1").run(roomId);
+        return next;
+      })();
+    },
+    finishDeletion(roomId) {
+      db.transaction(() => {
+        const entry = store.listClosureJournals().find(entry => entry.roomId === roomId);
+        if (entry?.action !== "delete" || entry.phase !== "cleaned") throw new Error("CHANNEL_CLEANUP_REQUIRED");
+        db.query("DELETE FROM team_closure_journal WHERE room_id = ?1").run(roomId);
+        store.deleteRoom(roomId);
+      })();
+    },
 
     listMergeJournals() {
       return db.query<{ room_id: string; checkpoint_json: string }, []>("SELECT * FROM team_merge_journal").all()
@@ -800,18 +844,21 @@ export function createTeamsStore(options: {
     },
 
     deleteRoom(id) {
+      if (store.listClosureJournals().some(entry => entry.roomId === id)) throw new Error("CHANNEL_CLEANUP_REQUIRED");
       if (store.listMergeJournals().some(entry => entry.roomId === id)) throw new Error("MERGE_RECOVERY_REQUIRED");
       const existing = getRoom(id);
       if (!existing) return false;
-      const children = db.query<{ id: string }, [string]>("SELECT id FROM team_rooms WHERE parent_room_id = ?").all(id);
-      for (const child of children) {
-        db.run("DELETE FROM team_messages WHERE room_id = ?", [child.id]);
-        db.run("DELETE FROM team_rooms WHERE id = ?", [child.id]);
-      }
-      db.run("DELETE FROM team_messages WHERE room_id = ?", [id]);
-      db.run("DELETE FROM team_pr_sync_state WHERE room_id = ?", [id]);
-      db.run("DELETE FROM team_rooms WHERE id = ?", [id]);
-      return true;
+      return db.transaction(() => {
+        const children = db.query<{ id: string }, [string]>("SELECT id FROM team_rooms WHERE parent_room_id = ?").all(id);
+        for (const roomId of [...children.map(child => child.id), id]) {
+          if (store.listMergeJournals().some(entry => entry.roomId === roomId)
+            || store.listClosureJournals().some(entry => entry.roomId === roomId)) throw new Error("CHANNEL_RECOVERY_REQUIRED");
+          db.run("DELETE FROM team_messages WHERE room_id = ?", [roomId]);
+          db.run("DELETE FROM team_pr_sync_state WHERE room_id = ?", [roomId]);
+          db.run("DELETE FROM team_rooms WHERE id = ?", [roomId]);
+        }
+        return true;
+      })();
     },
 
     findChannelByPr(prNumber) {

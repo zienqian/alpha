@@ -47,6 +47,7 @@ import type {
 import { createGhBridge, type GhBridge } from "./gh-bridge";
 import { createHrService, type HrService } from "./hr";
 import { recoverTeamMerges } from "./merge-recovery";
+import { cleanupChannelWorktree, recoverTeamClosures } from "./closure-recovery";
 import { createTeamsStore, type TeamsStore } from "./store";
 import { classifyPrReviewComment, distillCultureFromOutcome, distillSkillFromRecovery } from "./taste";
 
@@ -378,11 +379,15 @@ export function createTeamsService(options: {
     }).catch(() => undefined);
   }
 
-  function mutationBlock(roomId: string): string | undefined {
+  function mutationBlock(roomId: string, settlementAction?: string): string | undefined {
     if (closed) return "TEAMS_CLOSED";
     if (recovering) return "MERGE_RECOVERY_RUNNING";
     if (settlements.has(roomId)) return "CHANNEL_SETTLEMENT_RUNNING";
     if (store.listMergeJournals().some(entry => entry.roomId === roomId)) return "MERGE_RECOVERY_REQUIRED";
+    const closure = store.listClosureJournals().find(entry => entry.roomId === roomId);
+    if (closure && settlementAction !== closure.action && !(closure.action === "closed" && settlementAction === "delete")) {
+      return "CHANNEL_CLEANUP_REQUIRED：请重试原关闭/删除操作以继续清理。";
+    }
     return undefined;
   }
 
@@ -390,7 +395,7 @@ export function createTeamsService(options: {
     if (closed) return Promise.resolve({ ok: false, message: "TEAMS_CLOSED" });
     const existing = settlements.get(roomId);
     if (existing?.action === action) return existing.promise;
-    const blocked = mutationBlock(roomId);
+    const blocked = mutationBlock(roomId, action);
     if (blocked) return Promise.resolve({ ok: false, message: blocked });
     const busy = roomWork.has(roomId) || activeRuntimes.has(roomId) || channelAborts.has(roomId);
     const stopBeforeSettling = action === "closed" || action === "delete";
@@ -1396,8 +1401,15 @@ export function createTeamsService(options: {
     // Admission already verified that workers have finished; clear stale cancellation state.
     abortChannel(room.id);
 
+    const closing = outcome === "closed";
+    const closure = store.listClosureJournals().find(entry => entry.roomId === room.id);
+    if (closing && !closure) store.saveClosureJournal({ roomId: room.id, action: "closed", phase: "prepared" });
     let cleanupError = opts?.cleanupError;
-    if (!opts?.skipWorktreeCleanup && room.worktreePath && room.workspaceRoot && room.worktreeBranch) {
+    if (closing && closure?.phase !== "cleaned") {
+      await cleanupChannelWorktree(room).catch(error => { cleanupError = error instanceof Error ? error.message : String(error); });
+      if (!cleanupError) store.saveClosureJournal({ roomId: room.id, action: "closed", phase: "cleaned" });
+    }
+    if (!closing && !opts?.skipWorktreeCleanup && room.worktreePath && room.workspaceRoot && room.worktreeBranch) {
       await cleanupTaskWorktree({
         workspaceRoot: room.workspaceRoot,
         worktreePath: room.worktreePath,
@@ -1417,7 +1429,7 @@ export function createTeamsService(options: {
       ...(!cleanupError ? { worktreePath: undefined, worktreeBranch: undefined } : {}),
     };
     const message: TeamMessageRecord = {
-      id: randomUUID(),
+      id: closing ? `closure:${room.id}:${cleanupError ? "pending" : "complete"}` : randomUUID(),
       roomId: room.id,
       authorKind: "system",
       authorId: "system",
@@ -1426,8 +1438,11 @@ export function createTeamsService(options: {
     };
     const next = opts?.localMerge
       ? store.settleMergeJournal(room.id, patch, message)
-      : (store.updateRoom(room.id, patch) ?? room);
-    if (!opts?.localMerge) store.appendMessage(message);
+      : closing ? store.settleClosureJournal(room.id, patch, message, !cleanupError)
+        : (store.updateRoom(room.id, patch) ?? room);
+    if (!opts?.localMerge && !closing) store.appendMessage(message);
+    // Retrying cleanup must not repeat taste distillation or external notices.
+    if (closing && room.status === "closed") { notify(); return next; }
 
     if (outcome === "merged") {
       for (const memberId of room.memberIds) {
@@ -2685,7 +2700,7 @@ export function createTeamsService(options: {
     return room;
   }
 
-  const recovery = recoverTeamMerges(store).finally(() => {
+  const recovery = recoverTeamMerges(store).then(() => recoverTeamClosures(store)).finally(() => {
     recovering = false;
     notify();
   });
@@ -2708,7 +2723,8 @@ export function createTeamsService(options: {
 
   // Recover channels left in "running" state across a server restart so they never spin forever.
   for (const ch of store.listRooms({ kind: "channel", activeOnly: true })) {
-    if (ch.status !== "running" || store.listMergeJournals().some(entry => entry.roomId === ch.id)) continue;
+    if (ch.status !== "running" || store.listMergeJournals().some(entry => entry.roomId === ch.id)
+      || store.listClosureJournals().some(entry => entry.roomId === ch.id)) continue;
     store.updateRoom(ch.id, { status: "waiting_pr", writeLockOwner: undefined });
     store.appendMessage({
       id: randomUUID(),
@@ -3462,7 +3478,8 @@ export function createTeamsService(options: {
     settleChannel(roomId, outcome, reason) {
       if (closed) return Promise.resolve({ ok: false, message: "TEAMS_CLOSED" });
       const existingRoom = store.getRoom(roomId);
-      if (existingRoom?.ghPrNumber && existingRoom.workspaceRoot) {
+      const pendingClose = store.listClosureJournals().some(entry => entry.roomId === roomId && entry.action === "closed");
+      if (existingRoom?.ghPrNumber && existingRoom.workspaceRoot && !(outcome === "closed" && pendingClose)) {
         return this.managePr(existingRoom.ghPrNumber, outcome === "merged" ? "merge" : "close", reason);
       }
       return runSettlement(roomId, outcome, async () => {
@@ -3470,7 +3487,7 @@ export function createTeamsService(options: {
         if (!room || room.kind !== "channel") {
           return { ok: false, message: `未找到频道 ${roomId}。` };
         }
-        if (room.status === "merged" || room.status === "closed") {
+        if ((room.status === "merged" || room.status === "closed") && !(pendingClose && outcome === "closed")) {
           return { ok: room.status === outcome, room, message: `频道已归档（${room.status}）。` };
         }
         if (outcome === "merged" && room.worktreePath && room.workspaceRoot && room.worktreeBranch) {
@@ -3510,17 +3527,22 @@ export function createTeamsService(options: {
           return { ok: false, message: `未找到频道 ${roomId}。` };
         }
         abortChannel(room.id);
-        if (room.worktreePath && room.workspaceRoot && room.worktreeBranch) {
-          await cleanupTaskWorktree({
-            workspaceRoot: room.workspaceRoot,
-            worktreePath: room.worktreePath,
-            worktreeBranch: room.worktreeBranch,
-          });
+        const existing = store.listClosureJournals().find(entry => entry.roomId === roomId);
+        if (existing?.action !== "delete") store.saveClosureJournal({ roomId, action: "delete", phase: "prepared" });
+        if (existing?.action !== "delete" || existing.phase !== "cleaned") {
+          try {
+            await cleanupChannelWorktree(room);
+            const safeRoomDir = room.id.replace(/[^a-zA-Z0-9_-]/g, "-");
+            await rm(join(options.directory, "team-artifacts", safeRoomDir), { recursive: true, force: true });
+            store.removeWorklogByRoom(room.id);
+          } catch (error) {
+            // Persist a non-runnable state even when only part of cleanup finished.
+            recoverTeamClosures(store, room.id);
+            throw error;
+          }
+          store.saveClosureJournal({ roomId, action: "delete", phase: "cleaned" });
         }
-        const safeRoomDir = room.id.replace(/[^a-zA-Z0-9_-]/g, "-");
-        await rm(join(options.directory, "team-artifacts", safeRoomDir), { recursive: true, force: true });
-        store.removeWorklogByRoom(room.id);
-        store.deleteRoom(room.id);
+        store.finishDeletion(room.id);
         notify();
         return { ok: true, message: `已删除频道「${room.title}」并清理关联临时分支与产物。` };
       });
@@ -3579,6 +3601,10 @@ export function createTeamsService(options: {
         const room = store.findChannelByPr(prNumber);
         if (!room || !room.workspaceRoot || !room.ghPrNumber) {
           return { ok: false, message: `未找到关联 PR #${prNumber} 的活跃频道。` };
+        }
+        if (action === "close" && store.listClosureJournals().some(entry => entry.roomId === room.id && entry.action === "closed")) {
+          const settled = await settleChannelPr(room, "closed", reason);
+          return { ok: true, room: settled, message: "已继续关闭频道，请查看结项消息中的清理结果。" };
         }
         if (room.status === "merged" || room.status === "closed") {
           return { ok: room.status === (action === "merge" ? "merged" : "closed"), room, message: `频道已归档（${room.status}）。` };

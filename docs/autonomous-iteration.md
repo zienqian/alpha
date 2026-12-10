@@ -1,6 +1,33 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Teams 本地合并崩溃恢复
+## 当前轮次：2026-12-10，Teams 关闭/删除崩溃恢复与清理续接
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `79f6ef1`；初查上一轮正完成提交，随后确认已跟踪文件干净、T3 仅本轮活动，保留六份 HTML 原型。祖先与仓库（含忽略文件）未找到适用 AGENTS.md。未使用落后的 T3 worktree。
+- 状态：**实现及最终全量验证完成，本轮结项。**
+
+### 实际改动
+
+- 接续 P1：真实 Bun 子进程在清理完成后、关闭/删除落库前 `process.exit(86)`，旧代码两项回归失败（重启仍 waiting_pr）。新增 `team_closure_journal`，FULL 同步记录 prepared/cleaned 阶段；关闭状态、消息和删除日志原子提交，删除频道/子讨论/消息/PR 同步记录与日志也原子提交。
+- 启动遍历所有日志，仅补数据库结项，不重放 Git/文件删除。未完成清理的关闭恢复 closed、删除恢复 failed（已有 merged/closed 保留），保留资源和去重消息；阻止新指令、恢复、合并与 PR 同步。显式重试原操作继续清理，关闭可转为删除，已确认远端关闭不重发。
+- 检查 Git 注册和分支，支持工作区已移除、分支仍在的部分成功状态；拒绝清理锁定工作区、变更分支或被用户重新创建的非注册目录。Windows 路径比较兼容服务存储的小写规范，POSIX 保持区分大小写。
+- 删除等待产物及成员 JSONL 履历清理完成，不再吞掉履历文件错误；以临时文件替换保留其他记录，失败保留操作日志，允许重试。关闭与重复删除沿用已有互斥和服务关闭等待。
+
+### 验证
+
+- 新增 19 项回归，覆盖独立进程退出、超过 100 个频道、重复启动、日志写入失败、部分清理后重试、真实 Git 分支锁、重建目录保护、事务回滚、履历清理失败、远端关闭去重、关闭转删除、并发/关闭等待及 Windows 路径大小写。
+- 初期针对性 27 pass / 0 fail（400 assertions）+ 3 pass / 0 fail（51 assertions）。首次完整测试 337 pass / 1 fail，发现真实 HTTP 删除流程中的 Windows 路径大小写误判；已修复，原 HTTP 流程与两项新大小写回归 3 pass / 0 fail（35 assertions）。日志 `.nx/autonomous-closure-targeted.log`、`.nx/autonomous-closure-extra.log`、`.nx/autonomous-closure-windows-regression.log`。
+- 新增 gh 测试替身缺少 detail 字段的类型错误已修复。Nx build/typecheck/lint 的 11 个任务打印成功但汇总后未退出；核对 PID/父进程和命令，仅结束本轮残留 Bun。最终直接执行服务端 build/typecheck/lint 全部退出 0，55 条既有 lint warnings，无新警告；日志 `.nx/autonomous-closure-final-checks.log`。`git diff --check` 通过。
+- 最终完整服务端测试 **340 pass / 0 fail，51 文件，3527 assertions，317.03 秒**，退出 0；覆盖全部新增 19 项，以及 Teams HTTP、个人任务恢复、真实 Git、调度、61 秒 shell 和服务升级回滚。日志 `.nx/autonomous-closure-server-verified.log`。
+
+### 边界、回退与下一轮
+
+- 本轮为可靠性改造，无性能收益主张；仅服务端和文档，未推送、发布、重启用户服务或操作真实任务库，六份原型保留。验证期间下一轮已开始独立前端开发，已协调暂缓后端/续接文件与共享暂存区操作；其余工作区改动不属于本轮提交。
+- 不保证与外部 Git 客户端并发修改的原子性；真实断电仍依赖 Git、SQLite 和文件系统持久化。远端操作成功到本地意图写入之间仍靠原有 GitHub 轮询对账。结项后的履历新增、culture 和通知仍非跨存储事务，恢复不重放。
+- 可整体 revert 本轮提交 `fix(teams): persist closure intent and resume interrupted cleanup` 回退；新增表可保留。回退前必须处理未结清理记录，旧版本会忽略日志；不要删库或删除保留的现场。
+- **P1（下一阶段，已有独立任务在途）**：Teams 恢复证据及显式重试 UI，复用现有合并只读对账算法与本轮关闭/删除续接。`apps/alphacode-web/src/features/teams/channel-page.tsx` 的关闭按钮仅 waiting_pr/failed 可见，关闭失败后目前可用删除或 API 继续；该文件的 handleDeleteChannel 与 `src/app.tsx` 侧栏删除均 catch 后无条件导航，需保留错误并留在频道，再提供恢复入口。不要重复实现持久化合并/关闭/删除后端。
+- **P2**：结项成员履历补记；SSE 全量快照与历史搜索的可重复规模测量，再决定性能改造。
+
+## 上一轮：2026-12-10，Teams 本地合并崩溃恢复
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `36e914e`；初始已跟踪文件干净，保留六份 HTML 原型。未找到适用 AGENTS.md。初查上一轮仍显示活动，读取后确认已结项；没有重叠开发，落后的 T3 worktree 未使用。
 - 状态：**实现及验证完成，本轮结项。** 范围为 Teams coordinator/store/恢复模块、共享 personal 只读对账入口、回归及文档。
