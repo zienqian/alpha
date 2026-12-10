@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaCode · Agent Teams（极简对话 + GitHub Issue/PR 原型）</title>
+  <style>
+    :root {
+      --white: #ffffff;
+      --sidebar: #f8f8f9;
+      --tile: #f4f5f7;
+      --tile-hover: #eceef2;
+      --pill-active: #ebebee;
+      --bubble-ai: #f1f2f4;
+
+      --line: #ececef;
+      --line-control: rgba(15, 23, 42, 0.10);
+
+      --ink: #17191c;
+      --ink-2: #4b515b;
+      --ink-3: #8c929d;
+      --ink-4: #b2b8c2;
+
+      --sky: #0099f7;
+      --sky-hover: #0088de;
+      --sky-soft: #e8f5ff;
+      --sky-ink: #0279c4;
+
+      --violet-soft: #f2edff;
+      --violet-ink: #6941c6;
+      --emerald-soft: #e8f8ef;
+      --emerald-ink: #0e7a48;
+      --amber-soft: #fff5e3;
+      --amber-ink: #b35c00;
+      --rose-soft: #ffedf1;
+      --rose-ink: #be123c;
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.52;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+    .app-shell {
+      width: 100%;
+      max-width: 1120px;
+      height: 620px;
+      margin: 0 auto;
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 14px 36px -20px rgba(15, 23, 42, 0.14);
+      position: relative;
+    }
+
+    /* Ultra-minimal Window Top Bar */
+    .win-top {
+      height: 36px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-bottom: 1px solid var(--line);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-3);
+      user-select: none;
+    }
+
+    .win-left { display: flex; align-items: center; gap: 12px; }
+    .win-dots { display: inline-flex; gap: 6px; }
+    .win-dots span { width: 9px; height: 9px; border-radius: 50%; background: #dfe2e8; }
+
+    .gh-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .gh-dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
+
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Clean AlphaCode Sidebar */
+    .sidebar {
+      width: 212px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 10px 8px 10px;
+    }
+
+    .side-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .side-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 12px 9px 4px;
+    }
+
+    /* Minimal Segmented Tab Switcher (项目 / 频道) */
+    .side-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      padding: 2px;
+      margin: 8px 2px 4px;
+      border-radius: 9px;
+      background: var(--pill-active);
+      flex-shrink: 0;
+    }
+
+    .side-tab {
+      height: 26px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 120ms, color 120ms, box-shadow 120ms;
+    }
+    .side-tab:hover { color: var(--ink-2); }
+    .side-tab.active {
+      background: var(--white);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    .tab-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+
+    .side-item {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 9px;
+      padding: 6.5px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-align: left;
+      transition: background 120ms, color 120ms;
+    }
+    .side-item:hover { background: var(--tile-hover); color: var(--ink); }
+    .side-item.active { background: var(--pill-active); color: var(--ink); font-weight: 500; }
+    .side-item.closed { opacity: 0.5; }
+
+    .side-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .side-pr-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .side-pr-tag.open { color: var(--emerald-ink); }
+    .side-pr-tag.merged { color: var(--violet-ink); }
+    .side-pr-tag.closed { color: var(--ink-4); text-decoration: line-through; }
+
+    .side-role {
+      font-size: 11px;
+      color: var(--ink-4);
+      flex-shrink: 0;
+    }
+
+    .side-folder {
+      padding: 5px 9px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    .side-sub {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 8px;
+      padding: 4.5px 9px 4.5px 29px;
+      font-size: 12px;
+      color: var(--ink-3);
+      text-align: left;
+    }
+    .side-sub:hover { background: var(--tile-hover); color: var(--ink); }
+
+    /* Minimal Avatars */
+    .av {
+      width: 19px;
+      height: 19px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 600;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .av-md { width: 26px; height: 26px; border-radius: 8px; font-size: 12px; }
+    .av-hr { background: #1c1f24; color: var(--white); font-size: 9px; }
+    .av-violet { background: var(--violet-soft); color: var(--violet-ink); }
+    .av-sky { background: var(--sky-soft); color: var(--sky-ink); }
+    .av-emerald { background: var(--emerald-soft); color: var(--emerald-ink); }
+    .av-amber { background: var(--amber-soft); color: var(--amber-ink); }
+
+    /* Main Stage (Pure White Centered) */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      background: var(--white);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .chat-col {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Alfi Floating Top Fade (Identical to personal-agent-final.html) */
+    .chat-fade-top {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 88px;
+      padding-top: 14px;
+      background: linear-gradient(180deg, #ffffff 60%, rgba(255,255,255,0.90) 80%, rgba(255,255,255,0) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .alfi-name { margin-top: 3px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+
+    /* Subtle Single-Line Header for Channels & DM */
+    .clean-header {
+      height: 48px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--white);
+    }
+
+    .clean-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .clean-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+    .clean-sub { font-size: 12px; color: var(--ink-3); }
+
+    .gh-pill {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--white);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms, border-color 120ms;
+    }
+    .gh-pill:hover { background: var(--tile); border-color: var(--line-control); color: var(--ink); }
+    .gh-pill.open .dot { background: #10b981; }
+    .gh-pill.merged .dot { background: #7c3aed; }
+    .gh-pill.closed .dot { background: #94a3b8; }
+    .gh-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+    .subtle-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      transition: background 120ms, color 120ms;
+    }
+    .subtle-btn:hover, .subtle-btn.active { background: var(--tile); color: var(--ink); }
+
+    /* Chat Scroll */
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 20px 24px 16px;
+    }
+    .chat-scroll.alfi-pad { padding-top: 86px; }
+
+    .chat-inner {
+      width: 100%;
+      max-width: 580px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .stamp {
+      align-self: center;
+      font-size: 11px;
+      color: var(--ink-3);
+      margin: 6px 0 2px;
+    }
+
+    /* Pure iMessage-style Bubbles */
+    .grp-me {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      align-self: flex-end;
+      max-width: 76%;
+      gap: 4px;
+      margin: 3px 0;
+    }
+
+    .b-me {
+      background: var(--sky);
+      color: var(--white);
+      padding: 9px 14px;
+      border-radius: 18px 18px 5px 18px;
+      font-size: 13.5px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .grp-ai {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      max-width: 82%;
+      gap: 5px;
+    }
+
+    .b-ai {
+      background: var(--bubble-ai);
+      color: var(--ink);
+      padding: 9px 14px;
+      border-radius: 18px 18px 18px 5px;
+      font-size: 13.5px;
+      line-height: 1.56;
+      word-break: break-word;
+    }
+
+    /* Native Inline Links (Issue / PR / Channel) */
+    .gh-link {
+      border: 0;
+      background: rgba(2, 121, 196, 0.08);
+      color: var(--sky-ink);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 1px 6px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      vertical-align: baseline;
+      transition: background 120ms;
+    }
+    .gh-link:hover { background: rgba(2, 121, 196, 0.16); }
+    .gh-link.merged { background: var(--violet-soft); color: var(--violet-ink); }
+    .gh-link.closed { background: var(--tile-hover); color: var(--ink-3); text-decoration: line-through; }
+
+    .text-link {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--sky-ink);
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      text-decoration-color: rgba(2, 121, 196, 0.35);
+    }
+    .text-link:hover { text-decoration-color: var(--sky-ink); }
+
+    /* Clean Channel Messages */
+    .ch-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin: 2px 0;
+    }
+    .ch-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .ch-meta { display: flex; align-items: baseline; gap: 6px; }
+    .ch-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .ch-role { font-size: 11px; color: var(--ink-3); }
+    .ch-time { font-size: 10.5px; color: var(--ink-4); }
+    .ch-text { font-size: 13.5px; color: var(--ink); line-height: 1.56; }
+
+    /* Ultra-quiet peer side-chat fold */
+    .quiet-fold {
+      align-self: flex-start;
+      border: 0;
+      background: transparent;
+      padding: 2px 0;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .quiet-fold:hover { color: var(--ink-2); }
+
+    .quiet-detail {
+      border-left: 2px solid var(--line);
+      padding: 4px 10px;
+      margin: 2px 0 4px;
+      font-size: 12px;
+      color: var(--ink-2);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mention { color: var(--sky-ink); font-weight: 500; }
+
+    /* Bottom Pure Full-Pill Composer */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 6px 24px 18px;
+      background: var(--white);
+    }
+
+    .hint-row {
+      width: 100%;
+      max-width: 580px;
+      margin: 0 auto 7px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .hint-chip {
+      border: 0;
+      background: var(--tile);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      transition: background 120ms, color 120ms;
+    }
+    .hint-chip:hover { background: var(--tile-hover); color: var(--ink); }
+
+    .composer-pill {
+      width: 100%;
+      max-width: 580px;
+      margin: 0 auto;
+      height: 42px;
+      border-radius: 999px;
+      border: 1px solid var(--line-control);
+      background: var(--white);
+      padding: 0 5px 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 140ms, box-shadow 140ms;
+    }
+    .composer-pill:focus-within {
+      border-color: rgba(0, 153, 247, 0.50);
+      box-shadow: 0 0 0 3px rgba(0, 153, 247, 0.09);
+    }
+    .composer-pill input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      font-size: 13.5px;
+    }
+    .composer-pill input::placeholder { color: var(--ink-3); }
+
+    .send-btn {
+      width: 31px;
+      height: 31px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--sky);
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 120ms;
+    }
+    .send-btn:hover { background: var(--sky-hover); }
+
+    /* Optional Right Profile Sheet (Hidden by default!) */
+    .profile-sheet {
+      width: 256px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--line);
+      background: var(--sidebar);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 8;
+    }
+    .sheet-head {
+      height: 48px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--white);
+    }
+    .sheet-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .sheet-label { font-size: 11px; font-weight: 600; color: var(--ink-3); margin-bottom: 4px; }
+    .skill-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .skill-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--white);
+      border: 1px solid var(--line);
+      color: var(--ink-2);
+    }
+    .skill-chip.learned { border-color: rgba(14,122,72,0.28); color: var(--emerald-ink); background: var(--emerald-soft); }
+    .skill-chip.find { border-color: rgba(2,121,196,0.25); color: var(--sky-ink); background: var(--sky-soft); }
+
+    /* Simulated GitHub / gh Inspect Sheet (Shows how gh natively handles approval!) */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 30;
+    }
+    .gh-modal {
+      width: 100%;
+      max-width: 500px;
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 22px 48px -18px rgba(15, 23, 42, 0.25);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .gh-modal-head {
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--line);
+      background: var(--sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .gh-modal-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      max-height: 450px;
+      overflow-y: auto;
+    }
+    .gh-cmd {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: #17191c;
+      color: #e2e8f0;
+      padding: 9px 11px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .gh-box {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 10px 11px;
+      white-space: pre-wrap;
+      color: var(--ink);
+      line-height: 1.55;
+    }
+    .gh-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+    }
+    .gh-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line-control);
+      background: var(--white);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink);
+      transition: background 120ms;
+    }
+    .gh-btn:hover { background: var(--tile); }
+    .gh-btn.merge { background: #1f883d; border-color: #1f883d; color: var(--white); }
+    .gh-btn.merge:hover { background: #1a7f37; }
+    .gh-btn.close-pr { color: var(--rose-ink); border-color: rgba(190,18,60,0.25); background: var(--rose-soft); }
+    .gh-btn.close-pr:hover { background: #ffe0e7; }
+
+    .toast {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      background: #17191c;
+      color: var(--white);
+      font-size: 11.5px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms, transform 150ms;
+      z-index: 40;
+      white-space: nowrap;
+      max-width: 92%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 900px) {
+      .sidebar { width: 176px; padding: 8px 6px; }
+      .chat-scroll { padding: 16px 14px 12px; }
+      .chat-scroll.alfi-pad { padding-top: 82px; }
+      .composer-wrap { padding: 6px 14px 14px; }
+      .profile-sheet {
+        position: absolute;
+        top: 0; right: 0; bottom: 0;
+        box-shadow: -12px 0 28px -12px rgba(15, 23, 42, 0.16);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <header class="win-top">
+      <div class="win-left">
+        <div class="win-dots"><span></span><span></span><span></span></div>
+        <span>AlphaCode</span>
+      </div>
+      <div class="gh-status" title="终审与生命周期直接通过 GitHub Issue / PR (gh) 同步">
+        <span class="gh-dot"></span>
+        <span>gh · zienqian/alpha</span>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <aside class="sidebar">
+        <div class="side-scroll" id="sidebar-scroll"></div>
+      </aside>
+      <main class="main-stage" id="main-stage"></main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    (() => {
+      const state = {
+        sidebarTab: "channels", // projects | channels
+        view: { kind: "alfi" }, // alfi | channel | dm | project
+        profileOpen: false,
+        modalPrId: null, // channel id whose GitHub Issue+PR sheet is open
+        expandedFolds: {},
+
+        projects: [
+          {
+            id: "alpha",
+            name: "alpha",
+            sessions: [
+              { id: "s-sidebar", title: "调整侧边栏样式", branch: "main", preview: "已按极简规范把侧栏「项目 / 频道」拆成独立分段 Tab，原有工程会话列表完全无侵入。" },
+              { id: "s-retry", title: "登录指数退避重试", branch: "fix/auth-retry", preview: "已将认证刷新重试改为 1s → 2s → 4s 指数退避，并补全断网恢复单测。" }
+            ]
+          },
+          {
+            id: "agent-sdk",
+            name: "agent-sdk",
+            sessions: [
+              { id: "s-net", title: "优化网络重试策略", branch: "main", preview: "对齐 OpenAI / Anthropic 流式中断重连契约，测试全绿。" }
+            ]
+          }
+        ],
+
+        employees: [
+          {
+            id: "hr", name: "HR", initial: "HR", role: "人才官", av: "av-hr",
+            skills: [
+              { name: "find-skills", source: "local" },
+              { name: "org-health", source: "learned" }
+            ],
+            worklog: ["按需给陈墨挂载流式导出技能", "将 20 天未用的爬虫专家归档进人才库"],
+            memory: ["优先复用老员工沉淀技能，再去 skills.sh 淘新包。"],
+            dm: [
+              { from: "emp", text: "最近两次需求陈墨都在兼职调配色和对比度，我用 find-skills 筛好了 `better-colors`，要不要我顺手招一位配色专员「阿染」进团队？" },
+              { from: "emp", text: "不用点按钮，直接跟我说「招吧」或者说说你想补什么岗位就行。" }
+            ]
+          },
+          {
+            id: "pm", name: "林策", initial: "策", role: "产品", av: "av-violet",
+            skills: [
+              { name: "better-writing", source: "local" },
+              { name: "prd-spec-lite", source: "find" },
+              { name: "alpha-spec-style", source: "learned" }
+            ],
+            worklog: ["自驱提案 Issue #144 · 对话一键周报", "Issue #142 · 语音导出 Markdown"],
+            memory: ["你反感重 UI，能用对话和标准 GitHub 流解决绝不造管理后台。"],
+            dm: [
+              { from: "emp", text: "我刚顺手提了 Issue #144 并拉陈墨、苏柠做了 PR #145（对话一键生成周报）。你去 gh 里瞅一眼，觉得多余直接 close 掉，分支会自动清干净。" }
+            ]
+          },
+          {
+            id: "coder", name: "陈墨", initial: "墨", role: "研发", av: "av-sky",
+            skills: [
+              { name: "better-ui", source: "local" },
+              { name: "ts-strict-refactor", source: "find" }
+            ],
+            worklog: ["PR #143 · feat/voice-md", "PR #145 · feat/weekly-digest"],
+            memory: ["所有代码改动都在独立 worktree 完成，PR 合并或关闭后自动清理。"],
+            dm: [
+              { from: "emp", text: "PR #143 和 #145 的单测都绿了，你在 GitHub 上留行内 Comment 我会自动收进来改。" }
+            ]
+          },
+          {
+            id: "qa", name: "苏柠", initial: "柠", role: "QA", av: "av-emerald",
+            skills: [
+              { name: "better-accessibility", source: "local" },
+              { name: "edge-case-audit", source: "find" },
+              { name: "audio-segment-qa", source: "learned" }
+            ],
+            worklog: ["PR #143 签字放行（拦下 1 个长音频排序 Bug）", "PR #145 签字放行"],
+            memory: ["长录音时间戳排序已沉淀为专属技能 audio-segment-qa。"],
+            dm: [
+              { from: "emp", text: "PR #143 我已经留了 LGTM Review，顺手把踩到的长音频边界坑写成技能存下来了。" }
+            ]
+          }
+        ],
+
+        channels: [
+          {
+            id: "ch-voice",
+            title: "语音导出 Markdown",
+            origin: "你发起",
+            issueNum: 142,
+            prNum: 143,
+            prState: "open", // open | merged | closed
+            branch: "feat/voice-md",
+            diffStat: "+226 -14 · 3 files · 15/15 tests passed",
+            issueBody: "## 背景\n将本地语音转写记录一键导出为结构化 Markdown（含时间戳与说话人）。\n\n## 内部对齐\n- 批量默认单文件按时间正序合并\n- 流式分块写入，避免 2h 长录音内存峰值",
+            prBody: "Closes #142\n\n- 新增 `packages/voice/src/export-markdown.ts`\n- 修复苏柠对抗验收发现的 >30min 字符串时间戳排序错位\n- QA Review: @苏柠 Approved (15/15 green)",
+            members: ["pm", "coder", "qa"],
+            messages: [
+              { id: "v1", who: "pm", time: "10:12", text: "已建好 Issue #142，默认策略定为单文件合并保留时间戳，交 @陈墨 直接开干。" },
+              {
+                id: "v2", who: "coder", time: "10:15",
+                fold: {
+                  label: "陈墨与林策私下对齐了 2 个边界细节",
+                  lines: ["陈墨：空转写分段怎么处理？", "林策：直接跳过空行，别生成空时间戳。", "陈墨：收到，顺手找 HR 借了流式写入范式。"]
+                },
+                text: "代码和单测写完了，推了 `feat/voice-md`，@苏柠 帮验一下。"
+              },
+              { id: "v3", who: "qa", time: "10:17", text: "拦下 1 个真 Bug：超过 30 分钟长录音按字符串排序导致 `10:02` 排到 `09:50` 前面。已提单测打回 @陈墨。" },
+              { id: "v4", who: "coder", time: "10:18", text: "改用数值 `startMs` 修好了，15/15 全绿。@苏柠 复测。" },
+              { id: "v5", who: "qa", time: "10:19", text: "复测通过，我已提交 PR #143 并签字放行，同时把这条经验沉淀成了 `audio-segment-qa` 技能。等老板通过 GitHub / gh 决定合还是关。" }
+            ]
+          },
+          {
+            id: "ch-weekly",
+            title: "对话一键周报",
+            origin: "林策自驱",
+            issueNum: 144,
+            prNum: 145,
+            prState: "open",
+            branch: "feat/weekly-digest",
+            diffStat: "+164 -8 · 2 files · 12/12 tests passed",
+            issueBody: "## 自驱提案（林策 · PM）\n注意到每周五都要翻多个历史会话写周报，提议增加极轻的一键摘要命令。\n\n如果不符合当前方向，直接关闭关联 PR 即可自动清理。",
+            prBody: "Closes #144\n\n- 聚合已完成任务与交付链接，不扫闲聊记录\n- 仅改 2 个文件，不新增设置项\n- QA Review: @苏柠 Approved (12/12 green)",
+            members: ["pm", "coder", "qa"],
+            messages: [
+              { id: "w1", who: "pm", time: "09:40", text: "我自驱立了个 Issue #144：帮老板把本周完成项一键抽成周报。@陈墨 看看 2 个文件能不能搞定？" },
+              { id: "w2", who: "coder", time: "09:43", text: "搞定了，只改 2 个文件，单测全绿，交 @苏柠。" },
+              { id: "w3", who: "qa", time: "09:45", text: "验收通过，已开 PR #145 等老板定夺——合了就上，close 了就黄。" }
+            ]
+          }
+        ],
+
+        alfiMessages: [
+          { from: "me", text: "帮我做个语音导出 Markdown 的功能，不用问我过程，弄完提个 PR 给我看就行" },
+          {
+            from: "ai",
+            bubbles: [
+              "好，已经全自动跑完验收了。苏柠顺手拦了个长录音时间戳排序 Bug，陈墨修完 15/15 全绿。",
+              "需求记在 {{issue:ch-voice}}，代码提了 {{pr:ch-voice}}，你直接用 GitHub 或 gh 看就行——合了我自动收尾，关了我顺手把分支清干净。",
+              "对了，林策自己琢磨了个「对话一键周报」也顺手做好了，在 {{pr:ch-weekly}}（{{issue:ch-weekly}}），觉得多余直接 close 掉。"
+            ]
+          }
+        ]
+      };
+
+      const $ = id => document.getElementById(id);
+      const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const empById = id => state.employees.find(e => e.id === id);
+      const chById = id => state.channels.find(c => c.id === id);
+
+      let toastTimer = null;
+      function toast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2300);
+      }
+
+      function alfiMini() {
+        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#E3ECFB"/><circle cx="9.5" cy="11.4" r="1.25" fill="#1E293B"/><circle cx="14.5" cy="11.4" r="1.25" fill="#1E293B"/><path d="M9.5 15.2C10.8 16 13.2 16 14.5 15.2" stroke="#0099F7" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+      }
+
+      function alfiHero() {
+        return `<svg width="40" height="36" viewBox="0 0 48 44" fill="none">
+          <defs><radialGradient id="alfi-v3" cx="38%" cy="28%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="68%" stop-color="#E7EEF9"/><stop offset="100%" stop-color="#D3E2F7"/></radialGradient></defs>
+          <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="url(#alfi-v3)"/>
+          <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/><ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+          <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>`;
+      }
+
+      function renderTokens(raw) {
+        return esc(raw)
+          .replace(/\{\{issue:([a-z0-9-]+)\}\}/g, (_, id) => {
+            const ch = chById(id);
+            if (!ch) return "";
+            return `<button class="gh-link ${ch.prState}" data-open-gh="${ch.id}">Issue #${ch.issueNum}</button>`;
+          })
+          .replace(/\{\{pr:([a-z0-9-]+)\}\}/g, (_, id) => {
+            const ch = chById(id);
+            if (!ch) return "";
+            return `<button class="gh-link ${ch.prState}" data-open-gh="${ch.id}">PR #${ch.prNum}</button>`;
+          })
+          .replace(/`([^`]+)`/g, `<code style="font-family:var(--font-mono);font-size:12px;background:rgba(15,23,42,0.06);padding:1px 5px;border-radius:4px;">$1</code>`)
+          .replace(/@(林策|陈墨|苏柠|阿染|HR)/g, `<span class="mention">@$1</span>`);
+      }
+
+      function renderSidebar() {
+        const v = state.view;
+        const tab = state.sidebarTab;
+        const openPrCount = state.channels.filter(c => c.prState === "open").length;
+
+        const tabBody = tab === "channels" ? `
+          <div class="side-label">频道</div>
+          ${state.channels.map(ch => `
+            <button class="side-item ${ch.prState === "closed" ? "closed" : ""} ${v.kind === "channel" && v.id === ch.id ? "active" : ""}" data-open-channel="${ch.id}">
+              <span class="side-main">
+                <span style="color:var(--ink-3);font-weight:500;">#</span>
+                <span class="truncate">${esc(ch.title)}</span>
+              </span>
+              <span class="side-pr-tag ${ch.prState}">#${ch.prNum}</span>
+            </button>
+          `).join("")}
+
+          <div class="side-label">团队</div>
+          ${state.employees.map(emp => `
+            <button class="side-item ${v.kind === "dm" && v.id === emp.id ? "active" : ""}" data-open-dm="${emp.id}">
+              <span class="side-main">
+                <span class="av ${emp.av}">${esc(emp.initial)}</span>
+                <span class="truncate">${esc(emp.name)}</span>
+              </span>
+              <span class="side-role">${esc(emp.role)}</span>
+            </button>
+          `).join("")}
+        ` : `
+          <button class="side-item" style="margin-top:6px;" data-toast-msg="新建普通代码项目会话">
+            <span class="side-main">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span class="truncate">新聊天</span>
+            </span>
+          </button>
+          ${state.projects.map(p => `
+            <div class="side-folder" style="margin-top:6px;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>${esc(p.name)}</span>
+            </div>
+            ${p.sessions.map(s => `
+              <button class="side-sub ${v.kind === "project" && v.id === s.id ? "active" : ""}" style="${v.kind === "project" && v.id === s.id ? "background:var(--pill-active);color:var(--ink);font-weight:500;" : ""}" data-open-session="${s.id}">
+                <span class="truncate">${esc(s.title)}</span>
+              </button>
+            `).join("")}
+          `).join("")}
+        `;
+
+        $("sidebar-scroll").innerHTML = `
+          <button class="side-item ${v.kind === "alfi" ? "active" : ""}" data-open-alfi>
+            <span class="side-main">${alfiMini()}<span class="truncate">你的 Alfi</span></span>
+          </button>
+
+          <div class="side-tabs" role="tablist" aria-label="切换项目或频道">
+            <button class="side-tab ${tab === "projects" ? "active" : ""}" role="tab" aria-selected="${tab === "projects"}" data-side-tab="projects">项目</button>
+            <button class="side-tab ${tab === "channels" ? "active" : ""}" role="tab" aria-selected="${tab === "channels"}" data-side-tab="channels">
+              <span>频道</span>${openPrCount > 0 ? `<span class="tab-dot"></span>` : ""}
+            </button>
+          </div>
+
+          ${tabBody}
+        `;
+      }
+
+      function findProjectSession(sessionId) {
+        for (const p of state.projects) {
+          const s = p.sessions.find(x => x.id === sessionId);
+          if (s) return { project: p, session: s };
+        }
+        return null;
+      }
+
+      function renderProjectSession(sessionId) {
+        const found = findProjectSession(sessionId);
+        if (!found) return;
+        const { project, session } = found;
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="clean-header">
+              <div class="clean-head-left">
+                <span class="clean-title">${esc(session.title)}</span>
+                <span class="clean-sub">· ${esc(project.name)} (${esc(session.branch)})</span>
+              </div>
+              <span class="clean-sub">传统项目工作台</span>
+            </header>
+            <div class="chat-scroll">
+              <div class="chat-inner">
+                <div class="grp-me"><div class="b-me">${esc(session.title)}</div></div>
+                <div class="grp-ai"><div class="b-ai">${esc(session.preview)}</div></div>
+              </div>
+            </div>
+            <div class="composer-wrap">
+              <form class="composer-pill" onsubmit="event.preventDefault();">
+                <input type="text" placeholder="在 ${esc(project.name)} 中继续编程会话…" autocomplete="off" />
+                <button type="submit" class="send-btn" aria-label="发送">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderMain() {
+        const v = state.view;
+        if (v.kind === "alfi") renderAlfi();
+        else if (v.kind === "channel") renderChannel(v.id);
+        else if (v.kind === "dm") renderDm(v.id);
+        else if (v.kind === "project") renderProjectSession(v.id);
+        renderGhModal();
+      }
+
+      // 1) PURE ALFI CHAT
+      function renderAlfi() {
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <div class="chat-fade-top">
+              ${alfiHero()}
+              <span class="alfi-name">alfi</span>
+            </div>
+            <div class="chat-scroll alfi-pad" id="active-scroll">
+              <div class="chat-inner">
+                <div class="stamp">今天 10:20</div>
+                ${state.alfiMessages.map(m => m.from === "me"
+                  ? `<div class="grp-me"><div class="b-me">${esc(m.text)}</div></div>`
+                  : `<div class="grp-ai">${m.bubbles.map(b => `<div class="b-ai">${renderTokens(b)}</div>`).join("")}</div>`
+                ).join("")}
+              </div>
+            </div>
+            <div class="composer-wrap">
+              <div class="hint-row">
+                <button class="hint-chip" data-alfi-say="把 PR #145 关了吧，周报功能太重了">关掉 PR #145（项目黄了）</button>
+                <button class="hint-chip" data-alfi-say="PR #143 挺稳的，帮我合了吧">合并 PR #143</button>
+                <button class="hint-chip" data-alfi-say="帮我做个深色主题，缺人让 HR 找，弄完提 PR">提新需求自动开 PR</button>
+              </div>
+              <form class="composer-pill" id="alfi-form">
+                <input id="alfi-input" type="text" placeholder="发送消息给 Alfi，或直接说要合/关哪个 PR" autocomplete="off" />
+                <button type="submit" class="send-btn" aria-label="发送">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+        scrollBottom();
+      }
+
+      // 2) CLEAN CHANNEL VIEW (Zero approval chrome, native Issue/PR pill, free to chime in anytime)
+      function renderChannel(chId) {
+        const ch = chById(chId);
+        if (!ch) return;
+        const stateText = ch.prState === "merged" ? "Merged" : ch.prState === "closed" ? "Closed" : "Open";
+
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="clean-header">
+              <div class="clean-head-left">
+                <span style="color:var(--ink-3);font-weight:600;">#</span>
+                <span class="clean-title truncate">${esc(ch.title)}</span>
+                <span class="clean-sub">· ${esc(ch.origin)}</span>
+              </div>
+              <button class="gh-pill ${ch.prState}" data-open-gh="${ch.id}" title="通过 GitHub / gh 查看 Issue & PR">
+                <span class="dot"></span>
+                <span>#${ch.issueNum} · PR #${ch.prNum} ${stateText} ↗</span>
+              </button>
+            </header>
+
+            <div class="chat-scroll" id="active-scroll">
+              <div class="chat-inner">
+                ${ch.messages.map(m => {
+                  if (m.from === "me") return `<div class="grp-me"><div class="b-me">${renderTokens(m.text)}</div></div>`;
+                  const emp = empById(m.who);
+                  const open = !!state.expandedFolds[m.id];
+                  return `
+                    <div class="ch-row">
+                      <button class="av av-md ${emp.av}" style="border:0;" data-open-dm="${emp.id}" title="私聊 ${esc(emp.name)}">${esc(emp.initial)}</button>
+                      <div class="ch-body">
+                        <div class="ch-meta">
+                          <span class="ch-name">${esc(emp.name)}</span>
+                          <span class="ch-role">${esc(emp.role)}</span>
+                          <span class="ch-time">${esc(m.time)}</span>
+                        </div>
+                        ${m.fold ? `
+                          <button class="quiet-fold" data-toggle-fold="${m.id}">
+                            <span>${open ? "▾" : "▸"} ${esc(m.fold.label)}</span>
+                          </button>
+                          ${open ? `<div class="quiet-detail">${m.fold.lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+                        ` : ""}
+                        <div class="ch-text">${renderTokens(m.text)}</div>
+                      </div>
+                    </div>`;
+                }).join("")}
+              </div>
+            </div>
+
+            <div class="composer-wrap">
+              <form class="composer-pill" id="ch-form" data-ch-id="${ch.id}">
+                <input id="ch-input" type="text" placeholder="${ch.prState === "open" ? "全自动闭环中，随时可插话或 @某成员…" : "该频道已随 PR " + stateText + " 归档，可随时发消息重启"}" autocomplete="off" />
+                <button type="submit" class="send-btn" aria-label="发送">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+        scrollBottom();
+      }
+
+      // 3) CLEAN 1v1 DM (Including HR — Pure conversation, optional hidden profile sheet)
+      function renderDm(empId) {
+        const emp = empById(empId);
+        if (!emp) return;
+
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="clean-header">
+              <div class="clean-head-left">
+                <span class="av av-md ${emp.av}">${esc(emp.initial)}</span>
+                <span class="clean-title">${esc(emp.name)}</span>
+                <span class="clean-sub">· ${esc(emp.role)}</span>
+              </div>
+              <button class="subtle-btn ${state.profileOpen ? "active" : ""}" data-toggle-profile>技能与履历</button>
+            </header>
+
+            <div class="chat-scroll" id="active-scroll">
+              <div class="chat-inner">
+                ${emp.dm.map(m => m.from === "me"
+                  ? `<div class="grp-me"><div class="b-me">${esc(m.text)}</div></div>`
+                  : `<div class="grp-ai"><div class="b-ai">${renderTokens(m.text)}</div></div>`
+                ).join("")}
+              </div>
+            </div>
+
+            <div class="composer-wrap">
+              ${emp.id === "hr" ? `
+                <div class="hint-row">
+                  <button class="hint-chip" data-dm-say="招吧，把阿染招进来配好技能">招吧，让阿染入职</button>
+                  <button class="hint-chip" data-dm-say="把苏柠刚沉淀的技能也同步给陈墨吧">给陈墨同步苏柠的技能</button>
+                </div>` : ""}
+              <form class="composer-pill" id="dm-form" data-emp-id="${emp.id}">
+                <input id="dm-input" type="text" placeholder="发送消息给 ${esc(emp.name)}" autocomplete="off" />
+                <button type="submit" class="send-btn" aria-label="发送">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          ${state.profileOpen ? `
+            <aside class="profile-sheet">
+              <div class="sheet-head">
+                <span>${esc(emp.name)}</span>
+                <button class="subtle-btn" data-toggle-profile>✕</button>
+              </div>
+              <div class="sheet-body">
+                <div>
+                  <div class="sheet-label">已装备 Skills</div>
+                  <div class="skill-list">
+                    ${emp.skills.map(s => `<span class="skill-chip ${s.source}">${esc(s.name)}</span>`).join("")}
+                  </div>
+                </div>
+                <div>
+                  <div class="sheet-label">近期履历</div>
+                  ${emp.worklog.map(w => `<div style="margin-bottom:5px;">• ${esc(w)}</div>`).join("")}
+                </div>
+                <div>
+                  <div class="sheet-label">专属记忆</div>
+                  ${emp.memory.map(m => `<div style="margin-bottom:5px;">• ${esc(m)}</div>`).join("")}
+                </div>
+              </div>
+            </aside>` : ""}
+        `;
+        scrollBottom();
+      }
+
+      // 4) NATIVE GITHUB / gh PR & ISSUE INSPECTOR
+      function renderGhModal() {
+        const old = $("gh-modal-root");
+        if (old) old.remove();
+        if (!state.modalPrId) return;
+        const ch = chById(state.modalPrId);
+        if (!ch) return;
+
+        const wrap = document.createElement("div");
+        wrap.id = "gh-modal-root";
+        wrap.className = "modal-backdrop";
+        wrap.innerHTML = `
+          <div class="gh-modal">
+            <div class="gh-modal-head">
+              <span>GitHub · Issue #${ch.issueNum} & PR #${ch.prNum} (${ch.prState.toUpperCase()})</span>
+              <button class="subtle-btn" data-close-gh>✕</button>
+            </div>
+            <div class="gh-modal-body">
+              <div class="gh-cmd">
+                <span>$ gh pr checkout ${ch.prNum} && gh pr diff ${ch.prNum}</span>
+                <button class="subtle-btn" style="color:#94a3b8;" data-copy-cmd="gh pr checkout ${ch.prNum}">复制</button>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-3);">分支 <code>${esc(ch.branch)}</code> · ${esc(ch.diffStat)}</div>
+              <div class="gh-box"><strong>Issue #${ch.issueNum} · ${esc(ch.title)}</strong>\n${esc(ch.issueBody)}</div>
+              <div class="gh-box"><strong>PR #${ch.prNum}</strong>\n${esc(ch.prBody)}</div>
+              <div class="gh-actions">
+                <button class="gh-btn" data-open-channel-from-gh="${ch.id}">去看频道过程</button>
+                ${ch.prState === "open" ? `
+                  <div style="display:flex;gap:6px;">
+                    <button class="gh-btn close-pr" data-gh-close="${ch.id}">gh pr close ${ch.prNum}</button>
+                    <button class="gh-btn merge" data-gh-merge="${ch.id}">gh pr merge ${ch.prNum}</button>
+                  </div>` : `<span style="font-size:12px;color:var(--ink-3);">已同步：${ch.prState === "merged" ? "已合入并归档" : "已关闭并清理 Worktree"}</span>`}
+              </div>
+            </div>
+          </div>
+        `;
+        $("app-shell").appendChild(wrap);
+      }
+
+      function scrollBottom() {
+        requestAnimationFrame(() => {
+          const el = $("active-scroll");
+          if (el) el.scrollTop = el.scrollHeight;
+        });
+      }
+
+      function renderAll() { renderSidebar(); renderMain(); }
+
+      // ================================================================
+      // LIFECYCLE SYNC (PR Merged / Closed via gh or chat!)
+      // ================================================================
+      function settlePr(chId, nextState, viaChat = false) {
+        const ch = chById(chId);
+        if (!ch || ch.prState !== "open") return;
+        ch.prState = nextState;
+        state.modalPrId = null;
+
+        if (nextState === "merged") {
+          ch.messages.push({ id: "end-" + Date.now(), who: "qa", time: "刚刚", text: `检测到 PR #${ch.prNum} 已合并，本地 worktree 已清理，本次履历已归档。` });
+          if (!viaChat) {
+            state.alfiMessages.push({ from: "ai", bubbles: [`看到你把 {{pr:${ch.id}}} 合了，顺手把隔离分支和频道收尾归档好了。`] });
+          }
+          toast(`gh pr merge ${ch.prNum} · 已同步归档并沉淀履历`);
+        } else {
+          ch.messages.push({ id: "end-" + Date.now(), who: "pm", time: "刚刚", text: `检测到 PR #${ch.prNum} 已关闭，项目终止，本地 worktree \`${ch.branch}\` 已销毁，主仓库零残留。` });
+          if (!viaChat) {
+            state.alfiMessages.push({ from: "ai", bubbles: [`看到 {{pr:${ch.id}}} 关了，已经帮你把临时分支和频道清干净了。`] });
+          }
+          toast(`gh pr close ${ch.prNum} · 项目已黄，Worktree 已销毁`);
+        }
+        renderAll();
+      }
+
+      function handleAlfi(text) {
+        const clean = text.trim();
+        if (!clean) return;
+        state.alfiMessages.push({ from: "me", text: clean });
+
+        const closeMatch = clean.match(/(?:关|close|黄|毙).*?#?(\d+)/i);
+        const mergeMatch = clean.match(/(?:合|merge|上).*?#?(\d+)/i);
+
+        if (closeMatch) {
+          const num = Number(closeMatch[1]);
+          const ch = state.channels.find(c => c.prNum === num || c.issueNum === num);
+          if (ch && ch.prState === "open") {
+            settlePr(ch.id, "closed", true);
+            state.alfiMessages.push({ from: "ai", bubbles: [`好，已经执行 \`gh pr close ${ch.prNum}\` 并把临时分支和频道清干净了。`] });
+            renderAll(); return;
+          }
+        }
+        if (mergeMatch) {
+          const num = Number(mergeMatch[1]);
+          const ch = state.channels.find(c => c.prNum === num || c.issueNum === num);
+          if (ch && ch.prState === "open") {
+            settlePr(ch.id, "merged", true);
+            state.alfiMessages.push({ from: "ai", bubbles: [`已执行 \`gh pr merge ${ch.prNum} --squash\` 合入主线，临时 worktree 也清理归档了。`] });
+            renderAll(); return;
+          }
+        }
+
+        // Otherwise spin up a new autonomous issue+PR channel!
+        const newIssue = 146 + state.channels.length - 2;
+        const newPr = newIssue + 1;
+        const id = "ch-" + Date.now();
+        const title = /深色|主题|配色/.test(clean) ? "深色主题与配色" : clean.replace(/^帮我(做个|做一个|实现|做)/, "").slice(0, 12) || "新需求探索";
+        if (!empById("colorist") && /深色|主题|配色|HR/.test(clean)) {
+          state.employees.push({
+            id: "colorist", name: "阿染", initial: "染", role: "配色", av: "av-amber",
+            skills: [{ name: "better-colors", source: "find" }, { name: "better-ui", source: "local" }],
+            worklog: [`PR #${newPr} · ${title}`],
+            memory: ["由 HR 用 find-skills 招入，专注语义 Token 与对比度。"],
+            dm: [{ from: "emp", text: `刚由 HR 办完入职配好 \`better-colors\`，已经跟着团队把 PR #${newPr} 提上去了。` }]
+          });
+        }
+        state.channels.unshift({
+          id, title, origin: "你发起", issueNum: newIssue, prNum: newPr, prState: "open",
+          branch: "feat/dark-theme", diffStat: "+184 -22 · 4 files · 18/18 tests passed",
+          issueBody: `## 需求\n${clean}\n\n已由 HR 招入配色专员「阿染」并配好 \`better-colors\` 共同完成。`,
+          prBody: `Closes #${newIssue}\n\n- 全量映射 18 个语义明暗 Token\n- WCAG 对比度与无闪烁切换测试全绿`,
+          members: ["pm", "coder", "qa"],
+          messages: [
+            { id: id + "1", who: "hr", time: "刚刚", text: "已通过 `find-skills` 为新员工阿染配好 `better-colors` 拉入群。" },
+            { id: id + "2", who: "coder", time: "刚刚", text: "语义色板和明暗切换已在独立分支写完，18/18 全绿。" },
+            { id: id + "3", who: "qa", time: "刚刚", text: `验收通过，已提 PR #${newPr} 关联 Issue #${newIssue}，等老板用 gh 决定。` }
+          ]
+        });
+        state.alfiMessages.push({
+          from: "ai",
+          bubbles: [
+            "行，我通知 HR 招了配色专员「阿染」一起在后台跑完验收了。",
+            `详情在 {{issue:${id}}}，代码已经提了 {{pr:${id}}}，你随时去 GitHub / gh 看就行。`
+          ]
+        });
+        toast(`已自动开 Issue #${newIssue} 与 PR #${newPr}`);
+        renderAll();
+      }
+
+      function handleDm(empId, text) {
+        const emp = empById(empId);
+        const clean = text.trim();
+        if (!emp || !clean) return;
+        emp.dm.push({ from: "me", text: clean });
+
+        if (emp.id === "hr" && /招|阿染|入职/.test(clean)) {
+          if (!empById("colorist")) {
+            state.employees.push({
+              id: "colorist", name: "阿染", initial: "染", role: "配色", av: "av-amber",
+              skills: [{ name: "better-colors", source: "find" }, { name: "better-ui", source: "local" }],
+              worklog: ["刚办完入职"],
+              memory: ["由 HR 通过 find-skills 装备 better-colors。"],
+              dm: [{ from: "emp", text: "你好，刚入职，已装好 `better-colors`，有视觉配色需求随时找我。" }]
+            });
+          }
+          emp.dm.push({ from: "emp", text: "办妥了，已经把「阿染」招进团队并装好 `better-colors` 和本地 `better-ui`，侧栏直接能私聊她。" });
+          toast("HR 已完成招聘：阿染已加入团队");
+        } else if (emp.id === "hr" && /同步|技能|培训/.test(clean)) {
+          const coder = empById("coder");
+          if (coder && !coder.skills.some(s => s.name === "audio-segment-qa")) {
+            coder.skills.unshift({ name: "audio-segment-qa", source: "learned" });
+          }
+          emp.dm.push({ from: "emp", text: "同步好了，陈墨现在已经装备上苏柠沉淀的 `audio-segment-qa`，下次写音视频逻辑会自动避坑。" });
+          toast("HR 已将 audio-segment-qa 同步给陈墨");
+        } else {
+          emp.dm.push({ from: "emp", text: "收到，有靠谱方案我直接拉同事在隔离分支做完提 PR，你去 GitHub 看结果就行。" });
+        }
+        renderAll();
+      }
+
+      // ================================================================
+      // EVENTS
+      // ================================================================
+      document.addEventListener("click", e => {
+        const t = e.target;
+        const sideTab = t.closest("[data-side-tab]");
+        if (sideTab) {
+          state.sidebarTab = sideTab.dataset.sideTab;
+          renderSidebar();
+          return;
+        }
+        if (t.closest("[data-open-alfi]")) { state.view = { kind: "alfi" }; state.profileOpen = false; renderAll(); return; }
+        const sessBtn = t.closest("[data-open-session]");
+        if (sessBtn) { state.sidebarTab = "projects"; state.view = { kind: "project", id: sessBtn.dataset.openSession }; state.profileOpen = false; renderAll(); return; }
+        const chBtn = t.closest("[data-open-channel]");
+        if (chBtn) { state.sidebarTab = "channels"; state.view = { kind: "channel", id: chBtn.dataset.openChannel }; state.profileOpen = false; renderAll(); return; }
+        const dmBtn = t.closest("[data-open-dm]");
+        if (dmBtn) { state.sidebarTab = "channels"; state.view = { kind: "dm", id: dmBtn.dataset.openDm }; state.profileOpen = false; renderAll(); return; }
+        if (t.closest("[data-toggle-profile]")) { state.profileOpen = !state.profileOpen; renderMain(); return; }
+
+        const fold = t.closest("[data-toggle-fold]");
+        if (fold) { state.expandedFolds[fold.dataset.toggleFold] = !state.expandedFolds[fold.dataset.toggleFold]; renderMain(); return; }
+
+        const ghOpen = t.closest("[data-open-gh]");
+        if (ghOpen) { state.modalPrId = ghOpen.dataset.openGh; renderGhModal(); return; }
+        if (t.closest("[data-close-gh]") || t.id === "gh-modal-root") { state.modalPrId = null; renderGhModal(); return; }
+
+        const ghMerge = t.closest("[data-gh-merge]");
+        if (ghMerge) { settlePr(ghMerge.dataset.ghMerge, "merged", false); return; }
+        const ghClose = t.closest("[data-gh-close]");
+        if (ghClose) { settlePr(ghClose.dataset.ghClose, "closed", false); return; }
+
+        const toCh = t.closest("[data-open-channel-from-gh]");
+        if (toCh) { state.modalPrId = null; state.view = { kind: "channel", id: toCh.dataset.openChannelFromGh }; renderAll(); return; }
+
+        const copyBtn = t.closest("[data-copy-cmd]");
+        if (copyBtn) { toast("已复制命令：" + copyBtn.dataset.copyCmd); return; }
+
+        const alfiSay = t.closest("[data-alfi-say]");
+        if (alfiSay) { handleAlfi(alfiSay.dataset.alfiSay); return; }
+
+        const dmSay = t.closest("[data-dm-say]");
+        if (dmSay && state.view.kind === "dm") { handleDm(state.view.id, dmSay.dataset.dmSay); return; }
+
+        const tm = t.closest("[data-toast-msg]");
+        if (tm) toast(tm.dataset.toastMsg);
+      });
+
+      document.addEventListener("submit", e => {
+        if (e.target.id === "alfi-form") {
+          e.preventDefault();
+          handleAlfi($("alfi-input")?.value || "");
+        } else if (e.target.id === "dm-form") {
+          e.preventDefault();
+          handleDm(e.target.dataset.empId, $("dm-input")?.value || "");
+        } else if (e.target.id === "ch-form") {
+          e.preventDefault();
+          const ch = chById(e.target.dataset.chId);
+          const inp = $("ch-input");
+          if (!ch || !inp || !inp.value.trim()) return;
+          const txt = inp.value.trim();
+          ch.messages.push({ from: "me", text: txt });
+          const target = state.employees.find(em => txt.includes("@" + em.name)) || empById(ch.members[1]);
+          ch.messages.push({
+            id: "r-" + Date.now(), who: target.id, time: "刚刚",
+            text: `收到，我顺手按你说的改完追加提交到 PR #${ch.prNum}，不用等你确认。`
+          });
+          renderAll();
+        }
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

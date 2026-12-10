@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaCode Personal Agent — A / B / C 构图方案</title>
+  <style>
+    :root {
+      --white: #ffffff;
+      --rail: #f7f7f8;
+      --sidebar: #f8f8f9;
+      --tile: #f4f5f7;
+      --tile-hover: #eceef1;
+      --pill-active: #ebebee;
+      --bubble-ai: #f1f2f4;
+
+      --line: #ececef;
+      --line-soft: #f2f2f5;
+      --line-control: rgba(15, 23, 42, 0.10);
+
+      --ink: #17191c;
+      --ink-2: #4b515b;
+      --ink-3: #8c929d;
+      --ink-4: #b0b6c0;
+
+      /* Crisp airy iMessage sky-blue */
+      --sky: #0099f7;
+      --sky-hover: #0088de;
+      --sky-soft: #e8f5ff;
+      --sky-muted: #82ccf9;
+      --sky-ink: #0284d4;
+
+      --amber: #d97706;
+      --green: #16a34a;
+      --red: #dc2626;
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--white);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ============================================================
+       STUDIO SHELL
+       ============================================================ */
+    .studio {
+      width: 100%;
+      max-width: 1960px;
+      margin: 0 auto;
+      padding: 20px 28px 48px;
+      background: var(--white);
+    }
+
+    .studio-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .studio-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px 14px;
+    }
+
+    .studio-title h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .studio-title p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      background: var(--tile);
+      border-radius: 10px;
+    }
+
+    .mode-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 7px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    @media (hover: hover) {
+      .mode-btn:hover { color: var(--ink); }
+    }
+
+    .mode-btn[aria-pressed="true"] {
+      background: var(--white);
+      color: var(--sky-ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    .stage {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .stage[data-focus="A"] .concept-col:not([data-concept="A"]),
+    .stage[data-focus="B"] .concept-col:not([data-concept="B"]),
+    .stage[data-focus="C"] .concept-col:not([data-concept="C"]) {
+      display: none;
+    }
+
+    .stage[data-focus="A"],
+    .stage[data-focus="B"],
+    .stage[data-focus="C"] {
+      grid-template-columns: minmax(0, 1320px);
+      justify-content: center;
+    }
+
+    @media (max-width: 1120px) {
+      .studio { padding: 12px 12px 24px; }
+      .studio-header { padding-bottom: 12px; margin-bottom: 14px; }
+      .stage[data-focus="all"] { grid-template-columns: 1fr; gap: 20px; }
+      .concept-meta { margin-bottom: 8px; padding-bottom: 8px; }
+    }
+
+    .concept-col { min-width: 0; }
+
+    .concept-meta {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+
+    .concept-meta-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 3px;
+    }
+
+    .concept-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: var(--sky-soft);
+      color: var(--sky-ink);
+      font-size: 11.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .concept-meta h2 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .concept-meta p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+
+    .focus-btn {
+      flex-shrink: 0;
+      border: 1px solid var(--line);
+      background: var(--white);
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 7px;
+      transition: border-color 140ms, color 140ms, background 140ms;
+    }
+
+    @media (hover: hover) {
+      .focus-btn:hover {
+        border-color: rgba(0, 153, 247, 0.3);
+        color: var(--sky-ink);
+        background: var(--sky-soft);
+      }
+    }
+
+    /* Clean borderless-feel viewport frame */
+    .viewport-host {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--white);
+      box-shadow: 0 14px 36px -18px rgba(15, 23, 42, 0.10);
+    }
+
+    .desktop-frame {
+      width: 1180px;
+      height: 700px;
+      transform-origin: top left;
+      background: var(--white);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ============================================================
+       SHARED DESKTOP CHROME (EXACT REFERENCE AESTHETIC)
+       ============================================================ */
+    .app-top {
+      height: 32px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-bottom: 1px solid var(--line);
+      padding: 0 14px 0 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      user-select: none;
+    }
+
+    .app-top-left {
+      display: flex;
+      align-items: center;
+      gap: 0;
+    }
+
+    .app-top-rail-slot {
+      width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .app-menu {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-left: 12px;
+    }
+
+    .app-top-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--ink-3);
+    }
+
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Far-left ultra-slim icon rail */
+    .icon-rail {
+      width: 44px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-right: 1px solid var(--line);
+      padding: 10px 0 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rail-brand {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: #181a1f;
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 4px;
+      border: 0;
+    }
+
+    .rail-btn {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .rail-btn:hover { background: var(--pill-active); color: var(--ink); }
+    }
+
+    .rail-btn.active {
+      background: var(--pill-active);
+      color: var(--ink);
+    }
+
+    .rail-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sky);
+    }
+
+    .rail-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #8b3a2b;
+      color: var(--white);
+      font-size: 10px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: -0.02em;
+    }
+
+    /* Soft gray sidebar list */
+    .side-list {
+      width: 196px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 0 8px 10px;
+    }
+
+    .side-head {
+      height: 44px;
+      flex-shrink: 0;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .side-product {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .side-head-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--ink-3);
+    }
+
+    .icon-sm-btn {
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .icon-sm-btn:hover { background: var(--pill-active); color: var(--ink); }
+    }
+
+    .side-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding-right: 2px;
+    }
+
+    .side-row {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-align: left;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .side-row:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    .side-row.active {
+      background: var(--pill-active);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .side-row-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .side-row-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .side-section {
+      font-size: 11px;
+      color: var(--ink-3);
+      padding: 12px 8px 4px;
+      font-weight: 500;
+    }
+
+    .side-folder {
+      padding: 5px 8px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      font-weight: 500;
+    }
+
+    .side-sub {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 7px;
+      padding: 5px 8px 5px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+      text-align: left;
+    }
+
+    @media (hover: hover) {
+      .side-sub:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    .unread-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sky);
+      flex-shrink: 0;
+    }
+
+    .unread-dot.amber { background: var(--amber); }
+
+    /* ============================================================
+       IMESSAGE-STYLE PERSONAL AGENT CHAT COLUMN
+       ============================================================ */
+    .chat-col {
+      width: 394px;
+      flex-shrink: 0;
+      background: var(--white);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      min-height: 0;
+    }
+
+    /* Floating soft-fade header with mascot (exact signature look) */
+    .chat-fade-head {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 92px;
+      padding-top: 12px;
+      background: linear-gradient(180deg, #ffffff 58%, rgba(255, 255, 255, 0.88) 78%, rgba(255, 255, 255, 0) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .mascot-name {
+      margin-top: 3px;
+      font-size: 11.5px;
+      color: var(--ink-2);
+      font-weight: 500;
+      letter-spacing: 0.01em;
+    }
+
+    .chat-stream {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 86px 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chat-time {
+      align-self: center;
+      font-size: 11px;
+      color: var(--ink-3);
+      margin: 8px 0 4px;
+    }
+
+    .msg-group-ai {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      max-width: 84%;
+    }
+
+    .msg-group-me {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+      align-self: flex-end;
+      max-width: 80%;
+      margin: 4px 0;
+    }
+
+    .bubble-ai {
+      background: var(--bubble-ai);
+      color: var(--ink);
+      padding: 9px 14px;
+      border-radius: 18px;
+      font-size: 13px;
+      line-height: 1.52;
+      word-break: break-word;
+    }
+
+    .bubble-me {
+      background: var(--sky);
+      color: var(--white);
+      padding: 9px 14px;
+      border-radius: 18px;
+      font-size: 13px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .inline-link {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--sky-ink);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      text-decoration-color: rgba(2, 132, 212, 0.35);
+      font-weight: 500;
+    }
+
+    @media (hover: hover) {
+      .inline-link:hover {
+        text-decoration-color: var(--sky-ink);
+      }
+    }
+
+    /* Quick reply pills right under AI bubble (zero boxes) */
+    .quick-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .q-pill {
+      border: 0;
+      background: var(--sky-soft);
+      color: var(--sky-ink);
+      font-size: 12px;
+      font-weight: 500;
+      height: 28px;
+      padding: 0 13px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      transition: background 130ms;
+    }
+
+    @media (hover: hover) {
+      .q-pill:hover {
+        background: #d7eeff;
+      }
+    }
+
+    .q-pill.neutral {
+      background: var(--tile);
+      color: var(--ink-2);
+    }
+
+    @media (hover: hover) {
+      .q-pill.neutral:hover {
+        background: var(--tile-hover);
+        color: var(--ink);
+      }
+    }
+
+    /* Full-pill composer (exact reference feel) */
+    .chat-input-area {
+      flex-shrink: 0;
+      padding: 8px 16px 14px;
+      background: var(--white);
+    }
+
+    .pill-composer {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 5px 0 7px;
+      border-radius: 999px;
+      border: 1px solid var(--line-control);
+      background: var(--white);
+      transition: border-color 140ms, box-shadow 140ms;
+    }
+
+    .pill-composer:focus-within {
+      border-color: rgba(0, 153, 247, 0.55);
+      box-shadow: 0 0 0 3px rgba(0, 153, 247, 0.10);
+    }
+
+    .pill-composer input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      font-size: 13px;
+      color: var(--ink);
+    }
+
+    .pill-composer input::placeholder { color: var(--ink-3); }
+
+    .send-circle {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--sky-muted);
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 140ms;
+    }
+
+    .pill-composer.has-text .send-circle,
+    .send-circle.ready {
+      background: var(--sky);
+    }
+
+    /* ============================================================
+       RIGHT WORKSPACE CANVAS WITH BROWSER-LIKE TABS
+       ============================================================ */
+    .work-col {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--white);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tab-bar {
+      height: 44px;
+      flex-shrink: 0;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tab-list {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow-x: auto;
+    }
+
+    .w-tab {
+      height: 28px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .w-tab:hover { background: var(--tile); color: var(--ink); }
+    }
+
+    .w-tab.active {
+      background: var(--tile);
+      color: var(--ink);
+    }
+
+    .tab-count {
+      font-size: 11px;
+      color: var(--sky-ink);
+      font-weight: 600;
+    }
+
+    .work-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      position: relative;
+    }
+
+    /* New-tab airy home (exact reference composition) */
+    .newtab-home {
+      height: 100%;
+      padding: 0 44px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .newtab-inner {
+      width: 100%;
+      max-width: 410px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .search-pill {
+      height: 42px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--white);
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink-3);
+      transition: border-color 140ms;
+    }
+
+    .search-pill:focus-within {
+      border-color: rgba(0, 153, 247, 0.45);
+    }
+
+    .search-pill input {
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      font-size: 13px;
+      color: var(--ink);
+    }
+    .search-pill input::placeholder { color: var(--ink-3); }
+
+    .open-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-3);
+      margin-bottom: 10px;
+      padding: 0 2px;
+    }
+
+    .open-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .open-tile {
+      height: 76px;
+      border: 0;
+      border-radius: 14px;
+      background: var(--tile);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: flex-start;
+      text-align: left;
+      color: var(--ink);
+      transition: background 140ms;
+    }
+
+    @media (hover: hover) {
+      .open-tile:hover { background: var(--tile-hover); }
+    }
+
+    .open-tile-label {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    /* Clean workspace content views (Inbox / Diff / Workers / Automations) */
+    .canvas-pad {
+      padding: 24px 32px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .canvas-h {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .canvas-h h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .canvas-h span {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    .flat-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .flat-row {
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .flat-row:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .flat-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .flat-row-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .flat-row-meta {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .tag-soft {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--sky-ink);
+    }
+    .tag-soft.amber { color: var(--amber); }
+    .tag-soft.green { color: var(--green); }
+    .tag-soft.muted { color: var(--ink-3); }
+
+    .code-flat {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--tile);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .diff-add { color: var(--green); }
+    .diff-del { color: var(--red); }
+
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-sky {
+      border: 0;
+      background: var(--sky);
+      color: var(--white);
+      font-size: 12px;
+      font-weight: 500;
+      height: 30px;
+      padding: 0 14px;
+      border-radius: 999px;
+      transition: background 140ms;
+    }
+    @media (hover: hover) {
+      .btn-sky:hover { background: var(--sky-hover); }
+    }
+
+    .btn-ghost {
+      border: 0;
+      background: var(--tile);
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      height: 30px;
+      padding: 0 13px;
+      border-radius: 999px;
+      transition: background 140ms, color 140ms;
+    }
+    @media (hover: hover) {
+      .btn-ghost:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    /* Concept C KPI row (clean typographic, zero boxes, single divider with flat-list) */
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      padding-bottom: 4px;
+    }
+
+    .kpi-val {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-val.sky { color: var(--sky-ink); }
+
+    .kpi-lab {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      margin-top: 2px;
+    }
+
+    .prog-bar {
+      width: 100%;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--tile);
+      overflow: hidden;
+    }
+
+    .prog-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--sky);
+    }
+
+    .switch-btn {
+      width: 32px;
+      height: 18px;
+      border-radius: 99px;
+      border: 0;
+      background: #dcdfe5;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 150ms;
+    }
+
+    .switch-btn::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--white);
+      transition: transform 150ms;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    }
+
+    .switch-btn[aria-checked="true"] { background: var(--sky); }
+    .switch-btn[aria-checked="true"]::after { transform: translateX(14px); }
+
+    .resolved-note {
+      font-size: 12.5px;
+      color: var(--green);
+      font-weight: 500;
+    }
+
+    /* Bottom comparison strip */
+    .compare-notes {
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    @media (max-width: 900px) {
+      .compare-notes { grid-template-columns: 1fr; gap: 12px; }
+    }
+
+    .note-col h3 {
+      margin: 0 0 4px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .note-col p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.6;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: #17191c;
+      color: var(--white);
+      font-size: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="studio">
+    <header class="studio-header">
+      <div class="studio-title">
+        <h1>AlphaCode Personal Agent · 轻盈无框风格 A / B / C</h1>
+        <p>借鉴附图配色与空气感质感（柔灰侧栏 · iMessage 清透天蓝气泡 · 右侧自由标签画布），全量可点击交互</p>
+      </div>
+      <div class="mode-switch" role="group" aria-label="对比视图">
+        <button class="mode-btn" data-focus="all" aria-pressed="true">并排对比 A / B / C</button>
+        <button class="mode-btn" data-focus="A" aria-pressed="false">放大 A</button>
+        <button class="mode-btn" data-focus="B" aria-pressed="false">放大 B</button>
+        <button class="mode-btn" data-focus="C" aria-pressed="false">放大 C</button>
+      </div>
+    </header>
+
+    <main class="stage" id="stage" data-focus="all">
+      <!-- =========================================================
+           CONCEPT A — AIRY DOT-LIKE CHAT + FREE TAB CANVAS
+           ========================================================= -->
+      <section class="concept-col" data-concept="A">
+        <div class="concept-meta">
+          <div>
+            <div class="concept-meta-head">
+              <span class="concept-badge">A</span>
+              <h2>轻聊 + 自由标签画布</h2>
+            </div>
+            <p>最还原附图气质：极细轨 + 柔灰侧栏 + 中间短气泡轻聊 + 右侧纯白新标签画布，点聊天气泡蓝字或快捷块即刻在右侧开页。</p>
+          </div>
+          <button class="focus-btn" data-focus="A">放大体验</button>
+        </div>
+
+        <div class="viewport-host">
+          <div class="desktop-frame">
+            <div class="app-top">
+              <div class="app-top-left">
+                <span class="app-top-rail-slot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
+                <div class="app-menu"><span>文件</span><span>编辑</span><span>视图</span><span>帮助</span></div>
+              </div>
+              <div class="app-top-right"><span>—</span><span>□</span><span>×</span></div>
+            </div>
+
+            <div class="app-body">
+              <!-- Far-left icon rail -->
+              <aside class="icon-rail">
+                <button class="rail-brand" title="AlphaCode">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3"/></svg>
+                </button>
+                <button class="rail-btn active" title="个人助理">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                </button>
+                <button class="rail-btn" title="收件箱" data-a-tab="inbox">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                  <span class="rail-dot"></span>
+                </button>
+                <button class="rail-btn" title="定时自动化" data-a-tab="auto">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                </button>
+                <button class="rail-btn" title="Worktree 分支" data-a-tab="diff">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                </button>
+                <button class="rail-btn" title="Skills 插件">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+                </button>
+                <div style="margin-top:auto;"></div>
+                <div class="rail-avatar">ZY</div>
+              </aside>
+
+              <!-- Soft gray sidebar -->
+              <aside class="side-list">
+                <div class="side-head">
+                  <span class="side-product">AlphaCode <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
+                  <div class="side-head-icons">
+                    <button class="icon-sm-btn" title="筛选"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg></button>
+                    <button class="icon-sm-btn" title="搜索"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+                  </div>
+                </div>
+
+                <div class="side-scroll">
+                  <button class="side-row" data-toast="已准备新会话草稿">
+                    <span class="side-row-left">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                      <span class="side-row-text">新聊天</span>
+                    </span>
+                  </button>
+
+                  <button class="side-row active">
+                    <span class="side-row-left">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#E3ECFB"/><circle cx="9.6" cy="11.4" r="1.15" fill="#1E293B"/><circle cx="14.4" cy="11.4" r="1.15" fill="#1E293B"/></svg>
+                      <span class="side-row-text">你的 Alfi</span>
+                    </span>
+                  </button>
+
+                  <div class="side-section">项目</div>
+                  <div class="side-folder">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                    <span>alpha</span>
+                  </div>
+                  <button class="side-sub" data-a-tab="diff">
+                    <span class="side-row-text">修复登录指数退避重试</span>
+                    <span class="unread-dot"></span>
+                  </button>
+                  <button class="side-sub" data-a-tab="inbox">
+                    <span class="side-row-text">推送发版分支待确认</span>
+                    <span class="unread-dot amber"></span>
+                  </button>
+                  <button class="side-sub" data-a-tab="home">
+                    <span class="side-row-text">调研 SuperAgent 架构</span>
+                  </button>
+
+                  <div class="side-folder" style="margin-top:4px;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                    <span>billing-api</span>
+                  </div>
+                  <button class="side-sub" data-a-tab="inbox">
+                    <span class="side-row-text">SQLite 缓存表迁移</span>
+                    <span class="unread-dot"></span>
+                  </button>
+
+                  <div class="side-section">最近</div>
+                  <button class="side-row" data-a-tab="auto"><span class="side-row-text">每日 TODO 巡检（09:00）</span></button>
+                  <button class="side-row" data-a-tab="diff"><span class="side-row-text">SSE 快照恢复开销评估</span></button>
+                  <button class="side-row" data-a-tab="home"><span class="side-row-text">整理本周发版说明</span></button>
+                  <button class="side-row" data-a-tab="home"><span class="side-row-text">调研开源 Memory 方案</span></button>
+                </div>
+              </aside>
+
+              <!-- Center iMessage-style Alfi chat -->
+              <section class="chat-col">
+                <div class="chat-fade-head">
+                  <svg width="38" height="34" viewBox="0 0 48 44" fill="none" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="alfi-a" cx="38%" cy="30%" r="68%">
+                        <stop offset="0%" stop-color="#FFFFFF"/>
+                        <stop offset="68%" stop-color="#E7EEF9"/>
+                        <stop offset="100%" stop-color="#D4E2F7"/>
+                      </radialGradient>
+                    </defs>
+                    <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="url(#alfi-a)"/>
+                    <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+                  </svg>
+                  <span class="mascot-name">alfi</span>
+                </div>
+
+                <div class="chat-stream" id="a-chat">
+                  <div class="msg-group-me">
+                    <div class="bubble-me">帮我把 alpha 的登录重试改成指数退避，再补上单测</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">好，已经开独立 worktree 去改了。</div>
+                    <div class="bubble-ai">改完并跑通了 14 项测试，变更在 <button class="inline-link" data-a-tab="diff">#T-104 Diff 预览</button>，你点开顺眼的话直接合就行。</div>
+                  </div>
+
+                  <div class="chat-time">今天 19:02</div>
+
+                  <div class="msg-group-me">
+                    <div class="bubble-me">顺便每天早上 9 点巡检下未闭环的 TODO，没事别吵我</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">安排好了，挂在观察模式（只读）。</div>
+                    <div class="bubble-ai">没新增问题就自动静默归档，规则放在 <button class="inline-link" data-a-tab="auto">自动化 · 每日巡检</button>。</div>
+                  </div>
+
+                  <div class="msg-group-ai" id="a-q-wrap" style="margin-top:6px;">
+                    <div class="bubble-ai">对了，billing-api 那边检测到旧版 SQLite 索引，直接写迁移脚本还是兼容旧表？</div>
+                    <div class="quick-pills" id="a-q-pills">
+                      <button class="q-pill" data-a-pick="直接写迁移脚本并自动备份">写迁移脚本</button>
+                      <button class="q-pill neutral" data-a-pick="保留旧表双写兼容">兼容旧表</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="chat-input-area">
+                  <form class="pill-composer" id="a-form">
+                    <button type="button" class="icon-sm-btn" title="添加附件或项目" data-toast="选择附件或绑定项目">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
+                    <input id="a-input" type="text" placeholder="发送消息" autocomplete="off" />
+                    <button type="button" class="icon-sm-btn" title="语音输入" data-toast="按住语音派活">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                    </button>
+                    <button type="submit" class="send-circle" aria-label="发送">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    </button>
+                  </form>
+                </div>
+              </section>
+
+              <!-- Right Tabbed Workspace -->
+              <section class="work-col">
+                <div class="tab-bar">
+                  <div class="tab-list">
+                    <button class="w-tab active" data-a-tab="home">+ 新标签页</button>
+                    <button class="w-tab" data-a-tab="diff">#T-104 Diff</button>
+                    <button class="w-tab" data-a-tab="inbox">收件箱 <span class="tab-count" id="a-tab-count">3</span></button>
+                    <button class="w-tab" data-a-tab="auto">自动化</button>
+                  </div>
+                  <div class="side-head-icons">
+                    <button class="icon-sm-btn" title="展开全屏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
+                  </div>
+                </div>
+
+                <div class="work-body" id="a-work-body">
+                  <!-- Default Airy Home -->
+                  <div class="newtab-home" data-a-panel="home">
+                    <div class="newtab-inner">
+                      <div class="search-pill">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        <input type="text" placeholder="搜索文件、任务或输入指令" />
+                      </div>
+
+                      <div>
+                        <div class="open-head">
+                          <span>打开</span>
+                          <span>···</span>
+                        </div>
+                        <div class="open-grid">
+                          <button class="open-tile" data-a-tab="inbox">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                            <span class="open-tile-label">收件箱 (3)</span>
+                          </button>
+                          <button class="open-tile" data-a-tab="diff">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                            <span class="open-tile-label">变更 Diff</span>
+                          </button>
+                          <button class="open-tile" data-a-tab="auto">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                            <span class="open-tile-label">自动化</span>
+                          </button>
+                          <button class="open-tile" data-toast="已在右侧打开隔离终端">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                            <span class="open-tile-label">终端</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Diff Tab -->
+                  <div class="canvas-pad" data-a-panel="diff" hidden>
+                    <div class="canvas-h">
+                      <h3>#T-104 登录指数退避重试</h3>
+                      <span class="mono">alpha/task-t104 · +84 -19</span>
+                    </div>
+                    <pre class="code-flat"><span class="diff-del">- const delay = 1000;</span>
+<span class="diff-add">+ const delay = Math.min(8000, 300 * 2 ** attempt + jitter());</span>
+<span class="diff-add">+ if (attempt >= MAX_LOGIN_RETRIES) throw new AuthRetryExhaustedError();</span>
+
+✓ bun test auth (14 passed, 0 failed)
+✓ bun run typecheck (0 errors)</pre>
+                    <div class="row-actions">
+                      <button class="btn-sky" data-toast="已合并 alpha/task-t104 到 main 并清理 worktree">合并到 main</button>
+                      <button class="btn-ghost" data-toast="已退回 Alfi 继续修改">继续修改</button>
+                      <button class="btn-ghost" data-toast="已丢弃 worktree">丢弃分支</button>
+                    </div>
+                  </div>
+
+                  <!-- Inbox Tab -->
+                  <div class="canvas-pad" data-a-panel="inbox" hidden>
+                    <div class="canvas-h">
+                      <h3>待你处理</h3>
+                      <span>仅列出需要拍板的事项</span>
+                    </div>
+                    <div class="flat-list">
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-108 推送发版分支到远端</span>
+                          <span class="tag-soft amber">Guardian 拦截 · High</span>
+                        </div>
+                        <pre class="code-flat">git push -u origin release/v0.2</pre>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-toast="已放行远端推送">批准推送</button>
+                          <button class="btn-ghost" data-toast="已拒绝，保留在本地分支">留在本地</button>
+                        </div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-104 登录重试与单测已就绪</span>
+                          <span class="tag-soft green">测试全绿</span>
+                        </div>
+                        <div class="flat-row-meta"><span>alpha/task-t104</span><span>·</span><span class="mono">+84 -19</span></div>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-a-tab="diff">审阅 Diff</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Automations Tab -->
+                  <div class="canvas-pad" data-a-panel="auto" hidden>
+                    <div class="canvas-h">
+                      <h3>自动化节律</h3>
+                      <span>默认观察模式 · 无异常静默归档</span>
+                    </div>
+                    <div class="flat-list">
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <div>
+                            <div class="flat-row-title">每日 TODO 与失败测试巡检</div>
+                            <div class="flat-row-meta"><span>工作日 09:00</span><span>·</span><span>alpha</span><span>·</span><span>上次无新增问题（已归档）</span></div>
+                          </div>
+                          <button class="switch-btn" role="switch" aria-checked="true" aria-label="开关"></button>
+                        </div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <div>
+                            <div class="flat-row-title">依赖安全周报</div>
+                            <div class="flat-row-meta"><span>每周一 09:30</span><span>·</span><span>全局项目</span><span>·</span><span>Propose 模式</span></div>
+                          </div>
+                          <button class="switch-btn" role="switch" aria-checked="true" aria-label="开关"></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           CONCEPT B — SAME AIRY CHAT + RIGHT TRIAGE INBOX OPEN BY DEFAULT
+           ========================================================= -->
+      <section class="concept-col" data-concept="B">
+        <div class="concept-meta">
+          <div>
+            <div class="concept-meta-head">
+              <span class="concept-badge">B</span>
+              <h2>轻聊 + 右侧收件箱直出</h2>
+            </div>
+            <p>同款柔和极简视觉，但右侧工作面默认直接打开「收件箱」：点一下批准或合并，中间 Alfi 实时接话回执，零打扰效率拉满。</p>
+          </div>
+          <button class="focus-btn" data-focus="B">放大体验</button>
+        </div>
+
+        <div class="viewport-host">
+          <div class="desktop-frame">
+            <div class="app-top">
+              <div class="app-top-left">
+                <span class="app-top-rail-slot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
+                <div class="app-menu"><span>文件</span><span>编辑</span><span>视图</span><span>帮助</span></div>
+              </div>
+              <div class="app-top-right"><span>—</span><span>□</span><span>×</span></div>
+            </div>
+
+            <div class="app-body">
+              <aside class="icon-rail">
+                <button class="rail-brand" title="AlphaCode">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3"/></svg>
+                </button>
+                <button class="rail-btn" title="个人助理">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                </button>
+                <button class="rail-btn active" title="收件箱">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                  <span class="rail-dot"></span>
+                </button>
+                <button class="rail-btn" title="自动化">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                </button>
+                <div style="margin-top:auto;"></div>
+                <div class="rail-avatar">ZY</div>
+              </aside>
+
+              <aside class="side-list">
+                <div class="side-head">
+                  <span class="side-product">AlphaCode <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
+                  <div class="side-head-icons">
+                    <button class="icon-sm-btn" title="搜索"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+                  </div>
+                </div>
+                <div class="side-scroll">
+                  <button class="side-row active">
+                    <span class="side-row-left">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#E3ECFB"/><circle cx="9.6" cy="11.4" r="1.15" fill="#1E293B"/><circle cx="14.4" cy="11.4" r="1.15" fill="#1E293B"/></svg>
+                      <span class="side-row-text">你的 Alfi</span>
+                    </span>
+                    <span class="tab-count" id="b-side-count">3</span>
+                  </button>
+                  <div class="side-section">项目</div>
+                  <div class="side-folder"><span>alpha</span></div>
+                  <button class="side-sub"><span class="side-row-text">#T-108 发版分支推送</span><span class="unread-dot amber"></span></button>
+                  <button class="side-sub"><span class="side-row-text">#T-104 登录重试修复</span><span class="unread-dot"></span></button>
+                  <div class="side-folder" style="margin-top:4px;"><span>billing-api</span></div>
+                  <button class="side-sub"><span class="side-row-text">#T-105 SQLite 迁移</span><span class="unread-dot"></span></button>
+                  <div class="side-section">静默完成</div>
+                  <button class="side-row"><span class="side-row-text">晨间依赖审计 · 无异常</span></button>
+                  <button class="side-row"><span class="side-row-text">SSE 快照内存调研</span></button>
+                </div>
+              </aside>
+
+              <!-- Center Alfi Chat -->
+              <section class="chat-col">
+                <div class="chat-fade-head">
+                  <svg width="38" height="34" viewBox="0 0 48 44" fill="none" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="alfi-b" cx="38%" cy="30%" r="68%">
+                        <stop offset="0%" stop-color="#FFFFFF"/>
+                        <stop offset="68%" stop-color="#E7EEF9"/>
+                        <stop offset="100%" stop-color="#D4E2F7"/>
+                      </radialGradient>
+                    </defs>
+                    <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="url(#alfi-b)"/>
+                    <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+                  </svg>
+                  <span class="mascot-name">alfi</span>
+                </div>
+
+                <div class="chat-stream" id="b-chat">
+                  <div class="msg-group-me">
+                    <div class="bubble-me">今天后台跑完的活，只把需要我拍板的列出来</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">筛好了，Guardian 帮你自动放行了 14 次安全命令，无异常巡检也静默归档了。</div>
+                    <div class="bubble-ai">现在真正要你点一下的就右边这 3 件。</div>
+                  </div>
+                  <div class="chat-time">19:08</div>
+                  <div class="msg-group-me">
+                    <div class="bubble-me">行，我右边直接批</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">好，点完我自动接续后面的流程。</div>
+                  </div>
+                </div>
+
+                <div class="chat-input-area">
+                  <form class="pill-composer" id="b-form">
+                    <button type="button" class="icon-sm-btn" title="添加">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
+                    <input id="b-input" type="text" placeholder="发送消息" autocomplete="off" />
+                    <button type="submit" class="send-circle" aria-label="发送">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    </button>
+                  </form>
+                </div>
+              </section>
+
+              <!-- Right Triage Canvas -->
+              <section class="work-col">
+                <div class="tab-bar">
+                  <div class="tab-list">
+                    <button class="w-tab active">收件箱 <span class="tab-count" id="b-tab-count">3</span></button>
+                    <button class="w-tab" data-toast="切换到静默归档记录">已归档 (4)</button>
+                    <button class="w-tab" data-toast="新建工作标签页">+</button>
+                  </div>
+                </div>
+
+                <div class="work-body">
+                  <div class="canvas-pad">
+                    <div class="canvas-h">
+                      <h3>需要你拍板的 3 件事</h3>
+                      <span>Guardian 自动放行 14 次 · 静默归档 3 次</span>
+                    </div>
+
+                    <div class="flat-list">
+                      <div class="flat-row" id="b-row-1">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-108 推送发版分支到远端</span>
+                          <span class="tag-soft amber">Guardian 拦截 · High</span>
+                        </div>
+                        <pre class="code-flat">git push -u origin release/v0.2</pre>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-b-resolve="b-row-1" data-b-reply="已放行 release/v0.2 推送，远端 CI 开始跑了。">批准推送</button>
+                          <button class="btn-ghost" data-b-resolve="b-row-1" data-b-reply="已拦截推送，分支安全留在本地。">留在本地</button>
+                        </div>
+                      </div>
+
+                      <div class="flat-row" id="b-row-2">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-104 登录指数退避重试与单测</span>
+                          <span class="tag-soft green">待合并 · 42 tests ✓</span>
+                        </div>
+                        <pre class="code-flat"><span class="diff-del">- const delay = 1000;</span>
+<span class="diff-add">+ const delay = Math.min(8000, 300 * 2 ** attempt + jitter());</span></pre>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-b-resolve="b-row-2" data-b-reply="已把 alpha/task-t104 合并回 main，顺手把 worktree 也清掉了。">合并到 main</button>
+                          <button class="btn-ghost" data-b-resolve="b-row-2" data-b-reply="好的，先保留在分支里暂不合并。">稍后再合</button>
+                        </div>
+                      </div>
+
+                      <div class="flat-row" id="b-row-3">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-105 SQLite 旧表索引迁移策略</span>
+                          <span class="tag-soft">billing-api · 异步提问</span>
+                        </div>
+                        <div class="flat-row-meta"><span>检测到历史 billing_cache_v2（14,280 行），选定方案后立即唤醒 Worker。</span></div>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-b-resolve="b-row-3" data-b-reply="收到，已唤醒 #T-105 生成 v3 迁移脚本并保留自动备份。">生成迁移脚本</button>
+                          <button class="btn-ghost" data-b-resolve="b-row-3" data-b-reply="收到，已让 #T-105 保持旧表兼容。">兼容旧表</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           CONCEPT C — NO SIDEBAR TREE · ULTRA-WIDE DUAL WORKBENCH
+           ========================================================= -->
+      <section class="concept-col" data-concept="C">
+        <div class="concept-meta">
+          <div>
+            <div class="concept-meta-head">
+              <span class="concept-badge">C</span>
+              <h2>无中栏 · 超宽实时工作台</h2>
+            </div>
+            <p>收起项目侧栏把宽度全部还给内容：左栏 Alfi 轻聊，右栏超宽多标签画布直接看并行 Worker 进度、自动化节律与个人记忆。</p>
+          </div>
+          <button class="focus-btn" data-focus="C">放大体验</button>
+        </div>
+
+        <div class="viewport-host">
+          <div class="desktop-frame">
+            <div class="app-top">
+              <div class="app-top-left">
+                <span class="app-top-rail-slot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
+                <div class="app-menu"><span>文件</span><span>编辑</span><span>视图</span><span>帮助</span></div>
+              </div>
+              <div class="app-top-right"><span>—</span><span>□</span><span>×</span></div>
+            </div>
+
+            <div class="app-body">
+              <aside class="icon-rail">
+                <button class="rail-brand" title="AlphaCode">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3"/></svg>
+                </button>
+                <button class="rail-btn active" title="实时任务" data-c-tab="workers">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                  <span class="rail-dot"></span>
+                </button>
+                <button class="rail-btn" title="定时自动化" data-c-tab="auto">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                </button>
+                <button class="rail-btn" title="个人记忆" data-c-tab="memory">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+                </button>
+                <button class="rail-btn" title="新标签页" data-c-tab="home">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+                </button>
+                <div style="margin-top:auto;"></div>
+                <div class="rail-avatar">ZY</div>
+              </aside>
+
+              <!-- Left Alfi Chat -->
+              <section class="chat-col" style="width:416px;">
+                <div class="chat-fade-head">
+                  <svg width="38" height="34" viewBox="0 0 48 44" fill="none" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="alfi-c" cx="38%" cy="30%" r="68%">
+                        <stop offset="0%" stop-color="#FFFFFF"/>
+                        <stop offset="68%" stop-color="#E7EEF9"/>
+                        <stop offset="100%" stop-color="#D4E2F7"/>
+                      </radialGradient>
+                    </defs>
+                    <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="url(#alfi-c)"/>
+                    <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                    <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+                  </svg>
+                  <span class="mascot-name">alfi</span>
+                </div>
+
+                <div class="chat-stream" id="c-chat">
+                  <div class="msg-group-me">
+                    <div class="bubble-me">同时跑两件事：改 alpha 登录重试，另外评估下大历史会话 SSE 快照的内存占用</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">都发出去了，两个隔离 Worker 正在右边同步跑。</div>
+                  </div>
+                  <div class="chat-time">19:01</div>
+                  <div class="msg-group-me">
+                    <div class="bubble-me">重试最多 3 次，别卡前端按钮</div>
+                  </div>
+                  <div class="msg-group-ai">
+                    <div class="bubble-ai">好，已经实时 steer 进 #T-104 了，不用重跑。</div>
+                    <div class="bubble-ai">也顺手记进你的 <button class="inline-link" data-c-tab="memory">项目记忆</button> 里了。</div>
+                  </div>
+                </div>
+
+                <div class="chat-input-area">
+                  <form class="pill-composer" id="c-form">
+                    <button type="button" class="icon-sm-btn" title="添加">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
+                    <input id="c-input" type="text" placeholder="发送消息，随时派新任务或 Steer" autocomplete="off" />
+                    <button type="submit" class="send-circle" aria-label="发送">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    </button>
+                  </form>
+                </div>
+              </section>
+
+              <!-- Right Wide Workbench -->
+              <section class="work-col">
+                <div class="tab-bar">
+                  <div class="tab-list">
+                    <button class="w-tab active" data-c-tab="workers">实时任务 <span class="tab-count" id="c-tab-count">2</span></button>
+                    <button class="w-tab" data-c-tab="auto">自动化节律</button>
+                    <button class="w-tab" data-c-tab="memory">个人记忆</button>
+                    <button class="w-tab" data-c-tab="home">+ 新标签页</button>
+                  </div>
+                </div>
+
+                <div class="work-body">
+                  <!-- Workers Panel -->
+                  <div class="canvas-pad" data-c-panel="workers">
+                    <div class="kpi-row">
+                      <div><div class="kpi-val sky" id="c-kpi-run">2</div><div class="kpi-lab">并行运行</div></div>
+                      <div><div class="kpi-val">14</div><div class="kpi-lab">Guardian 自动放行</div></div>
+                      <div><div class="kpi-val">3</div><div class="kpi-lab">静默归档</div></div>
+                      <div><div class="kpi-val" style="color:var(--ink-3);">2/4</div><div class="kpi-lab">并发槽位</div></div>
+                    </div>
+
+                    <div class="flat-list" id="c-worker-list">
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-104 登录指数退避重试</span>
+                          <span class="tag-soft">运行中 · 1m18s</span>
+                        </div>
+                        <div class="flat-row-meta"><span>alpha</span><span>·</span><span class="mono">worktree: alpha/task-t104</span><span>·</span><span class="mono">38k / 120k</span></div>
+                        <div class="prog-bar"><div class="prog-fill" style="width:72%;"></div></div>
+                        <pre class="code-flat">✓ edit_file src/auth/retry.ts (+28 -11)
+✓ Guardian 自动放行 (Low): bun test auth → 14 passed</pre>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-toast="正在打开 #T-104 完整终端与 Diff">查看 Diff</button>
+                          <button class="btn-ghost" data-toast="已定位到 #T-104 实时引导">Steer</button>
+                        </div>
+                      </div>
+
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <span class="flat-row-title">#T-109 SSE 快照恢复内存评估</span>
+                          <span class="tag-soft green">已完成 · 52s</span>
+                        </div>
+                        <div class="flat-row-meta"><span>alpha</span><span>·</span><span>零拷贝只读</span><span>·</span><span class="mono">context://sse-bench-v1.md</span></div>
+                        <div class="prog-bar"><div class="prog-fill" style="width:100%;background:var(--green);"></div></div>
+                        <div class="row-actions">
+                          <button class="btn-sky" data-toast="正在打开报告 context://sse-bench-v1.md">打开报告</button>
+                          <button class="btn-ghost" data-toast="已归档 #T-109">归档</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Auto Panel -->
+                  <div class="canvas-pad" data-c-panel="auto" hidden>
+                    <div class="canvas-h"><h3>自动化节律</h3><span>无新增异常时自动静默归档</span></div>
+                    <div class="flat-list">
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <div>
+                            <div class="flat-row-title">每日 TODO 与失败测试巡检</div>
+                            <div class="flat-row-meta"><span>工作日 09:00</span><span>·</span><span>alpha</span><span>·</span><span>Observe 模式</span></div>
+                          </div>
+                          <button class="switch-btn" role="switch" aria-checked="true" aria-label="开关"></button>
+                        </div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <div>
+                            <div class="flat-row-title">依赖安全周报</div>
+                            <div class="flat-row-meta"><span>每周一 09:30</span><span>·</span><span>全局项目</span><span>·</span><span>Propose 模式</span></div>
+                          </div>
+                          <button class="switch-btn" role="switch" aria-checked="true" aria-label="开关"></button>
+                        </div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-top">
+                          <div>
+                            <div class="flat-row-title">周五个人周报草稿</div>
+                            <div class="flat-row-meta"><span>每周五 17:30</span><span>·</span><span>个人工作区</span><span>·</span><span>已暂停</span></div>
+                          </div>
+                          <button class="switch-btn" role="switch" aria-checked="false" aria-label="开关"></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Memory Panel -->
+                  <div class="canvas-pad" data-c-panel="memory" hidden>
+                    <div class="canvas-h"><h3>个人记忆</h3><span>明文 Markdown · 自动引用溯源</span></div>
+                    <div class="flat-list">
+                      <div class="flat-row">
+                        <div class="flat-row-title">代码交付偏好 · user:default</div>
+                        <div class="flat-row-meta">优先使用 Bun 原生测试；合并前默认跑完 typecheck 与 lint。</div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-title">打扰边界 · user:default</div>
+                        <div class="flat-row-meta">聊天气泡保持简短直接，只报结论和阻塞项；巡检无异常静默归档。</div>
+                      </div>
+                      <div class="flat-row">
+                        <div class="flat-row-title">alpha 登录模块约束 · project:alpha</div>
+                        <div class="flat-row-meta">登录重试上限 ≤ 3 次，避免阻塞前端按钮提交状态（刚刚写入）。</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Home Panel -->
+                  <div class="newtab-home" data-c-panel="home" hidden>
+                    <div class="newtab-inner">
+                      <div class="search-pill">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        <input type="text" placeholder="搜索文件、任务或输入指令" />
+                      </div>
+                      <div>
+                        <div class="open-head"><span>打开</span><span>···</span></div>
+                        <div class="open-grid">
+                          <button class="open-tile" data-c-tab="workers"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="open-tile-label">实时任务</span></button>
+                          <button class="open-tile" data-c-tab="auto"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg><span class="open-tile-label">自动化</span></button>
+                          <button class="open-tile" data-c-tab="memory"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg><span class="open-tile-label">个人记忆</span></button>
+                          <button class="open-tile" data-toast="打开终端"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="open-tile-label">终端</span></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="compare-notes">
+      <div class="note-col">
+        <h3>方案 A · 轻聊 + 自由标签画布</h3>
+        <p>最接近附图「你的 Dot」呼吸感：默认留白极其克制，平时像聊天一样跟 Alfi 交代事，需要看 Diff / 收件箱 / 终端时在右侧随手开标签页。</p>
+      </div>
+      <div class="note-col">
+        <h3>方案 B · 轻聊 + 右侧收件箱直出</h3>
+        <p>保留同款极简聊天氛围，但一进来就把右侧默认切到「待拍板 3 件事」；每点一次批准/合并，中间 Alfi 同步发短气泡反馈，最贴合 Super-agent 少打扰理念。</p>
+      </div>
+      <div class="note-col">
+        <h3>方案 C · 无中栏超宽实时工作台</h3>
+        <p>把项目列表折叠进最左图标轨，释放出最宽敞的纯白画布，方便一边与 Alfi 对话、一边实时观察多个并行 Worker 进度条、自动化开关与个人记忆。</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      const FRAME_W = 1180;
+      const FRAME_H = 700;
+      const stage = document.getElementById("stage");
+      const hosts = Array.from(document.querySelectorAll(".viewport-host"));
+
+      function rescale() {
+        for (const host of hosts) {
+          const frame = host.querySelector(".desktop-frame");
+          const w = host.clientWidth;
+          if (!w || !frame) continue;
+          const s = Math.min(1, w / FRAME_W);
+          if (s < 0.999) {
+            frame.style.width = FRAME_W + "px";
+            frame.style.transform = `scale(${s})`;
+            host.style.height = Math.round(FRAME_H * s) + "px";
+          } else {
+            frame.style.width = "100%";
+            frame.style.transform = "none";
+            host.style.height = FRAME_H + "px";
+          }
+        }
+      }
+
+      const ro = new ResizeObserver(rescale);
+      hosts.forEach(h => ro.observe(h));
+      window.addEventListener("resize", rescale);
+      rescale();
+
+      function setFocus(target) {
+        stage.dataset.focus = target;
+        document.querySelectorAll(".mode-btn").forEach(b => {
+          b.setAttribute("aria-pressed", String(b.dataset.focus === target));
+        });
+        document.querySelectorAll(".focus-btn").forEach(b => {
+          const isMe = b.dataset.focus === target;
+          b.textContent = isMe ? "返回并排" : "放大体验";
+          b.dataset.next = isMe ? "all" : b.dataset.focus;
+        });
+        requestAnimationFrame(rescale);
+      }
+
+      document.querySelectorAll("[data-focus]").forEach(b => {
+        b.addEventListener("click", () => {
+          const t = b.classList.contains("focus-btn") && b.dataset.next ? b.dataset.next : b.dataset.focus;
+          setFocus(t);
+        });
+      });
+
+      const toastEl = document.getElementById("toast");
+      let toastTimer = null;
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+      }
+
+      document.addEventListener("click", e => {
+        const t = e.target.closest("[data-toast]");
+        if (t) toast(t.dataset.toast);
+      });
+
+      /* Composer active blue button state */
+      document.querySelectorAll(".pill-composer").forEach(form => {
+        const input = form.querySelector("input");
+        if (!input) return;
+        input.addEventListener("input", () => {
+          form.classList.toggle("has-text", input.value.trim().length > 0);
+        });
+      });
+
+      /* Concept A tabs + chat */
+      function setATab(tab) {
+        document.querySelectorAll(".w-tab[data-a-tab]").forEach(el => {
+          el.classList.toggle("active", el.dataset.aTab === tab);
+        });
+        document.querySelectorAll("[data-a-panel]").forEach(p => {
+          p.hidden = p.dataset.aPanel !== tab;
+        });
+      }
+      document.querySelectorAll("[data-a-tab]").forEach(el => {
+        el.addEventListener("click", () => setATab(el.dataset.aTab));
+      });
+
+      document.querySelectorAll("[data-a-pick]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const pills = document.getElementById("a-q-pills");
+          pills.remove();
+          const chat = document.getElementById("a-chat");
+          chat.insertAdjacentHTML("beforeend", `
+            <div class="msg-group-me"><div class="bubble-me">${btn.dataset.aPick}</div></div>
+            <div class="msg-group-ai"><div class="bubble-ai">收到，已经唤醒 #T-105 继续跑了。</div></div>
+          `);
+          const c = document.getElementById("a-tab-count");
+          c.textContent = String(Math.max(0, Number(c.textContent) - 1));
+          chat.scrollTop = chat.scrollHeight;
+        });
+      });
+
+      let ticketSeq = 110;
+      function wireChatForm(formId, inputId, chatId, onSend) {
+        const form = document.getElementById(formId);
+        const input = document.getElementById(inputId);
+        const chat = document.getElementById(chatId);
+        form.addEventListener("submit", e => {
+          e.preventDefault();
+          const val = input.value.trim();
+          if (!val) return;
+          const id = `T-${ticketSeq++}`;
+          chat.insertAdjacentHTML("beforeend", `
+            <div class="msg-group-me"><div class="bubble-me">${val.replace(/</g, "&lt;")}</div></div>
+            <div class="msg-group-ai"><div class="bubble-ai">好，开了一个后台任务 #${id} 去处理，弄完叫你。</div></div>
+          `);
+          input.value = "";
+          form.classList.remove("has-text");
+          chat.scrollTop = chat.scrollHeight;
+          if (onSend) onSend(id, val);
+        });
+      }
+
+      wireChatForm("a-form", "a-input", "a-chat");
+      wireChatForm("b-form", "b-input", "b-chat");
+      wireChatForm("c-form", "c-input", "c-chat", (id, val) => {
+        const list = document.getElementById("c-worker-list");
+        list.insertAdjacentHTML("afterbegin", `
+          <div class="flat-row">
+            <div class="flat-row-top">
+              <span class="flat-row-title">#${id} ${val.slice(0, 24).replace(/</g, "&lt;")}</span>
+              <span class="tag-soft">运行中 · 刚刚</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" style="width:16%;"></div></div>
+          </div>
+        `);
+        const k = document.getElementById("c-kpi-run");
+        const tc = document.getElementById("c-tab-count");
+        const n = Number(k.textContent) + 1;
+        k.textContent = String(n);
+        tc.textContent = String(n);
+      });
+
+      /* Concept B live resolve → Alfi replies in center chat */
+      let bRemaining = 3;
+      document.querySelectorAll("[data-b-resolve]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const row = document.getElementById(btn.dataset.bResolve);
+          const actions = row.querySelector(".row-actions");
+          actions.innerHTML = `<span class="resolved-note">✓ 已处理</span>`;
+          bRemaining = Math.max(0, bRemaining - 1);
+          document.getElementById("b-tab-count").textContent = String(bRemaining);
+          document.getElementById("b-side-count").textContent = String(bRemaining);
+          const chat = document.getElementById("b-chat");
+          chat.insertAdjacentHTML("beforeend", `
+            <div class="msg-group-ai"><div class="bubble-ai">${btn.dataset.bReply}</div></div>
+          `);
+          chat.scrollTop = chat.scrollHeight;
+        });
+      });
+
+      /* Concept C tabs + switches */
+      function setCTab(tab) {
+        document.querySelectorAll(".w-tab[data-c-tab]").forEach(el => {
+          el.classList.toggle("active", el.dataset.cTab === tab);
+        });
+        document.querySelectorAll(".rail-btn[data-c-tab]").forEach(el => {
+          el.classList.toggle("active", el.dataset.cTab === tab);
+        });
+        document.querySelectorAll("[data-c-panel]").forEach(p => {
+          p.hidden = p.dataset.cPanel !== tab;
+        });
+      }
+      document.querySelectorAll("[data-c-tab]").forEach(el => {
+        el.addEventListener("click", () => setCTab(el.dataset.cTab));
+      });
+
+      document.querySelectorAll(".switch-btn").forEach(sw => {
+        sw.addEventListener("click", () => {
+          const next = sw.getAttribute("aria-checked") !== "true";
+          sw.setAttribute("aria-checked", String(next));
+          toast(next ? "已开启自动化规则" : "已暂停自动化规则");
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

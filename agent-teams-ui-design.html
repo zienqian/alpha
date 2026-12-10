@@ -1,0 +1,1780 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaCode · Agent Teams 群聊 UI 精雕对比</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --sidebar: #f7f7f8;
+      --surface: #f4f5f7;
+      --hover: #eceef1;
+      --active: #e9eaee;
+      --bubble-ai: #f2f3f5;
+      --line: #ebebef;
+      --line-soft: rgba(15, 23, 42, 0.07);
+      --line-ctrl: rgba(15, 23, 42, 0.11);
+
+      --ink: #17191c;
+      --ink-2: #4b515b;
+      --ink-3: #838995;
+      --ink-4: #acb2be;
+
+      --sky: #0099f7;
+      --sky-hover: #0088de;
+      --sky-soft: rgba(0, 153, 247, 0.10);
+      --sky-ink: #0279c4;
+
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.11);
+      --ok-ink: #0e7a48;
+      --violet-soft: rgba(124, 58, 237, 0.10);
+      --violet-ink: #6d28d9;
+      --amber-soft: rgba(217, 119, 6, 0.10);
+      --amber-ink: #b45309;
+      --amber-line: rgba(217, 119, 6, 0.45);
+      --hr-bg: #1e2026;
+      --hr-fg: #ffffff;
+
+      --av-ring: rgba(0, 0, 0, 0.06);
+      --shadow-win: 0 14px 36px -20px rgba(15, 23, 42, 0.16);
+      --shadow-pop: 0 12px 28px -10px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.06);
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .app-frame[data-theme="dark"] {
+      --bg: #131417;
+      --sidebar: #181a1e;
+      --surface: #1f2228;
+      --hover: #242830;
+      --active: #2a2e38;
+      --bubble-ai: #20232a;
+      --line: #262932;
+      --line-soft: rgba(255, 255, 255, 0.07);
+      --line-ctrl: rgba(255, 255, 255, 0.13);
+
+      --ink: #f1f3f5;
+      --ink-2: #b4bac4;
+      --ink-3: #7d8492;
+      --ink-4: #5a616e;
+
+      --sky: #1ea4ff;
+      --sky-hover: #0d94f0;
+      --sky-soft: rgba(30, 164, 255, 0.16);
+      --sky-ink: #67c3ff;
+
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --ok-ink: #5eead4;
+      --violet-soft: rgba(167, 139, 250, 0.16);
+      --violet-ink: #c4b5fd;
+      --amber-soft: rgba(251, 191, 36, 0.13);
+      --amber-ink: #fcd34d;
+      --amber-line: rgba(251, 191, 36, 0.45);
+      --hr-bg: #f1f3f5;
+      --hr-fg: #131417;
+
+      --av-ring: rgba(255, 255, 255, 0.09);
+      --shadow-win: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+      --shadow-pop: 0 14px 32px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+    /* Top Style Switcher */
+    .design-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      margin: 0 auto 8px;
+      max-width: 1120px;
+    }
+
+    .opt-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(128, 136, 150, 0.14);
+    }
+
+    .opt-btn {
+      height: 24px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted-foreground, #7c8391);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background 120ms, color 120ms;
+    }
+    @media (hover: hover) { .opt-btn:hover { color: var(--foreground, #17191c); } }
+    .opt-btn.active {
+      background: var(--card, #ffffff);
+      color: var(--foreground, #17191c);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    /* App Shell */
+    .app-frame {
+      width: 100%;
+      max-width: 1120px;
+      height: 622px;
+      margin: 0 auto;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      overflow: hidden;
+      display: flex;
+      box-shadow: var(--shadow-win);
+      position: relative;
+      transition: background 160ms, color 160ms, border-color 160ms;
+    }
+
+    /* ============================================================
+       SIDEBAR (Locked: B. Segmented Pill Tabs)
+       ============================================================ */
+    .sidebar {
+      width: 222px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      transition: width 160ms ease;
+    }
+    .sidebar.compact { width: 52px; align-items: center; }
+
+    .brand-row {
+      height: 44px;
+      flex-shrink: 0;
+      padding: 0 10px 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sidebar.compact .brand-row { padding: 0; justify-content: center; width: 100%; }
+
+    .brand-mark {
+      width: 20px; height: 20px; border-radius: 6px;
+      background: var(--ink); color: var(--bg);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; flex-shrink: 0;
+    }
+    .brand-name { font-size: 13.5px; font-weight: 600; letter-spacing: -0.02em; }
+
+    .icon-btn {
+      width: 28px; height: 28px; border: 0; border-radius: 8px;
+      background: transparent; color: var(--ink-3);
+      display: inline-flex; align-items: center; justify-content: center;
+      flex-shrink: 0; transition: background 110ms, color 110ms;
+    }
+    @media (hover: hover) { .icon-btn:hover { background: var(--hover); color: var(--ink); } }
+    .icon-btn.active { background: var(--active); color: var(--ink); }
+
+    .side-top-nav {
+      padding: 2px 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .nav-btn {
+      height: 32px; width: 100%; border: 0; border-radius: 8px;
+      background: transparent; padding: 0 9px;
+      display: flex; align-items: center; gap: 9px;
+      font-size: 12.5px; color: var(--ink-2); text-align: left;
+      transition: background 110ms, color 110ms;
+    }
+    @media (hover: hover) { .nav-btn:hover { background: var(--hover); color: var(--ink); } }
+    .nav-btn.active { background: var(--active); color: var(--ink); font-weight: 500; }
+
+    .kbd {
+      margin-left: auto; font-size: 10.5px; padding: 1px 5px; border-radius: 5px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--ink-3);
+    }
+
+    .side-scroll {
+      flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px;
+    }
+
+    /* Locked B: Concentric Segmented Pill Tab (outer 9px = inner 7px + 2px pad) */
+    .tab-bar-pill {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+      padding: 2px; margin: 2px 1px 8px;
+      border-radius: 9px; background: var(--active); flex-shrink: 0;
+    }
+    .tab-pill-btn {
+      height: 26px; border: 0; border-radius: 7px; background: transparent;
+      color: var(--ink-3); font-size: 12px; font-weight: 500;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      transition: background 120ms, color 120ms;
+    }
+    @media (hover: hover) { .tab-pill-btn:hover { color: var(--ink-2); } }
+    .tab-pill-btn.active {
+      background: var(--bg); color: var(--ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .dot-live { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+
+    .sec-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 8px 4px; font-size: 11px; font-weight: 500; color: var(--ink-3);
+    }
+
+    .list-item {
+      width: 100%; border: 0; border-radius: 8px; background: transparent;
+      padding: 6px 8px; display: flex; align-items: center; justify-content: space-between;
+      gap: 7px; font-size: 12.5px; color: var(--ink-2); text-align: left;
+      transition: background 110ms, color 110ms;
+    }
+    @media (hover: hover) { .list-item:hover { background: var(--hover); color: var(--ink); } }
+    .list-item.active { background: var(--active); color: var(--ink); font-weight: 500; }
+
+    .list-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .pr-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10.5px; flex-shrink: 0; }
+    .pr-num.open { color: var(--ok-ink); }
+
+    .role-sub { font-size: 11px; color: var(--ink-4); flex-shrink: 0; }
+
+    .folder-row {
+      padding: 5px 8px; display: flex; align-items: center; gap: 7px;
+      font-size: 12px; font-weight: 500; color: var(--ink-3);
+    }
+    .sess-row {
+      width: 100%; border: 0; border-radius: 8px; background: transparent;
+      padding: 5px 8px 5px 27px; display: flex; align-items: center; justify-content: space-between;
+      gap: 6px; font-size: 12px; color: var(--ink-2); text-align: left;
+    }
+    @media (hover: hover) { .sess-row:hover { background: var(--hover); color: var(--ink); } }
+    .sess-row.active { background: var(--active); color: var(--ink); font-weight: 500; }
+
+    .side-foot { margin-top: auto; padding: 8px; border-top: 1px solid var(--line); flex-shrink: 0; }
+    .rail-stack { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; width: 100%; }
+    .rail-sep { width: 22px; height: 1px; background: var(--line); margin: 2px 0; }
+
+    /* Refined Circular Avatars with Subtle Inner Ring */
+    .av {
+      width: 20px; height: 20px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 600; flex-shrink: 0; user-select: none;
+      box-shadow: inset 0 0 0 1px var(--av-ring);
+    }
+    .av-md { width: 28px; height: 28px; font-size: 11.5px; }
+    .av-sm { width: 24px; height: 24px; font-size: 10.5px; }
+    .av-hr { background: var(--hr-bg); color: var(--hr-fg); font-size: 8.5px; letter-spacing: -0.02em; }
+    .av-violet { background: var(--violet-soft); color: var(--violet-ink); }
+    .av-sky { background: var(--sky-soft); color: var(--sky-ink); }
+    .av-ok { background: var(--ok-soft); color: var(--ok-ink); }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spin { animation: spin 1.1s linear infinite; }
+
+    /* ============================================================
+       MAIN STAGE
+       ============================================================ */
+    .main-stage {
+      flex: 1; min-width: 0; min-height: 0; display: flex;
+      position: relative; overflow: hidden; background: var(--bg);
+    }
+    .chat-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+
+    /* Clean Single-Line Header (NO trail bar!) */
+    .top-bar {
+      height: 48px; flex-shrink: 0; border-bottom: 1px solid var(--line);
+      padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; background: var(--bg); position: relative; z-index: 6;
+    }
+    .top-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .top-title { font-size: 13.5px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+    .top-sub { font-size: 12px; color: var(--ink-3); }
+    .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; position: relative; }
+
+    .av-stack { display: inline-flex; align-items: center; }
+    .av-stack .av { width: 21px; height: 21px; border: 1.5px solid var(--bg); margin-left: -6px; font-size: 9.5px; }
+    .av-stack .av:first-child { margin-left: 0; }
+
+    .gh-chip {
+      height: 27px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--ink-2);
+      font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 11px;
+      display: inline-flex; align-items: center; gap: 5px;
+      transition: background 110ms, border-color 110ms, color 110ms;
+    }
+    @media (hover: hover) { .gh-chip:hover { background: var(--surface); border-color: var(--line-ctrl); color: var(--ink); } }
+
+    .gh-popover {
+      position: absolute; top: 35px; right: 0; width: 268px;
+      background: var(--bg); border: 1px solid transparent; border-radius: 12px;
+      box-shadow: var(--shadow-pop); padding: 11px 12px;
+      display: flex; flex-direction: column; gap: 8px; z-index: 20;
+    }
+    .gh-pop-cmd {
+      font-family: var(--font-mono); font-size: 11px; background: var(--surface);
+      padding: 6px 8px; border-radius: 7px; color: var(--ink);
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+
+    /* Scroll Area */
+    .scroll-body {
+      flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 18px 22px 16px;
+    }
+    .scroll-body.alfi-pad { padding-top: 84px; }
+
+    .stream {
+      width: 100%; max-width: 580px; margin: 0 auto;
+      display: flex; flex-direction: column;
+    }
+
+    .time-divider {
+      align-self: center;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-4);
+      margin: 2px 0 12px;
+    }
+
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--line-soft);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+    .mention { color: var(--sky-ink); font-weight: 500; }
+
+    /* Shared Milestone Attachment Strip (Concentric & Quiet!) */
+    .deliver-strip {
+      margin-top: 6px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .deliver-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .deliver-meta { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3); }
+    .deliver-tag {
+      font-family: var(--font-mono); font-size: 10.5px; padding: 1.5px 6px;
+      border-radius: 5px; background: var(--ok-soft); color: var(--ok-ink); flex-shrink: 0;
+    }
+
+    /* Quiet Centered Side-Chat Event (All Styles) */
+    .side-event {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 4px 0 12px;
+      gap: 6px;
+    }
+    .side-event-btn {
+      border: 0;
+      background: transparent;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms, color 120ms;
+    }
+    @media (hover: hover) { .side-event-btn:hover { background: var(--surface); color: var(--ink-2); } }
+    .side-event-card {
+      width: 100%;
+      max-width: 470px;
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .side-line { display: flex; gap: 6px; line-height: 1.5; }
+    .side-who { font-weight: 600; color: var(--ink); flex-shrink: 0; }
+
+    /* ============================================================
+       CHANNEL CHAT STYLE 1: Alfi-Native Bubble Group Chat
+       ============================================================ */
+    .stream-bubble { gap: 12px; }
+
+    .sb-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 9px;
+    }
+    .sb-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      max-width: 82%;
+      min-width: 0;
+      gap: 4px;
+    }
+    .sb-head {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      padding-left: 4px;
+    }
+    .sb-name { font-size: 11.5px; font-weight: 500; color: var(--ink-2); }
+    .sb-role { font-size: 10.5px; color: var(--ink-4); }
+    .sb-time { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--ink-4); }
+
+    .sb-bubble {
+      background: var(--bubble-ai);
+      color: var(--ink);
+      padding: 9.5px 14px;
+      border-radius: 18px 18px 18px 6px;
+      font-size: 13px;
+      line-height: 1.56;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .sb-bubble.bug-call {
+      position: relative;
+      background: var(--bubble-ai);
+      padding-left: 16px;
+    }
+    .sb-bubble.bug-call::before {
+      content: "";
+      position: absolute;
+      left: 6px;
+      top: 11px;
+      bottom: 11px;
+      width: 2.5px;
+      border-radius: 999px;
+      background: var(--amber-line);
+    }
+
+    .sb-me-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      align-self: flex-end;
+      max-width: 78%;
+      min-width: 0;
+      gap: 3px;
+    }
+    .sb-me {
+      background: var(--sky);
+      color: #ffffff;
+      padding: 9px 14px;
+      border-radius: 18px 18px 6px 18px;
+      font-size: 13px;
+      line-height: 1.52;
+      text-wrap: pretty;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    /* ============================================================
+       QUOTE / REPLY INTERACTION (Jump-to-Source + Composer Bar)
+       ============================================================ */
+    .msg-anchor {
+      border-radius: 12px;
+      transition: background 260ms ease;
+    }
+    .msg-anchor.flash {
+      background: var(--sky-soft);
+      box-shadow: 0 0 0 4px var(--sky-soft);
+    }
+
+    .bubble-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .bubble-line.is-me { flex-direction: row-reverse; justify-content: flex-start; }
+
+    .reply-trigger {
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      opacity: 0;
+      transition: opacity 120ms, background 120ms, color 120ms;
+    }
+    @media (hover: hover) {
+      .msg-anchor:hover .reply-trigger,
+      .reply-trigger:focus-visible { opacity: 1; }
+      .reply-trigger:hover { background: var(--surface); color: var(--ink); }
+    }
+    @media (hover: none) {
+      .reply-trigger { opacity: 0.6; }
+    }
+
+    .quote-ref {
+      width: 100%;
+      border: 0;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 9px;
+      margin-bottom: 6px;
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      line-height: 1.38;
+      position: relative;
+      overflow: hidden;
+      transition: background 120ms;
+    }
+    .quote-ref::before {
+      content: "";
+      width: 2px;
+      align-self: stretch;
+      border-radius: 99px;
+      background: var(--ink-3);
+      flex-shrink: 0;
+    }
+    @media (hover: hover) { .quote-ref:hover { background: var(--hover); } }
+    .quote-ref-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .quote-ref-who { font-weight: 600; color: var(--ink); margin-right: 4px; }
+
+    .quote-ref.on-sky {
+      background: rgba(255, 255, 255, 0.16);
+      color: rgba(255, 255, 255, 0.90);
+    }
+    .quote-ref.on-sky::before { background: rgba(255, 255, 255, 0.78); }
+    .quote-ref.on-sky .quote-ref-who { color: #ffffff; }
+    @media (hover: hover) { .quote-ref.on-sky:hover { background: rgba(255, 255, 255, 0.24); } }
+
+    .quote-ref.on-plain {
+      background: var(--surface);
+      margin-bottom: 4px;
+      max-width: 440px;
+    }
+
+    /* Active Reply Bar above Composer */
+    .reply-bar {
+      margin-bottom: 6px;
+      padding: 6px 8px 6px 11px;
+      border-radius: 11px;
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .reply-bar-main {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .reply-bar-accent {
+      width: 2.5px;
+      height: 16px;
+      border-radius: 99px;
+      background: var(--sky);
+      flex-shrink: 0;
+    }
+
+    /* ============================================================
+       CHANNEL CHAT STYLE 2: Connected Timeline (Linear / GitHub Craft)
+       ============================================================ */
+    .stream-timeline { gap: 0; }
+
+    .tl-item {
+      display: flex;
+      align-items: stretch;
+      gap: 12px;
+      position: relative;
+    }
+    .tl-rail {
+      width: 26px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .tl-line {
+      width: 1.5px;
+      flex: 1;
+      background: var(--line);
+      margin: 4px 0;
+      min-height: 14px;
+    }
+    .tl-item:last-child .tl-line { display: none; }
+
+    .tl-body {
+      flex: 1;
+      min-width: 0;
+      padding-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .tl-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 24px;
+    }
+    .tl-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .tl-role {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-3);
+      font-weight: 500;
+    }
+    .tl-time { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-4); margin-left: auto; }
+    .tl-text {
+      font-size: 13px;
+      color: var(--ink);
+      line-height: 1.6;
+      text-wrap: pretty;
+    }
+    .tl-text.bug-note {
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: var(--amber-soft);
+      color: var(--ink);
+    }
+    .tl-me-box {
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--sky-soft);
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.56;
+    }
+    .tl-fold-btn {
+      align-self: flex-start;
+      border: 0;
+      background: var(--surface);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin: 2px 0;
+    }
+    @media (hover: hover) { .tl-fold-btn:hover { background: var(--hover); color: var(--ink); } }
+
+    /* ============================================================
+       CHANNEL CHAT STYLE 3: Serene Editorial Feed (Apple Notes / Craft)
+       ============================================================ */
+    .stream-editorial { gap: 14px; }
+
+    .ed-card {
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ed-card.is-me {
+      background: var(--sky-soft);
+      border-color: transparent;
+      align-self: flex-end;
+      width: 82%;
+    }
+    .ed-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ed-who { display: inline-flex; align-items: center; gap: 7px; }
+    .ed-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .ed-role { font-size: 11px; color: var(--ink-3); }
+    .ed-time { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-4); }
+    .ed-text { font-size: 13px; color: var(--ink); line-height: 1.6; text-wrap: pretty; }
+
+    /* 1v1 Bubbles (Alfi / DM) */
+    .grp-me { display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; max-width: 78%; gap: 4px; }
+    .b-me { background: var(--sky); color: #ffffff; padding: 8.5px 13.5px; border-radius: 18px 18px 5px 18px; font-size: 13px; line-height: 1.52; }
+    .grp-ai { display: flex; flex-direction: column; align-items: flex-start; max-width: 82%; gap: 5px; }
+    .b-ai { background: var(--bubble-ai); color: var(--ink); padding: 8.5px 13.5px; border-radius: 18px 18px 18px 5px; font-size: 13px; line-height: 1.55; }
+
+    .alfi-fade {
+      position: absolute; top: 0; left: 0; right: 0; height: 82px; padding-top: 12px;
+      background: linear-gradient(180deg, var(--bg) 62%, transparent 100%);
+      display: flex; flex-direction: column; align-items: center; pointer-events: none; z-index: 4;
+    }
+    .inline-pr {
+      border: 0; background: var(--sky-soft); color: var(--sky-ink);
+      font-family: var(--font-mono); font-size: 11.5px; font-weight: 500;
+      padding: 1px 6px; border-radius: 5px;
+    }
+
+    /* Composer */
+    .composer-wrap { flex-shrink: 0; padding: 6px 22px 16px; background: var(--bg); }
+    .composer-host { width: 100%; max-width: 580px; margin: 0 auto; position: relative; }
+    .mention-palette {
+      position: absolute; bottom: 48px; left: 8px; width: 210px;
+      background: var(--bg); border: 1px solid transparent; border-radius: 11px;
+      box-shadow: var(--shadow-pop); padding: 4px; display: flex; flex-direction: column; gap: 1px; z-index: 15;
+    }
+    .mention-opt {
+      border: 0; background: transparent; border-radius: 7px; padding: 6px 8px;
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink);
+    }
+    @media (hover: hover) { .mention-opt:hover { background: var(--hover); } }
+
+    .composer-pill {
+      height: 40px; border-radius: 999px; border: 1px solid var(--line-ctrl);
+      background: var(--bg); padding: 0 5px 0 14px;
+      display: flex; align-items: center; gap: 6px;
+      transition: border-color 140ms, box-shadow 140ms;
+    }
+    .composer-pill:focus-within { border-color: var(--sky); box-shadow: 0 0 0 3px var(--sky-soft); }
+    .composer-pill input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13px; color: var(--ink); }
+    .composer-pill input::placeholder { color: var(--ink-3); }
+    .send-btn {
+      width: 30px; height: 30px; border-radius: 50%; border: 0;
+      background: var(--sky); color: #ffffff;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    @media (hover: hover) { .send-btn:hover { background: var(--sky-hover); } }
+
+    /* Profile / Channel Inspector Sheet */
+    .profile-sheet {
+      width: 254px; flex-shrink: 0; border-left: 1px solid var(--line);
+      background: var(--sidebar); display: flex; flex-direction: column; min-height: 0; z-index: 9;
+    }
+    .sheet-head {
+      height: 48px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); background: var(--bg);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600;
+      gap: 8px;
+    }
+    .sheet-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+      padding: 2px; margin: 10px 10px 2px;
+      border-radius: 9px; background: var(--active); flex-shrink: 0;
+    }
+    .sheet-tab {
+      height: 25px; border: 0; border-radius: 7px; background: transparent;
+      color: var(--ink-3); font-size: 11.5px; font-weight: 500;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      transition: background 120ms, color 120ms;
+    }
+    @media (hover: hover) { .sheet-tab:hover { color: var(--ink-2); } }
+    .sheet-tab.active { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+
+    .sheet-body {
+      flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 11px 14px;
+      display: flex; flex-direction: column; gap: 9px; font-size: 12px; color: var(--ink-2);
+    }
+    .sheet-sec-title { font-size: 11px; font-weight: 600; color: var(--ink-3); margin-bottom: 4px; }
+    .sheet-card {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 120ms;
+    }
+    @media (hover: hover) { .sheet-card.clickable:hover { border-color: var(--line-ctrl); } }
+    .sheet-card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 12px; font-weight: 600; color: var(--ink);
+    }
+    .sheet-card-sub { font-size: 11px; color: var(--ink-3); line-height: 1.45; }
+    .panel-toggle-btn { position: relative; }
+    .panel-toggle-btn .badge-dot {
+      position: absolute; top: 5px; right: 5px;
+      width: 5px; height: 5px; border-radius: 50%; background: var(--ok);
+    }
+    .tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tag {
+      font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 6px;
+      background: var(--bg); border: 1px solid var(--line); color: var(--ink-2);
+    }
+    .tag.find { background: var(--sky-soft); border-color: transparent; color: var(--sky-ink); }
+    .tag.learned { background: var(--ok-soft); border-color: transparent; color: var(--ok-ink); }
+    .culture-box {
+      font-family: var(--font-mono); font-size: 11px; line-height: 1.55;
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px 9px; color: var(--ink-2); white-space: pre-wrap;
+    }
+
+    .toast {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%) translateY(8px);
+      background: var(--ink); color: var(--bg); font-size: 11.5px; padding: 6px 13px;
+      border-radius: 999px; opacity: 0; pointer-events: none;
+      transition: opacity 150ms, transform 150ms; z-index: 30; white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 900px) {
+      .sidebar { width: 174px; }
+      .sidebar.compact { width: 48px; }
+      .scroll-body { padding: 14px 12px 12px; }
+      .composer-wrap { padding: 6px 12px 14px; }
+      .profile-sheet { width: 226px; }
+    }
+    @media (max-width: 640px) {
+      .profile-sheet {
+        position: absolute; top: 0; right: 0; bottom: 0; width: 248px;
+        box-shadow: -12px 0 28px -12px rgba(0, 0, 0, 0.22);
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Final Locked UI Controls (Theme & Rail Preview) -->
+  <div class="design-bar" aria-label="定稿预览切换">
+    <div style="font-size:11.5px;color:var(--muted-foreground,#7c8391);font-weight:500;">
+      定稿：胶囊分段 Tab · 方案 B 按项目轻归组 · 气泡群聊（支持悬停/双击引用回复）
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <div class="opt-group">
+        <button class="opt-btn active" data-opt="theme:light">浅色</button>
+        <button class="opt-btn" data-opt="theme:dark">深色</button>
+      </div>
+      <div class="opt-group">
+        <button class="opt-btn active" data-opt="compact:false">展开</button>
+        <button class="opt-btn" data-opt="compact:true">图标轨</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1:1 AlphaCode Frame -->
+  <div class="app-frame" id="app-frame" data-theme="light">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main-stage" id="main-stage"></main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    (() => {
+      const state = {
+        chatStyle: "bubble",    // bubble | timeline | editorial
+        theme: "light",         // light | dark
+        compact: false,
+        sidebarTab: "channels", // projects | channels
+        view: { kind: "channel", id: "ch-voice" },
+        profileOpen: false,
+        channelDrawerOpen: true,
+        channelDrawerTab: "artifacts", // artifacts | github
+        mentionOpen: false,
+        replyTo: null, // { chId, msgId }
+        expandedFolds: {},
+
+        employees: [
+          {
+            id: "hr", name: "HR", initial: "HR", role: "人才官", av: "av-hr",
+            skills: [{ name: "find-skills", src: "local" }, { name: "org-health", src: "learned" }],
+            dormant: ["周衡 · 性能剖析（休眠 12 天）", "叶青 · 爬虫调研（休眠 20 天）"],
+            culture: "# ~/.alphacode/teams/culture.md\n- 不为小功能新增独立设置页或开关\n- 优先复用现有 store 与组件\n- 终审通过 GitHub Issue + PR 交付",
+            worklog: ["为陈墨挂载流式写入技能", "自动休眠 2 位闲置专家"],
+            dm: [
+              { from: "emp", text: "刚看陈墨最近两次都在兼职调配色，我已经用 find-skills 挑好了 `better-colors`，需要时随时喊我把「阿染」招进来。" }
+            ]
+          },
+          {
+            id: "pm", name: "林策", initial: "策", role: "产品", av: "av-violet",
+            skills: [{ name: "better-writing", src: "local" }, { name: "prd-spec-lite", src: "find" }, { name: "alpha-spec-style", src: "learned" }],
+            worklog: ["Issue #144 · 对话一键周报（自驱）", "Issue #142 · 语音导出 Markdown"],
+            memory: ["方案坚持做减法，不堆管理后台 UI。"],
+            dm: [{ from: "emp", text: "周报自驱点子提了 PR #145，觉得重直接 `gh pr close 145` 就行。" }]
+          },
+          {
+            id: "coder", name: "陈墨", initial: "墨", role: "研发", av: "av-sky",
+            skills: [{ name: "better-ui", src: "local" }, { name: "ts-strict-refactor", src: "find" }],
+            worklog: ["PR #143 · feat/voice-md", "PR #145 · feat/weekly-digest"],
+            memory: ["改动隔离在独立 worktree，有 PR 冲突自动 rebase。"],
+            dm: [{ from: "emp", text: "PR #143 已跑绿 15/15 测试，你在 GitHub 留行内评论我会自动跟进。" }]
+          },
+          {
+            id: "qa", name: "苏柠", initial: "柠", role: "QA", av: "av-ok",
+            skills: [{ name: "better-accessibility", src: "local" }, { name: "edge-case-audit", src: "find" }, { name: "audio-segment-qa", src: "learned" }],
+            worklog: ["PR #143 签字放行（拦下长录音排序 Bug）", "PR #145 签字放行"],
+            memory: ["长音频边界已沉淀为专属技能 audio-segment-qa。"],
+            dm: [{ from: "emp", text: "刚把语音导出踩到的长录音排序坑沉淀成 `audio-segment-qa` 存在我本地技能目录了。" }]
+          }
+        ],
+
+        channels: [
+          {
+            id: "ch-voice", group: "alpha", title: "语音导出 Markdown", issue: 142, pr: 143, prState: "open",
+            branch: "feat/voice-md", repo: "zienqian/alpha",
+            origin: "",
+            artifacts: [
+              { kind: "doc", title: "voice-export-spec.md", meta: "林策 · 设计与验收清单" },
+              { kind: "demo", title: "导出面板实时预览", meta: "陈墨 · 可交互原型" },
+              { kind: "skill", title: "audio-segment-qa", meta: "苏柠 · 本次新沉淀技能" }
+            ],
+            ghLinks: [
+              { kind: "pr", num: 143, state: "open", title: "feat: voice export to markdown", meta: "+226 -14 · 15/15 passed · @苏柠 Approved", cmd: "gh pr checkout 143" },
+              { kind: "issue", num: 142, state: "open", title: "语音转写一键导出 Markdown", meta: "林策创建 · Closes #142", cmd: "gh issue view 142" }
+            ],
+            messages: [
+              { id: "v1", who: "pm", time: "10:12", text: "已开 Issue #142，默认单文件合并保留说话人与时间戳，交 @陈墨 在独立分支推进。" },
+              {
+                id: "v2", who: "coder", time: "10:15",
+                fold: { label: "陈墨与林策私下对齐了 2 处细节", lines: ["陈墨：空转写段落保留占位还是直接跳过？", "林策：直接跳过，避免导出空时间戳。", "陈墨：收到，顺手找 HR 挂了流式写入范式。"] },
+                text: "导出逻辑与单测已经在独立分支写完了，@苏柠 帮忙独立验收下。"
+              },
+              { id: "v3", who: "qa", time: "10:17", kind: "bug", text: "拦下 1 个真实 Bug：超过 30 分钟长录音按字符串排时间戳，导致 `10:02` 排到 `09:50` 前面。复现用例已提，打回 @陈墨。" },
+              { id: "v-me", from: "me", time: "10:18", replyTo: "v1", text: "顺手把文件名默认改成「日期-标题.md」吧" },
+              { id: "v4", who: "coder", time: "10:18", replyTo: "v3", text: "收到，数值 `startMs` 排序和老板要的文件名格式一起改好了，15/15 全绿。@苏柠 复测。" },
+              {
+                id: "v5", who: "qa", time: "10:19",
+                text: "复测全通过，已开 PR 并签字放行，顺手把这条边界校验沉淀成了新技能。",
+                deliver: { title: "PR #143 · feat/voice-md", meta: "+226 -14 · 15/15 passed", tag: "+ audio-segment-qa" }
+              }
+            ]
+          },
+          {
+            id: "ch-weekly", group: "alpha", title: "对话一键周报", issue: 144, pr: 145, prState: "open",
+            origin: "林策自驱",
+            messages: [
+              { id: "w1", who: "pm", time: "09:40", text: "自驱立了 Issue #144：帮老板把本周交付一键抽成周报。@陈墨 看看能不能 2 个文件收住？" },
+              { id: "w2", who: "coder", time: "09:43", text: "2 个文件搞定，单测 12/12 全绿，交 @苏柠。" },
+              {
+                id: "w3", who: "qa", time: "09:45",
+                text: "验收通过，已提 PR 等老板拍板——觉得重直接 close 掉就会自动清干净。",
+                deliver: { title: "PR #145 · feat/weekly-digest", meta: "+164 -8 · 12/12 passed", tag: "自驱提案" }
+              }
+            ]
+          },
+          {
+            id: "ch-sdk", group: "agent-sdk", title: "流式重连退避优化", issue: 27, pr: 28, prState: "open",
+            origin: "",
+            messages: [
+              { id: "k1", who: "coder", time: "09:10", text: "已按 `agent-sdk` 项目记忆隔离完成重连退避改造，不触碰 `alpha` 任何配置。@苏柠 帮忙验收。" },
+              { id: "k2", who: "qa", time: "09:16", text: "断网重连 9/9 单测全绿，已提 PR #28。", deliver: { title: "PR #28 · fix/stream-backoff", meta: "+92 -18 · 9/9 passed", tag: "agent-sdk" } }
+            ]
+          },
+          {
+            id: "ch-research", group: "通用 · 跨项目", title: "离线语音转写调研", issue: 0, pr: null, prState: "running",
+            origin: "林策自驱",
+            messages: [
+              { id: "d1", who: "pm", time: "刚刚", text: "正在对比移动端本地 Whisper / SenseVoice 延迟与包体，整理完直接产出 Markdown 报告链接给你。" }
+            ]
+          }
+        ],
+
+        projects: [
+          { id: "alpha", name: "alpha", sessions: [
+            { id: "s1", title: "调整侧边栏样式", status: "done" },
+            { id: "s2", title: "登录指数退避重试", status: "running" },
+            { id: "s3", title: "调研开源 Memory 方案", status: "idle" }
+          ]},
+          { id: "sdk", name: "agent-sdk", sessions: [
+            { id: "s4", title: "优化网络重试策略", status: "idle" }
+          ]}
+        ]
+      };
+
+      const $ = id => document.getElementById(id);
+      const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const empById = id => state.employees.find(e => e.id === id);
+      const chById = id => state.channels.find(c => c.id === id);
+
+      let toastTimer = null;
+      function toast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+      }
+
+      function alfiMini() {
+        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#DCE8FB"/><circle cx="9.5" cy="11.4" r="1.25" fill="#1E293B"/><circle cx="14.5" cy="11.4" r="1.25" fill="#1E293B"/><path d="M9.5 15.2C10.8 16 13.2 16 14.5 15.2" stroke="#0099F7" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+      }
+
+      function fmt(raw) {
+        return esc(raw)
+          .replace(/`([^`]+)`/g, `<code class="inline-code">$1</code>`)
+          .replace(/@(林策|陈墨|苏柠|HR)/g, `<span class="mention">@$1</span>`);
+      }
+
+      function syncOpts() {
+        $("app-frame").dataset.theme = state.theme;
+        document.querySelectorAll("[data-opt]").forEach(btn => {
+          const [k, v] = btn.dataset.opt.split(":");
+          btn.classList.toggle("active", String(state[k]) === v);
+        });
+      }
+
+      function renderSidebar() {
+        const sb = $("sidebar");
+        sb.classList.toggle("compact", state.compact);
+        const v = state.view;
+
+        if (state.compact) {
+          sb.innerHTML = `
+            <div class="brand-row">
+              <button class="icon-btn" data-toggle-compact title="展开侧栏">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+              </button>
+            </div>
+            <div class="rail-stack">
+              <button class="icon-btn ${v.kind === "alfi" ? "active" : ""}" data-open-alfi title="你的 Alfi">${alfiMini()}</button>
+              <button class="icon-btn" data-toast-msg="打开全局搜索 (⌘K)" title="搜索">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </button>
+              <button class="icon-btn" data-toast-msg="打开 Skills 市场" title="Skills">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              </button>
+              <div class="rail-sep"></div>
+              <button class="icon-btn ${state.sidebarTab === "projects" ? "active" : ""}" data-rail-tab="projects" title="项目">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              </button>
+              <button class="icon-btn ${state.sidebarTab === "channels" ? "active" : ""}" data-rail-tab="channels" title="频道与团队">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
+              </button>
+            </div>
+            <div class="side-foot" style="width:100%;display:flex;justify-content:center;border-top:0;">
+              <button class="icon-btn" data-toast-msg="打开设置" title="设置">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+          `;
+          return;
+        }
+
+        const groups = [];
+        for (const ch of state.channels) {
+          let g = groups.find(x => x.name === ch.group);
+          if (!g) { g = { name: ch.group, items: [] }; groups.push(g); }
+          g.items.push(ch);
+        }
+
+        const bodyHtml = state.sidebarTab === "channels" ? `
+          ${groups.map((g, idx) => `
+            <div class="sec-head" style="${idx === 0 ? "padding-top:2px;" : "padding-top:8px;"}">
+              <span>${esc(g.name)}</span>
+            </div>
+            ${g.items.map(ch => `
+              <button class="list-item ${v.kind === "channel" && v.id === ch.id ? "active" : ""}" data-open-channel="${ch.id}">
+                <span class="list-main">
+                  <span style="color:var(--ink-3);font-weight:500;">#</span>
+                  <span class="truncate">${esc(ch.title)}</span>
+                </span>
+                ${ch.prState === "running"
+                  ? `<svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-3);flex-shrink:0;"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
+                  : `<span class="pr-num ${ch.prState}">#${ch.pr}</span>`}
+              </button>
+            `).join("")}
+          `).join("")}
+
+          <div class="sec-head" style="padding-top:12px;"><span>团队</span><span style="font-size:10.5px;color:var(--ink-4);font-variant-numeric:tabular-nums;">4</span></div>
+          ${state.employees.map(emp => `
+            <button class="list-item ${v.kind === "dm" && v.id === emp.id ? "active" : ""}" data-open-dm="${emp.id}">
+              <span class="list-main">
+                <span class="av ${emp.av}">${esc(emp.initial)}</span>
+                <span class="truncate">${esc(emp.name)}</span>
+              </span>
+              <span class="role-sub">${esc(emp.role)}</span>
+            </button>
+          `).join("")}
+        ` : `
+          ${state.projects.map(p => `
+            <div class="folder-row">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>${esc(p.name)}</span>
+            </div>
+            ${p.sessions.map(s => `
+              <button class="sess-row ${v.kind === "project" && v.id === s.id ? "active" : ""}" data-open-project="${s.id}">
+                <span class="truncate">${esc(s.title)}</span>
+                ${s.status === "running"
+                  ? `<svg class="spin" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-3);"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
+                  : s.status === "done" ? `<span class="dot-live"></span>` : ""}
+              </button>
+            `).join("")}
+          `).join("")}
+        `;
+
+        sb.innerHTML = `
+          <div class="brand-row">
+            <span class="brand-mark">A</span>
+            <span class="brand-name">AlphaCode</span>
+            <button class="icon-btn" style="margin-left:auto;" data-toggle-compact title="折叠侧栏">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            </button>
+          </div>
+
+          <div class="side-top-nav">
+            <button class="nav-btn ${v.kind === "alfi" ? "active" : ""}" data-open-alfi>${alfiMini()}<span>你的 Alfi</span></button>
+            <button class="nav-btn" data-toast-msg="打开全局秒搜 (⌘K)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" style="color:var(--ink-3);"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span>搜索</span><kbd class="kbd">⌘ K</kbd>
+            </button>
+            <button class="nav-btn" data-toast-msg="打开 Skills 市场">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" style="color:var(--ink-3);"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span>Skills</span>
+            </button>
+          </div>
+
+          <div class="side-scroll">
+            <div class="tab-bar-pill" role="tablist">
+              <button class="tab-pill-btn ${state.sidebarTab === "projects" ? "active" : ""}" data-side-tab="projects">项目</button>
+              <button class="tab-pill-btn ${state.sidebarTab === "channels" ? "active" : ""}" data-side-tab="channels">频道 <span class="dot-live"></span></button>
+            </div>
+            ${bodyHtml}
+          </div>
+
+          <div class="side-foot">
+            <button class="nav-btn" data-toast-msg="打开设置">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" style="color:var(--ink-3);"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>设置</span>
+            </button>
+          </div>
+        `;
+      }
+
+      function deliverHtml(d) {
+        if (!d) return "";
+        return `
+          <div class="deliver-strip">
+            <div class="deliver-left">
+              <span class="dot-live"></span>
+              <span style="font-weight:500;color:var(--ink);white-space:nowrap;">${esc(d.title)}</span>
+              <span class="deliver-meta truncate">${esc(d.meta)}</span>
+            </div>
+            <span class="deliver-tag">${esc(d.tag)}</span>
+          </div>`;
+      }
+
+      function msgAuthorName(m) {
+        if (!m) return "";
+        if (m.from === "me") return "你";
+        return empById(m.who)?.name || "成员";
+      }
+
+      function replyIconSvg() {
+        return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>`;
+      }
+
+      function quoteChipHtml(ch, replyId, variant = "") {
+        if (!replyId) return "";
+        const target = ch.messages.find(x => x.id === replyId);
+        if (!target) return "";
+        return `
+          <button class="quote-ref ${variant}" data-jump-msg="${target.id}" title="点击定位原消息">
+            <span class="quote-ref-text"><span class="quote-ref-who">${esc(msgAuthorName(target))}</span>${esc(target.text.replace(/`/g, ""))}</span>
+          </button>`;
+      }
+
+      function renderChannelStream(ch) {
+        // STYLE 1: Alfi-Native Bubble Group Chat
+        if (state.chatStyle === "bubble") {
+          return `
+            <div class="stream stream-bubble">
+              <div class="time-divider">今天 10:12</div>
+              ${ch.messages.map(m => {
+                if (m.from === "me") {
+                  return `
+                    <div class="sb-me-wrap msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                      <div class="bubble-line is-me">
+                        <div class="sb-me">
+                          ${quoteChipHtml(ch, m.replyTo, "on-sky")}
+                          <div>${fmt(m.text)}</div>
+                        </div>
+                        <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用此消息">${replyIconSvg()}</button>
+                      </div>
+                    </div>`;
+                }
+                const emp = empById(m.who);
+                const open = !!state.expandedFolds[m.id];
+                const foldBlock = m.fold ? `
+                  <div class="side-event">
+                    <button class="side-event-btn" data-toggle-fold="${m.id}">
+                      <span>${open ? "▾" : "▸"} ${esc(m.fold.label)} · ${open ? "收起" : "旁听"}</span>
+                    </button>
+                    ${open ? `<div class="side-event-card">${m.fold.lines.map(l => {
+                      const [w, ...rest] = l.split("：");
+                      return `<div class="side-line"><span class="side-who">${esc(w)}</span><span>${esc(rest.join("："))}</span></div>`;
+                    }).join("")}</div>` : ""}
+                  </div>` : "";
+
+                return `
+                  ${foldBlock}
+                  <div class="sb-row msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                    <button class="av av-md ${emp.av}" style="border:0;" data-open-dm="${emp.id}" title="私聊 ${esc(emp.name)}">${esc(emp.initial)}</button>
+                    <div class="sb-col">
+                      <div class="sb-head">
+                        <span class="sb-name">${esc(emp.name)}</span>
+                        <span class="sb-role">${esc(emp.role)}</span>
+                        <span class="sb-time">${esc(m.time)}</span>
+                      </div>
+                      <div class="bubble-line">
+                        <div class="sb-bubble ${m.kind === "bug" ? "bug-call" : ""}">
+                          ${quoteChipHtml(ch, m.replyTo)}
+                          <div>${fmt(m.text)}</div>
+                          ${deliverHtml(m.deliver)}
+                        </div>
+                        <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用回复 ${esc(emp.name)}">${replyIconSvg()}</button>
+                      </div>
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>`;
+        }
+
+        // STYLE 2: Connected Timeline (Linear / GitHub Craft)
+        if (state.chatStyle === "timeline") {
+          return `
+            <div class="stream stream-timeline">
+              ${ch.messages.map(m => {
+                if (m.from === "me") {
+                  return `
+                    <div class="tl-item msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                      <div class="tl-rail">
+                        <span class="av av-sm av-sky" style="background:var(--sky);color:#fff;">我</span>
+                        <span class="tl-line"></span>
+                      </div>
+                      <div class="tl-body">
+                        <div class="tl-head">
+                          <span class="tl-name">你</span>
+                          <span class="tl-role">插话</span>
+                          <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用此消息">${replyIconSvg()}</button>
+                          <span class="tl-time">${esc(m.time)}</span>
+                        </div>
+                        ${quoteChipHtml(ch, m.replyTo, "on-plain")}
+                        <div class="tl-me-box">${fmt(m.text)}</div>
+                      </div>
+                    </div>`;
+                }
+                const emp = empById(m.who);
+                const open = !!state.expandedFolds[m.id];
+                return `
+                  <div class="tl-item msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                    <div class="tl-rail">
+                      <button class="av av-sm ${emp.av}" style="border:0;" data-open-dm="${emp.id}" title="私聊 ${esc(emp.name)}">${esc(emp.initial)}</button>
+                      <span class="tl-line"></span>
+                    </div>
+                    <div class="tl-body">
+                      <div class="tl-head">
+                        <span class="tl-name">${esc(emp.name)}</span>
+                        <span class="tl-role">${esc(emp.role)}</span>
+                        <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用回复 ${esc(emp.name)}">${replyIconSvg()}</button>
+                        <span class="tl-time">${esc(m.time)}</span>
+                      </div>
+                      ${m.fold ? `
+                        <button class="tl-fold-btn" data-toggle-fold="${m.id}">${open ? "▾" : "▸"} ${esc(m.fold.label)}</button>
+                        ${open ? `<div class="side-event-card" style="max-width:none;margin:2px 0 4px;">${m.fold.lines.map(l => {
+                          const [w, ...rest] = l.split("：");
+                          return `<div class="side-line"><span class="side-who">${esc(w)}</span><span>${esc(rest.join("："))}</span></div>`;
+                        }).join("")}</div>` : ""}
+                      ` : ""}
+                      ${quoteChipHtml(ch, m.replyTo, "on-plain")}
+                      <div class="tl-text ${m.kind === "bug" ? "bug-note" : ""}">${fmt(m.text)}</div>
+                      ${deliverHtml(m.deliver)}
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>`;
+        }
+
+        // STYLE 3: Serene Editorial Cards
+        return `
+          <div class="stream stream-editorial">
+            ${ch.messages.map(m => {
+              if (m.from === "me") {
+                return `
+                  <div class="ed-card is-me msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                    <div class="ed-head">
+                      <span class="ed-name">你</span>
+                      <span style="display:inline-flex;align-items:center;gap:4px;">
+                        <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用此消息">${replyIconSvg()}</button>
+                        <span class="ed-time">${esc(m.time)}</span>
+                      </span>
+                    </div>
+                    ${quoteChipHtml(ch, m.replyTo)}
+                    <div class="ed-text">${fmt(m.text)}</div>
+                  </div>`;
+              }
+              const emp = empById(m.who);
+              const open = !!state.expandedFolds[m.id];
+              return `
+                <div class="ed-card msg-anchor" id="msg-${m.id}" data-dbl-reply="${ch.id}:${m.id}">
+                  <div class="ed-head">
+                    <span class="ed-who">
+                      <button class="av ${emp.av}" style="border:0;" data-open-dm="${emp.id}">${esc(emp.initial)}</button>
+                      <span class="ed-name">${esc(emp.name)}</span>
+                      <span class="ed-role">${esc(emp.role)}</span>
+                    </span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
+                      <button class="reply-trigger" data-start-reply="${ch.id}:${m.id}" title="引用回复 ${esc(emp.name)}">${replyIconSvg()}</button>
+                      <span class="ed-time">${esc(m.time)}</span>
+                    </span>
+                  </div>
+                  ${m.fold ? `
+                    <button class="tl-fold-btn" data-toggle-fold="${m.id}">${open ? "▾" : "▸"} ${esc(m.fold.label)}</button>
+                    ${open ? `<div class="side-event-card" style="max-width:none;background:var(--bg);">${m.fold.lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+                  ` : ""}
+                  ${quoteChipHtml(ch, m.replyTo)}
+                  <div class="ed-text">${fmt(m.text)}</div>
+                  ${deliverHtml(m.deliver)}
+                </div>`;
+            }).join("")}
+          </div>`;
+      }
+
+      function renderChannel(chId) {
+        const ch = chById(chId);
+        if (!ch) return;
+        const members = ["pm", "coder", "qa"].map(empById);
+        const artifacts = ch.artifacts || [
+          { kind: "doc", title: ch.title + "-spec.md", meta: "林策 · 需求说明" }
+        ];
+        const ghLinks = ch.ghLinks || (ch.pr ? [
+          { kind: "pr", num: ch.pr, state: ch.prState, title: ch.title, meta: "测试全绿 · 等待终审", cmd: `gh pr checkout ${ch.pr}` },
+          ...(ch.issue ? [{ kind: "issue", num: ch.issue, state: "open", title: ch.title, meta: `关联 #${ch.issue}`, cmd: `gh issue view ${ch.issue}` }] : [])
+        ] : []);
+
+        const drawerBody = state.channelDrawerTab === "artifacts" ? `
+          <div class="sheet-sec-title">频道产物 (${artifacts.length})</div>
+          ${artifacts.map(a => `
+            <button class="sheet-card clickable" style="text-align:left;" data-toast-msg="打开产物：${esc(a.title)}">
+              <div class="sheet-card-head">
+                <span class="truncate">${esc(a.title)}</span>
+                <span class="tag ${a.kind === "skill" ? "learned" : a.kind === "demo" ? "find" : ""}">${a.kind === "skill" ? "Skill" : a.kind === "demo" ? "预览" : "文档"}</span>
+              </div>
+              <div class="sheet-card-sub">${esc(a.meta)}</div>
+            </button>
+          `).join("")}
+          <div class="sheet-sec-title" style="margin-top:6px;">参与成员</div>
+          <div class="sheet-card">
+            ${members.map(m => `
+              <button style="border:0;background:transparent;padding:3px 0;display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;" data-open-dm="${m.id}">
+                <span style="display:inline-flex;align-items:center;gap:7px;"><span class="av ${m.av}">${esc(m.initial)}</span><span style="font-weight:500;color:var(--ink);">${esc(m.name)}</span></span>
+                <span class="role-sub">${esc(m.role)}</span>
+              </button>
+            `).join("")}
+          </div>
+        ` : `
+          <div class="sheet-sec-title">关联 GitHub (${ghLinks.length})</div>
+          ${ghLinks.length ? ghLinks.map(item => `
+            <div class="sheet-card">
+              <div class="sheet-card-head">
+                <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+                  <span class="dot-live"></span>
+                  <span style="font-family:var(--font-mono);font-variant-numeric:tabular-nums;">${item.kind === "pr" ? "PR" : "Issue"} #${item.num}</span>
+                </span>
+                <button style="border:0;background:transparent;color:var(--sky-ink);font-size:11px;padding:0;" data-toast-msg="在浏览器打开 GitHub #${item.num}">打开 ↗</button>
+              </div>
+              <div style="font-size:12px;color:var(--ink);">${esc(item.title)}</div>
+              <div class="sheet-card-sub">${esc(item.meta)}</div>
+              <div class="gh-pop-cmd" style="margin-top:2px;">
+                <span class="truncate">${esc(item.cmd)}</span>
+                <button style="border:0;background:transparent;color:var(--sky-ink);font-size:11px;flex-shrink:0;" data-copy-cmd="${esc(item.cmd)}">复制</button>
+              </div>
+            </div>
+          `).join("") : `<div class="sheet-card"><div class="sheet-card-sub">当前频道为纯调研/文档讨论，尚未关联 GitHub Issue 或 PR。</div></div>`}
+        `;
+
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="top-bar">
+              <div class="top-left">
+                <span style="color:var(--ink-3);font-weight:600;">#</span>
+                <span class="top-title truncate">${esc(ch.title)}</span>
+                ${ch.origin ? `<span class="top-sub">· ${esc(ch.origin)}</span>` : ""}
+              </div>
+              <div class="top-right">
+                <div class="av-stack">
+                  ${members.map(m => `<span class="av ${m.av}" title="${esc(m.name)} · ${esc(m.role)}">${esc(m.initial)}</span>`).join("")}
+                </div>
+                <button class="icon-btn panel-toggle-btn ${state.channelDrawerOpen ? "active" : ""}" data-toggle-ch-drawer title="展开/收起产物与 GitHub 侧栏" aria-label="产物与关联链接">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                  ${!state.channelDrawerOpen && (artifacts.length > 0 || ghLinks.length > 0) ? `<span class="badge-dot"></span>` : ""}
+                </button>
+              </div>
+            </header>
+
+            <div class="scroll-body" id="scroll-body">
+              ${renderChannelStream(ch)}
+            </div>
+
+            <div class="composer-wrap">
+              <div class="composer-host">
+                ${state.mentionOpen ? `
+                  <div class="mention-palette">
+                    ${state.employees.map(e => `
+                      <button class="mention-opt" data-pick-mention="${esc(e.name)}">
+                        <span style="display:inline-flex;align-items:center;gap:7px;"><span class="av ${e.av}">${esc(e.initial)}</span><span>${esc(e.name)}</span></span>
+                        <span class="role-sub">${esc(e.role)}</span>
+                      </button>
+                    `).join("")}
+                  </div>` : ""}
+                ${(() => {
+                  if (!state.replyTo || state.replyTo.chId !== ch.id) return "";
+                  const target = ch.messages.find(x => x.id === state.replyTo.msgId);
+                  if (!target) return "";
+                  return `
+                    <div class="reply-bar">
+                      <div class="reply-bar-main">
+                        <span class="reply-bar-accent"></span>
+                        <span class="truncate"><strong>回复 ${esc(msgAuthorName(target))}：</strong>${esc(target.text.replace(/`/g, ""))}</span>
+                      </div>
+                      <button class="icon-btn" style="width:22px;height:22px;" data-cancel-reply aria-label="取消引用">✕</button>
+                    </div>`;
+                })()}
+                <form class="composer-pill" id="ch-form" data-ch-id="${ch.id}">
+                  <input id="ch-input" type="text" placeholder="悬停或双击消息可引用回复，输入 @ 可呼出成员…" autocomplete="off" />
+                  <button type="submit" class="send-btn" aria-label="发送">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          ${state.channelDrawerOpen ? `
+            <aside class="profile-sheet">
+              <div class="sheet-head">
+                <span>频道资产</span>
+                <button class="icon-btn" style="width:24px;height:24px;" data-toggle-ch-drawer aria-label="关闭侧栏">✕</button>
+              </div>
+              <div class="sheet-tabs" role="tablist">
+                <button class="sheet-tab ${state.channelDrawerTab === "artifacts" ? "active" : ""}" data-ch-drawer-tab="artifacts">产物 (${artifacts.length})</button>
+                <button class="sheet-tab ${state.channelDrawerTab === "github" ? "active" : ""}" data-ch-drawer-tab="github">GitHub${ghLinks.length ? ` (${ghLinks.length})` : ""}</button>
+              </div>
+              <div class="sheet-body">${drawerBody}</div>
+            </aside>` : ""}
+        `;
+      }
+
+      function renderDm(empId) {
+        const emp = empById(empId);
+        if (!emp) return;
+        const isHr = emp.id === "hr";
+
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="top-bar">
+              <div class="top-left">
+                <span class="av av-md ${emp.av}">${esc(emp.initial)}</span>
+                <span class="top-title">${esc(emp.name)}</span>
+                <span class="top-sub">· ${esc(emp.role)}</span>
+              </div>
+              <div class="top-right">
+                <button class="icon-btn ${state.profileOpen ? "active" : ""}" style="width:auto;padding:0 9px;font-size:12px;" data-toggle-profile>档案</button>
+              </div>
+            </header>
+            <div class="scroll-body">
+              <div class="stream" style="gap:10px;">
+                ${emp.dm.map(m => m.from === "me"
+                  ? `<div class="grp-me"><div class="b-me">${esc(m.text)}</div></div>`
+                  : `<div class="grp-ai"><div class="b-ai">${fmt(m.text)}</div></div>`
+                ).join("")}
+              </div>
+            </div>
+            <div class="composer-wrap">
+              <div class="composer-host">
+                <form class="composer-pill" id="dm-form" data-emp-id="${emp.id}">
+                  <input id="dm-input" type="text" placeholder="发送消息给 ${esc(emp.name)}" autocomplete="off" />
+                  <button type="submit" class="send-btn" aria-label="发送">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+          ${state.profileOpen ? `
+            <aside class="profile-sheet">
+              <div class="sheet-head">
+                <span>${esc(emp.name)} · 档案</span>
+                <button class="icon-btn" style="width:24px;height:24px;" data-toggle-profile>✕</button>
+              </div>
+              <div class="sheet-body">
+                <div>
+                  <div class="sheet-sec-title">已装备 Skills</div>
+                  <div class="tags">${emp.skills.map(s => `<span class="tag ${s.src}">${esc(s.name)}</span>`).join("")}</div>
+                </div>
+                ${isHr ? `
+                  <div><div class="sheet-sec-title">品味宪章 (culture.md)</div><div class="culture-box">${esc(emp.culture)}</div></div>
+                  <div><div class="sheet-sec-title">休眠人才库</div>${emp.dormant.map(d => `<div style="margin-bottom:4px;">• ${esc(d)}</div>`).join("")}</div>
+                ` : `
+                  <div><div class="sheet-sec-title">近期履历</div>${emp.worklog.map(w => `<div style="margin-bottom:4px;">• ${esc(w)}</div>`).join("")}</div>
+                  <div><div class="sheet-sec-title">专属记忆</div>${emp.memory.map(m => `<div style="margin-bottom:4px;">• ${esc(m)}</div>`).join("")}</div>
+                `}
+              </div>
+            </aside>` : ""}
+        `;
+      }
+
+      function renderAlfi() {
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <div class="alfi-fade">
+              <svg width="38" height="34" viewBox="0 0 48 44" fill="none">
+                <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="#DFEAF9"/>
+                <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/><ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+                <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+              </svg>
+              <span style="font-size:11.5px;color:var(--ink-3);margin-top:2px;">alfi</span>
+            </div>
+            <div class="scroll-body alfi-pad">
+              <div class="stream" style="gap:10px;">
+                <div class="grp-me"><div class="b-me">帮我做个语音导出 Markdown，弄完直接提 PR 给我看</div></div>
+                <div class="grp-ai">
+                  <div class="b-ai">已经全自动跑完验收了，苏柠顺手抓了个长录音排序 Bug 也修好（15/15 全绿）。</div>
+                  <div class="b-ai">方案在 <button class="inline-pr" data-open-channel="ch-voice">Issue #142</button>，代码提了 <button class="inline-pr" data-open-channel="ch-voice">PR #143</button>，直接去 GitHub 或 gh 看就行。</div>
+                </div>
+              </div>
+            </div>
+            <div class="composer-wrap">
+              <div class="composer-host">
+                <form class="composer-pill" onsubmit="event.preventDefault();">
+                  <input type="text" placeholder="发送消息给 Alfi" />
+                  <button type="submit" class="send-btn" aria-label="发送">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderProject(sessId) {
+        let found = null;
+        for (const p of state.projects) {
+          const s = p.sessions.find(x => x.id === sessId);
+          if (s) found = { p, s };
+        }
+        if (!found) return;
+        $("main-stage").innerHTML = `
+          <div class="chat-col">
+            <header class="top-bar">
+              <div class="top-left">
+                <span class="top-title">${esc(found.s.title)}</span>
+                <span class="top-sub">· ${esc(found.p.name)}</span>
+              </div>
+              <span class="top-sub">原有项目会话</span>
+            </header>
+            <div class="scroll-body">
+              <div class="stream" style="gap:10px;">
+                <div class="grp-me"><div class="b-me">${esc(found.s.title)}</div></div>
+                <div class="grp-ai"><div class="b-ai">切到「项目」Tab 后，侧栏与主区 100% 保持原有 AlphaCode 编程体验。</div></div>
+              </div>
+            </div>
+            <div class="composer-wrap">
+              <div class="composer-host">
+                <form class="composer-pill" onsubmit="event.preventDefault();">
+                  <input type="text" placeholder="在 ${esc(found.p.name)} 中继续会话…" />
+                  <button type="submit" class="send-btn" aria-label="发送">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderMain() {
+        const v = state.view;
+        if (v.kind === "channel") renderChannel(v.id);
+        else if (v.kind === "dm") renderDm(v.id);
+        else if (v.kind === "alfi") renderAlfi();
+        else renderProject(v.id);
+      }
+
+      function renderAll() {
+        syncOpts();
+        renderSidebar();
+        renderMain();
+      }
+
+      document.addEventListener("click", e => {
+        const t = e.target;
+        const opt = t.closest("[data-opt]");
+        if (opt) {
+          const [k, raw] = opt.dataset.opt.split(":");
+          state[k] = raw === "true" ? true : raw === "false" ? false : raw;
+          if (k === "chatStyle" && state.view.kind !== "channel") {
+            state.sidebarTab = "channels";
+            state.view = { kind: "channel", id: "ch-voice" };
+          }
+          renderAll(); return;
+        }
+        if (t.closest("[data-toggle-compact]")) { state.compact = !state.compact; renderAll(); return; }
+        const railTab = t.closest("[data-rail-tab]");
+        if (railTab) { state.sidebarTab = railTab.dataset.railTab; state.compact = false; renderAll(); return; }
+        const st = t.closest("[data-side-tab]");
+        if (st) { state.sidebarTab = st.dataset.sideTab; renderSidebar(); return; }
+        if (t.closest("[data-open-alfi]")) { state.view = { kind: "alfi" }; state.profileOpen = false; state.ghPopOpen = false; renderAll(); return; }
+        const chBtn = t.closest("[data-open-channel]");
+        if (chBtn) { state.sidebarTab = "channels"; state.view = { kind: "channel", id: chBtn.dataset.openChannel }; state.profileOpen = false; state.ghPopOpen = false; renderAll(); return; }
+        const dmBtn = t.closest("[data-open-dm]");
+        if (dmBtn) { state.sidebarTab = "channels"; state.view = { kind: "dm", id: dmBtn.dataset.openDm }; state.profileOpen = false; state.ghPopOpen = false; renderAll(); return; }
+        const pBtn = t.closest("[data-open-project]");
+        if (pBtn) { state.sidebarTab = "projects"; state.view = { kind: "project", id: pBtn.dataset.openProject }; state.profileOpen = false; renderAll(); return; }
+        if (t.closest("[data-toggle-profile]")) { state.profileOpen = !state.profileOpen; renderMain(); return; }
+        if (t.closest("[data-toggle-ch-drawer]")) { state.channelDrawerOpen = !state.channelDrawerOpen; renderMain(); return; }
+        const chTab = t.closest("[data-ch-drawer-tab]");
+        if (chTab) { state.channelDrawerTab = chTab.dataset.chDrawerTab; renderMain(); return; }
+        const fold = t.closest("[data-toggle-fold]");
+        if (fold) { state.expandedFolds[fold.dataset.toggleFold] = !state.expandedFolds[fold.dataset.toggleFold]; renderMain(); return; }
+
+        const startReply = t.closest("[data-start-reply]");
+        if (startReply) {
+          const [chId, msgId] = startReply.dataset.startReply.split(":");
+          state.replyTo = { chId, msgId };
+          renderMain();
+          setTimeout(() => $("ch-input")?.focus(), 10);
+          return;
+        }
+        if (t.closest("[data-cancel-reply]")) { state.replyTo = null; renderMain(); return; }
+
+        const jump = t.closest("[data-jump-msg]");
+        if (jump) {
+          const el = $("msg-" + jump.dataset.jumpMsg);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.classList.add("flash");
+            setTimeout(() => el.classList.remove("flash"), 900);
+          }
+          return;
+        }
+
+        const pickM = t.closest("[data-pick-mention]");
+        if (pickM) {
+          const inp = $("ch-input");
+          if (inp) {
+            const nextVal = inp.value.replace(/@$/, "") + "@" + pickM.dataset.pickMention + " ";
+            state.mentionOpen = false;
+            renderMain();
+            setTimeout(() => { const i = $("ch-input"); if (i) { i.value = nextVal; i.focus(); } }, 10);
+          }
+          return;
+        }
+        const copyCmd = t.closest("[data-copy-cmd]");
+        if (copyCmd) { toast("已复制：" + copyCmd.dataset.copyCmd); state.ghPopOpen = false; renderMain(); return; }
+        const tm = t.closest("[data-toast-msg]");
+        if (tm) { toast(tm.dataset.toastMsg); state.ghPopOpen = false; renderMain(); return; }
+        if (state.ghPopOpen && !t.closest(".gh-popover")) { state.ghPopOpen = false; renderMain(); }
+      });
+
+      document.addEventListener("input", e => {
+        if (e.target.id === "ch-input") {
+          const shouldOpen = e.target.value.endsWith("@");
+          if (shouldOpen !== state.mentionOpen) {
+            const val = e.target.value;
+            state.mentionOpen = shouldOpen;
+            renderMain();
+            const inp = $("ch-input");
+            if (inp) { inp.value = val; inp.focus(); }
+          }
+        }
+      });
+
+      document.addEventListener("dblclick", e => {
+        const dbl = e.target.closest("[data-dbl-reply]");
+        if (!dbl || e.target.closest("button")) return;
+        const [chId, msgId] = dbl.dataset.dblReply.split(":");
+        state.replyTo = { chId, msgId };
+        renderMain();
+        setTimeout(() => $("ch-input")?.focus(), 10);
+      });
+
+      document.addEventListener("submit", e => {
+        if (e.target.id === "ch-form") {
+          e.preventDefault();
+          const ch = chById(e.target.dataset.chId);
+          const inp = $("ch-input");
+          if (!ch || !inp || !inp.value.trim()) return;
+          state.mentionOpen = false;
+          const replyId = state.replyTo && state.replyTo.chId === ch.id ? state.replyTo.msgId : undefined;
+          const quotedMsg = replyId ? ch.messages.find(x => x.id === replyId) : undefined;
+          const myId = "me-" + Date.now();
+          ch.messages.push({ id: myId, from: "me", time: "刚刚", ...(replyId ? { replyTo: replyId } : {}), text: inp.value.trim() });
+          state.replyTo = null;
+          const mentioned = state.employees.find(em => inp.value.includes("@" + em.name));
+          const quotedEmp = quotedMsg && quotedMsg.who ? empById(quotedMsg.who) : undefined;
+          const target = mentioned || quotedEmp || empById("coder");
+          ch.messages.push({
+            id: "u-" + Date.now(),
+            who: target.id,
+            time: "刚刚",
+            replyTo: myId,
+            text: `收到！已结合你引用的上下文改完并追加推送到当前 PR 分支了。`
+          });
+          renderMain();
+          requestAnimationFrame(() => { const sb = $("scroll-body"); if (sb) sb.scrollTop = sb.scrollHeight; });
+        } else if (e.target.id === "dm-form") {
+          e.preventDefault();
+          const emp = empById(e.target.dataset.empId);
+          const inp = $("dm-input");
+          if (!emp || !inp || !inp.value.trim()) return;
+          emp.dm.push({ from: "me", text: inp.value.trim() });
+          emp.dm.push({ from: "emp", text: "收到，记下了。" });
+          renderMain();
+        }
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

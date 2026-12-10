@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaCode · 你的 Alfi（v1 纯对话定稿原型）</title>
+  <style>
+    :root {
+      --white: #ffffff;
+      --sidebar: #f8f8f9;
+      --tile: #f4f5f7;
+      --tile-hover: #eceef2;
+      --pill-active: #ebebee;
+      --bubble-ai: #f1f2f4;
+
+      --line: #ececef;
+      --line-control: rgba(15, 23, 42, 0.10);
+
+      --ink: #17191c;
+      --ink-2: #4b515b;
+      --ink-3: #8c929d;
+      --ink-4: #b2b8c2;
+
+      --sky: #0099f7;
+      --sky-hover: #0088de;
+      --sky-soft: #e8f5ff;
+      --sky-soft-hover: #d8eeff;
+      --sky-muted: #82ccf9;
+      --sky-ink: #0284d4;
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--white);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+    /* ============================================================
+       OUTER PRESENTATION STAGE
+       ============================================================ */
+    .stage {
+      width: 100%;
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 16px 24px 32px;
+      background: var(--white);
+    }
+
+    .stage-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .stage-bar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .stage-bar p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+
+    @media (max-width: 900px) {
+      .stage { padding: 10px 10px 20px; }
+      .stage-bar { padding-bottom: 10px; margin-bottom: 12px; }
+    }
+
+    .viewport-host {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--white);
+      box-shadow: 0 16px 40px -20px rgba(15, 23, 42, 0.10);
+    }
+
+    .desktop-app {
+      width: 1120px;
+      height: 720px;
+      transform-origin: top left;
+      background: var(--white);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ============================================================
+       WINDOW TOP CHROME
+       ============================================================ */
+    .win-top {
+      height: 36px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-bottom: 1px solid var(--line);
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-3);
+      user-select: none;
+    }
+
+    .win-top-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .win-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .win-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #e1e3e8;
+    }
+
+    /* ============================================================
+       TWO-COLUMN PURE APP (AlphaCode Sidebar + Centered Alfi Chat)
+       ============================================================ */
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Left Sidebar (fits existing AlphaCode sidebar directly) */
+    .sidebar {
+      width: 236px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 0 10px 12px;
+    }
+
+    .side-top {
+      height: 46px;
+      flex-shrink: 0;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .side-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .side-brand-dot {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: #17191c;
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .icon-sm {
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .icon-sm:hover { background: var(--pill-active); color: var(--ink); }
+    }
+
+    .side-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .side-item {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 9px;
+      padding: 7px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-align: left;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .side-item:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    .side-item.active {
+      background: var(--pill-active);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .side-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .side-truncate {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .side-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 14px 9px 4px;
+    }
+
+    .side-folder {
+      padding: 5px 9px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+
+    .side-sub {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: 8px;
+      padding: 5px 9px 5px 31px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+      text-align: left;
+      transition: background 120ms, color 120ms;
+    }
+
+    @media (hover: hover) {
+      .side-sub:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    .quiet-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sky);
+      flex-shrink: 0;
+    }
+
+    .side-foot {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Main Pure-White Centered Chat Surface (ONLY center chat!) */
+    .chat-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--white);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Soft top fade with floating centered Alfi */
+    .chat-fade-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 104px;
+      padding-top: 16px;
+      background: linear-gradient(180deg, #ffffff 58%, rgba(255, 255, 255, 0.92) 78%, rgba(255, 255, 255, 0) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .alfi-name {
+      margin-top: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 96px 28px 20px;
+    }
+
+    .chat-inner {
+      width: 100%;
+      max-width: 620px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chat-stamp {
+      align-self: center;
+      font-size: 11px;
+      color: var(--ink-3);
+      margin: 8px 0 3px;
+    }
+
+    .grp-ai {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      max-width: 78%;
+    }
+
+    .grp-me {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+      align-self: flex-end;
+      max-width: 74%;
+      margin: 5px 0;
+    }
+
+    .b-ai {
+      background: var(--bubble-ai);
+      color: var(--ink);
+      padding: 10px 15px;
+      border-radius: 19px;
+      font-size: 13.5px;
+      line-height: 1.56;
+      word-break: break-word;
+    }
+
+    .b-me {
+      background: var(--sky);
+      color: var(--white);
+      padding: 10px 15px;
+      border-radius: 19px;
+      font-size: 13.5px;
+      line-height: 1.52;
+      word-break: break-word;
+    }
+
+    .chat-link {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--sky-ink);
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      text-decoration-color: rgba(2, 132, 212, 0.35);
+    }
+
+    @media (hover: hover) {
+      .chat-link:hover { text-decoration-color: var(--sky-ink); }
+    }
+
+    /* Ultra-light conversational confirmation pills (only for rare irreversible actions) */
+    .confirm-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 3px;
+    }
+
+    .c-pill {
+      border: 0;
+      height: 30px;
+      padding: 0 15px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      background: var(--sky-soft);
+      color: var(--sky-ink);
+      transition: background 130ms;
+    }
+
+    @media (hover: hover) {
+      .c-pill:hover { background: var(--sky-soft-hover); }
+    }
+
+    .c-pill.muted {
+      background: var(--tile);
+      color: var(--ink-2);
+    }
+
+    @media (hover: hover) {
+      .c-pill.muted:hover { background: var(--tile-hover); color: var(--ink); }
+    }
+
+    /* Bottom Centered Full-Pill Composer */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 10px 28px 22px;
+      background: var(--white);
+    }
+
+    .composer-pill {
+      width: 100%;
+      max-width: 620px;
+      margin: 0 auto;
+      height: 44px;
+      border-radius: 999px;
+      border: 1px solid var(--line-control);
+      background: var(--white);
+      padding: 0 6px 0 9px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      transition: border-color 140ms, box-shadow 140ms;
+    }
+
+    .composer-pill:focus-within {
+      border-color: rgba(0, 153, 247, 0.55);
+      box-shadow: 0 0 0 3px rgba(0, 153, 247, 0.10);
+    }
+
+    .composer-pill input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      font-size: 13.5px;
+      color: var(--ink);
+      padding: 0 5px;
+    }
+
+    .composer-pill input::placeholder { color: var(--ink-3); }
+
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--sky-muted);
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 140ms;
+    }
+
+    .composer-pill.has-text .send-btn {
+      background: var(--sky);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: #17191c;
+      color: var(--white);
+      font-size: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <header class="stage-bar">
+      <h1>AlphaCode · 你的 Alfi（v1 纯对话定稿）</h1>
+      <p>不做右侧画布、不做审批中心与收件箱：无缝融入现有侧栏，整个主区只有居中纯白对话框</p>
+    </header>
+
+    <div class="viewport-host" id="viewport-host">
+      <div class="desktop-app" id="desktop-app">
+        <div class="win-top">
+          <div class="win-top-left">
+            <div class="win-dots"><span></span><span></span><span></span></div>
+            <span>AlphaCode</span>
+          </div>
+          <span style="font-size:11.5px;color:var(--ink-4);">⌘K 搜索</span>
+        </div>
+
+        <div class="app-body">
+          <!-- Existing AlphaCode Sidebar with ONE new pinned entry: 你的 Alfi -->
+          <aside class="sidebar">
+            <div class="side-top">
+              <span class="side-brand">
+                <span class="side-brand-dot">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                </span>
+                AlphaCode
+              </span>
+              <button class="icon-sm" title="搜索历史对话 (⌘K)" data-toast="打开全局秒搜 (⌘K)">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </button>
+            </div>
+
+            <div class="side-scroll">
+              <button class="side-item" data-toast="新建普通项目会话">
+                <span class="side-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  <span class="side-truncate">新聊天</span>
+                </span>
+              </button>
+
+              <button class="side-item active">
+                <span class="side-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#E3ECFB"/><circle cx="9.6" cy="11.4" r="1.2" fill="#1E293B"/><circle cx="14.4" cy="11.4" r="1.2" fill="#1E293B"/></svg>
+                  <span class="side-truncate">你的 Alfi</span>
+                </span>
+              </button>
+
+              <div class="side-label">项目</div>
+              <div class="side-folder">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span>alpha</span>
+              </div>
+              <button class="side-sub" data-toast="切到 alpha 编程会话：调整侧边栏样式">
+                <span class="side-truncate">调整侧边栏样式</span>
+                <span class="quiet-dot"></span>
+              </button>
+              <button class="side-sub" data-toast="切到 alpha 编程会话：登录指数退避重试">
+                <span class="side-truncate">登录指数退避重试</span>
+              </button>
+              <button class="side-sub" data-toast="切到 alpha 编程会话：调研开源 Memory">
+                <span class="side-truncate">调研开源 Memory 方案</span>
+              </button>
+
+              <div class="side-folder" style="margin-top:4px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span>agent-sdk</span>
+              </div>
+              <button class="side-sub" data-toast="切到 agent-sdk 会话">
+                <span class="side-truncate">优化网络重试策略</span>
+              </button>
+
+              <div class="side-label">最近</div>
+              <button class="side-item" data-toast="打开历史会话"><span class="side-truncate">杭州周末行程安排</span></button>
+              <button class="side-item" data-toast="打开历史会话"><span class="side-truncate">汇总本周发版记录</span></button>
+              <button class="side-item" data-toast="打开历史会话"><span class="side-truncate">排查构建缓存变慢</span></button>
+            </div>
+
+            <div class="side-foot">
+              <button class="side-item" data-toast="打开 Skills 市场">
+                <span class="side-item-left">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+                  <span>Skills</span>
+                </span>
+              </button>
+              <button class="side-item" data-toast="打开设置">
+                <span class="side-item-left">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span>设置</span>
+                </span>
+              </button>
+            </div>
+          </aside>
+
+          <!-- Pure Centered Single-Column Alfi Chat -->
+          <main class="chat-stage">
+            <div class="chat-fade-top">
+              <svg width="44" height="40" viewBox="0 0 48 44" fill="none" aria-hidden="true">
+                <defs>
+                  <radialGradient id="alfi-v1" cx="38%" cy="28%" r="70%">
+                    <stop offset="0%" stop-color="#FFFFFF"/>
+                    <stop offset="68%" stop-color="#E7EEF9"/>
+                    <stop offset="100%" stop-color="#D3E2F7"/>
+                  </radialGradient>
+                </defs>
+                <path d="M12 16C12 9.5 16 6 19.5 11.5C22.2 10.5 25.8 10.5 28.5 11.5C32 6 36 9.5 36 16C39.5 19 41 23 40 27.5C38.8 33 32.5 36.5 24 36.5C15.5 36.5 9.2 33 8 27.5C7 23 8.5 19 12 16Z" fill="url(#alfi-v1)"/>
+                <ellipse cx="20.2" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                <ellipse cx="27.8" cy="21.5" rx="1.8" ry="2.2" fill="#1E293B"/>
+                <path d="M22.4 25.4C23.3 26.4 24.7 26.4 25.6 25.4" stroke="#1E293B" stroke-width="1.5" stroke-linecap="round"/>
+                <path d="M16.5 33.8C20.5 35.4 27.5 35.4 31.5 33.8" stroke="#0099F7" stroke-width="3.2" stroke-linecap="round"/>
+              </svg>
+              <span class="alfi-name">alfi</span>
+            </div>
+
+            <div class="chat-scroll" id="chat-scroll">
+              <div class="chat-inner" id="chat-inner">
+                <div class="grp-me">
+                  <div class="b-me">帮我把周末去杭州的高铁和行程理成一页笔记</div>
+                </div>
+                <div class="grp-ai">
+                  <div class="b-ai">好，刚查完班次顺手写好了。</div>
+                  <div class="b-ai">周六 8:30 那班最顺，完整行程存在 <button class="chat-link" data-toast="使用浏览器/系统打开本地文件：杭州周末行程.md">杭州周末行程.md</button>。</div>
+                </div>
+
+                <div class="chat-stamp">今天 21:39</div>
+
+                <div class="grp-me">
+                  <div class="b-me">顺便放后台查下 alpha 为什么最近构建变慢，不用打扰我，好了直接把结论发我</div>
+                </div>
+                <div class="grp-ai">
+                  <div class="b-ai">行，丢后台慢慢排查了。</div>
+                  <div class="b-ai">刚跑完：主要是测试目录被重复扫描拉长了 11 秒，细节我记在 <button class="chat-link" data-toast="打开报告快照：alpha-构建耗时排查.md">alpha-构建耗时排查.md</button> 里了。</div>
+                </div>
+
+                <div class="chat-stamp">23:12</div>
+
+                <div class="grp-me">
+                  <div class="b-me">顺手帮我把这个问题顺便修一下吧</div>
+                </div>
+                <div class="grp-ai">
+                  <div class="b-ai">已经开独立分支改完并跑绿全部测试，构建从 18s 降到 6.4s。</div>
+                  <div class="b-ai">要直接合并到 main 吗？</div>
+                  <div class="confirm-pills" id="confirm-pills">
+                    <button class="c-pill" data-reply="合吧" data-ack="好，已经合回 main 并清理掉临时分支了。">合吧</button>
+                    <button class="c-pill muted" data-reply="先放分支里" data-ack="行，先稳妥留在分支里，你可以去 alpha 项目下随时看。">先放分支里</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="composer-wrap">
+              <form class="composer-pill" id="composer-form">
+                <button type="button" class="icon-sm" title="添加附件或图片" data-toast="选择本地文件或截图发送给 Alfi">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <input id="chat-input" type="text" placeholder="发送消息" autocomplete="off" />
+                <button type="button" class="icon-sm" title="语音输入" data-toast="按住说话直接和 Alfi 聊">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                </button>
+                <button type="submit" class="send-btn" aria-label="发送">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </form>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      const APP_W = 1120;
+      const APP_H = 720;
+      const host = document.getElementById("viewport-host");
+      const app = document.getElementById("desktop-app");
+
+      function rescale() {
+        const w = host.clientWidth;
+        if (!w) return;
+        const s = Math.min(1, w / APP_W);
+        if (s < 0.999) {
+          app.style.width = APP_W + "px";
+          app.style.transform = `scale(${s})`;
+          host.style.height = Math.round(APP_H * s) + "px";
+        } else {
+          app.style.width = "100%";
+          app.style.transform = "none";
+          host.style.height = APP_H + "px";
+        }
+      }
+
+      new ResizeObserver(rescale).observe(host);
+      window.addEventListener("resize", rescale);
+      rescale();
+
+      const toastEl = document.getElementById("toast");
+      let toastTimer = null;
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+      }
+
+      document.addEventListener("click", e => {
+        const t = e.target.closest("[data-toast]");
+        if (t) toast(t.dataset.toast);
+      });
+
+      const scrollEl = document.getElementById("chat-scroll");
+      const innerEl = document.getElementById("chat-inner");
+      const form = document.getElementById("composer-form");
+      const input = document.getElementById("chat-input");
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+
+      function append(me, aiLines) {
+        if (me) {
+          innerEl.insertAdjacentHTML("beforeend", `<div class="grp-me"><div class="b-me">${me.replace(/</g, "&lt;")}</div></div>`);
+        }
+        innerEl.insertAdjacentHTML("beforeend", `<div class="grp-ai">${aiLines.map(l => `<div class="b-ai">${l}</div>`).join("")}</div>`);
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+
+      document.querySelectorAll("[data-reply]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const pills = document.getElementById("confirm-pills");
+          if (pills) pills.remove();
+          append(btn.dataset.reply, [btn.dataset.ack]);
+        });
+      });
+
+      input.addEventListener("input", () => {
+        form.classList.toggle("has-text", input.value.trim().length > 0);
+      });
+
+      form.addEventListener("submit", e => {
+        e.preventDefault();
+        const val = input.value.trim();
+        if (!val) return;
+        input.value = "";
+        form.classList.remove("has-text");
+        append(val, ["收到，我放后台帮你处理，弄完直接告诉你。"]);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1955 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceApp 首页构图白模方案 — A / B / C 并排对比</title>
+  <style>
+    :root {
+      /* Primitive palette */
+      --white: #ffffff;
+      --gray-50: #f7f9fb;
+      --gray-100: #eef2f6;
+      --gray-200: #e2e8f0;
+      --gray-300: #cbd5e1;
+      --gray-500: #5c6b7f;
+      --gray-700: #334155;
+      --gray-900: #0f172a;
+
+      --blue-50: #f0f7ff;
+      --blue-100: #dceeff;
+      --blue-200: #b8dcff;
+      --blue-400: #4da3ff;
+      --blue-600: #0d68e3;
+      --blue-700: #0a54ba;
+
+      /* Semantic tokens */
+      --bg-canvas: var(--white);
+      --bg-subtle: var(--gray-50);
+      --bg-muted: var(--gray-100);
+      --bg-accent-wash: var(--blue-50);
+      --bg-accent-soft: var(--blue-100);
+
+      --border-hairline: var(--gray-200);
+      --border-control: var(--gray-300);
+      --border-accent: var(--blue-200);
+
+      --text-primary: var(--gray-900);
+      --text-secondary: var(--gray-700);
+      --text-muted: var(--gray-500);
+      --text-on-accent: var(--white);
+
+      --accent-solid: var(--blue-600);
+      --accent-solid-hover: var(--blue-700);
+      --accent-ink: var(--blue-600);
+      --accent-wave: var(--blue-400);
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.5;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    /* ============================================================
+       STUDIO SHELL (Comparison Header & 3-Up Stage)
+       ============================================================ */
+    .studio {
+      width: 100%;
+      max-width: 1840px;
+      margin-inline: auto;
+      padding: 20px 24px 48px;
+    }
+
+    .studio-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-block-end: 18px;
+      margin-block-end: 24px;
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .studio-title-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 10px 16px;
+      min-width: 0;
+    }
+
+    .studio-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+    }
+
+    .studio-subtitle {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    .view-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: 9px;
+    }
+
+    .view-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      line-height: 1;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    @media (hover: hover) {
+      .view-btn:hover:not([aria-pressed="true"]) {
+        color: var(--text-primary);
+        background-color: var(--bg-muted);
+      }
+    }
+
+    .view-btn[aria-pressed="true"] {
+      background-color: var(--bg-canvas);
+      color: var(--accent-ink);
+      border-color: var(--border-hairline);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+
+    .view-btn:focus-visible {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 1px;
+    }
+
+    /* Comparison grid: 3 columns side-by-side by default */
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .board-grid[data-mode="single"] {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 1042px;
+      margin-inline: auto;
+    }
+
+    .board-column {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .board-column[hidden] {
+      display: none;
+    }
+
+    .board-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-inline: 2px;
+    }
+
+    .board-meta-left {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .board-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-ink);
+      background-color: var(--bg-accent-wash);
+      border: 1px solid var(--border-accent);
+      border-radius: 4px;
+      padding: 2px 7px;
+      line-height: 1.2;
+      flex-shrink: 0;
+    }
+
+    .board-name {
+      margin: 0;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .board-angle {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+      min-height: 2.9em;
+    }
+
+    @media (min-width: 1320px) {
+      .board-angle {
+        min-height: 1.45em;
+      }
+    }
+
+    .expand-link {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--accent-ink);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      padding: 2px 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    @media (hover: hover) {
+      .expand-link:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+    }
+
+    /* Artboard frame that cleanly scales a true 1040px desktop composition */
+    .artboard-viewport {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px rgba(15, 23, 42, 0.035);
+    }
+
+    .artboard-canvas {
+      width: 1040px;
+      transform-origin: top left;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+    }
+
+    /* ============================================================
+       SHARED WIREFRAME PRIMITIVES (Flat, White-Model, Zero Nesting)
+       ============================================================ */
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 1rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent-ink);
+      flex-shrink: 0;
+    }
+
+    .btn-primary {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background-color: var(--accent-solid);
+      color: var(--text-on-accent);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      line-height: 1;
+      padding: 13px 22px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease;
+    }
+
+    @media (hover: hover) {
+      .btn-primary:hover {
+        background-color: var(--accent-solid-hover);
+      }
+    }
+
+    .btn-secondary {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      border: 1px solid var(--border-control);
+      border-radius: 8px;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      line-height: 1;
+      padding: 13px 22px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    @media (hover: hover) {
+      .btn-secondary:hover {
+        background-color: var(--bg-subtle);
+        border-color: var(--text-muted);
+      }
+    }
+
+    .btn-sm {
+      font-size: 0.875rem;
+      padding: 9px 16px;
+      border-radius: 7px;
+    }
+
+    .nav-link {
+      font-size: 0.875rem;
+      font-weight: 450;
+      color: var(--text-secondary);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    @media (hover: hover) {
+      .nav-link:hover {
+        color: var(--text-primary);
+      }
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--accent-ink);
+      letter-spacing: 0.01em;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background-color: var(--accent-solid);
+      box-shadow: 0 0 0 3px var(--bg-accent-soft);
+      flex-shrink: 0;
+    }
+
+    .wave-bars {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 36px;
+    }
+
+    .wave-bar {
+      width: 3px;
+      border-radius: 99px;
+      background-color: var(--gray-300);
+      transition: height 180ms ease, background-color 180ms ease;
+    }
+
+    .wave-bar.is-active {
+      background-color: var(--accent-solid);
+    }
+
+    .wave-bar.is-soft {
+      background-color: var(--accent-wave);
+    }
+
+    @keyframes wavePulse {
+      0%, 100% { transform: scaleY(1); }
+      50% { transform: scaleY(0.42); }
+    }
+
+    .is-playing .wave-bar.is-active,
+    .is-playing .wave-bar.is-soft {
+      animation: wavePulse 1.1s ease-in-out infinite;
+    }
+
+    .is-playing .wave-bar:nth-child(3n) { animation-delay: 0.15s; }
+    .is-playing .wave-bar:nth-child(4n) { animation-delay: 0.32s; }
+    .is-playing .wave-bar:nth-child(5n) { animation-delay: 0.48s; }
+
+    /* ============================================================
+       PLAN A: 中轴声纹聚焦（居中编辑式 · 实时转写演示视角）
+       ============================================================ */
+    .plan-a {
+      padding: 0 64px 56px;
+    }
+
+    .plan-a .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 76px;
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .plan-a .nav-group {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+    }
+
+    .plan-a .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .plan-a .hero {
+      text-align: center;
+      max-width: 720px;
+      margin: 52px auto 0;
+    }
+
+    .plan-a .hero h1 {
+      margin: 16px 0 0;
+      font-size: 3.25rem;
+      font-weight: 650;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+
+    .plan-a .hero p {
+      margin: 18px auto 0;
+      max-width: 560px;
+      font-size: 1.0625rem;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      text-wrap: pretty;
+    }
+
+    .plan-a .hero-actions {
+      margin-block-start: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .plan-a .hero-metrics {
+      margin-block-start: 34px;
+      display: inline-flex;
+      align-items: center;
+      gap: 28px;
+      padding-block-start: 22px;
+      border-block-start: 1px solid var(--border-hairline);
+    }
+
+    .plan-a .metric-item {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .plan-a .metric-item + .metric-item {
+      padding-inline-start: 28px;
+      border-inline-start: 1px solid var(--border-hairline);
+    }
+
+    .plan-a .metric-val {
+      font-size: 1.125rem;
+      font-weight: 650;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+    }
+
+    .plan-a .metric-label {
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    /* Single flat surface showcase — zero nested cards */
+    .plan-a .stage-surface {
+      margin-block-start: 38px;
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: 14px;
+      padding: 26px 30px;
+    }
+
+    .plan-a .stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-block-end: 20px;
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .plan-a .player-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .plan-a .play-circle {
+      appearance: none;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid var(--border-accent);
+      background-color: var(--bg-accent-wash);
+      color: var(--accent-ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 140ms ease;
+    }
+
+    @media (hover: hover) {
+      .plan-a .play-circle:hover {
+        background-color: var(--bg-accent-soft);
+      }
+    }
+
+    .plan-a .track-title {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-a .track-sub {
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      margin-block-start: 2px;
+    }
+
+    .plan-a .stage-wave-row {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      padding-block: 22px;
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .plan-a .stage-wave-row .wave-bars {
+      flex: 1;
+      height: 44px;
+      justify-content: space-between;
+    }
+
+    .plan-a .stage-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+      gap: 36px;
+      padding-block-start: 24px;
+    }
+
+    .plan-a .transcript-col {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .plan-a .utterance {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr);
+      gap: 12px;
+      align-items: baseline;
+    }
+
+    .plan-a .utterance-time {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .plan-a .utterance-speaker {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-block-end: 4px;
+    }
+
+    .plan-a .utterance-speaker span {
+      font-weight: 400;
+      color: var(--text-muted);
+      margin-inline-start: 6px;
+    }
+
+    .plan-a .utterance-text {
+      margin: 0;
+      font-size: 0.9rem;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+
+    .plan-a .highlight-phrase {
+      background-color: var(--bg-accent-soft);
+      color: var(--text-primary);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    .plan-a .summary-col {
+      border-inline-start: 1px solid var(--border-hairline);
+      padding-inline-start: 32px;
+      min-width: 0;
+    }
+
+    .plan-a .col-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--accent-ink);
+      margin: 0 0 14px;
+    }
+
+    .plan-a .action-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .plan-a .action-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 0.875rem;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .plan-a .action-check {
+      width: 16px;
+      height: 16px;
+      margin-block-start: 2px;
+      color: var(--accent-ink);
+      flex-shrink: 0;
+    }
+
+    .plan-a .pillars {
+      margin-block-start: 42px;
+      padding-block-start: 32px;
+      border-block-start: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 40px;
+    }
+
+    .plan-a .pillar h3 {
+      margin: 14px 0 8px;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-a .pillar p {
+      margin: 0;
+      font-size: 0.875rem;
+      line-height: 1.6;
+      color: var(--text-muted);
+    }
+
+    .plan-a .pillar-icon {
+      color: var(--accent-ink);
+    }
+
+    /* ============================================================
+       PLAN B: 左右黄金分屏（非对称工作台 · 边说边看即时上手视角）
+       ============================================================ */
+    .plan-b {
+      padding: 0 60px 56px;
+    }
+
+    .plan-b .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 76px;
+    }
+
+    .plan-b .top-left {
+      display: flex;
+      align-items: center;
+      gap: 40px;
+    }
+
+    .plan-b .nav-group {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+    }
+
+    .plan-b .top-right {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .plan-b .split-hero {
+      margin-block-start: 36px;
+      display: grid;
+      grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+      gap: 52px;
+      align-items: stretch;
+    }
+
+    .plan-b .hero-copy {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding-block: 12px;
+      min-width: 0;
+    }
+
+    .plan-b .hero-copy h1 {
+      margin: 20px 0 0;
+      font-size: 2.95rem;
+      font-weight: 650;
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+
+    .plan-b .hero-copy .lead {
+      margin: 20px 0 0;
+      font-size: 1rem;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      max-width: 410px;
+    }
+
+    .plan-b .inline-signup {
+      margin-block-start: 32px;
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+      max-width: 420px;
+    }
+
+    .plan-b .email-input {
+      flex: 1;
+      min-width: 0;
+      height: 46px;
+      padding: 0 14px;
+      border: 1px solid var(--border-control);
+      border-radius: 8px;
+      background-color: var(--bg-canvas);
+      font-size: 1rem;
+      color: var(--text-primary);
+    }
+
+    .plan-b .email-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .plan-b .email-input:focus {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: -1px;
+      border-color: var(--accent-solid);
+    }
+
+    .plan-b .signup-note {
+      margin: 12px 0 0;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    .plan-b .trust-row {
+      margin-block-start: 48px;
+      padding-block-start: 22px;
+      border-block-start: 1px solid var(--border-hairline);
+    }
+
+    .plan-b .trust-caption {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin: 0 0 12px;
+    }
+
+    .plan-b .trust-names {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--gray-500);
+    }
+
+    /* Right live workbench slab — one soft sky-gray surface, pure hairlines inside */
+    .plan-b .workbench-slab {
+      background-color: var(--bg-accent-wash);
+      border: 1px solid var(--border-accent);
+      border-radius: 14px;
+      padding: 28px 30px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+
+    .plan-b .wb-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-block-end: 18px;
+      border-block-end: 1px solid var(--border-accent);
+    }
+
+    .plan-b .wb-rec {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-b .wb-meta {
+      font-size: 0.75rem;
+      color: var(--accent-ink);
+    }
+
+    .plan-b .wb-stream {
+      padding-block: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .plan-b .wb-mini-wave {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-block: 12px;
+      border-block-end: 1px solid var(--border-accent);
+    }
+
+    .plan-b .wb-mini-wave .wave-bars {
+      height: 22px;
+      gap: 2.5px;
+      flex: 1;
+    }
+
+    .plan-b .wb-mini-wave .wave-bar {
+      width: 2.5px;
+    }
+
+    .plan-b .wb-mini-caption {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .plan-b .wb-line-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-block-end: 6px;
+    }
+
+    .plan-b .wb-speaker {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-b .wb-time {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .plan-b .wb-text {
+      margin: 0;
+      font-size: 0.9375rem;
+      line-height: 1.65;
+      color: var(--text-secondary);
+    }
+
+    .plan-b .wb-live-text {
+      color: var(--text-primary);
+    }
+
+    .plan-b .typing-caret {
+      display: inline-block;
+      width: 2px;
+      height: 1em;
+      vertical-align: -0.15em;
+      margin-inline-start: 3px;
+      background-color: var(--accent-solid);
+    }
+
+    .plan-b .wb-footer {
+      padding-block-start: 20px;
+      border-block-start: 1px solid var(--border-accent);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .plan-b .wb-extract-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-ink);
+      margin-block-end: 5px;
+    }
+
+    .plan-b .wb-extract-val {
+      font-size: 0.875rem;
+      line-height: 1.45;
+      color: var(--text-primary);
+    }
+
+    .plan-b .stats-band {
+      margin-block-start: 56px;
+      padding-block: 32px;
+      border-block-start: 1px solid var(--border-hairline);
+      border-block-end: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 28px;
+    }
+
+    .plan-b .stat-big {
+      font-size: 2rem;
+      font-weight: 650;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+
+    .plan-b .stat-big span {
+      color: var(--accent-ink);
+    }
+
+    .plan-b .stat-desc {
+      margin-block-start: 8px;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .plan-b .workflow-strip {
+      margin-block-start: 36px;
+      display: grid;
+      grid-template-columns: 180px minmax(0, 1fr);
+      gap: 32px;
+      align-items: start;
+    }
+
+    .plan-b .workflow-title {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      padding-block-start: 3px;
+    }
+
+    .plan-b .workflow-steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 28px;
+    }
+
+    .plan-b .wf-step-num {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-ink);
+      margin-block-end: 6px;
+    }
+
+    .plan-b .wf-step-name {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-block-end: 4px;
+    }
+
+    .plan-b .wf-step-desc {
+      font-size: 0.8125rem;
+      line-height: 1.55;
+      color: var(--text-muted);
+    }
+
+    /* ============================================================
+       PLAN C: 瑞士建筑栅格风（大字压顶 + 全宽 1px 网格 · 多场景专业视角）
+       ============================================================ */
+    .plan-c {
+      padding: 0 56px 52px;
+    }
+
+    .plan-c .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 72px;
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .plan-c .top-meta {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+    }
+
+    .plan-c .ver-tag {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .plan-c .editorial-hero {
+      padding-block: 52px 48px;
+      border-block-end: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+      gap: 48px;
+      align-items: end;
+    }
+
+    .plan-c .editorial-hero h1 {
+      margin: 0;
+      font-size: 3.65rem;
+      font-weight: 650;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+    }
+
+    .plan-c .editorial-hero h1 .blue-accent {
+      color: var(--accent-ink);
+    }
+
+    .plan-c .hero-side {
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      padding-block-end: 4px;
+    }
+
+    .plan-c .hero-side p {
+      margin: 0;
+      font-size: 0.96875rem;
+      line-height: 1.65;
+      color: var(--text-secondary);
+    }
+
+    .plan-c .hero-side-actions {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .plan-c .text-cta {
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--accent-ink);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    @media (hover: hover) {
+      .plan-c .text-cta:hover {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+    }
+
+    /* Architectural 3-column grid divided purely by 1px rules — no cards */
+    .plan-c .arch-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.35fr) minmax(0, 0.78fr);
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    .plan-c .arch-col {
+      padding: 32px 28px;
+      min-width: 0;
+    }
+
+    .plan-c .arch-col:first-child {
+      padding-inline-start: 0;
+    }
+
+    .plan-c .arch-col:last-child {
+      padding-inline-end: 0;
+    }
+
+    .plan-c .arch-col + .arch-col {
+      border-inline-start: 1px solid var(--border-hairline);
+    }
+
+    .plan-c .arch-eyebrow {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin: 0 0 20px;
+    }
+
+    .plan-c .spectrum-box {
+      background-color: var(--bg-accent-wash);
+      border-radius: 6px;
+      padding: 18px 16px;
+      margin-block-end: 22px;
+    }
+
+    .plan-c .spec-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .plan-c .spec-table tr + tr td {
+      border-block-start: 1px solid var(--border-hairline);
+    }
+
+    .plan-c .spec-table td {
+      padding: 10px 0;
+      font-size: 0.8125rem;
+    }
+
+    .plan-c .spec-table td:first-child {
+      color: var(--text-muted);
+    }
+
+    .plan-c .spec-table td:last-child {
+      text-align: end;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* Sample feed rows (flat list with hover highlight) */
+    .plan-c .sample-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .plan-c .sample-row {
+      appearance: none;
+      width: 100%;
+      text-align: start;
+      border: none;
+      border-block-start: 1px solid var(--border-hairline);
+      background: transparent;
+      padding: 14px 14px;
+      margin-inline: -14px;
+      cursor: pointer;
+      border-radius: 6px;
+      transition: background-color 140ms ease;
+    }
+
+    .plan-c .sample-row:first-child {
+      border-block-start: none;
+    }
+
+    .plan-c .sample-row[aria-current="true"] {
+      background-color: var(--bg-accent-wash);
+      border-block-start-color: transparent;
+    }
+
+    .plan-c .sample-row[aria-current="true"] + .sample-row {
+      border-block-start-color: transparent;
+    }
+
+    @media (hover: hover) {
+      .plan-c .sample-row:hover:not([aria-current="true"]) {
+        background-color: var(--bg-subtle);
+      }
+    }
+
+    .plan-c .sample-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .plan-c .sample-name {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-c .sample-dur {
+      font-size: 0.75rem;
+      color: var(--accent-ink);
+    }
+
+    .plan-c .sample-excerpt {
+      margin: 6px 0 0;
+      font-size: 0.8125rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .plan-c .sample-meta {
+      margin-block-start: 8px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    /* Right column: platform & quick entry */
+    .plan-c .client-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-block-end: 26px;
+    }
+
+    .plan-c .client-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-block-end: 12px;
+      border-block-end: 1px solid var(--border-hairline);
+      font-size: 0.875rem;
+    }
+
+    .plan-c .client-row strong {
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-c .client-row span {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .plan-c .quick-note {
+      font-size: 0.8125rem;
+      line-height: 1.6;
+      color: var(--text-muted);
+      margin: 0 0 18px;
+    }
+
+    .plan-c .index-footer {
+      padding-block-start: 28px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    .plan-c .idx-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .plan-c .idx-num {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-ink);
+    }
+
+    .plan-c .idx-title {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .plan-c .idx-sub {
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    /* Responsive tweaks for narrower viewports while keeping 3-up side-by-side */
+    @media (max-width: 900px) {
+      .studio {
+        padding: 12px 12px 28px;
+      }
+      .studio-bar {
+        margin-block-end: 16px;
+        padding-block-end: 12px;
+      }
+      .board-grid {
+        gap: 12px;
+      }
+      .board-meta {
+        flex-direction: column;
+        gap: 4px;
+      }
+      .board-angle {
+        font-size: 0.75rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="studio">
+    <header class="studio-bar">
+      <div class="studio-title-group">
+        <h1 class="studio-title">VoiceApp 首页构图白模 · 三方案并排</h1>
+        <p class="studio-subtitle">干净白底 + 浅灰 + 清透蓝 · 零卡片套卡片 · 可点击单版放大精看</p>
+      </div>
+      <div class="view-switcher" role="group" aria-label="视图切换">
+        <button type="button" class="view-btn" data-view="compare" aria-pressed="true">并排对比 A / B / C</button>
+        <button type="button" class="view-btn" data-view="A" aria-pressed="false">精看方案 A</button>
+        <button type="button" class="view-btn" data-view="B" aria-pressed="false">精看方案 B</button>
+        <button type="button" class="view-btn" data-view="C" aria-pressed="false">精看方案 C</button>
+      </div>
+    </header>
+
+    <section class="board-grid" id="boardGrid" data-mode="compare" aria-label="三套构图方案对比">
+
+      <!-- ==================== 方案 A ==================== -->
+      <article class="board-column" data-plan="A">
+        <div class="board-meta">
+          <div class="board-meta-left">
+            <span class="board-tag">方案 A</span>
+            <h2 class="board-name">中轴声纹聚焦</h2>
+          </div>
+          <button type="button" class="expand-link" data-focus="A">展开全宽 →</button>
+        </div>
+        <p class="board-angle">居中编辑式 · 一句话确立价值，再用整幅声波转写舞台承接视线</p>
+
+        <div class="artboard-viewport">
+          <div class="artboard-canvas plan-a">
+            <header class="topbar">
+              <a class="brand-mark" href="#a" onclick="return false;">
+                <span class="brand-icon" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                    <line x1="4" y1="10" x2="4" y2="14" />
+                    <line x1="8.5" y1="6" x2="8.5" y2="18" />
+                    <line x1="13" y1="3.5" x2="13" y2="20.5" />
+                    <line x1="17.5" y1="7.5" x2="17.5" y2="16.5" />
+                    <line x1="21" y1="10.5" x2="21" y2="13.5" />
+                  </svg>
+                </span>
+                VoiceApp
+              </a>
+              <nav class="nav-group" aria-label="方案 A 导航">
+                <a class="nav-link" href="#a" onclick="return false;">核心引擎</a>
+                <a class="nav-link" href="#a" onclick="return false;">使用场景</a>
+                <a class="nav-link" href="#a" onclick="return false;">安全与隐私</a>
+                <a class="nav-link" href="#a" onclick="return false;">定价</a>
+              </nav>
+              <div class="nav-actions">
+                <a class="nav-link" href="#a" onclick="return false;">登录</a>
+                <button type="button" class="btn-primary btn-sm">免费开始</button>
+              </div>
+            </header>
+
+            <section class="hero">
+              <div class="kicker">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span>新一代流式声学引擎 · 中英混说零卡顿</span>
+              </div>
+              <h1>说话即成稿，思考不被打断</h1>
+              <p>打开即录，毫秒级输出带说话人区分的精准文稿与行动摘要。把会议、访谈与突发灵感直接变成干净的结构化笔记。</p>
+              <div class="hero-actions">
+                <button type="button" class="btn-primary">立即在线试说</button>
+                <button type="button" class="btn-secondary">预约团队演示</button>
+              </div>
+              <div class="hero-metrics">
+                <div class="metric-item">
+                  <span class="metric-val num">140 ms</span>
+                  <span class="metric-label">端到端首字延迟</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-val num">99.4%</span>
+                  <span class="metric-label">中英混说准确率</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-val num">42 种</span>
+                  <span class="metric-label">支持语言与方言</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="stage-surface" id="planAStage">
+              <div class="stage-head">
+                <div class="player-left">
+                  <button type="button" class="play-circle" id="playToggleA" aria-label="切换播放演示">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="margin-inline-start: 2px;">
+                      <polygon points="3,2 14,8 3,14" />
+                    </svg>
+                  </button>
+                  <div>
+                    <div class="track-title">Q4 移动端交互评审 · 现场录音.m4a</div>
+                    <div class="track-sub">自动降噪已开启 · 识别 2 位说话人 · 中 / EN 自动切换</div>
+                  </div>
+                </div>
+                <div class="mono" style="font-size: 0.8125rem; color: var(--accent-ink);">01:18 / 04:32</div>
+              </div>
+
+              <div class="stage-wave-row">
+                <div class="wave-bars" id="waveA" aria-hidden="true"></div>
+              </div>
+
+              <div class="stage-body">
+                <div class="transcript-col">
+                  <div class="utterance">
+                    <span class="utterance-time mono">00:12</span>
+                    <div>
+                      <div class="utterance-speaker">林致远 <span>产品负责人</span></div>
+                      <p class="utterance-text">这版首页我们把多余的嵌套模块都拿掉，用户点进来三秒内就能直接试说，<span class="highlight-phrase">录音和转写放到同一个平面上</span>，不要弹层打断。</p>
+                    </div>
+                  </div>
+                  <div class="utterance">
+                    <span class="utterance-time mono">00:38</span>
+                    <div>
+                      <div class="utterance-speaker">陈思语 <span>设计总监</span></div>
+                      <p class="utterance-text">同意，视觉上保持白底和轻浅灰的呼吸感，重点状态只用一抹清透蓝去引导。明天中午前我把声波交互的动效参数同步给研发。</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="summary-col">
+                  <h3 class="col-label">自动提炼 · 行动项</h3>
+                  <ul class="action-list">
+                    <li>
+                      <svg class="action-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+                      <span><strong>首屏去嵌套：</strong>录音与转写合并至同一平面，移除二次弹窗</span>
+                    </li>
+                    <li>
+                      <svg class="action-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+                      <span><strong>动效交付：</strong>陈思语于周四 12:00 前提交声波过渡参数</span>
+                    </li>
+                    <li>
+                      <svg class="action-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+                      <span><strong>弱网验证：</strong>下周初完成地铁与高铁场景流式断句压测</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </section>
+
+            <section class="pillars">
+              <div class="pillar">
+                <svg class="pillar-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
+                <h3>环境人声分离</h3>
+                <p>咖啡馆、会议室混响与键盘敲击实时滤除，近场与远场人声保持同样清晰度。</p>
+              </div>
+              <div class="pillar">
+                <svg class="pillar-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+                <h3>说话人自动聚类</h3>
+                <p>多人圆桌无需提前录入声纹，自动区分角色并持续沿用整场称呼。</p>
+              </div>
+              <div class="pillar">
+                <svg class="pillar-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+                <h3>端侧优先，默认加密</h3>
+                <p>支持本地离线模型运行，云端同步全程采用零知识加密，录音默认不用于训练。</p>
+              </div>
+            </section>
+          </div>
+        </div>
+      </article>
+
+      <!-- ==================== 方案 B ==================== -->
+      <article class="board-column" data-plan="B">
+        <div class="board-meta">
+          <div class="board-meta-left">
+            <span class="board-tag">方案 B</span>
+            <h2 class="board-name">左右黄金分屏</h2>
+          </div>
+          <button type="button" class="expand-link" data-focus="B">展开全宽 →</button>
+        </div>
+        <p class="board-angle">非对称工作台 · 左侧邮箱即时开箱，右侧首屏直出实时转写画面</p>
+
+        <div class="artboard-viewport">
+          <div class="artboard-canvas plan-b">
+            <header class="topbar">
+              <div class="top-left">
+                <a class="brand-mark" href="#b" onclick="return false;">
+                  <span class="brand-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <line x1="9" y1="9.5" x2="9" y2="14.5" />
+                      <line x1="12" y1="7" x2="12" y2="17" />
+                      <line x1="15" y1="10" x2="15" y2="14" />
+                    </svg>
+                  </span>
+                  VoiceApp
+                </a>
+                <nav class="nav-group" aria-label="方案 B 导航">
+                  <a class="nav-link" href="#b" onclick="return false;">产品能力</a>
+                  <a class="nav-link" href="#b" onclick="return false;">桌面端</a>
+                  <a class="nav-link" href="#b" onclick="return false;">企业方案</a>
+                  <a class="nav-link" href="#b" onclick="return false;">更新日志</a>
+                </nav>
+              </div>
+              <div class="top-right">
+                <a class="nav-link" href="#b" onclick="return false;">定价</a>
+                <button type="button" class="btn-secondary btn-sm">登录账号</button>
+              </div>
+            </header>
+
+            <section class="split-hero">
+              <div class="hero-copy">
+                <div>
+                  <div class="kicker">
+                    <span class="live-dot" aria-hidden="true"></span>
+                    <span>VoiceApp 3.2 · 端侧实时引擎现已开放</span>
+                  </div>
+                  <h1>把每一段对话，沉淀为可检索的知识</h1>
+                  <p class="lead">告别反复回听录音。VoiceApp 在你说话的同时完成降噪、分段、摘要与待办提取，让团队沟通直接落到文档里。</p>
+
+                  <form class="inline-signup" onsubmit="return false;">
+                    <input class="email-input" type="email" placeholder="输入工作邮箱，立即开启…" aria-label="工作邮箱" />
+                    <button type="submit" class="btn-primary">免费试用</button>
+                  </form>
+                  <p class="signup-note">无需绑定信用卡 · 每月赠送 <span class="num">300</span> 分钟高清转写额度</p>
+                </div>
+
+                <div class="trust-row">
+                  <p class="trust-caption">超过 12,400 支产品、研究与咨询团队每日使用</p>
+                  <div class="trust-names">
+                    <span>星澜设计</span>
+                    <span>北辰实验室</span>
+                    <span>云栖医疗</span>
+                    <span>知行律所</span>
+                  </div>
+                </div>
+              </div>
+
+              <aside class="workbench-slab" aria-label="实时语音工作台预览">
+                <div class="wb-status">
+                  <div class="wb-rec">
+                    <span class="live-dot" aria-hidden="true"></span>
+                    <span>正在实时转写 · <span class="mono">00:42</span></span>
+                  </div>
+                  <span class="wb-meta mono">48 kHz · 降噪强</span>
+                </div>
+
+                <div class="wb-mini-wave">
+                  <div class="wave-bars is-playing" id="waveB" aria-hidden="true"></div>
+                  <span class="wb-mini-caption mono">SNR +18.2 dB</span>
+                </div>
+
+                <div class="wb-stream">
+                  <div>
+                    <div class="wb-line-head">
+                      <span class="wb-speaker">周明轩 · 架构师</span>
+                      <span class="wb-time mono">00:14</span>
+                    </div>
+                    <p class="wb-text">端侧量化模型已经压缩到 380 MB，在轻薄本上连续录两小时，风扇几乎不转，CPU 占用稳定在 9% 以下。</p>
+                  </div>
+
+                  <div>
+                    <div class="wb-line-head">
+                      <span class="wb-speaker">许嘉宁 · 客户成功</span>
+                      <span class="wb-time mono">00:29</span>
+                    </div>
+                    <p class="wb-text wb-live-text">太好了，客户最关心的就是弱网稳定性。我们把核心延迟再压低 30%，优先保证跨国连线时的流式字幕不断句<span class="typing-caret" aria-hidden="true"></span></p>
+                  </div>
+                </div>
+
+                <div class="wb-footer">
+                  <div>
+                    <div class="wb-extract-label">实时识别决议</div>
+                    <div class="wb-extract-val">下周二 14:00 发布 iOS &amp; macOS 3.2 内测版</div>
+                  </div>
+                  <div>
+                    <div class="wb-extract-label">关联词条与责任人</div>
+                    <div class="wb-extract-val">端侧量化 · 弱网字幕 · 周明轩</div>
+                  </div>
+                </div>
+              </aside>
+            </section>
+
+            <section class="stats-band" aria-label="关键运行数据">
+              <div>
+                <div class="stat-big num">480万<span>+</span></div>
+                <div class="stat-desc">累计稳定处理音频小时数</div>
+              </div>
+              <div>
+                <div class="stat-big num">0.14<span>s</span></div>
+                <div class="stat-desc">流式语音首字上屏平均延迟</div>
+              </div>
+              <div>
+                <div class="stat-big num">99.4<span>%</span></div>
+                <div class="stat-desc">中英专业术语混合识别率</div>
+              </div>
+              <div>
+                <div class="stat-big mono">AES-256</div>
+                <div class="stat-desc">全链路传输与静态存储加密</div>
+              </div>
+            </section>
+
+            <section class="workflow-strip">
+              <div class="workflow-title">三步完成声音整理</div>
+              <div class="workflow-steps">
+                <div>
+                  <div class="wf-step-num mono">01 / CAPTURE</div>
+                  <div class="wf-step-name">一键收音或导入</div>
+                  <div class="wf-step-desc">支持系统内录、麦克风直录，及 2 小时内大文件秒级导入。</div>
+                </div>
+                <div>
+                  <div class="wf-step-num mono">02 / STRUCTURE</div>
+                  <div class="wf-step-name">自动成章与标重点</div>
+                  <div class="wf-step-desc">按语义切分章节，保留时间戳，点击任意句子立即回听原声。</div>
+                </div>
+                <div>
+                  <div class="wf-step-num mono">03 / SYNC</div>
+                  <div class="wf-step-name">直达你的文档库</div>
+                  <div class="wf-step-desc">一键导出 Markdown 或同步至飞书、Notion 与 Linear 待办。</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </article>
+
+      <!-- ==================== 方案 C ==================== -->
+      <article class="board-column" data-plan="C">
+        <div class="board-meta">
+          <div class="board-meta-left">
+            <span class="board-tag">方案 C</span>
+            <h2 class="board-name">瑞士建筑栅格</h2>
+          </div>
+          <button type="button" class="expand-link" data-focus="C">展开全宽 →</button>
+        </div>
+        <p class="board-angle">杂志大字压顶 + 1px 建筑细线分栏 · 突出声学实测与多场景样本</p>
+
+        <div class="artboard-viewport">
+          <div class="artboard-canvas plan-c">
+            <header class="topbar">
+              <a class="brand-mark" href="#c" onclick="return false;">
+                <span class="brand-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                    <path d="M3 12h3l2.5-7 4 14 2.5-7H21" />
+                  </svg>
+                </span>
+                VoiceApp
+              </a>
+              <div class="top-meta">
+                <span class="ver-tag mono">ENGINE v3.2 / ZH-EN</span>
+                <a class="nav-link" href="#c" onclick="return false;">文档</a>
+                <a class="nav-link" href="#c" onclick="return false;">企业版</a>
+                <a class="nav-link" href="#c" onclick="return false;">登录</a>
+                <button type="button" class="btn-primary btn-sm" style="border-radius: 5px;">立即体验</button>
+              </div>
+            </header>
+
+            <section class="editorial-hero">
+              <h1>让声音，成为你的<br /><span class="blue-accent">第一输入法。</span></h1>
+              <div class="hero-side">
+                <p>面向研究者、产品团队与内容创作者的极简语音工作空间。没有冗杂按钮，只有精准的声学识别与随时可回溯的清晰文字。</p>
+                <div class="hero-side-actions">
+                  <button type="button" class="btn-primary" style="border-radius: 5px;">免费创建工作区</button>
+                  <a class="text-cta" href="#c" onclick="return false;">试听 30 秒样本 →</a>
+                </div>
+              </div>
+            </section>
+
+            <section class="arch-grid" aria-label="声学能力、样本与下载三栏栅格">
+              <!-- Col 1: Acoustic specs -->
+              <div class="arch-col">
+                <h3 class="arch-eyebrow">01 / 声学实测指标</h3>
+                <div class="spectrum-box" aria-hidden="true">
+                  <svg viewBox="0 0 260 68" width="100%" height="68" fill="none">
+                    <path d="M2 54 C24 52, 34 22, 54 24 C74 26, 82 48, 102 40 C122 32, 134 8, 154 12 C174 16, 186 46, 206 38 C226 30, 238 48, 258 46" stroke="#0d68e3" stroke-width="2" stroke-linecap="round" />
+                    <path d="M2 54 C24 52, 34 22, 54 24 C74 26, 82 48, 102 40 C122 32, 134 8, 154 12 C174 16, 186 46, 206 38 C226 30, 238 48, 258 46 L258 66 L2 66 Z" fill="#0d68e3" fill-opacity="0.09" />
+                    <line x1="2" y1="60" x2="258" y2="60" stroke="#b8dcff" stroke-width="1" stroke-dasharray="3 3" />
+                  </svg>
+                </div>
+                <table class="spec-table">
+                  <tbody>
+                    <tr>
+                      <td>实时首字延迟</td>
+                      <td class="mono">140 ms</td>
+                    </tr>
+                    <tr>
+                      <td>中文词错误率 (WER)</td>
+                      <td class="mono">1.8%</td>
+                    </tr>
+                    <tr>
+                      <td>人声信噪比增益</td>
+                      <td class="mono">+18.4 dB</td>
+                    </tr>
+                    <tr>
+                      <td>音频采样规格</td>
+                      <td class="mono">48 kHz / 24-bit</td>
+                    </tr>
+                    <tr>
+                      <td>端侧离线加速</td>
+                      <td>Apple Silicon / NPU</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Col 2: Interactive realistic voice samples -->
+              <div class="arch-col">
+                <h3 class="arch-eyebrow">02 / 真实语音记录样本</h3>
+                <div class="sample-list" id="sampleListC">
+                  <button type="button" class="sample-row" aria-current="true">
+                    <div class="sample-top">
+                      <span class="sample-name">09:30 产品周会速记</span>
+                      <span class="sample-dur mono">28:14 · 4 人</span>
+                    </div>
+                    <p class="sample-excerpt">“下个迭代先把语音检索的响应做到 100 毫秒内，所有历史会议按议题自动归档，不用手工建文件夹。”</p>
+                    <div class="sample-meta">已提炼 4 条决议 · 自动同步至 Notion</div>
+                  </button>
+
+                  <button type="button" class="sample-row" aria-current="false">
+                    <div class="sample-top">
+                      <span class="sample-name">14:15 用户深访 · 深圳南山</span>
+                      <span class="sample-dur mono">46:05 · 2 人</span>
+                    </div>
+                    <p class="sample-excerpt">“我在通勤路上经常口述文章提纲，最怕识别错英文术语，现在中英混说几乎不用二次校对。”</p>
+                    <div class="sample-meta">原声高精度对齐 · 标记 7 处高光金句</div>
+                  </button>
+
+                  <button type="button" class="sample-row" aria-current="false">
+                    <div class="sample-top">
+                      <span class="sample-name">21:04 晚间灵感口述</span>
+                      <span class="sample-dur mono">03:42 · 1 人</span>
+                    </div>
+                    <p class="sample-excerpt">“关于极简白模页面的排版原则：用留白和细线建立秩序，克制颜色，把注意力完全还给声音内容本身。”</p>
+                    <div class="sample-meta">已去除口癖与停顿 · 生成纯净书面稿</div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Col 3: Multi-platform quick start -->
+              <div class="arch-col">
+                <h3 class="arch-eyebrow">03 / 全端即时接入</h3>
+                <p class="quick-note">打开浏览器即可开始录音，或安装原生客户端以启用全局快捷键与系统内录。</p>
+                <div class="client-list">
+                  <div class="client-row">
+                    <strong>macOS</strong>
+                    <span class="mono">v3.2 · Apple / Intel</span>
+                  </div>
+                  <div class="client-row">
+                    <strong>iOS &amp; Watch</strong>
+                    <span class="mono">锁屏一键起录</span>
+                  </div>
+                  <div class="client-row">
+                    <strong>Windows</strong>
+                    <span class="mono">Win 11 · 系统内录</span>
+                  </div>
+                  <div class="client-row">
+                    <strong>Web 录音棚</strong>
+                    <span class="mono">免安装 · 扫码登录</span>
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary btn-sm" style="width: 100%; border-radius: 5px;">下载桌面客户端</button>
+              </div>
+            </section>
+
+            <footer class="index-footer" aria-label="核心使用场景索引">
+              <div class="idx-item">
+                <span class="idx-num mono">01</span>
+                <span class="idx-title">会议纪要</span>
+                <span class="idx-sub">会后 10 秒生成决议与分工</span>
+              </div>
+              <div class="idx-item">
+                <span class="idx-num mono">02</span>
+                <span class="idx-title">采访整理</span>
+                <span class="idx-sub">逐字稿与音频毫秒级联动</span>
+              </div>
+              <div class="idx-item">
+                <span class="idx-num mono">03</span>
+                <span class="idx-title">灵感备忘</span>
+                <span class="idx-sub">口语自动润色为清晰段落</span>
+              </div>
+              <div class="idx-item">
+                <span class="idx-num mono">04</span>
+                <span class="idx-title">播客字幕</span>
+                <span class="idx-sub">一键导出 SRT 与双语时间轴</span>
+              </div>
+            </footer>
+          </div>
+        </div>
+      </article>
+
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      // 1. Build crisp realistic waveform bars for Plan A
+      const waveA = document.getElementById('waveA');
+      if (waveA) {
+        const heights = [
+          10, 16, 28, 22, 36, 42, 30, 18, 26, 38, 44, 34, 20, 14, 24, 34,
+          40, 28, 22, 36, 42, 32, 26, 18, 30, 38, 24, 16, 20, 32, 28, 18,
+          14, 26, 34, 22, 16, 12, 20, 28, 22, 14, 18, 24, 16, 12, 14, 10
+        ];
+        heights.forEach((h, i) => {
+          const bar = document.createElement('span');
+          bar.className = 'wave-bar' + (i < 16 ? ' is-active' : i < 24 ? ' is-soft' : '');
+          bar.style.height = h + 'px';
+          waveA.appendChild(bar);
+        });
+      }
+
+      // Live mini waveform in Plan B
+      const waveB = document.getElementById('waveB');
+      if (waveB) {
+        const heightsB = [
+          6, 10, 16, 12, 20, 14, 8, 18, 22, 15, 10, 16, 19, 11, 7, 14,
+          18, 12, 9, 15, 20, 14, 10, 8, 13, 17, 11, 7, 9, 12, 8, 6
+        ];
+        heightsB.forEach((h, i) => {
+          const bar = document.createElement('span');
+          bar.className = 'wave-bar' + (i < 22 ? ' is-active' : ' is-soft');
+          bar.style.height = h + 'px';
+          waveB.appendChild(bar);
+        });
+      }
+
+      // Play/pause toggle in Plan A
+      const playToggleA = document.getElementById('playToggleA');
+      const stageA = document.getElementById('planAStage');
+      if (playToggleA && stageA) {
+        playToggleA.addEventListener('click', () => {
+          const playing = stageA.classList.toggle('is-playing');
+          playToggleA.innerHTML = playing
+            ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2.5" width="3.5" height="11" rx="0.8"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="0.8"/></svg>'
+            : '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="margin-inline-start: 2px;"><polygon points="3,2 14,8 3,14" /></svg>';
+        });
+      }
+
+      // Interactive sample row selection in Plan C
+      const sampleRows = document.querySelectorAll('#sampleListC .sample-row');
+      sampleRows.forEach((row) => {
+        row.addEventListener('click', () => {
+          sampleRows.forEach((r) => r.setAttribute('aria-current', 'false'));
+          row.setAttribute('aria-current', 'true');
+        });
+      });
+
+      // 2. Crisp artboard scaling so 1040px desktop compositions fit any column width cleanly
+      const ARTBOARD_WIDTH = 1040;
+      const viewports = Array.from(document.querySelectorAll('.artboard-viewport'));
+
+      function layoutArtboards() {
+        viewports.forEach((vp) => {
+          const col = vp.closest('.board-column');
+          if (col && col.hidden) return;
+          const canvas = vp.querySelector('.artboard-canvas');
+          if (!canvas) return;
+          const available = vp.clientWidth;
+          if (!available) return;
+          const scale = Math.min(1, available / ARTBOARD_WIDTH);
+          canvas.style.transform = 'scale(' + scale + ')';
+          const naturalHeight = canvas.scrollHeight;
+          vp.style.height = Math.ceil(naturalHeight * scale) + 'px';
+        });
+      }
+
+      // 3. View switcher (Compare A/B/C side-by-side vs Single full-width inspection)
+      const boardGrid = document.getElementById('boardGrid');
+      const viewBtns = Array.from(document.querySelectorAll('.view-btn'));
+      const columns = Array.from(document.querySelectorAll('.board-column'));
+      const expandLinks = Array.from(document.querySelectorAll('.expand-link'));
+
+      function setView(mode) {
+        viewBtns.forEach((b) => {
+          b.setAttribute('aria-pressed', String(b.dataset.view === mode));
+        });
+
+        if (mode === 'compare') {
+          boardGrid.dataset.mode = 'compare';
+          columns.forEach((c) => {
+            c.hidden = false;
+            const link = c.querySelector('.expand-link');
+            if (link) link.textContent = '展开全宽 →';
+          });
+        } else {
+          boardGrid.dataset.mode = 'single';
+          columns.forEach((c) => {
+            const match = c.dataset.plan === mode;
+            c.hidden = !match;
+            const link = c.querySelector('.expand-link');
+            if (link) link.textContent = '← 返回三版并排';
+          });
+        }
+        requestAnimationFrame(layoutArtboards);
+      }
+
+      viewBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setView(btn.dataset.view));
+      });
+
+      expandLinks.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (boardGrid.dataset.mode === 'single') {
+            setView('compare');
+          } else {
+            setView(btn.dataset.focus);
+          }
+        });
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(layoutArtboards);
+        viewports.forEach((vp) => ro.observe(vp));
+      }
+      window.addEventListener('resize', layoutArtboards);
+      layoutArtboards();
+    })();
+  </script>
+</body>
+</html>
