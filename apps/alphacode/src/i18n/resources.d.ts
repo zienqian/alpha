@@ -546,6 +546,16 @@ export default interface Resources {
       "skill": "Read skill: {{target}}",
       "subagent": "Delegate task: {{target}}"
     },
+    "diff": {
+      "edits_one": "{{count}} edit",
+      "edits_other": "{{count}} edits",
+      "strategy": {
+        "crlf": "CRLF-matched",
+        "indent-flexible": "Indentation-matched",
+        "line-trimmed": "Whitespace-matched",
+        "mixed": "Adaptive match"
+      }
+    },
     "exit": "Exit code {{code}}",
     "failedExit": "Failed (exit code {{code}})",
     "incomplete": "Output incomplete",

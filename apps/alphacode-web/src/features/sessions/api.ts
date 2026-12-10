@@ -120,6 +120,22 @@ export interface ProjectInfo {
   defaultContext?: ContextUsage;
 }
 
+export type ToolEditMatchStrategy = "exact" | "crlf" | "line-trimmed" | "indent-flexible" | "mixed";
+
+export interface ToolDiffLine {
+  kind: "add" | "remove" | "context";
+  text: string;
+}
+
+export interface ToolDiffPreview {
+  lines: readonly ToolDiffLine[];
+  added: number;
+  removed: number;
+  truncated?: boolean;
+  edits?: number;
+  matchStrategy?: ToolEditMatchStrategy;
+}
+
 export interface ToolSubagentSummary {
   profile: "explore" | "general";
   status?: string;
@@ -149,6 +165,7 @@ export interface ToolRecord {
   omittedLines?: number;
   truncated?: boolean;
   outputIncomplete?: boolean;
+  diff?: ToolDiffPreview;
   subagent?: ToolSubagentSummary;
 }
 

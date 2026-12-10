@@ -3,9 +3,16 @@ import { useTranslation } from "../../i18n/react";
 import type { Translate } from "../../i18n/instance";
 import { presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "../../i18n/presentation";
 import { bold, fg, StyledText } from "@opentui/core";
-import type { ToolRecord } from "@alpha/alphacode-app-server/contracts";
+import type { ToolEditMatchStrategy, ToolRecord } from "@alpha/alphacode-app-server/contracts";
 import { colors } from "../theme";
 import { formatDuration } from "../duration";
+
+const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">, "tools:diff.strategy.crlf" | "tools:diff.strategy.line-trimmed" | "tools:diff.strategy.indent-flexible" | "tools:diff.strategy.mixed">> = {
+  crlf: "tools:diff.strategy.crlf",
+  "line-trimmed": "tools:diff.strategy.line-trimmed",
+  "indent-flexible": "tools:diff.strategy.indent-flexible",
+  mixed: "tools:diff.strategy.mixed",
+};
 
 export function toolVerb(t: Translate, tool: ToolRecord): string {
   switch (tool.status) {
@@ -31,7 +38,15 @@ export const ToolRecordView = memo(function ToolRecordView(props: { tool: ToolRe
     ? formatDuration(subagent.durationMs)
     : props.tool.startedAt !== undefined && props.tool.finishedAt !== undefined
       ? formatDuration(props.tool.finishedAt - props.tool.startedAt) : undefined;
-  const diffSummary = diff ? `+${diff.added} -${diff.removed}` : undefined;
+  const diffSummary = diff
+    ? [
+      diff.edits && diff.edits > 1 ? t("tools:diff.edits", { count: diff.edits }) : undefined,
+      `+${diff.added} -${diff.removed}`,
+    ].filter(Boolean).join(" · ")
+    : undefined;
+  const strategyLabel = diff?.matchStrategy && diff.matchStrategy !== "exact"
+    ? t(matchStrategyKeys[diff.matchStrategy])
+    : undefined;
   const profileLabel = subagent
     ? t(subagent.profile === "general" ? "tools:subagent.general" : "tools:subagent.explore")
     : undefined;
@@ -59,6 +74,7 @@ export const ToolRecordView = memo(function ToolRecordView(props: { tool: ToolRe
     subagent && subagent.filesChanged ? t("tools:subagent.files", { count: subagent.filesChanged }) : undefined,
     subagent && subagent.totalTokens ? t("tools:subagent.tokens", { value: formatTokens(subagent.totalTokens) }) : undefined,
     subagent && subagent.status === "limited" ? t("tools:subagent.limited") : undefined,
+    strategyLabel,
     duration,
     props.tool.output && !diff && !subagent ? t("tools:preview") : undefined,
     props.tool.truncated || diff?.truncated ? t("tools:truncated") : undefined,

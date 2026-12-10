@@ -134,3 +134,62 @@ test("a model description is visible before execution and survives a failed comm
     } finally { await restored.close(); }
   } finally { await app.dispose(); }
 });
+
+test("edit_file tool records build multi-hunk diffs, track matchStrategy, and format structured failures", () => {
+  const multi = createToolRecord("assistant", {
+    id: "edit-multi",
+    name: "edit_file",
+    arguments: {
+      path: "src/app.ts",
+      edits: [
+        { oldText: "import { a } from './a';", newText: "import { b } from './b';" },
+        { oldText: "return a();\n}", newText: "const next = b();\nreturn next;\n}" },
+      ],
+    },
+  });
+  expect(multi.diff).toBeDefined();
+  expect(multi.diff?.edits).toBe(2);
+  expect(multi.diff?.added).toBe(3);
+  expect(multi.diff?.removed).toBe(2);
+  expect(multi.diff?.lines.some(line => line.kind === "context" && line.text === "…")).toBe(true);
+
+  const succeeded = completeToolRecord(multi, {
+    execution: "succeeded",
+    content: JSON.stringify({
+      ok: true,
+      data: { path: "src/app.ts", changed: true, editsApplied: 2, replacements: 2, matchStrategy: "indent-flexible" },
+    }),
+  });
+  expect(succeeded.status).toBe("succeeded");
+  expect(succeeded.summaryCode).toBe("FILE_UPDATED");
+  expect(succeeded.diff?.edits).toBe(2);
+  expect(succeeded.diff?.matchStrategy).toBe("indent-flexible");
+
+  const failedUnique = completeToolRecord(multi, {
+    execution: "succeeded",
+    content: JSON.stringify({
+      ok: false,
+      code: "TEXT_NOT_UNIQUE",
+      detail: { editIndex: 1, editsTotal: 2, matchCount: 3, lineNumbers: [10, 24, 38], hint: "Include more surrounding lines." },
+    }),
+  });
+  expect(failedUnique.status).toBe("failed");
+  expect(failedUnique.errorCode).toBe("TEXT_NOT_UNIQUE");
+  expect(failedUnique.output).toContain("Edit #2/2");
+  expect(failedUnique.output).toContain("Matched 3 times (lines 10, 24, 38)");
+
+  const failedNotFound = completeToolRecord(multi, {
+    execution: "succeeded",
+    content: JSON.stringify({
+      ok: false,
+      code: "TEXT_NOT_FOUND",
+      detail: {
+        nearestMatches: [{ startLine: 14, endLine: 16, score: 0.78, preview: "export function compute()" }],
+        hint: "Re-read around line 14.",
+      },
+    }),
+  });
+  expect(failedNotFound.status).toBe("failed");
+  expect(failedNotFound.output).toContain("Nearest lines 14-16 (78%): export function compute()");
+  expect(failedNotFound.output).toContain("Re-read around line 14.");
+});

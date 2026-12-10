@@ -1,6 +1,6 @@
 import type { ValidatedCall } from '@alpha/adk/core';
 import type { CodingActionKind, CodingContext, CodingPlan } from '../contracts';
-import { checkSignal, codeOf } from '../internal';
+import { checkSignal, codeOf, detailOf } from '../internal';
 import { readFileTool, prepareRead } from './read-file';
 import { listFilesTool, prepareList } from './list-files';
 import { searchTool, prepareSearch } from './search';
@@ -41,7 +41,16 @@ export async function prepareCodingCall(
     : undefined;
   let plan: CodingPlan = { kind: entry?.[0] ?? 'custom', args: { ...call.arguments }, preview: { type: 'custom', description: call.name } };
   try { if (entry) plan = await entry[1](context, plan.args, signal); }
-  catch (cause) { checkSignal(signal); plan = { ...plan, rejected: codeOf(cause, 'PREFLIGHT_FAILED') }; }
+  catch (cause) {
+    checkSignal(signal);
+    const rejectedDetail = detailOf(cause);
+    plan = {
+      ...plan,
+      rejected: codeOf(cause, 'PREFLIGHT_FAILED'),
+      ...(rejectedDetail ? { rejectedDetail } : {}),
+    };
+  }
   return Object.freeze({ ...plan, args: Object.freeze(plan.args), preview: Object.freeze(plan.preview),
-    ...(plan.write ? { write: Object.freeze(plan.write) } : {}) });
+    ...(plan.write ? { write: Object.freeze(plan.write) } : {}),
+    ...(plan.rejectedDetail ? { rejectedDetail: Object.freeze(plan.rejectedDetail) } : {}) });
 }

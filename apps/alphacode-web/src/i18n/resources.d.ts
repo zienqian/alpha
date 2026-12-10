@@ -958,6 +958,18 @@ export default interface Resources {
       "subagent": "Delegate task: {{target}}"
     },
     "details": "View details",
+    "diff": {
+      "edits_one": "{{count}} edit",
+      "edits_other": "{{count}} edits",
+      "label": "Diff preview",
+      "strategy": {
+        "crlf": "CRLF-matched",
+        "indent-flexible": "Indentation-matched",
+        "line-trimmed": "Whitespace-matched",
+        "mixed": "Adaptive match"
+      },
+      "truncated": "Diff preview truncated."
+    },
     "exit": "Exit code {{code}}",
     "incomplete": "Output incomplete.",
     "invalidResult": "Invalid tool result",

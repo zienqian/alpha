@@ -1,5 +1,6 @@
 export { createCodingAgent } from './create-coding-agent';
 export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool } from './tools/index';
+export { applyEditOperations, findNearestEditMatches, formatUnifiedDiff } from './tools/edit-matcher';
 export { loadSkills } from './skills/load';
 export { formatSkillsForPrompt } from './skills/format';
 export { readSkill } from './skills/read';
@@ -34,6 +35,7 @@ export type {
   ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
   ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
+  EditMatchStrategy, AggregateEditMatchStrategy, EditOperation, EditNearestMatch, ApplyEditsResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
   HandsCommandOptions, HandsBackend,
 } from './contracts';

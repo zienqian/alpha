@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ToolResultMessage } from "@alpha/adk/core";
 import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
-import type { ToolDiffLine, ToolDiffPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
+import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
 const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task"]);
@@ -63,6 +63,97 @@ function buildEditDiff(oldText: string, newText: string, maxLines = 16): ToolDif
   };
 }
 
+function buildMultiEditDiff(edits: readonly { oldText: string; newText: string }[], maxLines = 20): ToolDiffPreview {
+  const combined: ToolDiffLine[] = [];
+  let added = 0;
+  let removed = 0;
+  let truncated = false;
+
+  for (let i = 0; i < edits.length; i++) {
+    const entry = edits[i];
+    if (!entry) continue;
+    const hunk = buildEditDiff(entry.oldText, entry.newText, maxLines);
+    added += hunk.added;
+    removed += hunk.removed;
+    if (hunk.truncated) truncated = true;
+
+    if (combined.length < maxLines) {
+      if (i > 0 && combined.length < maxLines) {
+        combined.push({ kind: "context", text: "…" });
+      }
+      const remaining = maxLines - combined.length;
+      if (hunk.lines.length > remaining) truncated = true;
+      combined.push(...hunk.lines.slice(0, remaining));
+    } else if (hunk.lines.length > 0) {
+      truncated = true;
+    }
+  }
+
+  return {
+    lines: combined,
+    added,
+    removed,
+    truncated,
+    ...(edits.length > 1 ? { edits: edits.length } : {}),
+  };
+}
+
+function extractEditHunks(args: Readonly<Record<string, unknown>>): { oldText: string; newText: string }[] | undefined {
+  if (typeof args.oldText === "string" && typeof args.newText === "string") {
+    return [{ oldText: args.oldText, newText: args.newText }];
+  }
+  if (!Array.isArray(args.edits) || args.edits.length === 0) return undefined;
+  const hunks: { oldText: string; newText: string }[] = [];
+  for (const item of args.edits) {
+    if (!isObject(item) || typeof item.oldText !== "string" || typeof item.newText !== "string") continue;
+    hunks.push({ oldText: item.oldText, newText: item.newText });
+  }
+  return hunks.length > 0 ? hunks : undefined;
+}
+
+function isMatchStrategy(value: unknown): value is ToolEditMatchStrategy {
+  return value === "exact"
+    || value === "crlf"
+    || value === "line-trimmed"
+    || value === "indent-flexible"
+    || value === "mixed";
+}
+
+function formatEditFailureDetail(detail: Record<string, unknown>): string | undefined {
+  const parts: string[] = [];
+  if (typeof detail.editIndex === "number" && Number.isInteger(detail.editIndex)) {
+    const total = typeof detail.editsTotal === "number" && Number.isInteger(detail.editsTotal)
+      ? `/${detail.editsTotal}`
+      : "";
+    parts.push(`Edit #${detail.editIndex + 1}${total}`);
+  }
+  if (typeof detail.matchCount === "number" && Number.isInteger(detail.matchCount)) {
+    const lineNums = Array.isArray(detail.lineNumbers)
+      ? detail.lineNumbers.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+      : [];
+    const linesSuffix = lineNums.length > 0 ? ` (lines ${lineNums.join(", ")})` : "";
+    parts.push(`Matched ${detail.matchCount} times${linesSuffix}`);
+  }
+  if (Array.isArray(detail.nearestMatches) && detail.nearestMatches.length > 0) {
+    const previews = detail.nearestMatches
+      .filter(isObject)
+      .slice(0, 2)
+      .map(match => {
+        const start = typeof match.startLine === "number" ? match.startLine : undefined;
+        const end = typeof match.endLine === "number" ? match.endLine : undefined;
+        const pct = typeof match.score === "number" ? ` (${Math.round(match.score * 100)}%)` : "";
+        const text = typeof match.preview === "string" ? `: ${displayText(match.preview, 80)}` : "";
+        const range = start !== undefined ? (end !== undefined && end !== start ? `lines ${start}-${end}` : `line ${start}`) : "match";
+        return `Nearest ${range}${pct}${text}`;
+      });
+    if (previews.length > 0) parts.push(previews.join("\n"));
+  }
+  if (typeof detail.hint === "string" && detail.hint.trim().length > 0) {
+    parts.push(displayText(detail.hint, 240));
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
 function buildCreateDiff(content: string, maxLines = 14): ToolDiffPreview {
   const lines = plain(content).split("\n");
   return {
@@ -100,11 +191,15 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
     : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
   const description = displayText(args.description);
-  const diff = call.name === "edit_file" && typeof args.oldText === "string" && typeof args.newText === "string"
-    ? buildEditDiff(args.oldText, args.newText)
-    : call.name === "create_file" && typeof args.content === "string"
-      ? buildCreateDiff(args.content)
-      : undefined;
+  const editHunks = call.name === "edit_file" ? extractEditHunks(args) : undefined;
+  const firstEditHunk = editHunks?.length === 1 ? editHunks[0] : undefined;
+  const diff = firstEditHunk
+    ? buildEditDiff(firstEditHunk.oldText, firstEditHunk.newText)
+    : editHunks && editHunks.length > 1
+      ? buildMultiEditDiff(editHunks)
+      : call.name === "create_file" && typeof args.content === "string"
+        ? buildCreateDiff(args.content)
+        : undefined;
   return {
     id: `${assistantId}:${call.id}`, assistantId, callId: call.id, name, target,
     description: description || displayText(fallback), descriptionSource: description ? "model" : "fallback",
@@ -136,7 +231,18 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "",
   ].filter(Boolean).join("\n");
   if ((name === "read_file" || name === "read_context") && typeof data.content === "string") return data.content;
-  if (name === "edit_file" && data.changed === true) return "File updated.";
+  if (name === "edit_file") {
+    if (data.changed === true) {
+      const editsApplied = typeof data.editsApplied === "number" && data.editsApplied > 1 ? data.editsApplied : undefined;
+      const strategy = isMatchStrategy(data.matchStrategy) && data.matchStrategy !== "exact" ? data.matchStrategy : undefined;
+      if (editsApplied && strategy) return `File updated (${editsApplied} edits, ${strategy}).`;
+      if (editsApplied) return `File updated (${editsApplied} edits).`;
+      if (strategy) return `File updated (${strategy}).`;
+      return "File updated.";
+    }
+    const failureText = formatEditFailureDetail(data);
+    if (failureText) return failureText;
+  }
   if (name === "create_file" && data.created === true) return "File created.";
   if (name === "update_plan") {
     if (data.cleared === true) return "Plan cleared.";
@@ -223,7 +329,24 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
           const parsed = parseSubagentSummary(data, tool.subagent?.profile);
           if (parsed) record.subagent = parsed;
         }
-        if (value.ok && tool.name === "edit_file" && data.changed === true) record.summaryCode = "FILE_UPDATED";
+        if (value.ok && tool.name === "edit_file" && data.changed === true) {
+          record.summaryCode = "FILE_UPDATED";
+          if (record.diff) {
+            const editsApplied = typeof data.editsApplied === "number" && Number.isInteger(data.editsApplied) && data.editsApplied > 1
+              ? data.editsApplied
+              : record.diff.edits;
+            const matchStrategy = isMatchStrategy(data.matchStrategy) && data.matchStrategy !== "exact"
+              ? data.matchStrategy
+              : record.diff.matchStrategy;
+            if (editsApplied !== record.diff.edits || matchStrategy !== record.diff.matchStrategy) {
+              record.diff = {
+                ...record.diff,
+                ...(editsApplied !== undefined ? { edits: editsApplied } : {}),
+                ...(matchStrategy !== undefined ? { matchStrategy } : {}),
+              };
+            }
+          }
+        }
         if (value.ok && tool.name === "create_file" && data.created === true) record.summaryCode = "FILE_CREATED";
         record.truncated = data.truncated === true || (tool.name === "read_context" && data.hasMore === true);
         record.outputIncomplete = data.outputIncomplete === true || (tool.name === "read_context" && data.complete === false);

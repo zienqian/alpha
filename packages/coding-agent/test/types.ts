@@ -1,5 +1,5 @@
-import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets, loadMcpConfig, parseMcpConfig, connectMcpServers, testMcpServer, formatMcpQualifiedToolName, parseMcpQualifiedToolName } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats, ProjectInstructionsOptions, ProjectInstructionsSnapshot, McpConfigLoadResult, McpSessionManager, McpServerRuntimeStatus } from '@alpha/coding-agent';
+import { applyEditOperations, createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, findNearestEditMatches, formatUnifiedDiff, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets, loadMcpConfig, parseMcpConfig, connectMcpServers, testMcpServer, formatMcpQualifiedToolName, parseMcpQualifiedToolName } from '@alpha/coding-agent';
+import type { ApplyEditsResult, EditMatchStrategy, EditNearestMatch, EditOperation, SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats, ProjectInstructionsOptions, ProjectInstructionsSnapshot, McpConfigLoadResult, McpSessionManager, McpServerRuntimeStatus } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -69,6 +69,12 @@ const mcpTest: Promise<McpServerRuntimeStatus> = testMcpServer(mcpParsed.servers
 const mcpName: string = formatMcpQualifiedToolName('docs', 'search');
 const mcpParts = parseMcpQualifiedToolName(mcpName);
 void [mcpCfg, mcpMgr, mcpTest, mcpParts];
+const editOps: readonly EditOperation[] = [{ oldText: 'a', newText: 'b' }];
+const editApplied: ApplyEditsResult = applyEditOperations('a', editOps);
+const editStrategy: EditMatchStrategy = 'indent-flexible';
+const nearest: readonly EditNearestMatch[] = findNearestEditMatches('a', 'b');
+const unified = formatUnifiedDiff('a.ts', 'a\n', 'b\n');
+void [editApplied, editStrategy, nearest, unified.diff, unified.truncated];
 void createCodingAgent({ model, cwd, appContext: { tenant: 'a' }, extraTools: [custom] });
 // @ts-expect-error Static coding tools require a CodingContext, not raw application data.
 void createAgent({ model, instructions: '', appContext: { tenant: 'a' }, tools: codingTools });

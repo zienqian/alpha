@@ -61,5 +61,16 @@
     "files_other": "修改 {{count}} 个文件",
     "tokens": "{{value}} tokens",
     "limited": "达到轮次上限"
+  },
+  "diff": {
+    "label": "变更预览",
+    "edits_other": "{{count}} 处修改",
+    "truncated": "变更预览已截断。",
+    "strategy": {
+      "crlf": "CRLF 匹配",
+      "line-trimmed": "空白自适应匹配",
+      "indent-flexible": "缩进自适应匹配",
+      "mixed": "混合自适应匹配"
+    }
   }
 }

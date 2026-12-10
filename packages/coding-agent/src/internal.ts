@@ -1,7 +1,14 @@
+import type { JsonObject } from '@alpha/adk/core';
 import type { CodingToolResult } from './contracts';
 
 export const byteLength = (text: string): number => new TextEncoder().encode(text).length;
-export function failure(code: string): Error & { code: string } { return Object.assign(new Error(code), { code }); }
+export function failure(code: string, detail?: JsonObject): Error & { code: string; detail?: JsonObject } {
+  return Object.assign(new Error(code), detail ? { code, detail } : { code });
+}
+export function detailOf(cause: unknown): JsonObject | undefined {
+  const detail = (cause as { detail?: unknown })?.detail;
+  return detail && typeof detail === 'object' && !Array.isArray(detail) ? detail as JsonObject : undefined;
+}
 export function codeOf(cause: unknown, fallback: string): string {
   const code = (cause as { code?: unknown })?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : fallback;

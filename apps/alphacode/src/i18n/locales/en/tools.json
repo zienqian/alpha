@@ -58,5 +58,15 @@
     "files_other": "{{count}} files edited",
     "tokens": "{{value}} tokens",
     "limited": "Turn limit reached"
+  },
+  "diff": {
+    "edits_one": "{{count}} edit",
+    "edits_other": "{{count}} edits",
+    "strategy": {
+      "crlf": "CRLF-matched",
+      "line-trimmed": "Whitespace-matched",
+      "indent-flexible": "Indentation-matched",
+      "mixed": "Adaptive match"
+    }
   }
 }

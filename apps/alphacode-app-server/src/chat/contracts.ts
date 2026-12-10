@@ -185,11 +185,15 @@ export interface ToolDiffLine {
   readonly text: string;
 }
 
+export type ToolEditMatchStrategy = "exact" | "crlf" | "line-trimmed" | "indent-flexible" | "mixed";
+
 export interface ToolDiffPreview {
   readonly lines: readonly ToolDiffLine[];
   readonly added: number;
   readonly removed: number;
   readonly truncated?: boolean;
+  readonly edits?: number;
+  readonly matchStrategy?: ToolEditMatchStrategy;
 }
 
 export interface ToolSubagentSummary {

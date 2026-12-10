@@ -8,8 +8,15 @@ import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { MorphingSpinner } from "@/components/ui/morphing-spinner";
 import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { SessionMessage } from "@/features/sessions/types";
-import type { ToolSubagentSummary } from "@/features/sessions/api";
+import type { ToolEditMatchStrategy, ToolSubagentSummary } from "@/features/sessions/api";
 import { hasActiveTools } from "@/features/sessions/domain/history";
+
+const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">, "tools:diff.strategy.crlf" | "tools:diff.strategy.line-trimmed" | "tools:diff.strategy.indent-flexible" | "tools:diff.strategy.mixed">> = {
+  crlf: "tools:diff.strategy.crlf",
+  "line-trimmed": "tools:diff.strategy.line-trimmed",
+  "indent-flexible": "tools:diff.strategy.indent-flexible",
+  mixed: "tools:diff.strategy.mixed",
+};
 
 function toolIcon(name?: string, subagent?: ToolSubagentSummary) {
   if (name === "delegate_task" || subagent) {
@@ -100,10 +107,17 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
   const running = active && tool?.status === "running";
   const failed = tool?.status === "failed" || tool?.status === "outcome_unknown";
   const subagent = tool?.subagent;
+  const diff = tool?.diff;
+  const hasDiffLines = Boolean(diff && diff.lines.length > 0);
   const Icon = toolIcon(tool?.name, subagent);
   const label = (tool ? presentToolDescription(t, tool) : message.content) || t("tools:call");
   const outputText = tool ? presentToolOutput(t, tool) || message.content : message.content;
+  const hasExtraOutput = Boolean(tool?.output && tool.output.includes("\n"));
+  const showOutputBlock = Boolean(outputText) && (!hasDiffLines || failed || hasExtraOutput);
   const errorText = tool?.error ? presentToolError(t, tool) : undefined;
+  const strategyLabel = diff?.matchStrategy && diff.matchStrategy !== "exact"
+    ? t(matchStrategyKeys[diff.matchStrategy])
+    : undefined;
   const profileLabel = subagent
     ? t(subagent.profile === "general" ? "tools:subagent.general" : "tools:subagent.explore")
     : undefined;
@@ -121,6 +135,12 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
             </Badge>
           )}
           <TraceTitle className="flex-1" title={label}>{label}</TraceTitle>
+          {diff && (diff.added > 0 || diff.removed > 0) && (
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[0.6875rem] tabular-nums" aria-label={`+${diff.added} -${diff.removed}`}>
+              {diff.added > 0 && <span className="text-emerald-700 dark:text-emerald-400">+{diff.added}</span>}
+              {diff.removed > 0 && <span className="text-rose-700 dark:text-rose-400">-{diff.removed}</span>}
+            </span>
+          )}
           {statusText && <TraceDescription className="tabular-nums">{statusText}</TraceDescription>}
         </TraceLine>
         <ChevronRight className="size-icon shrink-0 transition-transform duration-150 ease-out group-open/tool:rotate-90 rtl:-scale-x-100" aria-hidden="true" />
@@ -129,6 +149,16 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
         {tool && (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="secondary" className="font-mono text-[0.6875rem] font-normal tabular-nums">{tool.name}{tool.exitCode !== undefined ? ` · ${t("tools:exit", { code: tool.exitCode })}` : ""}</Badge>
+            {diff?.edits && diff.edits > 1 && (
+              <Badge variant="outline" className="text-[0.6875rem] font-normal tabular-nums">
+                {t("tools:diff.edits", { count: diff.edits })}
+              </Badge>
+            )}
+            {strategyLabel && (
+              <Badge variant="outline" className="text-[0.6875rem] font-normal text-muted-foreground">
+                {strategyLabel}
+              </Badge>
+            )}
             {subagent && (
               <>
                 <Badge variant="outline" className="text-[0.6875rem] font-normal tabular-nums">
@@ -170,7 +200,29 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
             <CodeBlockContent wrap className="max-h-32 overscroll-contain">{tool.command}</CodeBlockContent>
           </CodeBlock>
         )}
-        {outputText && (
+        {hasDiffLines && diff && (
+          <div role="region" aria-label={t("tools:diff.label")} className="max-h-64 overflow-auto overscroll-contain rounded-md border border-border/70 bg-muted/25 py-1 font-mono text-[0.75rem] leading-5">
+            {diff.lines.map((line, index) => (
+              <div
+                key={`${message.id}-diff-${index}`}
+                className={
+                  line.kind === "add"
+                    ? "flex whitespace-pre-wrap break-all bg-emerald-500/12 px-2.5 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200"
+                    : line.kind === "remove"
+                      ? "flex whitespace-pre-wrap break-all bg-rose-500/12 px-2.5 text-rose-900 dark:bg-rose-500/15 dark:text-rose-200"
+                      : "flex whitespace-pre-wrap break-all px-2.5 text-muted-foreground"
+                }
+              >
+                <span className="me-2 inline-block w-3 shrink-0 select-none opacity-75" aria-hidden="true">
+                  {line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}
+                </span>
+                <span className="min-w-0 flex-1">{line.text || " "}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {diff?.truncated && <p className="text-muted-foreground">{t("tools:diff.truncated")}</p>}
+        {showOutputBlock && (
           <CodeBlock size="sm" variant={failed ? "destructive" : "default"}>
             <CodeBlockContent wrap className="max-h-64 overscroll-contain">{outputText}</CodeBlockContent>
           </CodeBlock>

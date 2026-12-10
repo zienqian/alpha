@@ -149,6 +149,26 @@ export interface CodingContext<C = unknown> {
     used: boolean;
   };
 }
+export type EditMatchStrategy = 'exact' | 'crlf' | 'line-trimmed' | 'indent-flexible';
+export type AggregateEditMatchStrategy = EditMatchStrategy | 'mixed';
+export interface EditOperation {
+  readonly oldText: string;
+  readonly newText: string;
+  readonly replaceAll?: boolean;
+}
+export interface EditNearestMatch {
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly score: number;
+  readonly preview: string;
+}
+export interface ApplyEditsResult {
+  readonly content: string;
+  readonly editsApplied: number;
+  readonly totalReplacements: number;
+  readonly strategy: AggregateEditMatchStrategy;
+  readonly strategies: readonly EditMatchStrategy[];
+}
 /** A preflight plan retained until the same approved call executes. */
 export interface CodingPlan {
   readonly kind: CodingActionKind;
@@ -157,7 +177,10 @@ export interface CodingPlan {
   readonly write?: FileWrite;
   readonly beforeContent?: string | null;
   readonly replacements?: number;
+  readonly editsApplied?: number;
+  readonly matchStrategy?: AggregateEditMatchStrategy;
   readonly rejected?: string;
+  readonly rejectedDetail?: JsonObject;
 }
 export type CodingContextOptions<C = undefined> = CodingControls & CodingExecutionOptions & AppOption<C> & {
   readonly skills?: readonly SkillMetadata[];

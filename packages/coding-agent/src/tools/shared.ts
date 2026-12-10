@@ -6,7 +6,8 @@ import { saveFileArtifact } from '../file-artifacts';
 
 export type Prepare = (context: CodingContext, args: JsonObject, signal: AbortSignal) => Promise<CodingPlan> | CodingPlan;
 export const result = (ctx: ToolContext<CodingContext>, value: CodingToolResult, mode: OutputMode = 'exact') => encode(value, ctx.app.state.budget, mode);
-export const rejected = (ctx: ToolContext<CodingContext>, code: string) => result(ctx, { ok: false, code });
+export const rejected = (ctx: ToolContext<CodingContext>, code: string, detail?: JsonObject) =>
+  result(ctx, detail ? { ok: false, code, detail } : { ok: false, code });
 export async function readResult(ctx: ToolContext<CodingContext>, operation: () => Promise<JsonObject>, mode: OutputMode = 'exact'): Promise<string> {
   try { return result(ctx, { ok: true, data: await operation() }, mode); }
   catch (cause) { return rejected(ctx, codeOf(cause, 'READ_FAILED')); }
@@ -25,11 +26,16 @@ export function recordObservation(observations: Map<string, string>, path: strin
 }
 export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'create' | 'edit'): Promise<string> {
   const plan = takePlan(ctx, kind);
-  if (plan.rejected) return rejected(ctx, plan.rejected);
+  if (plan.rejected) return rejected(ctx, plan.rejected, plan.rejectedDetail);
   if (!plan.write) throw failure('PLAN_MISSING');
   const outcome = await ctx.app.hands.writeFile(plan.write, ctx.signal);
   if (outcome.status === 'unknown') throw failure(outcome.code);
-  if (outcome.status === 'rejected') return rejected(ctx, outcome.code);
+  if (outcome.status === 'rejected') {
+    const detail = outcome.code === 'FILE_CONFLICT'
+      ? { path: plan.write.path, hint: 'File changed on disk before writing. Re-read with read_file and re-apply the edit.' }
+      : undefined;
+    return rejected(ctx, outcome.code, detail);
+  }
   recordObservation(ctx.app.state.observations, plan.write.path, outcome.revision);
   emitCodingEvent(ctx.app, { type: 'file.changed', runId: ctx.runId, callId: ctx.callId,
     path: plan.write.path, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision,
@@ -39,5 +45,8 @@ export async function executeWrite(ctx: ToolContext<CodingContext>, kind: 'creat
   return result(ctx, { ok: true, data: kind === 'create'
     ? { path: plan.write.path, created: true, afterRevision: outcome.revision, ...evidence }
     : { path: plan.write.path, changed: true, beforeRevision: plan.write.expectedRevision, afterRevision: outcome.revision,
-      ...(plan.replacements !== undefined ? { replacements: plan.replacements } : {}), ...evidence } });
+      ...(plan.replacements !== undefined ? { replacements: plan.replacements } : {}),
+      ...(plan.editsApplied !== undefined && plan.editsApplied > 1 ? { editsApplied: plan.editsApplied } : {}),
+      ...(plan.matchStrategy && plan.matchStrategy !== 'exact' ? { matchStrategy: plan.matchStrategy } : {}),
+      ...evidence } });
 }
