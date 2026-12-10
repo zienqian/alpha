@@ -56,6 +56,13 @@ export function createPersonalRoutes(options: {
       return Response.json(view);
     }
 
+    if (path === "/api/personal/alfi/merge-recovery") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      const taskId = requiredString(body, "taskId", 100);
+      return Response.json(await options.service.reconcileMerge(taskId));
+    }
+
     if (path === "/api/personal/alfi/cancel") {
       if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
       options.service.cancel();

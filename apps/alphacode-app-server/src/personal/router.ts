@@ -308,6 +308,7 @@ export interface PersonalService {
   peekState(): AlfiStateView;
   sendMessage(input: string, requestId?: string): Promise<{ requestId: string; status: "accepted" }>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
+  reconcileMerge(taskId: string): Promise<{ outcome: "completed" | "retry" | "unresolved" | "unchanged"; state: AlfiStateView }>;
   pushNotice(text: string, contextSummary?: string): void;
   cancel(): void;
   invalidateModel(): void;
@@ -350,6 +351,7 @@ export function createPersonalService(options: {
   let closed = false;
   let closing: Promise<void> | undefined;
   const confirmations = new Map<string, Promise<AlfiStateView>>();
+  const reconciliations = new Map<string, ReturnType<PersonalService["reconcileMerge"]>>();
   let lastError: string | undefined;
   let messages: AlfiMessage[] = parsePersistedMessages(store.getMeta(timelineMetaKey));
   let pendingContext: string[] = parsePendingContext(store.getMeta(pendingContextMetaKey));
@@ -1493,6 +1495,7 @@ export function createPersonalService(options: {
     }
 
     const result = await orchestrator.resolveConfirm(taskId, confirmId, choice);
+    if (result.ok && result.task?.status === "completed") scheduler.reconcileTask(result.task);
     bump();
     return { ok: result.ok, replyText: result.replyText };
   }
@@ -1528,6 +1531,7 @@ export function createPersonalService(options: {
       messages,
       pendingConfirms,
       activeTasks,
+      mergeRecoveries: orchestrator.listMergeRecoveries(),
       connectors: connectorViews,
       schedules: scheduler.listViews(),
       ...(lastError ? { error: lastError } : {}),
@@ -1749,6 +1753,25 @@ export function createPersonalService(options: {
       return pending;
     },
 
+    reconcileMerge(taskId) {
+      if (closed) return Promise.reject(Object.assign(new Error("PERSONAL_SERVICE_CLOSED"), { status: 503, code: "PERSONAL_SERVICE_CLOSED" }));
+      const existing = reconciliations.get(taskId);
+      if (existing) return existing;
+      const hadJournal = store.listMergeJournals().some(entry => entry.taskId === taskId);
+      const pending = orchestrator.reconcileMerge(taskId).then(task => {
+        const unresolved = store.listMergeJournals().some(entry => entry.taskId === taskId);
+        const outcome: Awaited<ReturnType<PersonalService["reconcileMerge"]>>["outcome"] = !hadJournal ? "unchanged" : unresolved ? "unresolved" : task.status === "completed" ? "completed" : "retry";
+        if (hadJournal) {
+          scheduler.reconcileTask(task);
+          const retained = task.worktreePath ? `\n保留工作区：${task.worktreePath}${task.worktreeBranch ? `\n任务分支：${task.worktreeBranch}` : ""}` : "";
+          appendSystemNotice(`「${task.title}」合并重新对账：${task.resultSummary ?? task.status}${retained}`);
+        }
+        return { outcome, state: snapshot() };
+      }).finally(() => { reconciliations.delete(taskId); });
+      reconciliations.set(taskId, pending);
+      return pending;
+    },
+
     pushNotice(text: string, contextSummary?: string) {
       appendSystemNotice(text, contextSummary);
     },
@@ -1771,7 +1794,7 @@ export function createPersonalService(options: {
     },
 
     hasActiveWork() {
-      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
+      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1802,6 +1825,7 @@ export function createPersonalService(options: {
         // Include the HTTP confirmation's timeline writes and snapshot, not
         // only the underlying Git operation, before closing SQLite.
         await Promise.allSettled([...confirmations.values()]);
+        await Promise.allSettled([...reconciliations.values()]);
         await resetAgentForReload();
         store.close();
       })();

@@ -8,6 +8,7 @@ import { createPersonalOrchestrator } from "../src/personal/orchestrator";
 import { createPersonalStore } from "../src/personal/store";
 import { allocateTaskWorkspace, runGit } from "../src/personal/worktree";
 import { createRegistry } from "../src/server/storage";
+import { createPersonalRoutes } from "../src/server/personal";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "alpha-merge-recovery-"));
@@ -267,5 +268,176 @@ test("a retained intent is reconciled again after manual repair, including its p
     expect(JSON.parse(second.store.getSchedule("schedule")?.scheduleJson ?? "{}").lastRunStatus).toBe("completed");
     expect(second.store.listMergeJournals()).toHaveLength(0);
     expect(existsSync(f.allocation.worktreePath ?? "")).toBe(true);
+  } finally { await f.close(); }
+}, 30_000);
+
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Missing fixture value");
+  return value;
+}
+
+test("live recheck exposes old evidence, preserves uncertain Git state, and settles without a restart", async () => {
+  const f = await fixture();
+  try {
+    await f.crash("prepared");
+    expect((await runGit(f.workspaceRoot, ["commit", "--allow-empty", "-m", "user advanced target"])).exitCode).toBe(0);
+    const service = f.service();
+    await service.getState();
+    const journal = required(service.store.listMergeJournals()[0]);
+    for (let i = 0; i < 25; i++) service.store.createTask({ ...f.task, id: `recent-${i}`, shortId: `recent-${i}`,
+      status: "completed", pendingConfirm: undefined, updatedAt: "2099-01-01T00:00:00.000Z" });
+    const evidence = service.peekState().mergeRecoveries;
+    expect(evidence).toHaveLength(1);
+    expect(evidence?.[0]).toMatchObject({ taskId: f.task.id, ...journal.checkpoint, worktreePath: f.allocation.worktreePath, busy: false });
+    const before = (await runGit(f.workspaceRoot, ["rev-parse", "HEAD"])).stdout;
+    const first = service.reconcileMerge(f.task.id);
+    expect(service.reconcileMerge(f.task.id)).toBe(first);
+    expect(service.hasActiveWork()).toBe(true);
+    expect(service.peekState().mergeRecoveries?.[0]?.busy).toBe(true);
+    expect((await first).outcome).toBe("unresolved");
+    expect(service.store.listMergeJournals()).toEqual([journal]);
+    expect((await runGit(f.workspaceRoot, ["rev-parse", "HEAD"])).stdout).toBe(before);
+    expect(existsSync(required(f.allocation.worktreePath))).toBe(true);
+    expect(service.peekState().messages.filter(message => message.text?.includes("合并重新对账"))).toHaveLength(1);
+    expect((await runGit(f.workspaceRoot, ["merge", "--no-ff", "--no-edit", journal.checkpoint.sourceHead])).exitCode).toBe(0);
+    await writeFile(join(f.workspaceRoot, "user-untracked.txt"), "keep user work");
+    const mergedHead = (await runGit(f.workspaceRoot, ["rev-parse", "HEAD"])).stdout;
+    const now = new Date().toISOString();
+    for (const [id, lastTaskId] of [["matching", f.task.id], ["newer", "another-task"]] as const) {
+      service.store.createSchedule({ id, name: id, prompt: "work", enabled: false, autoArchiveNoop: false,
+        scheduleJson: JSON.stringify({ expression: "every 1h", lastTaskId, lastRunStatus: "failed" }), createdAt: now, updatedAt: now });
+    }
+    const result = await service.reconcileMerge(f.task.id);
+    expect(result.outcome).toBe("completed");
+    expect(result.state.mergeRecoveries).toEqual([]);
+    expect(result.state.messages.at(-1)?.text).toContain(f.allocation.worktreePath);
+    expect(service.store.getTask(f.task.id)?.status).toBe("completed");
+    expect(JSON.parse(required(service.store.getSchedule("matching")).scheduleJson).lastRunStatus).toBe("completed");
+    expect(JSON.parse(required(service.store.getSchedule("newer")).scheduleJson).lastRunStatus).toBe("failed");
+    expect(await readFile(join(f.workspaceRoot, "user-untracked.txt"), "utf8")).toBe("keep user work");
+    expect((await runGit(f.workspaceRoot, ["rev-parse", "HEAD"])).stdout).toBe(mergedHead);
+    expect(existsSync(required(f.allocation.worktreePath))).toBe(true);
+    expect((await service.reconcileMerge(f.task.id)).outcome).toBe("unchanged");
+  } finally { await f.close(); }
+}, 30_000);
+
+test("live recheck restores confirmation after manual repair and only touches the selected journal", async () => {
+  const f = await fixture();
+  try {
+    await f.crash("prepared");
+    const marker = join(f.workspaceRoot, ".git", "MERGE_HEAD");
+    await writeFile(marker, "operation owned by user");
+    const service = f.service();
+    await service.getState();
+    expect((await service.reconcileMerge(f.task.id)).outcome).toBe("unresolved");
+    expect(await readFile(marker, "utf8")).toBe("operation owned by user");
+    const checkpoint = required(service.store.listMergeJournals()[0]).checkpoint;
+    const now = new Date().toISOString();
+    service.store.createSchedule({ id: "retry-schedule", name: "Retry", prompt: "work", enabled: false, autoArchiveNoop: false,
+      scheduleJson: JSON.stringify({ expression: "every 1h", lastTaskId: f.task.id, lastRunStatus: "failed" }), createdAt: now, updatedAt: now });
+    service.store.createTask({ ...f.task, id: "untouched", shortId: "untouched", status: "interrupted" });
+    service.store.saveMergeJournal("untouched", checkpoint);
+    // Simulate the user completing their own repair. The recheck must never do this.
+    await rm(marker);
+    const result = await service.reconcileMerge(f.task.id);
+    expect(result.outcome).toBe("retry");
+    expect(service.store.getTask(f.task.id)?.status).toBe("waiting_confirm");
+    expect(service.store.listMergeJournals().map(item => item.taskId)).toEqual(["untouched"]);
+    expect(existsSync(join(f.workspaceRoot, "output.txt"))).toBe(false);
+    await service.confirm(f.task.id, "merge-confirm", "keep");
+    expect(service.store.getTask(f.task.id)?.status).toBe("completed");
+    expect(JSON.parse(required(service.store.getSchedule("retry-schedule")).scheduleJson).lastRunStatus).toBe("completed");
+    expect(existsSync(required(f.allocation.worktreePath))).toBe(true);
+  } finally { await f.close(); }
+}, 30_000);
+
+test("reconciliation owns the task against confirmation and cancellation and drains on close", async () => {
+  const f = await fixture();
+  const store = createPersonalStore(`${f.databasePath}.personal.db`);
+  const registry = await createRegistry(join(f.root, "isolated.db"), f.root);
+  const orchestrator = createPersonalOrchestrator({ store, registry, databasePath: f.databasePath,
+    worktreeBaseDir: join(f.root, "worktrees"), resolveBaseConfig: async () => { throw new Error("No worker"); } });
+  try {
+    await f.crash("git-committed");
+    const check = orchestrator.reconcileMerge(f.task.id);
+    expect(orchestrator.reconcileMerge(f.task.id)).toBe(check);
+    expect((await orchestrator.cancelTask(f.task.id)).ok).toBe(false);
+    expect((await orchestrator.resolveConfirm(f.task.id, "merge-confirm", "keep")).ok).toBe(false);
+    const closing = orchestrator.close();
+    expect(orchestrator.hasActiveWork()).toBe(true);
+    await expect(orchestrator.reconcileMerge(f.task.id)).rejects.toMatchObject({ code: "PERSONAL_SERVICE_CLOSED" });
+    await closing;
+    expect((await check).status).toBe("completed");
+    expect(store.listMergeJournals()).toEqual([]);
+  } finally {
+    await orchestrator.close(); store.close(); await registry.close(); await f.close();
+  }
+}, 30_000);
+
+test("service close drains a live recheck and its persisted timeline before SQLite closes", async () => {
+  const f = await fixture();
+  try {
+    const service = f.service();
+    await service.getState();
+    await f.crash("git-committed");
+    const pending = service.reconcileMerge(f.task.id);
+    const closing = service.close();
+    expect(service.hasActiveWork()).toBe(true);
+    await closing;
+    expect((await pending).outcome).toBe("completed");
+    const store = createPersonalStore(`${f.databasePath}.personal.db`);
+    try {
+      expect(store.getTask(f.task.id)?.status).toBe("completed");
+      expect(store.getMeta("timeline_v1")).toContain("合并重新对账");
+    } finally { store.close(); }
+  } finally { await f.close(); }
+}, 30_000);
+
+test("recheck cannot settle a journal while the owning merge is still running", async () => {
+  const f = await fixture();
+  const store = createPersonalStore(`${f.databasePath}.personal.db`);
+  const registry = await createRegistry(join(f.root, "isolated.db"), f.root);
+  let release = () => { /* Replaced below. */ };
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered = () => { /* Replaced below. */ };
+  const merging = new Promise<void>(resolve => { entered = resolve; });
+  const orchestrator = createPersonalOrchestrator({ store, registry, databasePath: f.databasePath,
+    worktreeBaseDir: join(f.root, "worktrees"), resolveBaseConfig: async () => { throw new Error("No worker"); },
+    mergeWorktree: async input => {
+      input.checkpoint?.({ phase: "merged", repoRoot: f.workspaceRoot, targetRef: "refs/heads/main", targetHead: "a".repeat(40), sourceHead: "b".repeat(40) });
+      entered();
+      await gate;
+      return { ok: true };
+    },
+  });
+  try {
+    const merge = orchestrator.resolveConfirm(f.task.id, "merge-confirm", "merge");
+    await merging;
+    expect(orchestrator.listMergeRecoveries()[0]?.busy).toBe(true);
+    await expect(orchestrator.reconcileMerge(f.task.id)).rejects.toMatchObject({ status: 409, code: "TASK_BUSY" });
+    expect(store.listMergeJournals()).toHaveLength(1);
+    expect(store.getTask(f.task.id)?.status).toBe("waiting_confirm");
+    release();
+    expect((await merge).ok).toBe(true);
+  } finally {
+    release(); await orchestrator.close(); store.close(); await registry.close(); await f.close();
+  }
+}, 30_000);
+
+test("recovery HTTP route validates requests and tolerates already reconciled tasks", async () => {
+  const f = await fixture();
+  try {
+    const service = f.service();
+    const route = createPersonalRoutes({ service, stream: () => new Response() });
+    const url = new URL("http://localhost/api/personal/alfi/merge-recovery");
+    await expect(route(new Request(url), url)).rejects.toMatchObject({ status: 405 });
+    for (const body of [{}, { taskId: 42 }, { taskId: "x".repeat(101) }]) {
+      await expect(route(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), url)).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(route(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taskId: "missing" }) }), url)).rejects.toMatchObject({ status: 404 });
+    const response = await route(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taskId: f.task.id }) }), url);
+    expect(response.status).toBe(200);
+    expect((await response.json()).outcome).toBe("unchanged");
+    expect(service.store.getTask(f.task.id)?.status).toBe("waiting_confirm");
   } finally { await f.close(); }
 }, 30_000);

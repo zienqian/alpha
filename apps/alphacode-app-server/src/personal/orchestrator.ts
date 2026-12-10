@@ -9,6 +9,7 @@ import type { RuntimeTrace } from "../runtime/trace-bridge";
 import type { createRegistry } from "../server/storage";
 import type {
   PersonalPendingConfirm,
+  PersonalMergeRecoveryView,
   PersonalTaskKind,
   PersonalTaskRecord,
 } from "./contracts";
@@ -74,6 +75,8 @@ interface ActiveWorker {
 
 export interface PersonalOrchestrator {
   ready(): Promise<void>;
+  listMergeRecoveries(): PersonalMergeRecoveryView[];
+  reconcileMerge(taskId: string): Promise<PersonalTaskRecord>;
   dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord>;
   steerTask(taskId: string, instruction: string): Promise<{ ok: boolean; status?: string }>;
   cancelTask(taskId: string): Promise<{ ok: boolean; status?: string }>;
@@ -114,6 +117,7 @@ export function createPersonalOrchestrator(options: {
   const cancellations = new Map<string, Promise<{ ok: boolean; status?: string }>>();
   type ConfirmResult = Awaited<ReturnType<PersonalOrchestrator["resolveConfirm"]>>;
   const confirmations = new Map<string, { confirmId: string; choice: string; result: Promise<ConfirmResult> }>();
+  const reconciliations = new Map<string, Promise<PersonalTaskRecord>>();
   let closed = false;
   let closing: Promise<void> | undefined;
   let recovering = options.store.listMergeJournals().length > 0;
@@ -545,6 +549,36 @@ export function createPersonalOrchestrator(options: {
 
   return {
     ready() { return recovery ?? Promise.resolve(); },
+    listMergeRecoveries() {
+      return options.store.listMergeJournals().flatMap(({ taskId, checkpoint }) => {
+        const task = options.store.getTask(taskId);
+        return task ? [{ ...checkpoint, taskId, title: task.title, worktreePath: task.worktreePath,
+          worktreeBranch: task.worktreeBranch, summary: task.resultSummary,
+          busy: recovering || confirmations.has(taskId) || reconciliations.has(taskId) }] : [];
+      });
+    },
+    reconcileMerge(taskId) {
+      const reject = (status: number, code: string) => Promise.reject(Object.assign(new Error(code), { status, code }));
+      if (closed) return reject(503, "PERSONAL_SERVICE_CLOSED");
+      const existing = reconciliations.get(taskId);
+      if (existing) return existing;
+      if (confirmations.has(taskId) || cancellations.has(taskId) || active.has(taskId)) return reject(409, "TASK_BUSY");
+      if (!options.store.getTask(taskId)) return reject(404, "TASK_NOT_FOUND");
+      // Own this task synchronously, including while startup recovery drains.
+      const result = Promise.resolve().then(async () => {
+        await recovery;
+        await recoverPersonalMerges(options.store, taskId);
+        const task = options.store.getTask(taskId);
+        if (!task) throw Object.assign(new Error("TASK_NOT_FOUND"), { status: 404, code: "TASK_NOT_FOUND" });
+        return task;
+      }).finally(() => {
+        reconciliations.delete(taskId);
+        options.onChanged?.();
+      });
+      reconciliations.set(taskId, result);
+      options.onChanged?.();
+      return result;
+    },
     dispatchTask(input) {
       const pending = dispatchTask(input).finally(() => { dispatches.delete(pending); });
       dispatches.add(pending);
@@ -565,6 +599,7 @@ export function createPersonalOrchestrator(options: {
       if (recovery) await recovery;
       let task = options.store.getTask(taskId);
       if (!task) return { ok: false };
+      if (reconciliations.has(taskId)) return { ok: false, status: task.status };
       const confirmation = confirmations.get(task.id);
       if (confirmation) {
         // Merge acceptance wins over a concurrent cancellation. In particular,
@@ -587,6 +622,7 @@ export function createPersonalOrchestrator(options: {
     async resolveConfirm(taskId, confirmId, choice) {
       if (recovery) await recovery;
       if (closed) return { ok: false, replyText: "服务正在关闭，请稍后重试。" };
+      if (reconciliations.has(taskId)) return { ok: false, replyText: "正在核对上次合并结果，请等待对账完成。" };
       const pending = confirmations.get(taskId);
       if (pending) {
         return pending.confirmId === confirmId && pending.choice === choice
@@ -598,7 +634,7 @@ export function createPersonalOrchestrator(options: {
         return { ok: false, replyText: "这个确认已经过期了。" };
       }
       if (options.store.listMergeJournals().some(entry => entry.taskId === task.id)) {
-        return { ok: false, task, replyText: "上次合并结果尚未对账，请重启服务并检查任务状态；已保留工作区。" };
+        return { ok: false, task, replyText: "上次合并结果尚未对账，请查看合并恢复证据，检查后点击重新对账；已保留工作区。" };
       }
       if (!task.pendingConfirm.options.some(option => option.id === choice)) {
         return { ok: false, replyText: "请选择这个确认提供的选项。" };
@@ -634,7 +670,7 @@ export function createPersonalOrchestrator(options: {
     },
 
     hasActiveWork() {
-      return recovering || active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
+      return recovering || reconciliations.size > 0 || active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
     },
 
     close() {
@@ -651,7 +687,7 @@ export function createPersonalOrchestrator(options: {
       closing = (async () => {
         await recovery;
         await Promise.allSettled([...dispatches]);
-        await Promise.allSettled([...inFlightRuns, ...cancellations.values(), ...[...confirmations.values()].map(pending => pending.result)]);
+        await Promise.allSettled([...inFlightRuns, ...reconciliations.values(), ...cancellations.values(), ...[...confirmations.values()].map(pending => pending.result)]);
         options.onChanged?.();
       })();
       return closing;

@@ -142,6 +142,20 @@ export interface AlfiMessage extends ChatMessage {
   readonly createdAt?: string;
 }
 
+export interface PersonalMergeRecoveryView {
+  readonly taskId: string;
+  readonly title: string;
+  readonly phase: "prepared" | "merged" | "cleaned";
+  readonly repoRoot: string;
+  readonly targetRef: string;
+  readonly targetHead: string;
+  readonly sourceHead: string;
+  readonly worktreePath?: string;
+  readonly worktreeBranch?: string;
+  readonly summary?: string;
+  readonly busy: boolean;
+}
+
 export interface AlfiStateView {
   readonly instanceId: string;
   readonly sequence: number;
@@ -156,6 +170,7 @@ export interface AlfiStateView {
   readonly messages: readonly AlfiMessage[];
   readonly pendingConfirms: readonly PersonalPendingConfirm[];
   readonly activeTasks: readonly PersonalActiveTaskSummary[];
+  readonly mergeRecoveries?: readonly PersonalMergeRecoveryView[];
   readonly connectors: readonly PersonalConnectorView[];
   readonly schedules: readonly PersonalScheduleView[];
   readonly error?: string;

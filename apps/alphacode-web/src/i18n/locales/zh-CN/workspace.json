@@ -240,5 +240,24 @@
     "paletteOpenFolder": "打开项目文件夹",
     "paletteNavigate": "上下切换选项",
     "paletteSelect": "执行选中命令或打开会话"
-  }
+  },
+  "alfiRecoveryTitle": "合并需要核对",
+  "alfiRecoveryHelp": "先根据下方记录检查原目标分支和 Git 操作现场。处理后点击重新对账，无需重启；此操作只核对结果，不会合并、回退或删除工作区。",
+  "alfiRecoveryRepository": "原仓库",
+  "alfiRecoveryTarget": "原目标分支",
+  "alfiRecoveryBase": "合并前目标提交",
+  "alfiRecoverySource": "待合并提交",
+  "alfiRecoveryWorktree": "保留的工作区",
+  "alfiRecoveryBranch": "任务分支",
+  "alfiRecoveryPhase": "最后持久化阶段",
+  "alfiRecoveryPrepared": "已记录合并意图，结果待核对",
+  "alfiRecoveryMerged": "已记录合并成功，清理待核对",
+  "alfiRecoveryCleaned": "已记录清理完成，任务结项待恢复",
+  "alfiRecoveryCheck": "重新对账",
+  "alfiRecoveryChecking": "正在核对…",
+  "alfiRecoveryCompleted": "已确认改动合入原目标分支，任务已完成。保留的工作区信息见对账消息。",
+  "alfiRecoveryRetry": "原目标分支未变化，已恢复待确认状态。可在对话中重新确认合并或保留任务分支。",
+  "alfiRecoveryUnresolved": "仍无法确定结果，日志和工作区已保留。请检查原目标分支及未完成的 Git 操作后再试。",
+  "alfiRecoveryUnchanged": "此任务已无待处理的合并日志，状态已刷新。",
+  "alfiRecoveryFailed": "未能完成核对，可能有操作正在执行或连接已断开。请稍后重试。"
 }

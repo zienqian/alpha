@@ -95,6 +95,7 @@ export interface PersonalScheduler {
   remove(id: string): boolean;
   runNow(id: string): Promise<RunScheduleResult>;
   tick(now?: Date): Promise<number>;
+  reconcileTask(task: PersonalTaskRecord): void;
   /** Returns true when the task event was handled and suppressed (silent NOOP archive). */
   handleTaskEvent(notice: WorkerEventNotice): { matched: boolean; suppressNotice: boolean; scheduleName?: string };
   hasRunningSchedules(): boolean;
@@ -404,6 +405,25 @@ export function createPersonalScheduler(options: {
     },
 
     tick,
+
+    reconcileTask(task) {
+      for (const record of options.store.listSchedules()) {
+        const payload = parseSchedulePayload(record.scheduleJson);
+        // A later run owns the schedule. Never overwrite its result or timing.
+        if (payload.lastTaskId !== task.id) continue;
+        if (task.status !== "waiting_confirm") {
+          activeTaskToSchedule.delete(task.id);
+          runningScheduleIds.delete(record.id);
+        }
+        const lastRunStatus = task.status === "completed"
+          ? (record.autoArchiveNoop && isScheduleNoopResult(task.resultSummary) ? "noop" : "completed")
+          : "failed";
+        options.store.updateSchedule(record.id, {
+          scheduleJson: serializeSchedulePayload({ ...payload, lastRunStatus }),
+        });
+      }
+      options.onChanged();
+    },
 
     handleTaskEvent(notice) {
       const scheduleId = activeTaskToSchedule.get(notice.task.id);

@@ -1,6 +1,36 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，日历调度与频率一致性
+## 当前轮次：2026-12-10，异常合并恢复操作入口
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `8a0d3be`；初始已跟踪文件干净，保留六份 HTML 原型。未发现适用 AGENTS.md，T3 检查仅本轮活动；指定主仓库比 T3 worktree 更新，继续在主仓库开发。
+- 状态：**实现及验证完成，本轮结项。** 接续上一轮 P1，范围是 personal 恢复、orchestrator/router/scheduler、Alfi 页面与 i18n。
+
+### 实际改动
+
+- Alfi 增加可展开的合并恢复证据：原仓库、目标分支、双方完整 SHA、最后持久化阶段、保留的工作区/分支和摘要。直接查询全部未结日志，不依赖最近 20 条任务；正常聊天和原确认交互保持原样。
+- 增加按任务的在线重新对账 API 与按钮，无需重启。复用已有只读 Git 对账算法，只更新 SQLite；结果分别是完成、恢复待确认、仍不确定、已无日志。未确定时保留日志和 Git 现场，不提供绕过保护或强制清理操作。
+- 同任务重复请求合并，与运行、合并确认、取消互斥；对账和最终计划/消息持久化参与保活及关闭等待。结束后刷新 SSE，持久化结果和保留的工作区路径，证据区消失后仍可检查资源。
+- 修正仍指向该任务的计划结果，不影响后续轮次及 nextRunAt；恢复待确认后再确认合并/保留也同步结果。补双语文案、加载/失败重试/结果反馈，修复聊天全局键盘监听抢走恢复控件焦点。
+- 无新增依赖、数据库 schema 迁移或外部操作；README 补接口、并发和恢复边界。
+
+### 验证
+
+- 新增 6 项服务端恢复回归，使用真实临时 Git 仓库和旧有故障子进程：旧任务证据、重复请求、人工处理后在线恢复、指定任务隔离、保留用户未跟踪文件和 Git 操作标记、与确认/取消互斥、关闭等待、HTTP 校验、计划后续轮次保护及恢复确认后结项。
+- 最终服务端针对性测试 **39 pass / 0 fail，438 assertions，75.14 秒**（恢复、调度生命周期和计划 HTTP），日志 `.nx/autonomous-recovery-ui-targeted-final.log`。
+- Web 最终 **16 pass / 0 fail，3 文件**；新增 7 项交互回归覆盖真实请求参数、重复点击、失败重试、远端忙碌、三种成功结果、页面接线和键盘焦点。日志 `.nx/autonomous-recovery-ui-web-final.log`。本轮没有启动浏览器进行视觉验收。
+- Nx build/typecheck/lint 的 14 个任务打印成功，但汇总后进程未退出；核对父 PID/命令后只停止本轮残留 Bun。随后服务端和 Web 的 build/typecheck/lint 全部直接执行、正常退出 0；服务端 55、Web 28 条既有 lint warnings。日志 `.nx/autonomous-recovery-ui-checks-final.log`、`.nx/autonomous-recovery-ui-direct-checks.log`。
+- i18n 类型生成、双语 review、i18n-check 通过（0 errors，既有 147 warnings、39 例外及 skills 页面提示）。`git diff --check` 通过。
+- 首次类型检查补齐了调度测试替身接口，HTTP 测试补 JSON 头；首次 Web 执行遇到 fnm 的坏 Bun 包装器，使用既有 `C:/Users/ziyang/.bun/bin` 后通过。早期全量测试加载旧模块后新增了路径断言，出现 1 项混合版本失败；最终固定代码完整测试 **308 pass / 0 fail，50 文件，3058 assertions，245.74 秒**，退出 0；覆盖真实 Git、进程恢复、61 秒 shell、30 秒调度、HTTP、服务更新和 Teams。日志 `.nx/autonomous-recovery-ui-server-final.log`。
+
+### 边界、回退与下一轮
+
+- 本轮为可靠性和恢复流程改进，没有性能收益主张。未推送、发布、重启用户服务或操作真实任务库；保留六份原型。UI 使用现有组件；Impeccable 引擎下载失败，按技能回退到现有项目代码上下文。
+- 对账无法替代用户解决真实冲突；无外部 Git 客户端事务锁。仅处理个人任务的已有合并日志，Teams 和升级前无日志任务仍不覆盖。
+- 按本轮提交 `feat(personal): add safe online merge recovery controls` 整体 revert 即可回退；无 schema 回退。旧的启动恢复仍有效；不要删除未结日志或任务库。
+- **P1（下一轮）**：Teams 本地合并结项可靠性。`teams/coordinator.ts` 的 `settleChannel` 先 `mergeTaskWorktree` 后 `settleChannelPr`，未传 checkpoint，仍有 Git 成功/清理后任务落库前崩溃窗口；先复现再补日志和结项互斥，优先复用现有机制。
+- **P2**：SSE 全量快照与历史搜索的可重复规模测量，再决定性能改造。
+
+## 上一轮：2026-12-10，日历调度与频率一致性
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `4e017a8`。已跟踪文件初始干净，保留六份未跟踪 HTML；祖先和仓库内无适用 AGENTS.md，T3 仅本轮活动。T3 worktree 落后，继续使用用户指定主仓库。
 - 状态：**实现及验证完成，本轮结项**。接续上一轮 P1 稀疏日期与频率策略，未扩展到其他开发方向。

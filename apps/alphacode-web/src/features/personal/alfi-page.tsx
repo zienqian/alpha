@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { AlfiAvatar } from "./alfi-avatar";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import { AlfiSchedulesDialog } from "./schedules-dialog";
+import { AlfiMergeRecovery } from "./merge-recovery";
 import {
   alfiDocumentURL,
   fetchAlfiState,
@@ -267,6 +268,7 @@ export function AlfiPage() {
         || target.tagName === "TEXTAREA"
         || target.isContentEditable
         || Boolean(target.closest("[role='dialog']"))
+        || Boolean(target.closest("button, a, summary"))
       );
       if (!inEditable && event.key.length === 1 && !event.repeat) {
         inputRef.current?.focus();
@@ -485,6 +487,10 @@ export function AlfiPage() {
               {visibleError}
             </div>
           )}
+          <AlfiMergeRecovery
+            items={view?.mergeRecoveries ?? []}
+            onState={next => setView(previous => previous && previous.instanceId === next.instanceId && previous.sequence > next.sequence ? previous : next)}
+          />
         </div>
       </div>
 

@@ -21,8 +21,9 @@ async function inspectPrepared(checkpoint: MergeCheckpoint): Promise<"merged" | 
 }
 
 /** Read Git facts, repair only SQLite. Startup never merges, aborts or deletes. */
-export async function recoverPersonalMerges(store: PersonalStore): Promise<void> {
+export async function recoverPersonalMerges(store: PersonalStore, onlyTaskId?: string): Promise<void> {
   for (const { taskId, checkpoint } of store.listMergeJournals()) {
+    if (onlyTaskId !== undefined && taskId !== onlyTaskId) continue;
     const task = store.getTask(taskId);
     if (!task) continue;
     try {

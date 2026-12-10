@@ -38,6 +38,27 @@ function renderAlfi() {
 }
 
 describe("AlfiPage", () => {
+  it("exposes merge recovery in the chat and preserves keyboard focus on its controls", async () => {
+    const initial = makeState({ mergeRecoveries: [{ taskId: "task-1", title: "Recover interrupted merge", phase: "prepared",
+      repoRoot: "C:/repo", targetRef: "refs/heads/main", targetHead: "a".repeat(40), sourceHead: "b".repeat(40), busy: false }] });
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/events")) return new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
+      const payload = String(input).endsWith("/merge-recovery")
+        ? { outcome: "retry", state: makeState({ sequence: 2, mergeRecoveries: [] }) } : initial;
+      return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetch);
+    renderAlfi();
+    const summary = await screen.findByText("Recover interrupted merge");
+    summary.focus();
+    fireEvent.keyDown(summary, { key: " " });
+    expect(document.activeElement).toBe(summary);
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole("button", { name: "重新对账" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("可在对话中重新确认"));
+    expect(screen.queryByText("Recover interrupted merge")).toBeNull();
+  });
+
   it("renders pure chat stream with file links, omits confirm buttons, and sends messages", async () => {
     const initial = makeState({
       messages: [
