@@ -3,8 +3,9 @@ import { inspectMergeCheckpoint } from "../personal/merge-recovery";
 import type { TeamsStore } from "./store";
 
 /** Repair only the database. Never replay Git, clean a worktree or call a model. */
-export async function recoverTeamMerges(store: TeamsStore): Promise<void> {
+export async function recoverTeamMerges(store: TeamsStore, onlyRoomId?: string): Promise<void> {
   for (const { roomId, checkpoint } of store.listMergeJournals()) {
+    if (onlyRoomId !== undefined && roomId !== onlyRoomId) continue;
     const room = store.getRoom(roomId);
     if (!room) continue;
     const message = (content: string) => ({ id: randomUUID(), roomId,
@@ -20,7 +21,7 @@ export async function recoverTeamMerges(store: TeamsStore): Promise<void> {
         store.settleMergeJournal(roomId, { status: "waiting_pr", writeLockOwner: undefined },
           message("上次本地合并在完成前中断，原目标分支未变化；已保留工作区，可以重新结项。"));
       } else {
-        throw new Error("无法确定上次合并结果，请检查原目标分支和 Git 操作现场，处理后重启服务重新对账。");
+        throw new Error("无法确定上次合并结果，请检查原目标分支和 Git 操作现场，处理后在频道中重新对账。");
       }
     } catch (error) {
       store.updateRoom(roomId, { status: "failed", writeLockOwner: undefined });

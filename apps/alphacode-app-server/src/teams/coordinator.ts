@@ -47,6 +47,7 @@ import type {
 import { createGhBridge, type GhBridge } from "./gh-bridge";
 import { createHrService, type HrService } from "./hr";
 import { recoverTeamMerges } from "./merge-recovery";
+import { channelRecovery, listRecoveryChannels } from "./recovery-view";
 import { cleanupChannelWorktree, recoverTeamClosures } from "./closure-recovery";
 import { createTeamsStore, type TeamsStore } from "./store";
 import { classifyPrReviewComment, distillCultureFromOutcome, distillSkillFromRecovery } from "./taste";
@@ -302,6 +303,7 @@ export interface TeamsService {
     readonly message: string;
     readonly room?: TeamRoomView;
   }>;
+  recoverChannel(roomId: string): Promise<{ readonly ok: boolean; readonly message: string; readonly room?: TeamRoomRecord; readonly outcome?: "merged" | "retry" | "unresolved" | "unchanged" }>;
   settleChannel(roomId: string, outcome: "merged" | "closed", reason?: string): Promise<{
     readonly ok: boolean;
     readonly message: string;
@@ -383,7 +385,7 @@ export function createTeamsService(options: {
     if (closed) return "TEAMS_CLOSED";
     if (recovering) return "MERGE_RECOVERY_RUNNING";
     if (settlements.has(roomId)) return "CHANNEL_SETTLEMENT_RUNNING";
-    if (store.listMergeJournals().some(entry => entry.roomId === roomId)) return "MERGE_RECOVERY_REQUIRED";
+    if (settlementAction !== "recover" && store.listMergeJournals().some(entry => entry.roomId === roomId)) return "MERGE_RECOVERY_REQUIRED";
     const closure = store.listClosureJournals().find(entry => entry.roomId === roomId);
     if (closure && settlementAction !== closure.action && !(closure.action === "closed" && settlementAction === "delete")) {
       return "CHANNEL_CLEANUP_REQUIRED：请重试原关闭/删除操作以继续清理。";
@@ -2761,8 +2763,8 @@ export function createTeamsService(options: {
   patrolTimer.unref?.();
 
   function buildStateView(): TeamsStateView {
-    const allChannels = store.listRooms({ kind: "channel", limit: 100 });
-    const activeChannels = allChannels.filter(c => c.status !== "merged" && c.status !== "closed");
+    const { rooms: allChannels, pending } = listRecoveryChannels(store);
+    const activeChannels = allChannels.filter(c => pending.has(c.id) || (c.status !== "merged" && c.status !== "closed"));
     const archivedChannelCount = allChannels.length - activeChannels.length;
 
     const groupsMap = new Map<string, { name: string; projectId?: string; channels: TeamChannelSummary[] }>();
@@ -2776,6 +2778,7 @@ export function createTeamsService(options: {
       }
       const proposer = ch.proposerId ? store.getEmployee(ch.proposerId) : undefined;
       bucket.channels.push({
+        ...(pending.has(ch.id) ? { recoveryRequired: true } : {}),
         id: ch.id,
         title: ch.title,
         group: groupName,
@@ -2884,7 +2887,9 @@ export function createTeamsService(options: {
       }
       : undefined;
     const syncState = store.getPrSyncState(room.id);
+    const pendingRecovery = channelRecovery(store, room);
     return {
+      ...(pendingRecovery ? { recovery: pendingRecovery } : {}),
       instanceId: options.instanceId,
       sequence,
       room,
@@ -2915,10 +2920,10 @@ export function createTeamsService(options: {
     getRoomView: buildRoomView,
 
     listChannels(opts) {
-      const all = store.listRooms({ kind: "channel", limit: 100 });
+      const { rooms: all, pending } = listRecoveryChannels(store);
       const filtered = opts?.includeArchived
         ? all
-        : all.filter(c => c.status !== "merged" && c.status !== "closed");
+        : all.filter(c => pending.has(c.id) || (c.status !== "merged" && c.status !== "closed"));
       return filtered.map(ch => {
         const msgs = store.listMessages(ch.id, 1);
         const last = msgs.at(-1);
@@ -3473,6 +3478,23 @@ export function createTeamsService(options: {
         message: `已恢复频道「${room.title}」的自动推进。`,
         room: buildRoomView(room.id),
       };
+    },
+
+    recoverChannel(roomId) {
+      return runSettlement(roomId, "recover", async () => {
+        const room = store.getRoom(roomId);
+        if (!room || room.kind !== "channel") return { ok: false, message: "ROOM_NOT_FOUND" };
+        const hadJournal = store.listMergeJournals().some(entry => entry.roomId === roomId);
+        await recoverTeamMerges(store, roomId);
+        const updated = store.getRoom(roomId);
+        const unresolved = store.listMergeJournals().some(entry => entry.roomId === roomId);
+        const outcome = unresolved ? "unresolved" : !hadJournal ? "unchanged" : updated?.status === "merged" ? "merged" : "retry";
+        return { ok: true, room: updated, outcome, message: unresolved
+          ? "仍无法确认合并结果；日志和工作区已保留，请检查恢复证据并处理 Git 现场后重试。"
+          : !hadJournal ? "当前已无待恢复合并记录，频道状态已刷新。"
+            : updated?.status === "merged" ? "已确认合并完成，频道已归档。"
+              : "原目标分支未变化，已恢复为待确认，可以重新结项。" };
+      });
     },
 
     settleChannel(roomId, outcome, reason) {

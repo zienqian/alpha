@@ -26,6 +26,8 @@ import {
   fetchTeamChannelArtifact,
   fetchTeamRoom,
   resumeTeamChannel,
+  recoverTeamChannel,
+  TeamApiError,
   sendTeamRoomMessage,
   settleTeamChannel,
   subscribeTeamRoom,
@@ -43,6 +45,8 @@ import {
   formatElapsedCompact,
 } from "./channel-helpers";
 import { TeamAvatar } from "./team-avatar";
+import { ChannelRecovery } from "./channel-recovery";
+import { DeleteChannelDialog } from "./delete-channel-dialog";
 
 function formatClock(iso: string): string {
   const date = new Date(iso);
@@ -76,6 +80,8 @@ export function ChannelPage() {
   const [deleting, setDeleting] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [recovering, setRecovering] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const [expandedArtifacts, setExpandedArtifacts] = useState<Record<string, string>>({});
   const [artifactErrors, setArtifactErrors] = useState<Record<string, boolean>>({});
@@ -84,16 +90,22 @@ export function ChannelPage() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pendingAction = useRef(false);
+  const activeRoom = useRef<string | undefined>(roomId);
+  const actionBusy = syncing || settling || cancelling || resuming || deleting || recovering;
 
   useEffect(() => {
     if (!roomId) return;
     let active = true;
+    activeRoom.current = roomId;
     setLoading(true);
     setNotFound(false);
     setReplyToId(null);
     setMentionIndex(0);
     setMentionDismissed(false);
     setConfirmDelete(false);
+    setActionError(null);
+    setStatusAnnouncement("");
     setExpandedArtifacts({});
     setArtifactErrors({});
 
@@ -124,6 +136,7 @@ export function ChannelPage() {
 
     return () => {
       active = false;
+      activeRoom.current = undefined;
       unsub();
     };
   }, [roomId]);
@@ -139,15 +152,6 @@ export function ChannelPage() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [view?.busy, view?.activeActivity?.startedAt]);
-
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setConfirmDelete(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmDelete]);
 
   const membersList = view?.members ?? [];
   const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
@@ -200,62 +204,107 @@ export function ChannelPage() {
   }
 
   async function handleSyncGh() {
-    if (!roomId || syncing) return;
+    if (!roomId || pendingAction.current) return;
     setSyncing(true);
     try {
-      await syncChannelGh(roomId);
-      const latest = await fetchTeamRoom(roomId);
-      setView(latest);
+      await runAction(async () => { await syncChannelGh(roomId); return {}; });
     } finally {
       setSyncing(false);
     }
   }
 
   async function handleSettleLocal(outcome: "merged" | "closed") {
-    if (!roomId || settling) return;
+    if (!roomId || pendingAction.current) return;
     setSettling(true);
     try {
-      await settleTeamChannel(roomId, outcome);
-      const latest = await fetchTeamRoom(roomId);
-      setView(latest);
+      await runAction(() => settleTeamChannel(roomId, outcome));
     } finally {
       setSettling(false);
     }
   }
 
   async function handleStopRun() {
-    if (!roomId || cancelling) return;
+    if (!roomId || pendingAction.current) return;
     setCancelling(true);
     try {
-      const res = await cancelTeamChannel(roomId);
-      if (res.room) setView(res.room);
-      setStatusAnnouncement(t("workspace:teamsChannelStopped"));
+      await runAction(async () => {
+        const res = await cancelTeamChannel(roomId);
+        if (activeRoom.current === roomId && res.room) setView(res.room);
+        return { ...res, message: t("workspace:teamsChannelStopped") };
+      }, false);
     } finally {
       setCancelling(false);
     }
   }
 
   async function handleResumeRun() {
-    if (!roomId || resuming) return;
+    if (!roomId || pendingAction.current) return;
     setResuming(true);
     try {
-      const res = await resumeTeamChannel(roomId);
-      if (res.room) setView(res.room);
-      setStatusAnnouncement(t("workspace:teamsChannelResumed"));
+      await runAction(async () => {
+        const res = await resumeTeamChannel(roomId);
+        if (activeRoom.current === roomId && res.room) setView(res.room);
+        return { ...res, message: t("workspace:teamsChannelResumed") };
+      }, false);
     } finally {
       setResuming(false);
     }
   }
 
   async function handleDeleteChannel() {
-    if (!roomId || deleting) return;
+    if (!roomId || pendingAction.current) throw new Error("CHANNEL_BUSY");
+    pendingAction.current = true;
     setDeleting(true);
     try {
-      await deleteTeamChannel(roomId).catch(() => undefined);
-      void navigate("/alfi");
+      await deleteTeamChannel(roomId);
+      if (activeRoom.current === roomId) void navigate("/alfi");
+    } catch (error) {
+      await refreshRoom();
+      throw error;
     } finally {
+      pendingAction.current = false;
       setDeleting(false);
     }
+  }
+
+  async function refreshRoom() {
+    try {
+      const latest = await fetchTeamRoom(roomId);
+      if (activeRoom.current === roomId) setView(latest);
+    } catch {
+      // Preserve the last known evidence; SSE or the next explicit action can refresh it.
+    }
+  }
+
+  async function runAction(operation: () => Promise<{ message?: string }>, refresh = true) {
+    pendingAction.current = true;
+    setActionError(null);
+    setStatusAnnouncement("");
+    try {
+      const result = await operation();
+      if (activeRoom.current === roomId) setStatusAnnouncement(result.message ?? t("workspace:teamsActionCompleted"));
+    } catch (error) {
+      if (activeRoom.current === roomId) setActionError(error instanceof TeamApiError
+        ? error.detail ?? error.code : t("workspace:teamsActionNetworkError"));
+      refresh = true;
+    } finally {
+      if (refresh) await refreshRoom();
+      pendingAction.current = false;
+    }
+  }
+
+  async function handleRecover() {
+    if (!roomId || pendingAction.current) return;
+    setRecovering(true);
+    try { await runAction(async () => {
+      const result = await recoverTeamChannel(roomId);
+      const message = result.outcome === "merged" ? t("workspace:teamsRecoveryResultMerged")
+        : result.outcome === "retry" ? t("workspace:teamsRecoveryResultRetry")
+          : result.outcome === "unresolved" ? t("workspace:teamsRecoveryResultUnresolved")
+            : t("workspace:teamsActionCompleted");
+      return { message };
+    }); }
+    finally { setRecovering(false); }
   }
 
   function selectMention(memberName: string) {
@@ -268,7 +317,7 @@ export function ChannelPage() {
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || !roomId || sending) return;
+    if (!content || !roomId || sending || pendingAction.current || view?.recovery) return;
     setSending(true);
     setSendError(null);
     setDraft("");
@@ -342,6 +391,7 @@ export function ChannelPage() {
 
   return (
     <div id="channel-content" tabIndex={-1} className="flex min-h-0 flex-1 overflow-hidden bg-background">
+      {confirmDelete && <DeleteChannelDialog title={room.title} onDelete={handleDeleteChannel} onClose={() => setConfirmDelete(false)} />}
       <div role="status" aria-live="polite" className="sr-only">
         {statusAnnouncement}
       </div>
@@ -393,7 +443,7 @@ export function ChannelPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={cancelling}
+                disabled={actionBusy || Boolean(view.recovery)}
                 onClick={() => void handleStopRun()}
                 className="h-7 gap-1 px-2 text-[11.5px]"
               >
@@ -405,7 +455,7 @@ export function ChannelPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={resuming}
+                disabled={actionBusy}
                 onClick={() => void handleResumeRun()}
                 className="h-7 gap-1 px-2 text-[11.5px]"
               >
@@ -413,39 +463,11 @@ export function ChannelPage() {
                 <span>{resuming ? t("workspace:teamsChannelResuming") : t("workspace:teamsChannelResume")}</span>
               </Button>
             )}
-            {confirmDelete ? (
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={deleting}
-                  onClick={() => void handleDeleteChannel()}
-                  className="h-7 px-2 text-[11.5px]"
-                >
-                  {t("workspace:teamsChannelDeleteConfirm")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
-                  className="h-7 px-2 text-[11.5px]"
-                >
-                  {t("workspace:teamsChannelDeleteCancel")}
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground hover:text-destructive"
-                aria-label={t("workspace:teamsChannelDelete")}
-                title={t("workspace:teamsChannelDelete")}
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-              </Button>
-            )}
+            <Button variant="ghost" size="icon-sm" disabled={actionBusy || view.recovery?.action === "merge"}
+              className="text-muted-foreground hover:text-destructive"
+              aria-label={t("workspace:teamsChannelDelete")} onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="size-3.5" aria-hidden="true" />
+            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -462,6 +484,13 @@ export function ChannelPage() {
           </div>
         </header>
 
+        {view.recovery && <ChannelRecovery recovery={view.recovery} busy={actionBusy || view.busy}
+          onRecover={() => void handleRecover()} onClose={() => void handleSettleLocal("closed")}
+          onDelete={() => setConfirmDelete(true)} />}
+        {actionError && <div role="alert" className="border-b border-border px-4 py-2 text-xs text-destructive">
+          <p>{t("workspace:teamsActionFailed")}</p><p className="break-all">{actionError}</p>
+        </div>}
+        {statusAnnouncement && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{statusAnnouncement}</p>}
         {/* Alfi-Native Bubble Group Chat Stream */}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
           <div className="mx-auto flex w-full max-w-[580px] flex-col gap-3">
@@ -766,6 +795,7 @@ export function ChannelPage() {
               className="flex h-10 items-center gap-1.5 rounded-full border border-border/90 bg-background pl-3.5 pr-1.5 transition-shadow focus-within:border-[#0099f7]/60 focus-within:ring-2 focus-within:ring-[#0099f7]/15"
             >
               <input
+                disabled={actionBusy || Boolean(view.recovery)}
                 ref={inputRef}
                 type="text"
                 value={draft}
@@ -821,7 +851,7 @@ export function ChannelPage() {
               />
               <button
                 type="submit"
-                disabled={!draft.trim() || sending}
+                disabled={!draft.trim() || sending || actionBusy || Boolean(view.recovery)}
                 aria-label={t("workspace:alfiSend")}
                 className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-full bg-[#0099f7] text-white transition-opacity hover:bg-[#0088de] disabled:opacity-45"
               >
@@ -984,7 +1014,7 @@ export function ChannelPage() {
                   {room.ghPrNumber && (
                     <button
                       type="button"
-                      disabled={syncing}
+                      disabled={actionBusy || Boolean(view.recovery)}
                       onClick={() => void handleSyncGh()}
                       aria-label={t("workspace:teamsChannelSyncGh")}
                       className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1011,7 +1041,7 @@ export function ChannelPage() {
                             <Button
                               variant="secondary"
                               size="sm"
-                              disabled={settling}
+                              disabled={actionBusy || Boolean(view.recovery)}
                               onClick={() => void handleSettleLocal("merged")}
                               className="h-7 flex-1 text-[11.5px]"
                             >
@@ -1021,7 +1051,7 @@ export function ChannelPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            disabled={settling}
+                            disabled={actionBusy || Boolean(view.recovery)}
                             onClick={() => void handleSettleLocal("closed")}
                             className="h-7 flex-1 text-[11.5px] text-muted-foreground hover:text-foreground"
                           >

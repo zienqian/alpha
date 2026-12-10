@@ -143,6 +143,15 @@ export function createTeamRoutes(options: {
       return Response.json(result, { status: result.ok ? 202 : 400 });
     }
 
+    const recoverMatch = /^\/api\/teams\/channels\/([^/]+)\/recover$/.exec(path);
+    if (recoverMatch?.[1]) {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const roomId = decodeURIComponent(recoverMatch[1]);
+      if (options.service.getRoomView(roomId)?.room.kind !== "channel") return fail(404, "ROOM_NOT_FOUND");
+      const result = await options.service.recoverChannel(roomId);
+      return Response.json(result, { status: result.ok ? 200 : 409 });
+    }
+
     const settleMatch = /^\/api\/teams\/channels\/([^/]+)\/settle$/.exec(path);
     if (settleMatch?.[1]) {
       if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");

@@ -81,6 +81,8 @@ function WorkspaceLayout() {
   const workspace = useSessionWorkspace();
   useSessionNotifications();
   const location = useLocation();
+  const currentPath = useRef(location.pathname);
+  useEffect(() => { currentPath.current = location.pathname; }, [location.pathname]);
   const experiments = useExperimentalFeatures();
   const navigate = useNavigate();
   const alfiOpen = Boolean(useMatch("/alfi"));
@@ -227,8 +229,8 @@ function WorkspaceLayout() {
       onActivateTeams={() => setTeamsSubscribed(true)}
       onOpenChannel={roomId => void navigate(`/teams/channels/${encodeURIComponent(roomId)}`)}
       onDeleteChannel={async roomId => {
-        await deleteTeamChannel(roomId).catch(() => undefined);
-        if (activeChannelId === roomId) {
+        await deleteTeamChannel(roomId);
+        if (currentPath.current === `/teams/channels/${encodeURIComponent(roomId)}`) {
           void navigate("/alfi");
         }
       }}

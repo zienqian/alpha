@@ -172,6 +172,7 @@ export interface TeamMessageView {
 }
 
 export interface TeamChannelSummary {
+  readonly recoveryRequired?: boolean;
   readonly id: string;
   readonly title: string;
   readonly group: string;
@@ -204,6 +205,7 @@ export interface TeamsStateView {
 }
 
 export interface TeamRoomView {
+  readonly recovery?: TeamChannelRecovery;
   readonly instanceId: string;
   readonly sequence: number;
   readonly room: TeamRoomRecord;
@@ -215,6 +217,23 @@ export interface TeamRoomView {
   readonly activeActorId?: string;
   readonly activeActivity?: TeamActiveActivity;
   readonly lastMergeable?: string;
+}
+
+export interface TeamChannelRecovery {
+  readonly action: "merge" | "closed" | "delete";
+  readonly phase: "prepared" | "merged" | "cleaned";
+  readonly workspaceRoot?: string;
+  readonly worktreePath?: string;
+  readonly worktreeBranch?: string;
+  readonly targetRef?: string;
+  readonly targetHead?: string;
+  readonly sourceHead?: string;
+}
+
+export class TeamApiError extends SessionApiError {
+  constructor(status: number, code: string, readonly detail?: string) {
+    super(status, code);
+  }
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -230,14 +249,18 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const isJson = response.headers.get("content-type")?.includes("application/json");
-  const payload = isJson ? await response.json().catch(() => ({})) as { code?: string } : {};
-  if (!response.ok) {
-    throw new SessionApiError(response.status, payload.code ?? `HTTP_${response.status}`);
+  const payload = isJson ? await response.json().catch(() => ({})) as { code?: string; ok?: boolean; message?: string } : {};
+  if (!response.ok || payload.ok === false) {
+    throw new TeamApiError(response.status, payload.code ?? `HTTP_${response.status}`, payload.message);
   }
   if (!isJson) {
     throw new SessionApiError(response.status, "API_UNAVAILABLE");
   }
   return payload as T;
+}
+
+export function recoverTeamChannel(roomId: string): Promise<{ ok: boolean; message: string; outcome?: "merged" | "retry" | "unresolved" | "unchanged" }> {
+  return requestJson(`/api/teams/channels/${encodeURIComponent(roomId)}/recover`, { method: "POST" });
 }
 
 export function fetchTeamsState(): Promise<TeamsStateView> {

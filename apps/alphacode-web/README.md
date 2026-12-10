@@ -109,3 +109,9 @@ bun run --cwd apps/alphacode-web ui:add input card dialog
 - `test/`：接口夹具、URL 定位、按需查询、取消与切换竞态、错误与重试、刷新、空历史、工具输出、首页与草稿、移动端、主题、Markdown 安全性及基础组件测试。
 
 本包保持 React / React DOM 19.3.1，使用 `@vitejs/plugin-react` 构建、React Testing Library 测试。CLI/TUI 与独立本地 App Server 共存；服务和原生客户端通信实现位于 `apps/alphacode-app-server`，Web 继续使用同源 HTTP/SSE。历史方案不代表当前前端已实现的功能。
+
+## Teams 结项恢复
+
+频道和侧栏删除均先确认；失败保留当前页面、具体原因与重试入口，只在删除成功且仍位于该频道时返回 Alfi。等待响应期间禁用重复提交。暂停、继续、合并和 GitHub 同步失败也显示错误，而不产生未处理的 Promise 拒绝。
+
+侧栏「待恢复」频道可打开恢复证据（原仓库、保留工作区/分支、最后持久化阶段；合并还含目标 ref 与双方 SHA）。「重新对账」只检查 Git 并更新数据库；「继续关闭清理」和再次确认删除会执行原操作的剩余清理。恢复期间不能继续推进、新发指令或交叉合并。结果未知时保留证据；需要用户先处理真实 Git 冲突、锁定或资源变更，界面不提供强制清理。

@@ -1,6 +1,36 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Teams 关闭/删除崩溃恢复与清理续接
+## 当前轮次：2026-12-10，Teams 恢复证据、在线对账与失败重试入口
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `b83b540`。初查上一轮仍全量验证，先只改 Web；收到其提交完成消息后才接续后端与本记录。祖先及仓库未找到适用 AGENTS.md，保留六份 HTML 原型，未使用落后的 T3 worktree。
+- 状态：**实现与验证完成，本轮结项。**
+
+### 实际改动
+
+- 频道快照增加恢复证据：操作、持久化阶段、原仓库、保留的工作区/分支，本地合并另含原目标 ref 与双方完整 SHA。侧栏保留所有待恢复频道（包含 closed 和旧于最近 100 条者），显示「待恢复」；模型频道列表也保留入口。
+- `POST /api/teams/channels/:roomId/recover` 在线处理指定频道，复用只读 Git 对账与已有事务逻辑；返回 merged/retry/unresolved/unchanged，不重放 Git、不删除资源。与合并/关闭/删除/PR 同步互斥，同项请求合并，参与保活和服务关闭等待；仍有 worker 收尾则拒绝。
+- Web 增加证据展开、「重新对账」「继续关闭清理」和再次确认删除入口。未恢复时禁止继续推进、新指令和交叉合并。支持失败重试、双语结果反馈、键盘与读屏提示，保留既有组件和设计。
+- 频道和侧栏删除统一确认，展示服务端原始错误；HTTP 错误与 HTTP 200 中的 ok:false 均拒绝。不再吞掉失败后导航；成功也仅在仍处于原频道时返回 Alfi。暂停、继续、合并、同步错误有明确提示；操作中的重复点击和交叉提交由同步 ref 防重。
+- 服务端/Web README 更新；无 schema、新依赖或外部发布。Impeccable 引擎下载失败，按技能回退读取现有 PRODUCT/DESIGN 与代码。
+
+### 验证
+
+- 新增服务端 4 项真实临时 Git/SQLite/HTTP 路由回归，**4 pass / 0 fail，37 assertions，5.89 秒**；覆盖旧频道可发现性、证据、操作标记和用户文件保留、只处理指定频道、重复对账告警去重、人工处理后在线恢复、合并完成、关闭清理、互斥及关闭等待。测试夹具初期缺少必填 turnsUsed/maxTurns 且清理 API 写错，已修复。
+- Web Teams 与辅助函数 **16 pass / 0 fail**（新增 6 项交互/接口回归），包含真实 App 侧栏失败不跳转、确认/重复点击、成功导航、closed 清理重试、合并证据、未确定结果及失败解释。日志 `.nx/autonomous-teams-online-targeted.log`、`.nx/autonomous-teams-recovery-web.log`。
+- 完整 Web **319 pass / 19 fail，58 文件，133.86 秒**。为排除本轮回归，使用 `git archive b83b540` 提取独立源码副本（位于忽略的 `.nx/teams-recovery-baseline-b83b540`，仅复用依赖），复跑全部六个失败文件：合计 **50 pass / 19 fail**，失败用例集合与本轮完全相同（Only current/Only baseline 均为空）。既有失败：8 项 TooltipProvider 缺失、6 项 status 选择器匹配多个元素、5 项未发送草稿侧栏旧断言。未为追求全绿修改无关产品行为。日志 `.nx/autonomous-teams-online-web-final.log`、`.nx/autonomous-teams-online-web-baseline.log`、`.nx/autonomous-teams-online-web-baseline-rest.log`。
+- 两端 build/typecheck/lint 直接执行现有 Bun 包脚本全部退出 0；服务端 55、Web 28 条既有 lint warnings，没有新增警告。此前 Nx 汇总后不退出的已知问题未重复触发。日志 `.nx/autonomous-teams-online-checks.log`。
+- 双语 i18n types/review/check 通过（0 errors，既有 147 warnings、39 例外与 skills 页面提示），`git diff --check` 通过。未启动浏览器视觉验收。
+- 最终完整服务端 **344 pass / 0 fail，52 文件、3564 assertions、354.80 秒**，退出 0；日志 `.nx/autonomous-teams-online-server-final.log`。包含本轮全部新增用例与此前进程崩溃/真实 Git/HTTP/调度回归。
+
+### 边界、回退与下一轮
+
+- 本轮是恢复可用性与可靠性改造，没有性能收益主张；不替代用户解决 Git 冲突/锁定，不对外部 Git 客户端加锁。未推送/发布/重启用户服务，未访问真实任务库。证据路径是持久化资源引用，不承诺资源仍存在。
+- 按本轮提交 `feat(teams): expose recovery evidence and safe retry controls` 整体 revert 可回退，无数据库迁移；上一轮启动恢复仍有效，不要删除未结日志和保留工作区。
+- **P1（下一轮）**：修复 Web 验证基线（上述 19 项已有失败），先确认草稿侧栏的新产品行为再修正断言；补 UI 视觉/键盘验收。不要重复实现 Teams 的持久化日志或在线恢复。
+- **P1（后续）**：结项后的成员履历/culture 补记，目前恢复不重放这些跨存储副作用。
+- **P2**：对 SSE 全量快照（含本轮恢复投影）与历史搜索做可重复规模测量，再确定性能改造。
+
+## 上一轮：2026-12-10，Teams 关闭/删除崩溃恢复与清理续接
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `79f6ef1`；初查上一轮正完成提交，随后确认已跟踪文件干净、T3 仅本轮活动，保留六份 HTML 原型。祖先与仓库（含忽略文件）未找到适用 AGENTS.md。未使用落后的 T3 worktree。
 - 状态：**实现及最终全量验证完成，本轮结项。**

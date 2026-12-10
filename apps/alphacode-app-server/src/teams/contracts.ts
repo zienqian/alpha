@@ -190,6 +190,7 @@ export interface TeamPrSyncState {
 }
 
 export interface TeamChannelSummary {
+  readonly recoveryRequired?: boolean;
   readonly id: string;
   readonly title: string;
   readonly group: string;
@@ -222,6 +223,7 @@ export interface TeamsStateView {
 }
 
 export interface TeamRoomView {
+  readonly recovery?: TeamChannelRecovery;
   readonly instanceId: string;
   readonly sequence: number;
   readonly room: TeamRoomRecord;
@@ -233,4 +235,15 @@ export interface TeamRoomView {
   readonly activeActorId?: string;
   readonly activeActivity?: TeamActiveActivity;
   readonly lastMergeable?: string;
+}
+
+export interface TeamChannelRecovery {
+  readonly action: "merge" | "closed" | "delete";
+  readonly phase: "prepared" | "merged" | "cleaned";
+  readonly workspaceRoot?: string;
+  readonly worktreePath?: string;
+  readonly worktreeBranch?: string;
+  readonly targetRef?: string;
+  readonly targetHead?: string;
+  readonly sourceHead?: string;
 }

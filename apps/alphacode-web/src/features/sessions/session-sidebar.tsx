@@ -6,6 +6,7 @@ import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import type { TeamsStateView } from "@/features/teams/api";
 import { TeamAvatar } from "@/features/teams/team-avatar";
+import { DeleteChannelDialog } from "@/features/teams/delete-channel-dialog";
 import { cn } from "@/lib/utils";
 import { useSessionCompletions } from "./use-session-completions";
 import { sessionErrorMessage } from "@/features/sessions/api";
@@ -69,6 +70,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
+  const [deleteChannel, setDeleteChannel] = useState<{ id: string; title: string }>();
   const searchOpen = controlledSearchOpen ?? uncontrolledSearchOpen;
   const setSearchOpen = (next: boolean | ((previous: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(searchOpen) : next;
@@ -292,14 +294,15 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                             </span>
                           ) : null}
                         </button>
+                        {ch.recoveryRequired && <span className="px-2 text-[11px] text-status-warning">{t("workspace:teamsRecoveryBadge")}</span>}
                         {onDeleteChannel && (
                           <button
                             type="button"
-                            aria-label={`${t("common:close")} ${ch.title}`}
-                            title={t("common:close")}
+                            aria-label={`${t("workspace:teamsChannelDelete")} ${ch.title}`}
+                            title={t("workspace:teamsChannelDelete")}
                             onClick={event => {
                               event.stopPropagation();
-                              void onDeleteChannel(ch.id);
+                              setDeleteChannel({ id: ch.id, title: ch.title });
                             }}
                             className="absolute end-1.5 top-1/2 flex size-5.5 -translate-y-1/2 items-center justify-center rounded-md text-(--sidebar-muted) opacity-0 transition-opacity hover:bg-(--sidebar-hover) hover:text-destructive focus-visible:opacity-100 group-hover/channel:opacity-100"
                           >
@@ -429,6 +432,8 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       </SidebarFooter>
       </>}
     </Sidebar>
+    {deleteChannel && onDeleteChannel && <DeleteChannelDialog title={deleteChannel.title}
+      onDelete={() => onDeleteChannel(deleteChannel.id)} onClose={() => setDeleteChannel(undefined)} />}
     <SessionSearch open={searchOpen} onOpenChange={setSearchOpen} folders={folders}
       onNewSession={() => startSession()} onOpenFolder={openProjectDialog}
       onNewWorktreeSession={onNewWorktreeSession && activeFolderId ? () => {

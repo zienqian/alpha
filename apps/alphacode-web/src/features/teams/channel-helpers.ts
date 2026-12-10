@@ -37,8 +37,8 @@ export function classifyChannelTurnTier(turnsUsed?: number, maxTurns?: number): 
   return "normal";
 }
 
-export function canResumeChannel(view: Pick<TeamRoomView, "busy" | "room">): boolean {
-  if (view.busy) return false;
+export function canResumeChannel(view: Pick<TeamRoomView, "busy" | "room" | "recovery">): boolean {
+  if (view.busy || view.recovery) return false;
   if (view.room.status === "merged" || view.room.status === "closed") return false;
   if (view.room.status === "failed") return true;
   if (view.room.status === "waiting_pr" && !view.room.ghPrNumber) return true;
