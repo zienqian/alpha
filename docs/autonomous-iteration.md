@@ -1,6 +1,18 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，会话搜索有界缓存
+## 当前轮次：2026-12-10，worktree 创建中断恢复
+
+- **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`，基线 `0bdd601`；开始时仅本轮 T3 活动，无适用 AGENTS.md。保留原 `teams.test.ts` 状态、六份 HTML 原型和运行中的用户 CLI/服务，未修改 T3 旧 worktree。
+- 范围：`src/runtime/session-worktree.ts`、`src/server/{server,session-creation,storage}.ts`、`test/{session-creation,session-worktree}.test.ts`、服务端 README 和本记录，共八个文件，仅提交本轮范围。
+- 已复现真实登记写失败并重启后原请求永久 409（`.nx/autonomous-worktree-recovery-red.log`）。新增 SQLite FULL 持久化的 worktree 创建意图，先落盘规范路径、分支、原仓库/提交再执行 Git。原请求重试只读核对 Git 注册/路径/分支/数据目录/祖先关系，证据一致则补登记并接回原 ID；不重复 Git 创建，不动用户提交和文件。登记文件写成功后才发布内存记录，修复同进程失败重试绕过核对的问题。
+- 新增 6 项回归并更新原失败场景：真实登记 IO 失败、在线修复、六路并发单次初始化、用户提交及未跟踪文件、独立 Bun 进程在 Git 前/后退出、意图 SQLite 写失败、项目删除禁止恢复，以及空格/中文目录、锁定、detached HEAD、错误仓库/分支和无关历史。创建专项 **15 pass / 0 fail，144 assertions**；Worktree 专项 **7 pass / 0 fail，78 assertions**。
+- Nx build/typecheck/lint **11 个含依赖任务成功，退出 0**，0 errors / 原有 55 warnings（`.nx/autonomous-worktree-recovery-checks.log`）。专项日志：`autonomous-worktree-recovery-targeted.log` / `autonomous-worktree-recovery-runtime.log`。冻结代码后完整服务端 **389 pass / 0 fail，56 文件、3961 assertions、341.94 秒，退出 0**（`.nx/autonomous-worktree-recovery-full.log`），涵盖本轮恢复、既有 Teams/个人任务生命周期、跨端 HTTP/SSE、服务更新及工作区流程。`git diff --check` 通过。无 Web 修改，未重复 Web 全量。
+- 无 Web/依赖变化。已有 Web 同页失败重试复用 requestId，直接获得恢复行为，不增加重复按钮。旧无标识 API 保持不变；未访问真实数据库、调用模型、重启用户服务或推送发布；无性能提升主张。
+- 边界：资源不存在、证据不符、旧请求没有意图、或只记录意图尚未执行 Git，仍保留现场并报中断，需要人工检查；没有强制重建/接管入口。单服务所有权，不承诺与外部 Git 操作的事务锁或物理断电一致性。恢复表随收据保留，不自动过期。
+- 回退：整体 revert 本轮 `fix(sessions): recover interrupted worktree creation from durable intent`；旧版忽略 `session_creation_worktrees`，无需数据迁移或清理，但会重新拒绝未登记 worktree 的中断重试。
+- 下一轮 **P1：SSE 大会话/多客户端规模测量**。代码线索：`server.ts` 的 `changed()` 遍历全局 listeners，单会话 `/events` 也订阅这个集合；`stream()` 每次 flush 都 `JSON.stringify(value())`，15 秒 heartbeat 也触发完整快照。已有 `desiredSize`/highWaterMark=1 背压，不要宣称没有背压。先测另一会话增量导致无关客户端的字节量、序列化 CPU/响应时延及慢消费者行为，再决定事件范围过滤或序列化复用；本轮未实施或主张 SSE 性能收益。P2：给仍不确定的旧 worktree 创建提供只读诊断与人工恢复入口。列表/搜索缓存及有证据的新创建恢复已完成，不重复改造。
+
+## 上一轮：2026-12-10，会话搜索有界缓存
 
 - **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`；开始基线 `36679f3`，等待上一轮 `1dc10af` 提交后接入路由。无适用 AGENTS.md，保留原 `teams.test.ts` 与六份 HTML 原型；未修改落后的 T3 worktree。
 - 证据：重复搜索大部分耗时来自完整归档读取/校验。新增可选 SQLite 条件读取（同事务绑定连接/作用域/data_version/revision 令牌）、服务级最多 512 条/32 MiB 计费文本缓存、完整工具与实时消息合并、取消让出点及关闭释放。保留搜索语义与自定义 Store 回退，无 schema/依赖/Web 改动。

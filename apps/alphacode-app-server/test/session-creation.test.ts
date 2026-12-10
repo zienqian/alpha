@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, rm, writeFile, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,7 +133,7 @@ test("pending worktree receipts fail closed but known preflight failures can be 
   } finally { await f.close(); }
 });
 
-test("a real registry write failure after Git creation preserves the worktree and blocks blind replay", async () => {
+test("a real registry write failure after Git creation recovers the original worktree on retry", async () => {
   const f = await fixture();
   try {
     await initRepo(f.dir);
@@ -142,13 +143,142 @@ test("a real registry write failure after Git creation preserves the worktree an
     expect((await f.request("/api/sessions", body)).status).toBe(500);
     const before = await git(f.dir, ["worktree", "list", "--porcelain"]);
     expect(before.match(/^worktree /gm)).toHaveLength(2);
+    const path = before.split("\n").filter(line => line.startsWith("worktree "))[1]?.slice(9);
+    if (!path) throw new Error("Missing created worktree");
+    await writeFile(join(path, "user-edit.txt"), "preserve this edit");
     await f.stop();
     await rm(blocker, { recursive: true });
     await f.restart();
     const retry = await f.request("/api/sessions", body);
-    expect(retry.status).toBe(409);
-    expect(await retry.json()).toMatchObject({ code: "SESSION_CREATE_INTERRUPTED" });
+    expect(retry.status).toBe(201);
+    const recovered = await retry.json() as SessionView;
+    expect(recovered.session.workspaceRoot).toBe(await realpath(path));
+    expect(await readFile(join(path, "user-edit.txt"), "utf8")).toBe("preserve this edit");
+    expect(recovered.state.messages).toEqual([]);
     expect(await git(f.dir, ["worktree", "list", "--porcelain"])).toBe(before);
+  } finally { await f.close(); }
+});
+
+test("online recovery remains retryable, checks the branch, and shares one initialization", async () => {
+  let initialized = 0;
+  const f = await fixture({ createChat: (config, _credential, restore) => {
+    if (restore) initialized++;
+    return createApplication(config, { restore });
+  } });
+  try {
+    await initRepo(f.dir);
+    const blocker = join(f.options.directory, "worktrees.json");
+    await mkdir(blocker);
+    const body = { projectId: f.projectId, requestId: "online-recover", worktree: true };
+    expect((await f.request("/api/sessions", body)).status).toBe(500);
+    const store = createSessionCreationStore(join(f.options.directory, "session-creations.db"));
+    const receipt = store.get(body.requestId);
+    const worktree = store.getWorktree(body.requestId);
+    store.close();
+    if (!receipt || !worktree) throw new Error("Missing durable resource identity");
+    expect(initialized).toBe(0);
+    // Failure must not publish an in-memory registration and skip reconciliation.
+    expect((await f.request("/api/sessions", body)).status).toBe(500);
+    expect(initialized).toBe(0);
+    await rm(blocker, { recursive: true });
+    await git(worktree.path, ["switch", "-c", "user-branch"]);
+    const mismatch = await f.request("/api/sessions", body);
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({ code: "SESSION_CREATE_INTERRUPTED" });
+    expect(initialized).toBe(0);
+    await git(worktree.path, ["switch", worktree.branch]);
+    await writeFile(join(worktree.path, "fixture.txt"), "user committed change\n");
+    await git(worktree.path, ["add", "fixture.txt"]);
+    await git(worktree.path, ["commit", "-m", "user change"]);
+    const head = await git(worktree.path, ["rev-parse", "HEAD"]);
+    await writeFile(join(worktree.path, "keep.txt"), "untracked edit");
+    const responses = await Promise.all(Array.from({ length: 6 }, () => f.request("/api/sessions", body)));
+    for (const response of responses) {
+      expect(response.status).toBe(201);
+      const view = await response.json() as SessionView;
+      expect(view.session.id).toBe(receipt.sessionId);
+      expect(view.session.worktree).toEqual(worktree);
+    }
+    expect(initialized).toBe(1);
+    expect(await git(worktree.path, ["rev-parse", "HEAD"])).toBe(head);
+    expect(await readFile(join(worktree.path, "keep.txt"), "utf8")).toBe("untracked edit");
+    expect((await git(f.dir, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)).toHaveLength(2);
+    await f.restart();
+    const replay = await (await f.request("/api/sessions", body)).json() as SessionView;
+    expect(replay.session.id).toBe(receipt.sessionId);
+    expect(replay.session.worktree).toEqual(worktree);
+  } finally { await f.close(); }
+});
+
+for (const stage of ["before-git", "after-git"] as const) {
+  test(`process exit ${stage} preserves the intent and only adopts proven Git resources`, async () => {
+    const f = await fixture();
+    try {
+      await initRepo(f.dir);
+      await f.stop();
+      const body = { projectId: f.projectId, requestId: "intent-process-exit", worktree: true };
+      const filename = join(f.options.directory, "session-creations.db");
+      const store = createSessionCreationStore(filename);
+      const receipt = store.reserve(body.requestId, digest(JSON.stringify([f.projectId, true, null])), f.projectId);
+      store.close();
+      const source = `
+        import { createSessionCreationStore } from ${JSON.stringify(new URL("../src/server/session-creation.ts", import.meta.url).href)};
+        import { createSessionWorktree } from ${JSON.stringify(new URL("../src/runtime/session-worktree.ts", import.meta.url).href)};
+        const store = createSessionCreationStore(${JSON.stringify(filename)});
+        await createSessionWorktree({ ...${JSON.stringify({ workspaceRoot: f.dir, worktreeBaseDir: join(f.options.directory, "worktrees"), projectId: f.projectId, sessionId: receipt.sessionId })},
+          onPrepared: worktree => { store.prepareWorktree(${JSON.stringify(body.requestId)}, worktree);
+            ${stage === "before-git" ? "process.exit(86);" : ""} }
+        });
+        process.exit(86);
+      `;
+      const child = Bun.spawn([process.execPath, "--eval", source], { stdout: "pipe", stderr: "pipe" });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect({ code, stderr }).toEqual({ code: 86, stderr: "" });
+      const reopened = createSessionCreationStore(filename);
+      const worktree = reopened.getWorktree(body.requestId);
+      expect(reopened.get(body.requestId)?.status).toBe("pending");
+      reopened.close();
+      if (!worktree) throw new Error("Missing durable intent after process exit");
+      if (stage === "after-git") await writeFile(join(worktree.path, "keep.txt"), "crash survivor");
+      const before = await git(f.dir, ["worktree", "list", "--porcelain"]);
+      await f.restart();
+      const response = await f.request("/api/sessions", body);
+      if (stage === "after-git") {
+        expect(response.status).toBe(201);
+        const view = await response.json() as SessionView;
+        expect(view.session.id).toBe(receipt.sessionId);
+        expect(view.session.worktree).toEqual(worktree);
+        expect(await readFile(join(worktree.path, "keep.txt"), "utf8")).toBe("crash survivor");
+      } else {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ code: "SESSION_CREATE_INTERRUPTED" });
+      }
+      expect(await git(f.dir, ["worktree", "list", "--porcelain"])).toBe(before);
+    } finally { await f.close(); }
+  });
+}
+
+test("an intent write failure prevents Git creation and deleted projects cannot recover orphan worktrees", async () => {
+  const f = await fixture();
+  try {
+    await initRepo(f.dir);
+    const db = new Database(join(f.options.directory, "session-creations.db"));
+    try {
+      db.exec("CREATE TRIGGER reject_intent BEFORE INSERT ON session_creation_worktrees BEGIN SELECT RAISE(ABORT, 'injected write failure'); END");
+      expect((await f.request("/api/sessions", { projectId: f.projectId, requestId: "intent-write-failed", worktree: true })).status).toBe(500);
+      expect((await git(f.dir, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)).toHaveLength(1);
+      expect(await git(f.dir, ["branch", "--list", "alphacode/*"])).toBe("");
+      db.exec("DROP TRIGGER reject_intent");
+    } finally { db.close(); }
+    const blocker = join(f.options.directory, "worktrees.json");
+    await mkdir(blocker);
+    const body = { projectId: f.projectId, requestId: "deleted-orphan", worktree: true };
+    expect((await f.request("/api/sessions", body)).status).toBe(500);
+    await rm(blocker, { recursive: true });
+    expect((await f.request(`/api/projects/${encodeURIComponent(f.projectId)}`, undefined, "DELETE")).status).toBe(200);
+    await f.restart();
+    expect((await f.request("/api/sessions", body)).status).toBe(410);
+    expect((await git(f.dir, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)).toHaveLength(2);
   } finally { await f.close(); }
 });
 

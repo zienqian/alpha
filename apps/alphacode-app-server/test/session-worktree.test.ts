@@ -8,6 +8,7 @@ import {
   inspectSessionWorktree,
   mergeSessionWorktree,
   removeSessionWorktree,
+  recoverSessionWorktree,
   sanitizeWorktreeSlug,
   WorktreeError,
 } from "../src/runtime/session-worktree";
@@ -57,6 +58,52 @@ afterEach(async () => {
 });
 
 describe("session-worktree lifecycle", () => {
+  test("recovery requires registered path, repository, branch, and original ancestry without changing Git", async () => {
+    const repo = await createGitRepo();
+    const other = await createGitRepo();
+    const base = await makeTempDir("alphacode 恢复 with spaces-");
+    const worktree = await createSessionWorktree({ workspaceRoot: repo, worktreeBaseDir: base,
+      projectId: "recover", sessionId: "recover", name: "recover" });
+    expect(await recoverSessionWorktree(worktree, repo)).toEqual(worktree);
+    expect(await recoverSessionWorktree(worktree, other)).toBeUndefined();
+    expect(await recoverSessionWorktree({ ...worktree, path: other }, repo)).toBeUndefined();
+    await git(repo, ["worktree", "lock", "--reason", "user maintenance", worktree.path]);
+    expect(await recoverSessionWorktree(worktree, repo)).toBeUndefined();
+    await git(repo, ["worktree", "unlock", worktree.path]);
+    await git(worktree.path, ["checkout", "--detach"]);
+    expect(await recoverSessionWorktree(worktree, repo)).toBeUndefined();
+    await git(worktree.path, ["switch", worktree.branch]);
+    expect(await recoverSessionWorktree(worktree, repo)).toEqual(worktree);
+    // A recreated branch with the same name must retain the original base ancestry.
+    await git(worktree.path, ["checkout", "--orphan", "unrelated"]);
+    await git(worktree.path, ["commit", "-m", "unrelated root"]);
+    await git(worktree.path, ["branch", "-D", worktree.branch]);
+    await git(worktree.path, ["branch", "-m", worktree.branch]);
+    const before = await git(repo, ["worktree", "list", "--porcelain"]);
+    expect(await recoverSessionWorktree(worktree, repo)).toBeUndefined();
+    expect(await git(repo, ["worktree", "list", "--porcelain"])).toBe(before);
+    await removeSessionWorktree(worktree);
+    expect(await recoverSessionWorktree(worktree, repo)).toBeUndefined();
+  });
+
+  test("preparation must finish before Git starts and cannot silently continue after a write error", async () => {
+    const repo = await createGitRepo();
+    const base = await makeTempDir();
+    let prepared = false;
+    await expect(createSessionWorktree({ workspaceRoot: repo, worktreeBaseDir: base,
+      projectId: "prepare", sessionId: "prepare", name: "prepare",
+      onPrepared: async worktree => {
+        prepared = true;
+        expect(existsSync(worktree.path)).toBe(false);
+        expect(await git(repo, ["branch", "--list", worktree.branch])).toBe("");
+        throw new Error("durable write failed");
+      },
+    })).rejects.toThrow("durable write failed");
+    expect(prepared).toBe(true);
+    expect(await git(repo, ["branch", "--list", "alphacode/*"])).toBe("");
+    expect((await git(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)).toHaveLength(1);
+  });
+
   test("sanitizeWorktreeSlug normalizes valid names and rejects unsafe slugs", () => {
     const auto = sanitizeWorktreeSlug();
     expect(auto.explicit).toBe(false);

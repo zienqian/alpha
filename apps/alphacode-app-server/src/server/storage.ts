@@ -48,8 +48,8 @@ export async function createRegistry(databasePath: string, directory: string) {
     },
     async setWorktree(sessionId: string, worktree: SessionWorktree) {
       writing = writing.catch(() => undefined).then(async () => {
+        await writeJson(worktreesFile, { ...Object.fromEntries(worktrees), [sessionId]: worktree });
         worktrees.set(sessionId, worktree);
-        await writeJson(worktreesFile, Object.fromEntries(worktrees));
       });
       await writing;
     },

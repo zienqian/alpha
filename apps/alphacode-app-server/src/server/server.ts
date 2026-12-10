@@ -17,6 +17,7 @@ import {
   inspectSessionWorktree,
   mergeSessionWorktree,
   parseSessionWorktree,
+  recoverSessionWorktree,
   removeSessionWorktree,
   serializeSessionWorktree,
   type SessionWorktree,
@@ -990,14 +991,26 @@ export async function startServer(options: ServerOptions) {
       if (alreadyOpening) return alreadyOpening;
       creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
       const initialize = (async () => {
-        const worktree = registry.getWorktree(receipt.sessionId);
+        let worktree = registry.getWorktree(receipt.sessionId);
+        if (worktreeReq.enabled && existing && receipt.status === "pending") {
+          const prepared = creations.getWorktree(requestId);
+          if (prepared) {
+            const recovered = await recoverSessionWorktree(prepared, config.workspaceRoot);
+            if (!recovered) return fail(409, "SESSION_CREATE_INTERRUPTED");
+            await registry.setWorktree(receipt.sessionId, recovered);
+            worktree = recovered;
+          }
+        }
         if (worktree && !worktree.cleanedUpAt && !existsSync(worktree.path)) return fail(409, "WORKTREE_NOT_FOUND");
         let entry: Entry;
         if (worktreeReq.enabled && !worktree) {
           // Git may have finished before the registry write. Never repeat an
           // ambiguous external side effect after a crash or an I/O failure.
           if (existing) return fail(409, "SESSION_CREATE_INTERRUPTED");
-          try { entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, undefined, receipt.sessionId); }
+          try {
+            entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, undefined, receipt.sessionId,
+              prepared => creations.prepareWorktree(requestId, prepared));
+          }
           catch (error) {
             const code = (error as { code?: string }).code;
             if (["NOT_A_GIT_REPO", "WORKTREE_NO_COMMITS", "INVALID_WORKTREE_NAME", "WORKTREE_BRANCH_EXISTS"].includes(code ?? "")) {
@@ -1033,6 +1046,7 @@ export async function startServer(options: ServerOptions) {
     name?: string,
     runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number },
     draftSessionId?: string,
+    onPrepared?: (worktree: SessionWorktree) => void,
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     const config = registry.configs.get(projectId);
@@ -1043,6 +1057,7 @@ export async function startServer(options: ServerOptions) {
       projectId,
       sessionId: draftSessionId ?? randomUUID(),
       name,
+      onPrepared,
     });
     try {
       if (draftSessionId) await registry.setWorktree(draftSessionId, worktree);

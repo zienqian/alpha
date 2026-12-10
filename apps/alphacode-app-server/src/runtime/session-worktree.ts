@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, realpath, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { MergeSessionWorktreeResult, SessionWorktree, SessionWorktreeStatus } from "../chat/contracts";
 
 export type { MergeSessionWorktreeResult, SessionWorktree, SessionWorktreeStatus };
@@ -95,6 +95,8 @@ export async function createSessionWorktree(input: {
   readonly projectId: string;
   readonly sessionId: string;
   readonly name?: string;
+  /** Must durably record the chosen resources before Git can create them. */
+  readonly onPrepared?: (worktree: SessionWorktree) => void | Promise<void>;
 }): Promise<SessionWorktree> {
   const { slug, explicit } = sanitizeWorktreeSlug(input.name);
   const resolvedRoot = await realpath(input.workspaceRoot).catch(() => input.workspaceRoot);
@@ -119,8 +121,17 @@ export async function createSessionWorktree(input: {
   const sessionSuffix = input.sessionId.replace(/[^a-z0-9]/gi, "").slice(0, 8) || randomUUID().slice(0, 8);
   const worktreePath = join(input.worktreeBaseDir, projectPrefix, `${slug}-${sessionSuffix}`);
   await mkdir(dirname(worktreePath), { recursive: true });
+  const prepared: SessionWorktree = {
+    path: join(await realpath(dirname(worktreePath)), basename(worktreePath)),
+    branch,
+    ...(repo.currentBranch ? { baseBranch: repo.currentBranch } : {}),
+    baseCommit: repo.headCommit,
+    repoRoot: repo.repoRoot,
+    createdAt: new Date().toISOString(),
+  };
+  await input.onPrepared?.(prepared);
 
-  const created = await runGit(repo.repoRoot, ["worktree", "add", "-b", branch, worktreePath, repo.headCommit]);
+  const created = await runGit(repo.repoRoot, ["worktree", "add", "-b", branch, prepared.path, repo.headCommit]);
   if (created.exitCode !== 0) {
     throw new WorktreeError(
       500,
@@ -129,15 +140,50 @@ export async function createSessionWorktree(input: {
     );
   }
 
-  const resolvedWorktree = await realpath(worktreePath).catch(() => worktreePath);
-  return {
-    path: resolvedWorktree,
-    branch,
-    ...(repo.currentBranch ? { baseBranch: repo.currentBranch } : {}),
-    baseCommit: repo.headCommit,
-    repoRoot: repo.repoRoot,
-    createdAt: new Date().toISOString(),
-  };
+  return prepared;
+}
+
+/** Read-only reconciliation: never recreates a missing or ambiguous checkout. */
+export async function recoverSessionWorktree(
+  prepared: SessionWorktree,
+  workspaceRoot: string,
+): Promise<SessionWorktree | undefined> {
+  const samePath = (a: string, b: string) => process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const repo = await inspectGitRepo(workspaceRoot);
+  const path = await realpath(prepared.path).catch(() => undefined);
+  if (!repo || !path || !samePath(repo.repoRoot, prepared.repoRoot) || !samePath(path, prepared.path)) return undefined;
+  const listing = await runGit(repo.repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+  if (listing.exitCode !== 0) return undefined;
+  let registered = false;
+  for (const block of listing.stdout.split("\0\0")) {
+    const fields = block.split("\0");
+    const listedPath = fields.find(field => field.startsWith("worktree "))?.slice(9);
+    if (!listedPath) continue;
+    const canonical = await realpath(listedPath).catch(() => undefined);
+    if (!canonical || !samePath(canonical, path)) continue;
+    if (!fields.includes(`branch refs/heads/${prepared.branch}`)
+      || fields.some(field => /^(bare|detached|locked|prunable)( |$)/.test(field))) return undefined;
+    registered = true;
+    break;
+  }
+  if (!registered) return undefined;
+  // A stale registration or copied .git file must not attach another repository.
+  const [top, common, rootCommon, branch, ancestor] = await Promise.all([
+    runGit(path, ["rev-parse", "--show-toplevel"]),
+    runGit(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    runGit(repo.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    runGit(path, ["symbolic-ref", "HEAD"]),
+    runGit(path, ["merge-base", "--is-ancestor", prepared.baseCommit, "HEAD"]),
+  ]);
+  if ([top, common, rootCommon, branch, ancestor].some(result => result.exitCode !== 0)
+    || branch.stdout.trim() !== `refs/heads/${prepared.branch}`) return undefined;
+  const [actualTop, actualCommon, expectedCommon] = await Promise.all(
+    [top.stdout, common.stdout, rootCommon.stdout].map(value => realpath(value.trim()).catch(() => undefined)),
+  );
+  if (!actualTop || !actualCommon || !expectedCommon || !samePath(actualTop, path)
+    || !samePath(actualCommon, expectedCommon)) return undefined;
+  return prepared;
 }
 
 export async function inspectSessionWorktree(worktree: SessionWorktree): Promise<SessionWorktreeStatus> {
