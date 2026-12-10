@@ -1558,12 +1558,13 @@ export async function startServer(options: ServerOptions) {
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
   const idle = setInterval(() => {
-    if (!closed && !stopping && !updating && !connections && settled() && Date.now() - lastActivity >= idleMs) {
+    if (!closed && !stopping && !updating && !connections && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
       void close().then(() => options.onIdle?.()).catch(() => { console.error("SERVER_IDLE_CLOSE_FAILED"); });
     }
   }, Math.min(idleMs, 1000));
   async function close() {
     if (closed) return;
+    personalService.scheduler.setSuspended(true);
     stopping ??= (async () => {
       while (operations > 0) await Bun.sleep(10);
       await Promise.all([...opening.values()].map(work => work.catch(() => undefined)));
@@ -1591,6 +1592,7 @@ export async function startServer(options: ServerOptions) {
     // Freeze admission synchronously, before the first await. SSE connections
     // do not block this handoff; their clients reconnect to the same address.
     updating = true;
+    personalService.scheduler.setSuspended(true);
     try {
       const sessions: SessionHandoff[] = [];
       for (const entry of entries.values()) {
@@ -1601,8 +1603,11 @@ export async function startServer(options: ServerOptions) {
           state: { messages: state.messages, permissionMode: state.permissionMode, lastRunStatus: state.lastRunStatus, notice: state.notice, error: state.error } });
       }
       return { credentials: [...registry.credentials], sessions, webEnabled: Boolean(webDirectory) };
-    } catch (error) { updating = false; throw error; }
+    } catch (error) { updating = false; personalService.scheduler.setSuspended(false); throw error; }
   }
   return { origin, token, instanceId, close, prepareReload,
-    canReload: () => !closed && !stopping && !updating && settled(), resume: () => { updating = false; } };
+    canReload: () => !closed && !stopping && !updating && settled(), resume: () => {
+      updating = false;
+      personalService.scheduler.setSuspended(false);
+    } };
 }

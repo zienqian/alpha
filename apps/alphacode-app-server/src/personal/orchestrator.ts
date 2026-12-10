@@ -47,6 +47,8 @@ function makeShortId(): string {
 }
 
 export interface DispatchTaskInput {
+  /** Internal caller-owned identity, reserved before dispatch for event correlation. */
+  readonly taskId?: string;
   readonly title: string;
   readonly goal: string;
   readonly kind: PersonalTaskKind;
@@ -54,7 +56,7 @@ export interface DispatchTaskInput {
 }
 
 export interface WorkerEventNotice {
-  readonly kind: "completed" | "failed" | "waiting_confirm" | "stalled";
+  readonly kind: "completed" | "failed" | "waiting_confirm" | "stalled" | "cancelled";
   readonly task: PersonalTaskRecord;
   readonly message: string;
 }
@@ -362,7 +364,7 @@ export function createPersonalOrchestrator(options: {
   return {
     async dispatchTask(input) {
       const resolved = await options.resolveBaseConfig(input.projectId);
-      const id = randomUUID();
+      const id = input.taskId ?? randomUUID();
       const shortId = makeShortId();
       const allocation = await allocateTaskWorkspace({
         kind: input.kind,
@@ -424,13 +426,16 @@ export function createPersonalOrchestrator(options: {
           worktreeBranch: task.worktreeBranch,
         });
       }
-      options.store.updateTask(task.id, {
+      const cancelled = options.store.updateTask(task.id, {
         status: "cancelled",
         pendingConfirm: null,
         worktreePath: null,
         worktreeBranch: null,
       });
       options.onChanged?.();
+      if (cancelled) {
+        options.onEvent?.({ kind: "cancelled", task: cancelled, message: `已停止后台任务「${cancelled.title}」。` });
+      }
       return { ok: true, status: "cancelled" };
     },
 

@@ -430,7 +430,10 @@ export interface PersonalScheduler {
   /** Returns true when the task event was handled and suppressed (silent NOOP archive). */
   handleTaskEvent(notice: WorkerEventNotice): { matched: boolean; suppressNotice: boolean; scheduleName?: string };
   hasRunningSchedules(): boolean;
-  close(): void;
+  /** Future work keeps the server alive, but must not block an idle reload. */
+  hasPendingSchedules(): boolean;
+  setSuspended(suspended: boolean): void;
+  close(): Promise<void>;
 }
 
 export function createPersonalScheduler(options: {
@@ -446,7 +449,9 @@ export function createPersonalScheduler(options: {
   const pollMs = options.pollIntervalMs ?? defaultPollIntervalMs;
   const activeTaskToSchedule = new Map<string, string>();
   const runningScheduleIds = new Set<string>();
+  const dispatches = new Set<Promise<RunScheduleResult>>();
   let closed = false;
+  let suspended = false;
   let ticking = false;
 
   function toView(record: PersonalScheduleRecord): PersonalScheduleView {
@@ -476,8 +481,23 @@ export function createPersonalScheduler(options: {
   function backfillNextRunTimes() {
     const now = getNow();
     for (const record of options.store.listSchedules()) {
-      if (!record.enabled || record.nextRunAt) continue;
       const payload = parseSchedulePayload(record.scheduleJson);
+      // The service recovers interrupted workers before creating the scheduler.
+      // Never leave stale running badges or replay a previously admitted slot.
+      if (payload.lastRunStatus === "running") {
+        const task = payload.lastTaskId ? options.store.getTask(payload.lastTaskId) : undefined;
+        const lastRunStatus = task?.status === "completed"
+          ? (record.autoArchiveNoop && isScheduleNoopResult(task.resultSummary) ? "noop" : "completed")
+          : "failed";
+        const due = record.nextRunAt ? Date.parse(record.nextRunAt) : NaN;
+        options.store.updateSchedule(record.id, {
+          scheduleJson: serializeSchedulePayload({ ...payload, lastRunStatus }),
+          ...(!record.enabled ? { nextRunAt: null }
+            : !Number.isFinite(due) || due <= now.getTime()
+              ? { nextRunAt: computeNextRunAt(payload.expression, now) ?? null } : {}),
+        });
+      }
+      if (!record.enabled || record.nextRunAt) continue;
       const nextRunAt = computeNextRunAt(payload.expression, now);
       if (nextRunAt) {
         options.store.updateSchedule(record.id, { nextRunAt });
@@ -485,56 +505,57 @@ export function createPersonalScheduler(options: {
     }
   }
 
-  async function dispatchForSchedule(record: PersonalScheduleRecord, now: Date, manual: boolean): Promise<RunScheduleResult> {
+  function dispatchForSchedule(record: PersonalScheduleRecord, now: Date, manual: boolean): Promise<RunScheduleResult> {
+    const work = dispatch(record, now, manual);
+    dispatches.add(work);
+    void work.then(() => dispatches.delete(work), () => dispatches.delete(work));
+    return work;
+  }
+
+  async function dispatch(record: PersonalScheduleRecord, now: Date, manual: boolean): Promise<RunScheduleResult> {
+    if (closed || suspended) return { ok: false, code: "SCHEDULER_UNAVAILABLE" };
     if (runningScheduleIds.has(record.id)) {
       return { ok: false, code: "SCHEDULE_ALREADY_RUNNING", schedule: toView(record) };
     }
     const payload = parseSchedulePayload(record.scheduleJson);
+    if (!parseScheduleExpression(payload.expression).ok) return { ok: false, code: "INVALID_SCHEDULE_EXPRESSION" };
     const nextRunAt = record.enabled ? computeNextRunAt(payload.expression, now) : record.nextRunAt;
+    const taskId = randomUUID();
     runningScheduleIds.add(record.id);
+    activeTaskToSchedule.set(taskId, record.id);
     const runIso = now.toISOString();
 
     try {
+      // Claim before the first await: worker events can arrive before dispatch
+      // returns, and user edits during allocation must never be overwritten.
+      options.store.updateSchedule(record.id, {
+        lastRunAt: runIso,
+        nextRunAt: manual ? (record.enabled ? (record.nextRunAt ?? nextRunAt ?? null) : null) : (nextRunAt ?? null),
+        scheduleJson: serializeSchedulePayload({ expression: payload.expression, lastRunStatus: "running", lastTaskId: taskId }),
+        updatedAt: runIso,
+      });
+      options.onChanged();
       const task = await options.orchestrator.dispatchTask({
+        taskId,
         title: record.name,
         goal: buildScheduledTaskGoal(record),
         kind: "research",
         projectId: record.projectId,
       });
 
-      activeTaskToSchedule.set(task.id, record.id);
-      options.store.upsertLink({
-        fromId: record.id,
-        toId: task.id,
-        relation: "scheduled_run",
-        createdAt: runIso,
-      });
-
-      const updated = options.store.updateSchedule(record.id, {
-        lastRunAt: runIso,
-        nextRunAt: manual ? (record.enabled ? (record.nextRunAt ?? nextRunAt ?? null) : null) : (nextRunAt ?? null),
-        scheduleJson: serializeSchedulePayload({
-          expression: payload.expression,
-          lastRunStatus: "running",
-          lastTaskId: task.id,
-        }),
-        updatedAt: runIso,
-      });
-      options.onChanged();
-      return { ok: true, task, schedule: updated ? toView(updated) : toView(record) };
+      const current = options.store.getSchedule(record.id);
+      if (current) {
+        options.store.upsertLink({ fromId: record.id, toId: task.id, relation: "scheduled_run", createdAt: runIso });
+      }
+      return { ok: true, task, ...(current ? { schedule: toView(current) } : {}) };
     } catch (error) {
-      runningScheduleIds.delete(record.id);
+      if (activeTaskToSchedule.delete(taskId)) runningScheduleIds.delete(record.id);
       const code = (error as { code?: string } | undefined)?.code ?? "SCHEDULE_DISPATCH_FAILED";
-      // Still advance nextRunAt on automatic ticks so a missing model doesn't hot-loop every tick.
-      if (!manual && nextRunAt) {
+      const current = options.store.getSchedule(record.id);
+      const latest = current ? parseSchedulePayload(current.scheduleJson) : undefined;
+      if (latest?.lastTaskId === taskId && latest.lastRunStatus === "running") {
         options.store.updateSchedule(record.id, {
-          nextRunAt,
-          scheduleJson: serializeSchedulePayload({
-            expression: payload.expression,
-            lastRunStatus: "failed",
-            lastTaskId: payload.lastTaskId,
-          }),
-          updatedAt: runIso,
+          scheduleJson: serializeSchedulePayload({ ...latest, lastRunStatus: "failed" }),
         });
       }
       options.onChanged();
@@ -546,21 +567,23 @@ export function createPersonalScheduler(options: {
 
   const timer = pollMs > 0
     ? setInterval(() => {
-        if (!closed) void tick();
+        if (!closed && !suspended) void tick().catch(() => { console.error("PERSONAL_SCHEDULER_TICK_FAILED"); });
       }, pollMs)
     : undefined;
   timer?.unref?.();
 
   async function tick(nowDate?: Date): Promise<number> {
-    if (closed || ticking) return 0;
+    if (closed || suspended || ticking) return 0;
     ticking = true;
     let triggered = 0;
     try {
       const now = nowDate ?? getNow();
       const nowMs = now.getTime();
       const schedules = options.store.listSchedules();
-      for (const schedule of schedules) {
-        if (closed) break;
+      for (const candidate of schedules) {
+        if (closed || suspended) break;
+        const schedule = options.store.getSchedule(candidate.id);
+        if (!schedule) continue;
         if (!schedule.enabled || runningScheduleIds.has(schedule.id)) continue;
         const payload = parseSchedulePayload(schedule.scheduleJson);
         if (!schedule.nextRunAt) {
@@ -692,7 +715,7 @@ export function createPersonalScheduler(options: {
       const scheduleId = activeTaskToSchedule.get(notice.task.id);
       if (!scheduleId) return { matched: false, suppressNotice: false };
 
-      const isTerminal = notice.kind === "completed" || notice.kind === "failed" || notice.kind === "stalled";
+      const isTerminal = notice.kind === "completed" || notice.kind === "failed" || notice.kind === "stalled" || notice.kind === "cancelled";
       if (isTerminal) {
         activeTaskToSchedule.delete(notice.task.id);
         runningScheduleIds.delete(scheduleId);
@@ -700,6 +723,8 @@ export function createPersonalScheduler(options: {
 
       const record = options.store.getSchedule(scheduleId);
       if (!record) return { matched: true, suppressNotice: false };
+      const payload = parseSchedulePayload(record.scheduleJson);
+      if (payload.lastTaskId !== notice.task.id) return { matched: false, suppressNotice: false };
 
       const isNoop = notice.kind === "completed" && record.autoArchiveNoop && isScheduleNoopResult(notice.task.resultSummary);
       const nextStatus: PersonalScheduleRunStatus = !isTerminal
@@ -710,7 +735,6 @@ export function createPersonalScheduler(options: {
             ? "completed"
             : "failed";
 
-      const payload = parseSchedulePayload(record.scheduleJson);
       options.store.updateSchedule(record.id, {
         scheduleJson: serializeSchedulePayload({
           expression: payload.expression,
@@ -728,12 +752,23 @@ export function createPersonalScheduler(options: {
     },
 
     hasRunningSchedules() {
-      return runningScheduleIds.size > 0;
+      return dispatches.size > 0 || runningScheduleIds.size > 0;
     },
 
-    close() {
+    hasPendingSchedules() {
+      return !closed && options.store.listSchedules().some(record =>
+        record.enabled && record.nextRunAt !== undefined && Number.isFinite(Date.parse(record.nextRunAt))
+        && parseScheduleExpression(parseSchedulePayload(record.scheduleJson).expression).ok);
+    },
+
+    setSuspended(value) {
+      suspended = value;
+    },
+
+    async close() {
       closed = true;
       if (timer) clearInterval(timer);
+      await Promise.allSettled([...dispatches]);
     },
   };
 }

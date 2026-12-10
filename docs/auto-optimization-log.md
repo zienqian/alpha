@@ -781,3 +781,13 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
   - `bun --cwd apps/alphacode-app-server test` — PASS (231/231 tests, 2248 assertions across 45 files)
   - `bun --bun run --cwd apps/alphacode-web vitest run test/file-mention-palette.test.tsx test/slash-palette.test.tsx test/session-chat.test.tsx test/app.test.tsx test/i18n.test.tsx test/workspace-diff-sheet.test.tsx` — PASS (52/52 tests across 6 files)
   - `bun test --timeout 30000 apps/alphacode/test/mention-cli.test.ts apps/alphacode/test/cli-batch1.test.tsx apps/alphacode/test/cli-batch2.test.tsx apps/alphacode/test/i18n.test.tsx apps/alphacode/test/architecture.test.ts` — PASS (21/21 tests, 138 assertions across 5 files)
+
+---
+
+## 2026-12-10 — 自主深度迭代：Alfi 定时巡检生命周期可靠性
+
+- **问题**：启用计划未参与服务保活，断开客户端后 60 秒退出导致后续巡检停止；异步派发可能覆盖暂停/修改、漏接提前完成事件；重启显示陈旧 running 状态。
+- **实现**：分离待执行计划与活动工作；热更新冻结/恢复调度；派发前持久化任务 ID 和时间；保留并发编辑；逐项重读计划；关闭等待派发；取消通知释放运行状态；从持久化任务恢复完成/中断状态。
+- **验证**：先复现 6 项失败回归；服务端完整测试 241/241 通过（173.75 秒），最终新增生命周期测试 12/12 通过；Nx build/typecheck/lint 11 个任务通过，无新增 lint 警告。真实默认 30 秒定时器验证无 HTTP 保活仍自动执行，暂停后正常空闲退出。
+- **续接与优先级**：详见 [自主迭代记录](autonomous-iteration.md)。下一轮优先验证取消/watchdog 后底层 worker 实际退出与后续派发之间的并发边界，再处理 cron 频率和稀疏日期规则。
+- **交付**：本地修改与提交，无推送/发布；保留已有 HTML 原型。无 schema 迁移，按本轮提交整体 revert 可回退。

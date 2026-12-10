@@ -1759,7 +1759,7 @@ export function createPersonalService(options: {
     },
 
     hasActiveWork() {
-      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || orchestrator.hasActiveWork();
+      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1783,7 +1783,7 @@ export function createPersonalService(options: {
         drainTimer = undefined;
       }
       runAbort?.abort();
-      scheduler.close();
+      await scheduler.close();
       await activeRun?.catch(() => undefined);
       await orchestrator.close();
       await resetAgentForReload();

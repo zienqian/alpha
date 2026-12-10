@@ -121,7 +121,7 @@ test("PersonalScheduler ticks due schedules, prevents overlapping runs, and supp
       taskSeq++;
       const nowIso = fakeNow.toISOString();
       const task: PersonalTaskRecord = {
-        id: `task-${taskSeq}`,
+        id: input.taskId ?? `task-${taskSeq}`,
         shortId: `short${taskSeq}`,
         title: input.title,
         goal: input.goal,
@@ -192,7 +192,7 @@ test("PersonalScheduler ticks due schedules, prevents overlapping runs, and supp
     expect(dup.code).toBe("SCHEDULE_ALREADY_RUNNING");
 
     // Complete with [NOOP] -> suppressed silently.
-    const task1 = store.getTask("task-1");
+    const task1 = store.getTask(scheduler.getView("legacy-1")?.lastTaskId ?? "");
     if (!task1) throw new Error("Expected task-1");
     const noopNotice: WorkerEventNotice = {
       kind: "completed",
@@ -208,7 +208,7 @@ test("PersonalScheduler ticks due schedules, prevents overlapping runs, and supp
     // Second run with real finding -> surfaced (not suppressed).
     fakeNow = new Date("2026-12-10T09:05:00.000Z");
     expect(await scheduler.tick()).toBe(1);
-    const task2 = store.getTask("task-2");
+    const task2 = store.getTask(scheduler.getView("legacy-1")?.lastTaskId ?? "");
     if (!task2) throw new Error("Expected task-2");
     const findingOutcome = scheduler.handleTaskEvent({
       kind: "completed",
@@ -228,7 +228,7 @@ test("PersonalScheduler ticks due schedules, prevents overlapping runs, and supp
     expect(resumed?.enabled).toBe(true);
     expect(resumed?.nextRunAt).toBe("2026-12-10T09:35:00.000Z");
 
-    scheduler.close();
+    await scheduler.close();
   } finally {
     store.close();
     if (dirname(resolve(dir)) === resolve(tmpdir()) && basename(dir).startsWith("alphacode-scheduler-unit-")) {
@@ -400,3 +400,52 @@ test("Personal Schedules HTTP API and manage_schedule tool work end-to-end with 
     }
   }
 });
+
+test("enabled schedules survive client disconnect, run on the timer, allow reload, and release idle shutdown when paused", async () => {
+  const root = await mkdtemp(join(tmpdir(), "alphacode-sched-idle-"));
+  const paths = await serverPaths(join(root, "sessions.db"));
+  let calls = 0;
+  let idled = false;
+  const server = await startServer({
+    databasePath: paths.database, directory: paths.directory, configDirectory: join(root, "config"),
+    idleMs: 500, onIdle: () => { idled = true; },
+    personalProvider: () => ({ fetch: async () => { calls++; return textResponse("[NOOP]"); } }),
+  });
+  const store = createPersonalStore(`${paths.database}.personal.db`);
+  const client = createClient(server);
+  try {
+    const config: AppConfig = {
+      workspaceRoot: root, databasePath: paths.database, configDirectory: join(root, "config"),
+      modelId: "offline-model", baseURL: "https://offline.invalid/v1", apiKeyEnv: "UNUSED", noAuth: true,
+      skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+    };
+    await client.request("/api/connect", { config });
+    const { schedule } = await client.request<{ schedule: PersonalScheduleView }>("/api/personal/schedules", {
+      name: "Disconnected patrol", prompt: "Check quietly", expression: "every 30m",
+    });
+    expect(server.canReload()).toBe(true);
+    expect(await server.prepareReload()).toBeDefined();
+    server.resume();
+    store.updateSchedule(schedule.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() });
+    // Observe SQLite directly: polling HTTP would reset lastActivity and mask the bug.
+    await waitFor(() => {
+      const record = store.getSchedule(schedule.id);
+      return idled || (record ? JSON.parse(record.scheduleJson).lastRunStatus === "noop" : false);
+    }, 35_000);
+    expect(idled).toBe(false);
+    expect(calls).toBeGreaterThan(0);
+    expect(server.canReload()).toBe(true);
+    const paused = await fetch(`${server.origin}/api/personal/schedules/${schedule.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ enabled: false }), proxy: false,
+    });
+    expect(paused.status).toBe(200);
+    await waitFor(() => idled, 5000);
+  } finally {
+    await server.close();
+    store.close();
+    if (dirname(resolve(root)) === resolve(tmpdir()) && basename(root).startsWith("alphacode-sched-idle-")) {
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}, 45_000);
