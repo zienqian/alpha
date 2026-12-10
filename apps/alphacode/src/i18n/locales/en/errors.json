@@ -5,5 +5,6 @@
   "permissionSave": "Could not save permissions: {{code}}. Previous permissions remain active.",
   "exit": "Exit failed. Press Ctrl+C to retry.",
   "openBrowser": "Open this URL in your browser: {{url}}",
-  "disconnected": "Disconnected from the local server. Waiting to reconnect."
+  "disconnected": "Disconnected from the local server. Waiting to reconnect.",
+  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue."
 }

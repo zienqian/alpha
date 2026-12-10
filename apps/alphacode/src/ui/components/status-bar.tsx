@@ -1,7 +1,7 @@
 import { useTerminalDimensions } from "@opentui/react";
-import type { ContextUsage, InteractionMode, PermissionMode, ReasoningEffort } from "@alpha/alphacode-app-server/contracts";
+import type { ContextUsage, InteractionMode, PermissionMode, ReasoningEffort, SessionUsage } from "@alpha/alphacode-app-server/contracts";
 import { formatWorkspacePath } from "../workspace-path";
-import { computeContextMetrics } from "../context-format";
+import { computeContextMetrics, formatUsd } from "../context-format";
 import { colors } from "../theme";
 import { useTranslation } from "../../i18n/react";
 
@@ -11,6 +11,7 @@ export function StatusBar(props: {
   workspaceRoot: string;
   sessionTitle: string;
   contextUsage?: ContextUsage;
+  sessionUsage?: SessionUsage;
   gitBranch?: string;
   worktreeBranch?: string;
   permissionMode?: PermissionMode;
@@ -30,6 +31,7 @@ export function StatusBar(props: {
   const isPlan = props.interactionMode === "plan";
   const showPlan = isPlan && dimensions.width >= 52;
   const showContext = Boolean(context) && dimensions.width >= 58;
+  const showCost = props.sessionUsage?.costUsd !== undefined && props.sessionUsage.costUsd > 0 && dimensions.width >= 90;
   const showMode = props.permissionMode !== undefined && props.permissionMode !== "ask" && dimensions.width >= 72;
   const contextColor = context?.level === "critical" ? colors.error
     : context?.level === "warning" ? colors.warning : colors.muted;
@@ -55,6 +57,14 @@ export function StatusBar(props: {
           <text fg={colors.muted} flexShrink={0}>·</text>
           <text id="context-info" fg={contextColor} flexShrink={0} height={1} wrapMode="none">
             {t("chat:statusBar.contextLeft", { percent: context.leftPercent })}
+          </text>
+        </>
+      )}
+      {showCost && props.sessionUsage?.costUsd !== undefined && (
+        <>
+          <text fg={colors.muted} flexShrink={0}>·</text>
+          <text id="cost-info" fg={colors.muted} flexShrink={0} height={1} wrapMode="none">
+            {formatUsd(props.sessionUsage.costUsd)}
           </text>
         </>
       )}

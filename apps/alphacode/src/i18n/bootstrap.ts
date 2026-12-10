@@ -51,6 +51,7 @@ export function configurationMessage(t: ReturnType<typeof bootstrapTranslator>, 
     case "INVALID_OUTPUT_FORMAT": return t("invalidOutputFormat");
     case "INVALID_TIMEOUT": return t("invalidTimeout");
     case "INVALID_MAX_TURNS": return t("invalidMaxTurns");
+    case "INVALID_MAX_BUDGET": return t("invalidMaxBudget");
     case "REVIEW_TARGET_CONFLICT": return t("reviewTargetConflict");
     case "EXEC_CONTINUE_CONFLICT": return t("execContinueConflict");
     case "WORKTREE_CONFLICT": return t("worktreeConflict");

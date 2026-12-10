@@ -25,6 +25,7 @@ export interface AppConfig {
   contextWindow?: number;
   maxOutputTokens?: number;
   maxModelCalls?: number;
+  maxBudgetUsd?: number;
   autoCompact?: boolean;
   baseURL: string;
   apiKeyEnv: string;

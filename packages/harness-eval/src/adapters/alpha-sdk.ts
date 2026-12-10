@@ -14,7 +14,7 @@ import {
   type LoopGuardIntervention,
   type LoopGuardOptions,
 } from '@alpha/coding-agent';
-import { createProvider, type Credential, type LanguageModel, type ThinkingLevel } from '@alpha/provider';
+import { createProvider, estimateUsageCost, type Credential, type LanguageModel, type ThinkingLevel } from '@alpha/provider';
 import type {
   HarnessAdapter,
   HarnessRunContext,
@@ -379,6 +379,16 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
       await agent.close();
       await traceService.close();
 
+      const usageSummary = hasUsage
+        ? {
+          inputTokens: totalInput,
+          outputTokens: totalOutput,
+          ...(hasCacheRead ? { cacheReadTokens: totalCacheRead } : {}),
+          ...(hasCacheWrite ? { cacheWriteTokens: totalCacheWrite } : {}),
+        }
+        : undefined;
+      const estimatedCost = usageSummary ? estimateUsageCost(options.modelId, usageSummary) : undefined;
+
       return {
         harness: 'alpha-sdk',
         model: options.modelId,
@@ -387,12 +397,10 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         error: errorText,
         wallClockMs: Date.now() - startedAt,
         modelCalls: totalModelCalls,
-        usage: hasUsage
+        usage: usageSummary
           ? {
-            inputTokens: totalInput,
-            outputTokens: totalOutput,
-            ...(hasCacheRead ? { cacheReadTokens: totalCacheRead } : {}),
-            ...(hasCacheWrite ? { cacheWriteTokens: totalCacheWrite } : {}),
+            ...usageSummary,
+            ...(estimatedCost ? { costUsd: estimatedCost.totalUsd } : {}),
           }
           : {},
         telemetry: {

@@ -36,12 +36,20 @@ export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "x
 export type ProviderAdapterKind = "openai-completions" | "openai-responses" | "anthropic-messages";
 export type ProviderAuthKind = "env" | "stored" | "none";
 
+export interface ModelCostRates {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead?: number;
+  readonly cacheWrite?: number;
+}
+
 export interface ProviderModelSummary {
   readonly id: string;
   readonly label?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly contextWindow?: number;
   readonly maxOutputTokens?: number;
+  readonly cost?: ModelCostRates;
 }
 
 export interface CustomProviderSummary {
@@ -107,6 +115,9 @@ export interface SessionUsage {
   readonly turns: number;
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
+  readonly costUsd?: number;
+  readonly cacheSavingsUsd?: number;
+  readonly pricingSource?: "builtin" | "custom";
 }
 
 /** Transient model activity; never persisted as conversation content. Times are Unix ms. */
@@ -142,9 +153,29 @@ export interface CompactLocalResult {
   focus?: string;
 }
 
+export interface CostLocalResult {
+  readonly modelId: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly turns: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
+  readonly uncachedInputTokens?: number;
+  readonly totalUsd?: number;
+  readonly inputUsd?: number;
+  readonly outputUsd?: number;
+  readonly cacheReadUsd?: number;
+  readonly cacheWriteUsd?: number;
+  readonly cacheSavingsUsd?: number;
+  readonly pricingSource?: "builtin" | "custom";
+  readonly maxBudgetUsd?: number;
+}
+
 export interface LocalResult {
-  kind: "skills" | "permission" | "compact";
+  kind: "skills" | "permission" | "compact" | "cost";
   compact?: CompactLocalResult;
+  cost?: CostLocalResult;
   skills?: readonly { name: string; description: string; argumentHint?: string; userInvocable: boolean; disableModelInvocation?: boolean }[];
   diagnostics?: readonly { severity: string; code: string; path: string; field?: string }[];
 }

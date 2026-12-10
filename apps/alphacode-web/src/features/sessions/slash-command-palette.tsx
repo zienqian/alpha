@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Brain,
+  Coins,
   Compass,
   FileCode2,
   FileText,
@@ -41,6 +42,7 @@ export type SlashPaletteAction =
   | { kind: "memory" }
   | { kind: "hooks" }
   | { kind: "instructions" }
+  | { kind: "cost" }
   | { kind: "permissions" }
   | { kind: "insert"; text: string }
   | { kind: "navigate"; path: "/settings" | "/skills" };
@@ -239,6 +241,15 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         action: { kind: "instructions" },
       },
       {
+        id: "cmd:cost",
+        group: "command",
+        name: "cost",
+        description: t("sessions:slash.commands.cost"),
+        disabled: options.busy || !options.canSendCommand,
+        tabFill: "/cost",
+        action: { kind: "cost" },
+      },
+      {
         id: "cmd:permissions",
         group: "command",
         name: "permissions",
@@ -426,6 +437,7 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "review": return <FileCode2 className={iconClass} aria-hidden="true" />;
     case "init":
     case "instructions": return <FileText className={iconClass} aria-hidden="true" />;
+    case "cost": return <Coins className={iconClass} aria-hidden="true" />;
     case "compact": return <Minimize2 className={iconClass} aria-hidden="true" />;
     case "new": return <Plus className={iconClass} aria-hidden="true" />;
     case "worktree": return <GitBranchPlus className={iconClass} aria-hidden="true" />;

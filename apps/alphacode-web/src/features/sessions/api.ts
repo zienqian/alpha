@@ -26,6 +26,11 @@ export interface SessionUsage {
   outputTokens: number;
   totalTokens: number;
   turns: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd?: number;
+  cacheSavingsUsd?: number;
+  pricingSource?: "builtin" | "custom";
 }
 
 export interface ModelActivity {

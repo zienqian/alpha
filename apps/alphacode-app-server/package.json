@@ -59,6 +59,11 @@
       "types": "./dist/runtime/session-worktree.d.ts",
       "import": "./dist/runtime/session-worktree.js"
     },
+    "./cost": {
+      "alpha-source": "./src/runtime/cost.ts",
+      "types": "./dist/runtime/cost.d.ts",
+      "import": "./dist/runtime/cost.js"
+    },
     "./errors": {
       "alpha-source": "./src/errors.ts",
       "types": "./dist/errors.d.ts",

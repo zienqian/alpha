@@ -1,5 +1,5 @@
 import { resolveCliLocale } from "./i18n/preferences";
-import { parseCliArgs, parseMaxTurns, resolveInitialPrompt, type ParsedCliArgs } from "./cli-args";
+import { parseCliArgs, parseMaxBudgetUsd, parseMaxTurns, resolveInitialPrompt, type ParsedCliArgs } from "./cli-args";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConfigurationError } from "@alpha/alphacode-app-server/errors";
@@ -71,6 +71,8 @@ function buildConfig(
       : (selectedProfile?.interactionMode ?? defaults.interactionMode);
   const envMaxTurnsRaw = env.ALPHACODE_MAX_TURNS?.trim();
   const maxModelCalls = parsed.maxTurns ?? (envMaxTurnsRaw ? parseMaxTurns(envMaxTurnsRaw) : undefined);
+  const envMaxBudgetRaw = env.ALPHACODE_MAX_BUDGET_USD?.trim();
+  const maxBudgetUsd = parsed.maxBudgetUsd ?? (envMaxBudgetRaw ? parseMaxBudgetUsd(envMaxBudgetRaw) : undefined);
   const noAuth = env.ADK_AUTH ? env.ADK_AUTH === "none"
     : env.ADK_API_KEY_ENV !== undefined ? false
       : selectedProfile?.noAuth ?? (defaultProvider ? defaultProvider.authKind === "none" : (defaults.noAuth ?? false));
@@ -91,6 +93,7 @@ function buildConfig(
     contextWindow: matchesConfiguredModel ? effectiveContextWindow : matchedPreset?.contextWindow,
     maxOutputTokens: matchesConfiguredModel ? effectiveMaxOutputTokens : matchedPreset?.maxOutputTokens,
     ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
+    ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
     autoCompact: defaults.autoCompact,
     baseURL: parsed.baseURL ?? env.ADK_BASE_URL ?? selectedProfile?.baseURL ?? defaultProvider?.baseURL ?? defaults.baseURL ?? "https://api.openai.com/v1",
     apiKeyEnv: env.ADK_API_KEY_ENV ?? selectedProfile?.apiKeyEnv ?? defaultProvider?.apiKeyEnv ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",

@@ -60,7 +60,8 @@
     "budget": "输入预算：{{input}} · 输出预留：{{output}}",
     "sessionUsage": "本会话累计消耗",
     "sessionTurns_other": "{{count}} 轮",
-    "sessionTokens": "输入 {{input}} · 输出 {{output}} · 合计 {{total}}"
+    "sessionTokens": "输入 {{input}} · 输出 {{output}} · 合计 {{total}}",
+    "cacheSavings": "提示缓存已节省 {{saved}}"
   },
   "loadingHistory": "正在加载会话历史",
   "modelPicker": {
@@ -283,6 +284,7 @@
       "skills": "打开技能市场与管理",
       "hooks": "查看已配置的生命周期钩子与会话执行记录",
       "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
+      "cost": "查看本会话预估费用、Token 明细与缓存节省",
       "permissions": "查看或管理权限 allow/ask/deny 规则",
       "permissionsHint": "[allow|ask|deny|test|clear]",
       "settings": "打开应用设置"

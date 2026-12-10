@@ -1,7 +1,7 @@
 import type { Chat, ChatState } from "@alpha/alphacode-app-server/contracts";
 import type { Translate } from "../i18n/instance";
 import { commands } from "./commands";
-import { computeContextMetrics, formatTokens, renderContextBar } from "./context-format";
+import { computeContextMetrics, formatTokens, formatUsd, renderContextBar } from "./context-format";
 import { formatDuration } from "./duration";
 import type { LocalCardLine, LocalCardRow, LocalEntry, LocalTone } from "./local-entries";
 import type { GitDiffSnapshot } from "./local-git";
@@ -106,6 +106,16 @@ export function buildStatusCard(
       }),
       tone: "muted",
     });
+    if (usage.costUsd !== undefined) {
+      const amount = formatUsd(usage.costUsd);
+      rows.push({
+        label: t("chat:status.cost"),
+        value: usage.cacheSavingsUsd && usage.cacheSavingsUsd > 0
+          ? t("chat:status.costWithSavings", { amount, saved: formatUsd(usage.cacheSavingsUsd) })
+          : amount,
+        tone: "accent",
+      });
+    }
   }
 
   if (state.connection) {

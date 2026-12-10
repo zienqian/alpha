@@ -1,14 +1,34 @@
 import type { Translate } from "./instance";
 
 export interface Notice { code: string; params?: Record<string, string | number> }
+export interface CostLocalResult {
+  modelId: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  turns: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  uncachedInputTokens?: number;
+  totalUsd?: number;
+  inputUsd?: number;
+  outputUsd?: number;
+  cacheReadUsd?: number;
+  cacheWriteUsd?: number;
+  cacheSavingsUsd?: number;
+  pricingSource?: "builtin" | "custom";
+  maxBudgetUsd?: number;
+}
+
 export interface LocalResult {
-  kind: "skills" | "permission" | "compact";
+  kind: "skills" | "permission" | "compact" | "cost";
   compact?: {
     status: "end" | "skip";
     before?: number;
     after?: number;
     focus?: string;
   };
+  cost?: CostLocalResult;
   skills?: readonly { name: string; description: string; argumentHint?: string; userInvocable: boolean; disableModelInvocation?: boolean }[];
   diagnostics?: readonly { severity: string; code: string; path: string; field?: string }[];
 }
@@ -41,6 +61,7 @@ export function presentNotice(t: Translate, notice?: Notice, fallback = "") {
     case "EXIT_FAILED": return t("errors:exit");
     case "OPEN_BROWSER": return t("errors:openBrowser", { url: notice.params?.url ?? "" });
     case "SERVER_DISCONNECTED": case "SERVER_UNAVAILABLE": return t("errors:disconnected");
+    case "BUDGET_EXCEEDED": return t("errors:budgetExceeded");
     default: return t("errors:generic", { code: notice.code });
   }
 }
@@ -80,7 +101,46 @@ function formatCompactTokens(value: number): string {
   if (value >= 1_000) return `${Number((value / 1_000).toFixed(1))}K`;
   return String(value);
 }
+function formatCompactUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
+  if (usd < 0.0001) return "<$0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 0.1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
 export function presentLocalResult(t: Translate, result: LocalResult) {
+  if (result.kind === "cost" && result.cost) {
+    const c = result.cost;
+    const lines: string[] = [
+      t("skills:cost.title", { model: c.modelId }),
+      t("skills:cost.tokens", {
+        turns: c.turns,
+        total: formatCompactTokens(c.totalTokens),
+        input: formatCompactTokens(c.inputTokens),
+        output: formatCompactTokens(c.outputTokens),
+      }),
+    ];
+    if (c.totalUsd !== undefined) {
+      const sourceLabel = c.pricingSource === "custom" ? t("skills:cost.sourceCustom") : t("skills:cost.sourceBuiltin");
+      lines.push(t("skills:cost.spend", { amount: formatCompactUsd(c.totalUsd), source: sourceLabel }));
+      const parts: string[] = [
+        t("skills:cost.partInput", { tokens: formatCompactTokens(c.uncachedInputTokens ?? c.inputTokens), amount: formatCompactUsd(c.inputUsd ?? 0) }),
+        ...(c.cacheReadTokens ? [t("skills:cost.partCacheRead", { tokens: formatCompactTokens(c.cacheReadTokens), amount: formatCompactUsd(c.cacheReadUsd ?? 0) })] : []),
+        ...(c.cacheWriteTokens ? [t("skills:cost.partCacheWrite", { tokens: formatCompactTokens(c.cacheWriteTokens), amount: formatCompactUsd(c.cacheWriteUsd ?? 0) })] : []),
+        t("skills:cost.partOutput", { tokens: formatCompactTokens(c.outputTokens), amount: formatCompactUsd(c.outputUsd ?? 0) }),
+      ];
+      lines.push(t("skills:cost.breakdown", { detail: parts.join(" · ") }));
+      if (c.cacheSavingsUsd !== undefined && c.cacheSavingsUsd > 0) {
+        lines.push(t("skills:cost.cacheSavings", { saved: formatCompactUsd(c.cacheSavingsUsd) }));
+      }
+    } else {
+      lines.push(t("skills:cost.unavailable"));
+    }
+    if (c.maxBudgetUsd !== undefined) {
+      lines.push(t("skills:cost.budgetCap", { limit: formatCompactUsd(c.maxBudgetUsd) }));
+    }
+    return lines.join("\n");
+  }
   if (result.kind === "compact") {
     const info = result.compact;
     if (info?.before !== undefined && info?.after !== undefined) {

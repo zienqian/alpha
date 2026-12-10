@@ -8,7 +8,7 @@ import { parseInput, skillInputPrefix } from "../input";
 import { settingsError } from "./session-settings";
 import { displayText } from "./tool-records";
 
-export const RESERVED_SKILL_NAMES = ["skills", "permission", "permissions", "web", "compact", "hooks", "worktree", "instructions"] as const;
+export const RESERVED_SKILL_NAMES = ["skills", "permission", "permissions", "web", "compact", "hooks", "worktree", "instructions", "cost"] as const;
 export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export interface RuntimeSkillRoot extends SkillRoot {

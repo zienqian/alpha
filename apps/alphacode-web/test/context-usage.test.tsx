@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "./render";
 import { ContextUsageIndicator } from "@/features/sessions/context-usage";
 import type { ContextUsage } from "@/features/sessions/api";
+import { createI18n, type Translate } from "@/i18n/instance";
+import { presentLocalResult, presentNotice } from "@/i18n/presentation";
 
 const usage: ContextUsage = { modelId: "codex/gpt-6.1-sol", contextWindow: 500_000, windowSource: "codex",
   tokens: { system: 1500, tools: 7600, messages: 3400, total: 12500 } };
@@ -107,5 +109,55 @@ describe("context usage indicator", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "查看上下文用量：50%" }));
     expect(screen.getByText("已折叠 4 条旧工具输出（节省 ~12.4K tokens）")).toBeTruthy();
+  });
+
+  it("shows estimated session cost and prompt-cache savings in the popover", () => {
+    render(
+      <ContextUsageIndicator
+        usage={usage}
+        sessionUsage={{
+          inputTokens: 100_000,
+          outputTokens: 10_000,
+          totalTokens: 110_000,
+          turns: 3,
+          cacheReadTokens: 60_000,
+          costUsd: 0.19,
+          cacheSavingsUsd: 0.09,
+          pricingSource: "builtin",
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看上下文用量：3%" }));
+    expect(screen.getByText("$0.19")).toBeTruthy();
+    expect(screen.getByText("提示缓存已节省 $0.090")).toBeTruthy();
+  });
+
+  it("presents localized /cost breakdown and BUDGET_EXCEEDED notice", () => {
+    const i18nEn = createI18n("en");
+    const t = i18nEn.t as unknown as Translate;
+    const costText = presentLocalResult(t, {
+      kind: "cost",
+      cost: {
+        modelId: "claude-sonnet-4-5",
+        inputTokens: 100_000,
+        outputTokens: 10_000,
+        totalTokens: 110_000,
+        turns: 2,
+        uncachedInputTokens: 40_000,
+        cacheReadTokens: 60_000,
+        totalUsd: 0.288,
+        inputUsd: 0.12,
+        outputUsd: 0.15,
+        cacheReadUsd: 0.018,
+        cacheSavingsUsd: 0.162,
+        pricingSource: "builtin",
+        maxBudgetUsd: 1,
+      },
+    });
+    expect(costText).toContain("Session cost (claude-sonnet-4-5)");
+    expect(costText).toContain("Estimated spend: $0.29 (built-in pricing)");
+    expect(costText).toContain("Prompt cache savings: $0.16");
+    expect(costText).toContain("Budget cap: $1.00");
+    expect(presentNotice(t, { code: "BUDGET_EXCEEDED" })).toContain("budget cap");
   });
 });

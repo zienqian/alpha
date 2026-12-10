@@ -8,5 +8,20 @@
   "compactResult": "上下文已压缩，完整会话记录仍然保留。",
   "compactResultWithFocus": "上下文已按重点（{{focus}}）压缩，完整会话记录仍然保留。",
   "compactResultWithDelta": "上下文已压缩：{{before}} → {{after}}（减少 {{savedPercent}}%），完整会话记录仍然保留。",
-  "compactResultWithDeltaAndFocus": "上下文已按重点（{{focus}}）压缩：{{before}} → {{after}}（减少 {{savedPercent}}%），完整会话记录仍然保留。"
+  "compactResultWithDeltaAndFocus": "上下文已按重点（{{focus}}）压缩：{{before}} → {{after}}（减少 {{savedPercent}}%），完整会话记录仍然保留。",
+  "cost": {
+    "title": "会话费用（{{model}}）",
+    "tokens": "轮次：{{turns}} · Tokens：{{total}}（输入 {{input}} / 输出 {{output}}）",
+    "spend": "预估花费：{{amount}}（{{source}}）",
+    "sourceBuiltin": "内置费率",
+    "sourceCustom": "自定义费率",
+    "breakdown": "明细：{{detail}}",
+    "partInput": "未缓存输入 {{tokens}}（{{amount}}）",
+    "partCacheRead": "缓存命中 {{tokens}}（{{amount}}）",
+    "partCacheWrite": "缓存写入 {{tokens}}（{{amount}}）",
+    "partOutput": "输出 {{tokens}}（{{amount}}）",
+    "cacheSavings": "提示缓存节省：{{saved}}",
+    "unavailable": "暂无此模型的内置费率。可在 ~/.alphacode/config.yaml 的 models[].cost 中配置费率以追踪花费。",
+    "budgetCap": "预算上限：{{limit}}"
+  }
 }

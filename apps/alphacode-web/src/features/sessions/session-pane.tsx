@@ -88,6 +88,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         workspace.updateDraft({ text: "" });
         void workspace.send("/instructions");
         break;
+      case "cost":
+        workspace.updateDraft({ text: "" });
+        void workspace.send("/cost");
+        break;
       case "permissions":
         workspace.updateDraft({ text: "" });
         void workspace.send("/permissions");

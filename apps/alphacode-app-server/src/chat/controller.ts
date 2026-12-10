@@ -157,7 +157,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
       try {
         await runtime.setModelId(cleaned, providerId);
-        update({ contextUsage: runtime.contextUsage, providerId: runtime.providerId });
+        update({ contextUsage: runtime.contextUsage, sessionUsage: runtime.sessionUsage, providerId: runtime.providerId });
         return true;
       } catch (error) {
         update({ error: `Could not switch model: ${errorCode(error)}.`, notice: { code: errorCode(error) } });

@@ -1,4 +1,4 @@
-import { createProvider, defineProviderConfig } from '../src/index';
+import { createProvider, defineProviderConfig, estimateUsageCost, formatUsd, resolveModelPricing, type ModelCostRates } from '../src/index';
 
 const config = defineProviderConfig({ providers: {
   primary: { adapter: 'openai-responses', options: { apiKey: { env: 'API_KEY' } }, models: { chat: { id: 'id', input: ['text'], reasoning: true, thinkingLevelMap: { high: 'high' } } } },
@@ -38,3 +38,7 @@ defineProviderConfig({ providers: {
 provider.use('primary', 'chat').generate({ messages: [{ role: 'user', content: 'hi' }], promptCacheKey: 'sess-1' });
 // @ts-expect-error Anthropic prompt cache TTL only supports 5m or 1h.
 defineProviderConfig({ providers: { anth: { adapter: 'anthropic-messages', options: { apiKey: { env: 'KEY' }, promptCacheTtl: '2h' }, models: { m: { id: 'claude' } } } } });
+const customRates: ModelCostRates = { input: 1, output: 2, cacheRead: 0.1 };
+const resolvedPricing = resolveModelPricing('claude-sonnet-4-5', customRates);
+const costEstimate = estimateUsageCost('claude-sonnet-4-5', { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 200 });
+if (costEstimate && resolvedPricing) formatUsd(costEstimate.totalUsd + resolvedPricing.input);

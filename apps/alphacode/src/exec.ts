@@ -61,9 +61,11 @@ export interface ExecJsonReport {
   readonly status: ChatRunStatus;
   readonly exitCode: number;
   readonly timedOut: boolean;
+  readonly budgetExceeded: boolean;
   readonly durationMs: number;
   readonly lastMessage: string;
   readonly error?: string;
+  readonly costUsd?: number;
   readonly usage?: SessionUsage;
   readonly contextUsage?: ContextUsage;
   readonly toolSummary: ExecToolCounts;
@@ -75,6 +77,7 @@ export interface ExecResult {
   readonly exitCode: number;
   readonly status: ChatRunStatus;
   readonly timedOut: boolean;
+  readonly budgetExceeded: boolean;
   readonly durationMs: number;
   readonly lastMessage: string;
   readonly sessionId: string;
@@ -83,6 +86,7 @@ export interface ExecResult {
   readonly tools: readonly ExecToolSummary[];
   readonly toolSummary: ExecToolCounts;
   readonly approvalsDenied: number;
+  readonly costUsd?: number;
   readonly usage?: SessionUsage;
   readonly contextUsage?: ContextUsage;
 }
@@ -129,6 +133,12 @@ function computeUsageDelta(baseline: SessionUsage | undefined, final: SessionUsa
   const cacheWriteTokens = final.cacheWriteTokens !== undefined
     ? Math.max(0, final.cacheWriteTokens - (baseline.cacheWriteTokens ?? 0))
     : undefined;
+  const costUsd = final.costUsd !== undefined
+    ? Math.max(0, final.costUsd - (baseline.costUsd ?? 0))
+    : undefined;
+  const cacheSavingsUsd = final.cacheSavingsUsd !== undefined
+    ? Math.max(0, final.cacheSavingsUsd - (baseline.cacheSavingsUsd ?? 0))
+    : undefined;
   return {
     inputTokens,
     outputTokens,
@@ -136,6 +146,9 @@ function computeUsageDelta(baseline: SessionUsage | undefined, final: SessionUsa
     turns,
     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
     ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    ...(cacheSavingsUsd !== undefined && cacheSavingsUsd > 0 ? { cacheSavingsUsd } : {}),
+    ...(final.pricingSource !== undefined ? { pricingSource: final.pricingSource } : {}),
   };
 }
 
@@ -416,6 +429,8 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
     .filter((entry): entry is ExecToolSummary => entry !== undefined);
   const toolSummary = summarizeTools(tools);
   const usage = computeUsageDelta(baselineUsage, finalState.sessionUsage);
+  const budgetExceeded = !timedOut && finalState.error === "BUDGET_EXCEEDED";
+  const costUsd = usage?.costUsd;
   const exitCode = timedOut
     ? 124
     : interrupted
@@ -454,11 +469,13 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
       status,
       exitCode,
       timedOut,
+      budgetExceeded,
       durationMs,
       lastMessage: lastAssistantText,
       toolSummary,
       approvalsDenied,
       ...(errorMessage ? { error: errorMessage } : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
       ...(usage ? { usage } : {}),
       ...(finalState.contextUsage ? { contextUsage: finalState.contextUsage } : {}),
     });
@@ -474,9 +491,11 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
       status,
       exitCode,
       timedOut,
+      budgetExceeded,
       durationMs,
       lastMessage: lastAssistantText,
       ...(errorMessage ? { error: errorMessage } : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
       ...(usage ? { usage } : {}),
       ...(finalState.contextUsage ? { contextUsage: finalState.contextUsage } : {}),
       toolSummary,
@@ -490,6 +509,7 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
     exitCode,
     status,
     timedOut,
+    budgetExceeded,
     durationMs,
     lastMessage: lastAssistantText,
     sessionId: chat.sessionId,
@@ -498,6 +518,7 @@ export async function runExec(chat: Chat, prompt: string, options: ExecOptions =
     tools,
     toolSummary,
     approvalsDenied,
+    ...(costUsd !== undefined ? { costUsd } : {}),
     ...(usage ? { usage } : {}),
     ...(finalState.contextUsage ? { contextUsage: finalState.contextUsage } : {}),
   };

@@ -113,5 +113,20 @@
   "compactResult": "Context compacted. Full conversation history is preserved.",
   "compactResultWithFocus": "Context compacted (focus: {{focus}}). Full conversation history is preserved.",
   "compactResultWithDelta": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%). Full conversation history is preserved.",
-  "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved."
+  "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved.",
+  "cost": {
+    "title": "Session cost ({{model}})",
+    "tokens": "Turns: {{turns}} · Tokens: {{total}} ({{input}} in / {{output}} out)",
+    "spend": "Estimated spend: {{amount}} ({{source}})",
+    "sourceBuiltin": "built-in pricing",
+    "sourceCustom": "custom pricing",
+    "breakdown": "Breakdown: {{detail}}",
+    "partInput": "input {{tokens}} ({{amount}})",
+    "partCacheRead": "cache read {{tokens}} ({{amount}})",
+    "partCacheWrite": "cache write {{tokens}} ({{amount}})",
+    "partOutput": "output {{tokens}} ({{amount}})",
+    "cacheSavings": "Prompt cache savings: {{saved}}",
+    "unavailable": "Pricing is not available for this model. Configure models[].cost in ~/.alphacode/config.yaml to track USD spend.",
+    "budgetCap": "Budget cap: {{limit}}"
+  }
 }

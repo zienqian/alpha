@@ -71,6 +71,7 @@
     "skills": "List available skills and loading diagnostics",
     "hooks": "Inspect configured lifecycle hooks, trust status, and session activity",
     "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
+    "cost": "Show estimated session cost and prompt-cache savings",
     "compact": "Compact earlier context",
     "help": "Show available commands and keyboard shortcuts",
     "exit": "Save and exit AlphaCode"
@@ -125,6 +126,8 @@
     "breakdownMessages": "Messages {{tokens}}",
     "usage": "Usage",
     "usageSummary": "{{input}} in · {{output}} out · {{total}} total · {{turns}} turns",
+    "cost": "Cost",
+    "costWithSavings": "{{amount}} (saved {{saved}} via cache)",
     "compaction": "Compacted",
     "compactedDelta": "{{before}} → {{after}} (-{{percent}}%)",
     "microcompaction": "Micro-pruned",

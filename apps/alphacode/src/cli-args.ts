@@ -26,6 +26,7 @@ export interface ParsedCliArgs {
   readonly outputFormat: ExecOutputFormat;
   readonly timeoutMs?: number;
   readonly maxTurns?: number;
+  readonly maxBudgetUsd?: number;
   readonly quiet: boolean;
   readonly continueSession: boolean;
   readonly outputLastMessage?: string;
@@ -145,6 +146,22 @@ export function parseMaxTurns(value: string): number {
   return parsed;
 }
 
+export function parseMaxBudgetUsd(value: string): number {
+  const trimmed = value.trim().replace(/^\$/, "");
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    throw new ConfigurationError("--max-budget-usd must be a positive USD amount between 0.0001 and 10000.", {
+      code: "INVALID_MAX_BUDGET",
+    });
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0.0001 || parsed > 10_000) {
+    throw new ConfigurationError("--max-budget-usd must be a positive USD amount between 0.0001 and 10000.", {
+      code: "INVALID_MAX_BUDGET",
+    });
+  }
+  return parsed;
+}
+
 function validateOutputFormat(value: string, command: CliCommand): ExecOutputFormat {
   const normalized = value.trim().toLowerCase();
   if (command === "doctor") {
@@ -179,6 +196,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let explicitOutputFormat: ExecOutputFormat | undefined;
   let timeoutMs: number | undefined;
   let maxTurns: number | undefined;
+  let maxBudgetUsd: number | undefined;
   let quiet = false;
   let continueSession = false;
   let outputLastMessage: string | undefined;
@@ -289,6 +307,11 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     if (arg === "--max-turns" || arg.startsWith("--max-turns=")) {
       const raw = arg.startsWith("--max-turns=") ? arg.slice(12) : args[++index];
       maxTurns = parseMaxTurns(requireValue("--max-turns", raw));
+      continue;
+    }
+    if (arg === "--max-budget-usd" || arg.startsWith("--max-budget-usd=")) {
+      const raw = arg.startsWith("--max-budget-usd=") ? arg.slice(17) : args[++index];
+      maxBudgetUsd = parseMaxBudgetUsd(requireValue("--max-budget-usd", raw));
       continue;
     }
     if ((command === "exec" || command === "review" || command === "doctor") && arg === "--json") {
@@ -419,6 +442,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     outputFormat,
     timeoutMs,
     maxTurns,
+    maxBudgetUsd,
     quiet,
     continueSession,
     outputLastMessage,

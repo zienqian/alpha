@@ -17,7 +17,7 @@
     "build": "bun --bun run tsrs -p tsconfig.json",
     "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit && bun --bun run tsrs -p test/tsconfig.json",
     "lint": "bun --bun run eslint src",
-    "test": "bun test ./test/provider.test.js --timeout 30000",
+    "test": "bun test ./test/provider.test.js ./test/pricing.test.js --timeout 30000",
     "test:live": "bun test ./integration/openrouter.js"
   },
   "nx": {

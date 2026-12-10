@@ -6,6 +6,8 @@ import { invalid } from './validation-helpers';
 import type { CheckedConfig, CreateProviderOptions, LanguageModel, Provider, ProviderConfig } from './types';
 
 export { ProviderError } from './errors';
+export { estimateUsageCost, formatUsd, isValidModelCostRates, normalizeModelIdForPricing, resolveModelPricing } from './pricing';
+export type { ModelCostRates, PricingSource, ResolvedModelPricing, UsageCostEstimate, UsageForCost } from './pricing';
 export type { StreamActivity } from './types';
 export type { ProviderErrorCode, ProviderErrorDetails } from './errors';
 export type { OpenAIChatCompletionRequest, OpenAIChatMessage, OpenAIResponseRequest, OpenAIResponseInput, AnthropicMessageRequest, AnthropicMessageBlock } from './protocols/official-types';

@@ -23,5 +23,6 @@
   "disconnected": "Disconnected from the local server. Waiting to reconnect.",
   "uploadTooLarge": "File exceeds size limit (20 MB per file, 200 MB per session).",
   "tooManyAttachments": "You can upload up to 10 attachments per message.",
-  "uploadFailed": "Could not upload files. Try again."
+  "uploadFailed": "Could not upload files. Try again.",
+  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue."
 }

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
-import type { InteractionMode, PermissionMode, ProviderAdapterKind, ProviderAuthKind, ReasoningEffort } from "./chat/contracts";
+import type { InteractionMode, ModelCostRates, PermissionMode, ProviderAdapterKind, ProviderAuthKind, ReasoningEffort } from "./chat/contracts";
 import { ConfigurationError } from "./errors";
 
 export interface ModelPreset {
@@ -16,6 +16,7 @@ export interface ModelPreset {
   readonly reasoningEffort?: ReasoningEffort;
   readonly contextWindow?: number;
   readonly maxOutputTokens?: number;
+  readonly cost?: ModelCostRates;
 }
 
 export interface CustomProviderConfig {
@@ -305,7 +306,7 @@ function parseModelPresets(raw: unknown, file: string): ModelPreset[] {
       presets.push({ id: string(entry, file, `models[${i}]`) });
       continue;
     }
-    const item = object(entry, file, `models[${i}]`, ["id", "label", "reasoningEffort", "contextWindow", "maxOutputTokens"]);
+    const item = object(entry, file, `models[${i}]`, ["id", "label", "reasoningEffort", "contextWindow", "maxOutputTokens", "cost"]);
     const id = string(item.id, file, `models[${i}].id`);
     const preset: {
       id: string;
@@ -313,6 +314,7 @@ function parseModelPresets(raw: unknown, file: string): ModelPreset[] {
       reasoningEffort?: ReasoningEffort;
       contextWindow?: number;
       maxOutputTokens?: number;
+      cost?: ModelCostRates;
     } = { id };
     if (item.label !== undefined) preset.label = string(item.label, file, `models[${i}].label`);
     if (item.reasoningEffort !== undefined) {
@@ -326,6 +328,19 @@ function parseModelPresets(raw: unknown, file: string): ModelPreset[] {
     if (item.maxOutputTokens !== undefined) {
       if (typeof item.maxOutputTokens !== "number" || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) invalid(file, `models[${i}].maxOutputTokens`);
       preset.maxOutputTokens = item.maxOutputTokens;
+    }
+    if (item.cost !== undefined) {
+      const costObj = object(item.cost, file, `models[${i}].cost`, ["input", "output", "cacheRead", "cacheWrite"]);
+      if (typeof costObj.input !== "number" || !Number.isFinite(costObj.input) || costObj.input < 0) invalid(file, `models[${i}].cost.input`);
+      if (typeof costObj.output !== "number" || !Number.isFinite(costObj.output) || costObj.output < 0) invalid(file, `models[${i}].cost.output`);
+      if (costObj.cacheRead !== undefined && (typeof costObj.cacheRead !== "number" || !Number.isFinite(costObj.cacheRead) || costObj.cacheRead < 0)) invalid(file, `models[${i}].cost.cacheRead`);
+      if (costObj.cacheWrite !== undefined && (typeof costObj.cacheWrite !== "number" || !Number.isFinite(costObj.cacheWrite) || costObj.cacheWrite < 0)) invalid(file, `models[${i}].cost.cacheWrite`);
+      preset.cost = {
+        input: costObj.input,
+        output: costObj.output,
+        ...(costObj.cacheRead !== undefined ? { cacheRead: costObj.cacheRead } : {}),
+        ...(costObj.cacheWrite !== undefined ? { cacheWrite: costObj.cacheWrite } : {}),
+      };
     }
     presets.push(preset);
   }
@@ -664,6 +679,7 @@ function serializeModelPreset(preset: ModelPreset): Record<string, unknown> {
     ...(preset.reasoningEffort && preset.reasoningEffort !== "off" ? { reasoningEffort: preset.reasoningEffort } : {}),
     ...(preset.contextWindow ? { contextWindow: preset.contextWindow } : {}),
     ...(preset.maxOutputTokens ? { maxOutputTokens: preset.maxOutputTokens } : {}),
+    ...(preset.cost ? { cost: preset.cost } : {}),
   };
 }
 

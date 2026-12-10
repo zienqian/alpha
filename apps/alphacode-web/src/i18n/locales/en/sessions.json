@@ -62,7 +62,8 @@
     "sessionUsage": "Session usage",
     "sessionTurns_one": "{{count}} turn",
     "sessionTurns_other": "{{count}} turns",
-    "sessionTokens": "{{input}} in · {{output}} out · {{total}} total"
+    "sessionTokens": "{{input}} in · {{output}} out · {{total}} total",
+    "cacheSavings": "Saved {{saved}} via prompt cache"
   },
   "loadingHistory": "Loading session history",
   "modelPicker": {
@@ -295,6 +296,7 @@
       "skills": "Open Skills management",
       "hooks": "Inspect configured lifecycle hooks and session activity",
       "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
+      "cost": "Inspect estimated session cost, token breakdown, and cache savings",
       "permissions": "Inspect or manage permission allow/ask/deny rules",
       "permissionsHint": "[allow|ask|deny|test|clear]",
       "settings": "Open application settings"

@@ -37,6 +37,7 @@ export default interface Resources {
   "errors": {
     "access": "Cannot access the local server.",
     "blocked": "Execution state could not be confirmed. Exit and start a new session.",
+    "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue.",
     "busy": "This session is busy. Try again shortly.",
     "create": "Could not create the session. Try again.",
     "disconnected": "Disconnected from the local server. Waiting to reconnect.",
@@ -106,6 +107,7 @@ export default interface Resources {
     "connectionFailed": "Connection failed",
     "context": {
       "budget": "Input budget: {{input}} · Output reserve: {{output}}",
+      "cacheSavings": "Saved {{saved}} via prompt cache",
       "compactAction": "Compact context",
       "compactedDelta": "Last compaction: {{before}} → {{after}} (-{{percent}}%)",
       "compacting": "Compacting earlier context…",
@@ -348,6 +350,7 @@ export default interface Resources {
         "build": "Switch back to Build mode",
         "compact": "Compact earlier conversation context",
         "compactHint": "[focus]",
+        "cost": "Inspect estimated session cost, token breakdown, and cache savings",
         "diff": "Inspect workspace Git diff",
         "fork": "Fork current session into a new branch",
         "hooks": "Inspect configured lifecycle hooks and session activity",
@@ -717,6 +720,21 @@ export default interface Resources {
     "compactResultWithDeltaAndFocus": "Context compacted: {{before}} → {{after}} tokens (-{{savedPercent}}%, focus: {{focus}}). Full conversation history is preserved.",
     "compactResultWithFocus": "Context compacted (focus: {{focus}}). Full conversation history is preserved.",
     "configure": "Configure skills in the global config.yaml. Project skills require an exact project path in skills.trustedProjects. Restart to reload.",
+    "cost": {
+      "breakdown": "Breakdown: {{detail}}",
+      "budgetCap": "Budget cap: {{limit}}",
+      "cacheSavings": "Prompt cache savings: {{saved}}",
+      "partCacheRead": "cache read {{tokens}} ({{amount}})",
+      "partCacheWrite": "cache write {{tokens}} ({{amount}})",
+      "partInput": "input {{tokens}} ({{amount}})",
+      "partOutput": "output {{tokens}} ({{amount}})",
+      "sourceBuiltin": "built-in pricing",
+      "sourceCustom": "custom pricing",
+      "spend": "Estimated spend: {{amount}} ({{source}})",
+      "title": "Session cost ({{model}})",
+      "tokens": "Turns: {{turns}} · Tokens: {{total}} ({{input}} in / {{output}} out)",
+      "unavailable": "Pricing is not available for this model. Configure models[].cost in ~/.alphacode/config.yaml to track USD spend."
+    },
     "manualOnly": "Manual only",
     "market": {
       "add": "Add skill",

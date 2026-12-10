@@ -23,5 +23,6 @@
   "disconnected": "已与本地服务断开，请等待重新连接。",
   "uploadTooLarge": "文件超过大小上限（单个 20 MB，会话总计 200 MB）。",
   "tooManyAttachments": "单条消息最多上传 10 个附件。",
-  "uploadFailed": "文件上传失败，请重试。"
+  "uploadFailed": "文件上传失败，请重试。",
+  "budgetExceeded": "当前会话已达到设定的费用预算上限。请新建会话或调高 --max-budget-usd 后继续。"
 }

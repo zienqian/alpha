@@ -70,6 +70,7 @@
     "skills": "列出可用技能和加载诊断",
     "hooks": "查看已配置的生命周期钩子、信任状态与会话执行记录",
     "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
+    "cost": "查看本会话预估费用、Token 明细与缓存节省",
     "compact": "压缩较早的上下文",
     "help": "查看全部命令与快捷键",
     "exit": "保存并退出 AlphaCode"
@@ -124,6 +125,8 @@
     "breakdownMessages": "消息 {{tokens}}",
     "usage": "累计消耗",
     "usageSummary": "输入 {{input}} · 输出 {{output}} · 合计 {{total}} · {{turns}} 轮",
+    "cost": "预估费用",
+    "costWithSavings": "{{amount}}（提示缓存节省 {{saved}}）",
     "compaction": "已压缩",
     "compactedDelta": "{{before}} → {{after}}（减少 {{percent}}%）",
     "microcompaction": "微压缩",

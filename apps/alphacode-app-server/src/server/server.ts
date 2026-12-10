@@ -236,7 +236,7 @@ export async function startServer(options: ServerOptions) {
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number; readonly worktree?: SessionWorktree },
+    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number; readonly worktree?: SessionWorktree },
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
@@ -252,7 +252,7 @@ export async function startServer(options: ServerOptions) {
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number; readonly worktree?: SessionWorktree },
+    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number; readonly worktree?: SessionWorktree },
   ): Promise<Entry> {
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
@@ -270,6 +270,7 @@ export async function startServer(options: ServerOptions) {
       ...(savedWorktree ? { projectRoot: config.workspaceRoot, sessionNamespace: projectId, worktree: savedWorktree } : {}),
       ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
       ...(runtimeOverrides?.maxModelCalls !== undefined ? { maxModelCalls: runtimeOverrides.maxModelCalls } : {}),
+      ...(runtimeOverrides?.maxBudgetUsd !== undefined ? { maxBudgetUsd: runtimeOverrides.maxBudgetUsd } : {}),
       permissionMode: restore?.state.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
     // Reading history or restoring a worker is not new conversation activity.
     const entry: Entry = { chat, projectId, queue: [],
@@ -287,7 +288,7 @@ export async function startServer(options: ServerOptions) {
     return entry;
   }
 
-  async function open(id: string, runtimeOverrides?: { readonly maxModelCalls?: number }): Promise<Entry> {
+  async function open(id: string, runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number }): Promise<Entry> {
     if (managing.has(id)) return fail(409, "SESSION_BUSY");
     const existing = entries.get(id);
     if (existing) return existing;
@@ -703,6 +704,7 @@ export async function startServer(options: ServerOptions) {
         if (config.contextWindow !== undefined && (!Number.isSafeInteger(config.contextWindow) || config.contextWindow <= 0)) return fail(400, "INVALID_CONFIG");
         if (config.maxOutputTokens !== undefined && (!Number.isSafeInteger(config.maxOutputTokens) || config.maxOutputTokens <= 0)) return fail(400, "INVALID_CONFIG");
         if (config.maxModelCalls !== undefined && (!Number.isSafeInteger(config.maxModelCalls) || config.maxModelCalls <= 0 || config.maxModelCalls > 1000)) return fail(400, "INVALID_CONFIG");
+        if (config.maxBudgetUsd !== undefined && (typeof config.maxBudgetUsd !== "number" || !Number.isFinite(config.maxBudgetUsd) || config.maxBudgetUsd <= 0 || config.maxBudgetUsd > 10_000)) return fail(400, "INVALID_CONFIG");
         if (config.autoCompact !== undefined && typeof config.autoCompact !== 'boolean') return fail(400, "INVALID_CONFIG");
         if (body.credential !== undefined && typeof body.credential !== "string") fail(400, "INVALID_CREDENTIAL");
         const hasStoredProviderKey = Boolean(
@@ -713,7 +715,12 @@ export async function startServer(options: ServerOptions) {
         const worktreeReq = parseWorktreeRequest(body.worktree);
         if (config.sessionId && worktreeReq.enabled) fail(400, "INVALID_CONFIG");
         const projectId = await registry.register(config, body.credential as string | undefined);
-        const runtimeOverrides = config.maxModelCalls !== undefined ? { maxModelCalls: config.maxModelCalls } : undefined;
+        const runtimeOverrides = (config.maxModelCalls !== undefined || config.maxBudgetUsd !== undefined)
+          ? {
+            ...(config.maxModelCalls !== undefined ? { maxModelCalls: config.maxModelCalls } : {}),
+            ...(config.maxBudgetUsd !== undefined ? { maxBudgetUsd: config.maxBudgetUsd } : {}),
+          }
+          : undefined;
         let entry: Entry;
         if (config.sessionId) {
           entry = await open(config.sessionId, runtimeOverrides);
@@ -873,7 +880,7 @@ export async function startServer(options: ServerOptions) {
   async function createWorktreeSessionEntry(
     projectId: string,
     name?: string,
-    runtimeOverrides?: { readonly maxModelCalls?: number },
+    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number },
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     const config = registry.configs.get(projectId);

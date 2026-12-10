@@ -47,6 +47,7 @@ import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
+import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
 import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } from "./session-worktree";
 
@@ -268,6 +269,8 @@ export async function createRuntime(config: AppConfig, options: {
   };
   let contextUsage = modelContext(config.modelId, config.contextWindow);
   let sessionUsage: SessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+  const customPricing = extractCustomPricingMap(config.presetModels);
+  let activeBudgetExceeded: BudgetExceededInfo | undefined;
   let sessionPlan: SessionPlan | undefined;
   let planDirty = false;
   const namespace = config.sessionNamespace ?? sessionNamespace(cwd);
@@ -371,7 +374,7 @@ export async function createRuntime(config: AppConfig, options: {
       }
       const snapshot = await session.getSnapshot();
       messages = restoreMessages(snapshot.data, urlForAttachment);
-      sessionUsage = sumSessionUsage(snapshot.data.turns);
+      sessionUsage = enrichSessionUsageWithCost(sumSessionUsage(snapshot.data.turns), settings.modelId, customPricing);
       title = displayText(snapshot.data.title, 200);
     }
     let initialModel: LanguageModel;
@@ -620,6 +623,17 @@ export async function createRuntime(config: AppConfig, options: {
             },
           },
           createPlanModePlugin(() => (settings.interactionMode ?? "default") === "plan"),
+          ...(config.maxBudgetUsd !== undefined ? [createBudgetGuardPlugin({
+            maxBudgetUsd: config.maxBudgetUsd,
+            getModelId: () => settings.modelId,
+            getBaseCostUsd: () => sessionUsage.costUsd ?? 0,
+            customPricing,
+            onBudgetExceeded: info => {
+              activeBudgetExceeded = info;
+              preparation?.abort();
+              agent?.abort();
+            },
+          })] : []),
           ...(memoryHandle ? [memoryHandle.plugin] : []),
           createSessionPlugin({ session }),
           contextManager.plugin<CodingContext<undefined>>(),
@@ -873,6 +887,8 @@ export async function createRuntime(config: AppConfig, options: {
         }
         settings = next;
         activeModel = rebuilt;
+        sessionUsage = enrichSessionUsageWithCost(sessionUsage, settings.modelId, customPricing);
+        for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
         const updatedBase = modelContext(cleaned, cleaned === config.modelId && !resolvedProviderId ? config.contextWindow : undefined);
         contextUsage = {
           ...updatedBase,
@@ -1160,6 +1176,13 @@ export async function createRuntime(config: AppConfig, options: {
         if (!hasAttachments && command.kind === "command" && command.name === "permission") {
           return { status: "completed", localText: "Use the /permission picker to change session permissions.", localResult: { kind: "permission" } };
         }
+        if (!hasAttachments && command.kind === "command" && command.name === "cost") {
+          const { localResult, localText } = buildCostLocalResult(settings.modelId, sessionUsage, {
+            customPricing,
+            maxBudgetUsd: config.maxBudgetUsd,
+          });
+          return { status: "completed", localText, localResult };
+        }
         if (!hasAttachments && command.kind === "command" && command.name === "remember") {
           const memorySvc = options.memory?.service;
           if (!memorySvc || !(await memorySvc.isEnabled())) {
@@ -1344,13 +1367,17 @@ export async function createRuntime(config: AppConfig, options: {
         const snapshot = await activeSession.getSnapshot();
         if (cancelled || closing) return { status: "cancelled" };
         if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+        if (config.maxBudgetUsd !== undefined && (sessionUsage.costUsd ?? 0) >= config.maxBudgetUsd) {
+          return { status: "limited", error: "BUDGET_EXCEEDED" };
+        }
+        activeBudgetExceeded = undefined;
         activeTurnIndex = snapshot.data.turns.length;
         const result = await activeAgent.prompt(promptInput, { requestId: requestId ?? randomUUID(), signal: preparation.signal });
         let completion: ChatMessage["completion"];
         if (activeSession.state.persistence?.status === "saved") {
           try {
             const saved = await activeSession.getSnapshot();
-            sessionUsage = sumSessionUsage(saved.data.turns);
+            sessionUsage = enrichSessionUsageWithCost(sumSessionUsage(saved.data.turns), settings.modelId, customPricing);
             for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
             await contextManager.persist(saved.data.turns.flatMap(turn => [...turn.messages]));
             const turn = saved.data.turns.findLast(turn => turn.run.runId === result.runId);
@@ -1390,11 +1417,15 @@ export async function createRuntime(config: AppConfig, options: {
             }
           } catch { /* Optional display timing must not change a completed run's outcome. */ }
         }
+        if (activeBudgetExceeded) {
+          return { status: "limited", error: "BUDGET_EXCEEDED", completion };
+        }
         return { status: result.status, error: result.status === "failed" ? result.error.code : undefined, completion };
       } catch (error) {
+        if (activeBudgetExceeded) return { status: "limited", error: "BUDGET_EXCEEDED" };
         if (cancelled || closing) return { status: "cancelled" };
         throw error;
-      } finally { running = false; preparation = undefined; await persistTitle(); finishRun(); }
+      } finally { activeBudgetExceeded = undefined; running = false; preparation = undefined; await persistTitle(); finishRun(); }
     },
     cancel() { cancelled = true; preparation?.abort(); agent?.abort(); },
     close() {

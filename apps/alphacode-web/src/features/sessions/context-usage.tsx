@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, LoaderCircle, Minimize2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, LoaderCircle, Minimize2, Zap } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { InputGroupButton } from "@/components/ui/input-group";
@@ -18,6 +18,14 @@ export function formatTokens(value: number): string {
   if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(2))}M`;
   if (value >= 1_000) return `${Number((value / 1_000).toFixed(1))}K`;
   return String(value);
+}
+
+export function formatUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
+  if (usd < 0.0001) return "<$0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 0.1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
 }
 
 // https://ui.shadcn.com/docs/ai-elements/radix/context
@@ -117,8 +125,11 @@ export function ContextUsageIndicator({
           <div className="mt-3 space-y-1 border-t border-separator pt-2.5 text-xs">
             <div className="flex items-center justify-between gap-3">
               <span className="font-medium text-foreground">{t("sessions:context.sessionUsage")}</span>
-              <span className="font-mono text-muted-foreground tabular-nums">
-                {t("sessions:context.sessionTurns", { count: sessionUsage.turns })}
+              <span className="flex items-baseline gap-2 font-mono text-muted-foreground tabular-nums">
+                {sessionUsage.costUsd !== undefined && (
+                  <span className="font-medium text-foreground">{formatUsd(sessionUsage.costUsd)}</span>
+                )}
+                <span>{t("sessions:context.sessionTurns", { count: sessionUsage.turns })}</span>
               </span>
             </div>
             <p className="font-mono text-muted-foreground tabular-nums">
@@ -128,6 +139,12 @@ export function ContextUsageIndicator({
                 total: formatTokens(sessionUsage.totalTokens),
               })}
             </p>
+            {sessionUsage.cacheSavingsUsd !== undefined && sessionUsage.cacheSavingsUsd > 0 && (
+              <p className="flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+                <Zap className="size-3 shrink-0 text-status-success" aria-hidden="true" />
+                <span>{t("sessions:context.cacheSavings", { saved: formatUsd(sessionUsage.cacheSavingsUsd) })}</span>
+              </p>
+            )}
           </div>
         )}
         {(isCompacting || hasCompactionDelta || hasMicrocompaction || compaction?.status === "failed" || usage?.inputBudget !== undefined || onCompact) && (
