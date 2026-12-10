@@ -23,6 +23,7 @@ import type { TeamsService } from "../teams/coordinator";
 import type { AlfiMessage, AlfiStateView, PersonalConnectorView, PersonalPendingConfirm, PersonalTaskKind } from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
 import { createPersonalOrchestrator, type PersonalOrchestrator } from "./orchestrator";
+import { createPersonalScheduler, type PersonalScheduler } from "./scheduler";
 import { createPersonalStore, type PersonalStore } from "./store";
 
 export const alfiNamespace = "personal:alfi";
@@ -202,7 +203,8 @@ function buildAlfiInstructions(connectedConnectors: readonly string[]): string {
     "6. 需要回看先前任务结果或产出文件路径时，用 recall_object 按需查看。",
     "7. 合并代码分支、执行红线命令、对外发消息等确认全部通过自然对话完成，绝不要让用户去「点按钮」；用户聊完后在消息里同意或拒绝时，直接调用 resolve_pending_action 执行对应选项。",
     `8. ${connectorLine}`,
-    "9. 团队频道与人事协作：新建多角色协作频道用 launch_team_channel；查看已有频道进展/成员/产物先用 list_team_channels 和 read_team_channel；要往已有频道发指令、叫指定专家推进或恢复中断频道直接用 message_team_channel（切勿通过 ask_hr 转达频道消息）；当用户希望员工主动发现 idea、自己找活干或后台自驱巡检时，直接用 manage_team_autonomy 开启自驱（enabled=true）并立刻触发一次主动巡检（action='patrol', preferIdea=true）；ask_hr 仅用于招人、配技能、培训或归档闲置专家；合并/关闭团队 PR 或本地分支结项用 manage_team_pr。",
+    "9. 定时巡检与习惯自动化：当用户让你定期检查某件事（如每天早上汇总 PR、每半小时查一次构建、每周一整理待办）时，用 manage_schedule 创建/暂停/恢复/删除/立即执行定时任务（支持 daily HH:MM、weekdays HH:MM、weekly mon HH:MM、every 30m/2h 或 5 段 cron），并提醒用户也可点输入框左侧的定时图标管理。",
+    "10. 团队频道与人事协作：新建多角色协作频道用 launch_team_channel；查看已有频道进展/成员/产物先用 list_team_channels 和 read_team_channel；要往已有频道发指令、叫指定专家推进或恢复中断频道直接用 message_team_channel（切勿通过 ask_hr 转达频道消息）；当用户希望员工主动发现 idea、自己找活干或后台自驱巡检时，直接用 manage_team_autonomy 开启自驱（enabled=true）并立刻触发一次主动巡检（action='patrol', preferIdea=true）；ask_hr 仅用于招人、配技能、培训或归档闲置专家；合并/关闭团队 PR 或本地分支结项用 manage_team_pr。",
   ].join("\n");
 }
 
@@ -300,6 +302,8 @@ async function buildModel(
 export interface PersonalService {
   readonly store: PersonalStore;
   readonly connectors: ConnectorManager;
+  readonly scheduler: PersonalScheduler;
+  listProjects(): readonly { readonly id: string; readonly name: string }[];
   getState(): Promise<AlfiStateView>;
   peekState(): AlfiStateView;
   sendMessage(input: string, requestId?: string): Promise<{ requestId: string; status: "accepted" }>;
@@ -557,6 +561,7 @@ export function createPersonalService(options: {
     throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
   }
 
+  const schedulerRef: { current?: PersonalScheduler } = {};
   const orchestrator: PersonalOrchestrator = createPersonalOrchestrator({
     databasePath: options.databasePath,
     worktreeBaseDir: join(options.directory, "personal-worktrees"),
@@ -567,15 +572,36 @@ export function createPersonalService(options: {
     trace: options.trace,
     memoryService: options.memoryService,
     onEvent(notice) {
+      const scheduleOutcome = schedulerRef.current?.handleTaskEvent(notice);
+      if (scheduleOutcome?.suppressNotice) {
+        pushPendingContext(`[定时巡检「${scheduleOutcome.scheduleName ?? notice.task.title}」已完成，无新异常，已静默归档]`);
+        bump();
+        return;
+      }
       const outputNote = notice.task.outputRef ? `，产出：${basename(notice.task.outputRef)}` : "";
       const summaryNote = notice.task.resultSummary ? `\n任务总结：${notice.task.resultSummary.slice(0, 800)}` : "";
+      const messageText = scheduleOutcome?.matched
+        ? `定时巡检「${scheduleOutcome.scheduleName ?? notice.task.title}」：\n${notice.message}`
+        : notice.message;
       appendSystemNotice(
-        notice.message,
-        `[后台任务「${notice.task.title}」状态更新为 ${notice.kind}${outputNote}；已通知用户：${notice.message.slice(0, 400)}${summaryNote}]`,
+        messageText,
+        `[后台任务「${notice.task.title}」状态更新为 ${notice.kind}${outputNote}；已通知用户：${messageText.slice(0, 400)}${summaryNote}]`,
       );
     },
     onChanged: bump,
   });
+
+  const scheduler = createPersonalScheduler({
+    store,
+    orchestrator,
+    resolveProjectName(projectId) {
+      if (!projectId) return undefined;
+      const cfg = options.registry.configs.get(projectId);
+      return cfg ? (cfg.projectName || basename(cfg.workspaceRoot)) : undefined;
+    },
+    onChanged: bump,
+  });
+  schedulerRef.current = scheduler;
 
   function buildTools(): Tool<undefined>[] {
     const listProjectsTool = defineControlTool({
@@ -725,16 +751,17 @@ export function createPersonalService(options: {
 
     const manageScheduleTool = defineControlTool({
       name: "manage_schedule",
-      description: "创建、暂停或列出用户的自然语言定时习惯（默认只读巡检、无异常静默归档）。",
+      description: "列出、创建、暂停、恢复、删除或立即执行用户的定时自动巡检任务（默认只读巡检、无新变化静默归档）。",
       effect: "write",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list", "create", "pause"] },
+          action: { type: "string", enum: ["list", "create", "pause", "resume", "delete", "run_now"] },
           name: { type: "string" },
           prompt: { type: "string" },
-          schedule: { type: "string", description: "例如 daily 09:00 或 weekdays 09:00" },
+          schedule: { type: "string", description: "支持 daily 09:00、weekdays 09:00、weekly mon 09:00、every 30m、every 2h 或 5 段 cron（如 0 9 * * 1-5）" },
           projectId: { type: "string" },
+          autoArchiveNoop: { type: "boolean" },
           scheduleId: { type: "string" },
         },
         required: ["action"],
@@ -742,37 +769,67 @@ export function createPersonalService(options: {
       },
       validate(raw) {
         const action = raw.action;
-        if (action !== "list" && action !== "create" && action !== "pause") {
+        if (
+          action !== "list"
+          && action !== "create"
+          && action !== "pause"
+          && action !== "resume"
+          && action !== "delete"
+          && action !== "run_now"
+        ) {
           throw Object.assign(new Error("TOOL_INPUT_INVALID"), { code: "TOOL_INPUT_INVALID" });
         }
         return raw;
       },
-      execute(args) {
+      async execute(args) {
+        if (!scheduler) return JSON.stringify({ ok: false, code: "SCHEDULER_UNAVAILABLE" });
         if (args.action === "list") {
-          return JSON.stringify({ schedules: store.listSchedules() });
+          return JSON.stringify({ schedules: scheduler.listViews() });
         }
-        if (args.action === "pause") {
+        if (args.action === "pause" || args.action === "resume") {
           const scheduleId = asString(args.scheduleId, 100);
           if (!scheduleId) return JSON.stringify({ ok: false, code: "SCHEDULE_ID_REQUIRED" });
-          const updated = store.updateSchedule(scheduleId, { enabled: false });
+          const updated = scheduler.update(scheduleId, { enabled: args.action === "resume" });
           return JSON.stringify({ ok: Boolean(updated), schedule: updated });
+        }
+        if (args.action === "delete") {
+          const scheduleId = asString(args.scheduleId, 100);
+          if (!scheduleId) return JSON.stringify({ ok: false, code: "SCHEDULE_ID_REQUIRED" });
+          return JSON.stringify({ ok: scheduler.remove(scheduleId) });
+        }
+        if (args.action === "run_now") {
+          const scheduleId = asString(args.scheduleId, 100);
+          if (!scheduleId) return JSON.stringify({ ok: false, code: "SCHEDULE_ID_REQUIRED" });
+          const result = await scheduler.runNow(scheduleId);
+          return JSON.stringify({
+            ok: result.ok,
+            ...(result.code ? { code: result.code } : {}),
+            ...(result.task ? { taskId: result.task.id } : {}),
+            ...(result.schedule ? { schedule: result.schedule } : {}),
+          });
         }
         const name = asString(args.name, 120) ?? "定时巡检";
         const prompt = asString(args.prompt, 4000) ?? name;
-        const schedule = asString(args.schedule, 120) ?? "daily 09:00";
-        const now = new Date().toISOString();
-        const created = store.createSchedule({
-          id: randomUUID(),
-          name,
-          prompt,
-          projectId: asString(args.projectId, 120),
-          scheduleJson: JSON.stringify({ expression: schedule }),
-          autoArchiveNoop: true,
-          enabled: true,
-          createdAt: now,
-          updatedAt: now,
-        });
-        return JSON.stringify({ ok: true, schedule: created });
+        const expression = asString(args.schedule, 120) ?? "daily 09:00";
+        const rawProjectId = asString(args.projectId, 120);
+        const matchedProject = rawProjectId ? findRegisteredProject(rawProjectId) : undefined;
+        try {
+          const created = scheduler.create({
+            name,
+            prompt,
+            expression,
+            projectId: matchedProject?.projectId ?? rawProjectId,
+            autoArchiveNoop: typeof args.autoArchiveNoop === "boolean" ? args.autoArchiveNoop : true,
+          });
+          return JSON.stringify({ ok: true, schedule: created });
+        } catch (error) {
+          const code = (error as { code?: string } | undefined)?.code ?? "INVALID_SCHEDULE_EXPRESSION";
+          return JSON.stringify({
+            ok: false,
+            code,
+            hint: error instanceof Error ? error.message : "Use daily 09:00, weekdays 09:00, every 30m, or 5-field cron.",
+          });
+        }
       },
     });
 
@@ -1469,6 +1526,7 @@ export function createPersonalService(options: {
       pendingConfirms,
       activeTasks,
       connectors: connectorViews,
+      schedules: scheduler.listViews(),
       ...(lastError ? { error: lastError } : {}),
     };
   }
@@ -1612,6 +1670,14 @@ export function createPersonalService(options: {
   return {
     store,
     connectors,
+    scheduler,
+
+    listProjects() {
+      return [...options.registry.configs.entries()].map(([id, config]) => ({
+        id,
+        name: config.projectName || basename(config.workspaceRoot),
+      }));
+    },
 
     async getState() {
       await refreshConnectorsPromise?.catch(() => undefined);
@@ -1717,6 +1783,7 @@ export function createPersonalService(options: {
         drainTimer = undefined;
       }
       runAbort?.abort();
+      scheduler.close();
       await activeRun?.catch(() => undefined);
       await orchestrator.close();
       await resetAgentForReload();

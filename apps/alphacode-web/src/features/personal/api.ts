@@ -52,6 +52,32 @@ export interface ConnectorCatalogItem {
   readonly operations: readonly string[];
 }
 
+export type PersonalScheduleRunStatus = "idle" | "running" | "completed" | "noop" | "failed";
+
+export interface PersonalScheduleView {
+  readonly id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly projectId?: string;
+  readonly projectName?: string;
+  readonly expression: string;
+  readonly valid: boolean;
+  readonly autoArchiveNoop: boolean;
+  readonly enabled: boolean;
+  readonly lastRunAt?: string;
+  readonly nextRunAt?: string;
+  readonly lastRunStatus: PersonalScheduleRunStatus;
+  readonly lastTaskId?: string;
+  readonly running: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface PersonalScheduleProjectOption {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface AlfiMessage extends HistoryMessage {
   readonly createdAt?: string;
 }
@@ -71,6 +97,7 @@ export interface AlfiStateView {
   readonly pendingConfirms: readonly PersonalPendingConfirm[];
   readonly activeTasks: readonly PersonalActiveTaskSummary[];
   readonly connectors?: readonly PersonalConnectorView[];
+  readonly schedules?: readonly PersonalScheduleView[];
   readonly error?: string;
 }
 
@@ -167,6 +194,59 @@ export function testAlfiConnector(id: string): Promise<{
   connector: PersonalConnectorView;
 }> {
   return requestJson(`/api/personal/connectors/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+}
+
+export function fetchAlfiSchedules(): Promise<{
+  schedules: PersonalScheduleView[];
+  projects: PersonalScheduleProjectOption[];
+}> {
+  return requestJson("/api/personal/schedules");
+}
+
+export function createAlfiSchedule(input: {
+  name: string;
+  prompt: string;
+  expression: string;
+  projectId?: string;
+  autoArchiveNoop?: boolean;
+  enabled?: boolean;
+}): Promise<{ schedule: PersonalScheduleView }> {
+  return requestJson("/api/personal/schedules", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAlfiSchedule(
+  id: string,
+  patch: {
+    name?: string;
+    prompt?: string;
+    expression?: string;
+    projectId?: string | null;
+    autoArchiveNoop?: boolean;
+    enabled?: boolean;
+  },
+): Promise<{ schedule: PersonalScheduleView }> {
+  return requestJson(`/api/personal/schedules/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAlfiSchedule(id: string): Promise<{ ok: true }> {
+  return requestJson(`/api/personal/schedules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function runAlfiScheduleNow(id: string): Promise<{
+  ok: true;
+  schedule?: PersonalScheduleView;
+}> {
+  return requestJson(`/api/personal/schedules/${encodeURIComponent(id)}/run`, {
     method: "POST",
   });
 }

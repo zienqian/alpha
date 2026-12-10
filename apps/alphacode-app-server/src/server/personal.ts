@@ -123,6 +123,82 @@ export function createPersonalRoutes(options: {
       return fail(405, "METHOD_NOT_ALLOWED");
     }
 
+    if (path === "/api/personal/schedules") {
+      if (request.method === "GET") {
+        return Response.json({
+          schedules: options.service.scheduler.listViews(),
+          projects: options.service.listProjects(),
+        });
+      }
+      if (request.method === "POST") {
+        const body = await jsonBody(request);
+        const name = requiredString(body, "name", 120);
+        const prompt = requiredString(body, "prompt", 4000);
+        const expression = requiredString(body, "expression", 120);
+        const projectId = optionalString(body, "projectId", 120);
+        const autoArchiveNoop = body.autoArchiveNoop === undefined ? undefined : Boolean(body.autoArchiveNoop);
+        const enabled = body.enabled === undefined ? undefined : Boolean(body.enabled);
+        const schedule = options.service.scheduler.create({
+          name,
+          prompt,
+          expression,
+          projectId,
+          autoArchiveNoop,
+          enabled,
+        });
+        return Response.json({ schedule }, { status: 201 });
+      }
+      return fail(405, "METHOD_NOT_ALLOWED");
+    }
+
+    const scheduleRunMatch = /^\/api\/personal\/schedules\/([^/]+)\/run$/.exec(path);
+    if (scheduleRunMatch?.[1]) {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const id = decodeURIComponent(scheduleRunMatch[1]);
+      const result = await options.service.scheduler.runNow(id);
+      if (!result.ok) {
+        if (result.code === "SCHEDULE_NOT_FOUND") return fail(404, "SCHEDULE_NOT_FOUND");
+        if (result.code === "SCHEDULE_ALREADY_RUNNING") return fail(409, "SCHEDULE_ALREADY_RUNNING");
+        if (result.code === "MODEL_REQUIRED") return fail(409, "MODEL_REQUIRED");
+        return fail(500, result.code ?? "SCHEDULE_DISPATCH_FAILED");
+      }
+      return Response.json({
+        ok: true,
+        task: result.task,
+        schedule: result.schedule,
+      }, { status: 202 });
+    }
+
+    const scheduleItemMatch = /^\/api\/personal\/schedules\/([^/]+)$/.exec(path);
+    if (scheduleItemMatch?.[1]) {
+      const id = decodeURIComponent(scheduleItemMatch[1]);
+      if (request.method === "PATCH") {
+        const body = await jsonBody(request);
+        const name = optionalString(body, "name", 120);
+        const prompt = optionalString(body, "prompt", 4000);
+        const expression = optionalString(body, "expression", 120);
+        const projectId = body.projectId === null ? null : optionalString(body, "projectId", 120);
+        const autoArchiveNoop = body.autoArchiveNoop === undefined ? undefined : Boolean(body.autoArchiveNoop);
+        const enabled = body.enabled === undefined ? undefined : Boolean(body.enabled);
+        const schedule = options.service.scheduler.update(id, {
+          name,
+          prompt,
+          expression,
+          projectId,
+          autoArchiveNoop,
+          enabled,
+        });
+        if (!schedule) return fail(404, "SCHEDULE_NOT_FOUND");
+        return Response.json({ schedule });
+      }
+      if (request.method === "DELETE") {
+        const removed = options.service.scheduler.remove(id);
+        if (!removed) return fail(404, "SCHEDULE_NOT_FOUND");
+        return Response.json({ ok: true });
+      }
+      return fail(405, "METHOD_NOT_ALLOWED");
+    }
+
     return fail(404, "NOT_FOUND");
   };
 }

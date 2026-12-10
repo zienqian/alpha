@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useNavigate } from "react-router";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import * as m from "motion/react-m";
-import { ArrowDown, ArrowUp, Check, Copy, Plug } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, Check, Copy, Plug } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { Markdown } from "@/components/markdown";
@@ -11,6 +11,7 @@ import { exitTransition, swapSpring } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { AlfiAvatar } from "./alfi-avatar";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
+import { AlfiSchedulesDialog } from "./schedules-dialog";
 import {
   alfiDocumentURL,
   fetchAlfiState,
@@ -101,6 +102,7 @@ export function AlfiPage() {
   const [isMultiline, setIsMultiline] = useState(false);
   const [optimisticMessages, setOptimisticMessages] = useState<AlfiMessage[]>([]);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
 
@@ -257,7 +259,7 @@ export function AlfiPage() {
   // Global "just start typing" focus so users can type immediately without clicking the pill.
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (connectorsOpen || fatalErrorCode) return;
+      if (connectorsOpen || schedulesOpen || fatalErrorCode) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const inEditable = target && (
@@ -272,7 +274,7 @@ export function AlfiPage() {
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [connectorsOpen, fatalErrorCode]);
+  }, [connectorsOpen, schedulesOpen, fatalErrorCode]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -288,6 +290,7 @@ export function AlfiPage() {
 
   const runningTask = view?.activeTasks.find(task => task.status === "running" || task.status === "queued");
   const connectedCount = view?.connectors?.filter(c => c.enabled && c.status === "connected").length ?? 0;
+  const activeScheduleCount = view?.schedules?.filter(s => s.enabled).length ?? 0;
   const hasDraft = Boolean(draft.trim());
   const canSubmit = hasDraft && !fatalErrorCode;
   const isWaitingReply = Boolean(view?.thinking ?? view?.busy) || (view?.pendingInputCount ?? 0) > 0 || optimisticMessages.length > 0;
@@ -309,6 +312,10 @@ export function AlfiPage() {
 
   const handleConnectorsChange = useCallback((nextConnectors: NonNullable<AlfiStateView["connectors"]>) => {
     setView(prev => prev ? { ...prev, connectors: nextConnectors } : prev);
+  }, []);
+
+  const handleSchedulesChange = useCallback((nextSchedules: NonNullable<AlfiStateView["schedules"]>) => {
+    setView(prev => prev ? { ...prev, schedules: nextSchedules } : prev);
   }, []);
 
   const bubbleEnterTransition = reducedMotion
@@ -520,13 +527,29 @@ export function AlfiPage() {
             onClick={() => setConnectorsOpen(true)}
             aria-label={t("workspace:alfiConnectors")}
             title={t("workspace:alfiConnectors")}
-            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground enabled:active:scale-[0.96]"
+            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96]"
           >
             <Plug className="size-4" aria-hidden="true" />
             {connectedCount > 0 && (
               <span
                 aria-hidden="true"
                 className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSchedulesOpen(true)}
+            aria-label={t("workspace:alfiSchedules")}
+            title={t("workspace:alfiSchedules")}
+            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96]"
+          >
+            <CalendarClock className="size-4" aria-hidden="true" />
+            {activeScheduleCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-[#0099f7] ring-2 ring-background"
               />
             )}
           </button>
@@ -565,6 +588,13 @@ export function AlfiPage() {
         onOpenChange={setConnectorsOpen}
         initialConnectors={view?.connectors}
         onConnectorsChange={handleConnectorsChange}
+      />
+
+      <AlfiSchedulesDialog
+        open={schedulesOpen}
+        onOpenChange={setSchedulesOpen}
+        initialSchedules={view?.schedules}
+        onSchedulesChange={handleSchedulesChange}
       />
     </section>
   );

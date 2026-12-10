@@ -48,6 +48,8 @@ export interface PersonalTaskRecord {
   readonly updatedAt: string;
 }
 
+export type PersonalScheduleRunStatus = "idle" | "running" | "completed" | "noop" | "failed";
+
 export interface PersonalScheduleRecord {
   readonly id: string;
   readonly name: string;
@@ -58,6 +60,25 @@ export interface PersonalScheduleRecord {
   readonly enabled: boolean;
   readonly lastRunAt?: string;
   readonly nextRunAt?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface PersonalScheduleView {
+  readonly id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly projectId?: string;
+  readonly projectName?: string;
+  readonly expression: string;
+  readonly valid: boolean;
+  readonly autoArchiveNoop: boolean;
+  readonly enabled: boolean;
+  readonly lastRunAt?: string;
+  readonly nextRunAt?: string;
+  readonly lastRunStatus: PersonalScheduleRunStatus;
+  readonly lastTaskId?: string;
+  readonly running: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -136,5 +157,6 @@ export interface AlfiStateView {
   readonly pendingConfirms: readonly PersonalPendingConfirm[];
   readonly activeTasks: readonly PersonalActiveTaskSummary[];
   readonly connectors: readonly PersonalConnectorView[];
+  readonly schedules: readonly PersonalScheduleView[];
   readonly error?: string;
 }

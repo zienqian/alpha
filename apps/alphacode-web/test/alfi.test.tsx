@@ -271,4 +271,135 @@ describe("AlfiPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.queryByLabelText("MCP 服务地址（HTTP）")).toBeNull();
   });
+
+  it("manages recurring schedules: validates on submit, creates, runs now, pauses, and confirms delete", async () => {
+    const initial = makeState({
+      schedules: [],
+      connectors: [],
+    });
+    const createdSchedule = {
+      id: "sched-1",
+      name: "晨间 PR 巡检",
+      prompt: "检查打开的 PR 并汇总需要评审的内容",
+      projectId: "proj-alpha",
+      projectName: "Alpha",
+      expression: "every 30m",
+      valid: true,
+      autoArchiveNoop: true,
+      enabled: true,
+      nextRunAt: "2026-12-10T10:30:00.000Z",
+      lastRunStatus: "idle" as const,
+      running: false,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      updatedAt: "2026-12-10T10:00:00.000Z",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/personal/alfi") {
+        return new Response(JSON.stringify(initial), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/alfi/events") {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(initial)}\n\n`));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url === "/api/personal/schedules" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify({
+          schedules: [],
+          projects: [{ id: "proj-alpha", name: "Alpha" }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/schedules" && init?.method === "POST") {
+        return new Response(JSON.stringify({ schedule: createdSchedule }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/personal/schedules/sched-1/run" && init?.method === "POST") {
+        return new Response(JSON.stringify({
+          ok: true,
+          schedule: { ...createdSchedule, running: true, lastRunStatus: "running", lastRunAt: "2026-12-10T10:01:00.000Z" },
+        }), { status: 202, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/schedules/sched-1" && init?.method === "PATCH") {
+        return new Response(JSON.stringify({
+          schedule: { ...createdSchedule, enabled: false, nextRunAt: undefined },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/schedules/sched-1" && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderAlfi();
+    expect(await screen.findByText(/嗨，我是 Alfi/)).toBeTruthy();
+
+    // Open Automations dialog from composer clock button.
+    fireEvent.click(screen.getByRole("button", { name: "定时巡检" }));
+    expect(await screen.findByText("还没有定时巡检")).toBeTruthy();
+
+    // Click primary empty-state CTA to open form.
+    const createButtons = screen.getAllByRole("button", { name: "新建定时任务" });
+    fireEvent.click(createButtons[0]!);
+
+    // Submit empty form -> inline validation errors appear without disabling submit.
+    const submitButton = screen.getByRole("button", { name: "新建定时任务" });
+    fireEvent.click(submitButton);
+    expect(await screen.findByText("填写定时任务名称。")).toBeTruthy();
+    expect(screen.getByText("填写需要 Alfi 检查的内容。")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/personal/schedules", expect.objectContaining({ method: "POST" }));
+
+    // Fill fields using preset chip & project select.
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "晨间 PR 巡检" } });
+    fireEvent.click(screen.getByRole("button", { name: "每 30 分钟" }));
+    fireEvent.change(screen.getByLabelText("巡检说明"), { target: { value: "检查打开的 PR 并汇总需要评审的内容" } });
+    fireEvent.change(screen.getByLabelText("作用范围"), { target: { value: "proj-alpha" } });
+    fireEvent.click(screen.getByRole("button", { name: "新建定时任务" }));
+
+    // Schedule card renders with name, cadence, project, and active status.
+    expect(await screen.findByText("晨间 PR 巡检")).toBeTruthy();
+    expect(screen.getByText("every 30m")).toBeTruthy();
+    expect(screen.getByText("Alpha")).toBeTruthy();
+
+    // Trigger Run now -> POST /api/personal/schedules/sched-1/run.
+    fireEvent.click(screen.getByRole("button", { name: "立即运行" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/personal/schedules/sched-1/run",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+
+    // Pause toggle -> PATCH /api/personal/schedules/sched-1.
+    fireEvent.click(screen.getByRole("switch", { name: "启用定时任务 晨间 PR 巡检" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/personal/schedules/sched-1",
+        expect.objectContaining({ method: "PATCH" }),
+      );
+    });
+    expect(await screen.findByText("已暂停")).toBeTruthy();
+
+    // Two-step inline Delete confirmation -> Escape cancels, then confirm deletes.
+    fireEvent.click(screen.getByRole("button", { name: "删除 晨间 PR 巡检" }));
+    const confirmDeleteBtn = await screen.findByRole("button", { name: "删除定时任务" });
+    fireEvent.keyDown(confirmDeleteBtn, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "删除定时任务" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 晨间 PR 巡检" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除定时任务" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/personal/schedules/sched-1",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+    expect(await screen.findByText("还没有定时巡检")).toBeTruthy();
+  });
 });

@@ -81,6 +81,12 @@
       "Hard-coded string \"group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 peer-data-[active=true]/menu-button:text-sidebar-accent-foreground data-[state=open]:opacity-100 md:opacity-0\"."
     ]
   },
+  "src/features/personal/schedules-dialog.tsx": {
+    "reason": "Canonical machine-parsed schedule DSL preset value.",
+    "messages": [
+      "Hard-coded string \"weekly mon 09:00\"."
+    ]
+  },
   "src/features/sessions/session-search.tsx": {
     "reason": "Product name and physical keyboard shortcuts.",
     "messages": [

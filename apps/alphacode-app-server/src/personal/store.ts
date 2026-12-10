@@ -169,8 +169,19 @@ export interface PersonalStore {
   upsertLink(link: PersonalLinkRecord): void;
   listLinks(fromId: string): PersonalLinkRecord[];
   createSchedule(schedule: PersonalScheduleRecord): PersonalScheduleRecord;
+  getSchedule(id: string): PersonalScheduleRecord | undefined;
   listSchedules(): PersonalScheduleRecord[];
-  updateSchedule(id: string, patch: { enabled?: boolean; lastRunAt?: string; nextRunAt?: string; updatedAt?: string }): PersonalScheduleRecord | undefined;
+  updateSchedule(id: string, patch: {
+    name?: string;
+    prompt?: string;
+    projectId?: string | null;
+    scheduleJson?: string;
+    autoArchiveNoop?: boolean;
+    enabled?: boolean;
+    lastRunAt?: string | null;
+    nextRunAt?: string | null;
+    updatedAt?: string;
+  }): PersonalScheduleRecord | undefined;
   deleteSchedule(id: string): boolean;
   upsertConnector(connector: PersonalConnectorRecord): PersonalConnectorRecord;
   getConnector(id: string): PersonalConnectorRecord | undefined;
@@ -401,6 +412,11 @@ export function createPersonalStore(filename: string): PersonalStore {
       return schedule;
     },
 
+    getSchedule(id) {
+      const row = qGetSchedule.get(id);
+      return row ? toScheduleRecord(row) : undefined;
+    },
+
     listSchedules() {
       return qListSchedules.all().map(toScheduleRecord);
     },
@@ -411,12 +427,25 @@ export function createPersonalStore(filename: string): PersonalStore {
       const now = patch.updatedAt ?? new Date().toISOString();
       db.query(`
         UPDATE personal_schedules
-        SET enabled = ?1, last_run_at = ?2, next_run_at = ?3, updated_at = ?4
-        WHERE id = ?5
+        SET name = ?1,
+            prompt = ?2,
+            project_id = ?3,
+            schedule_json = ?4,
+            auto_archive_noop = ?5,
+            enabled = ?6,
+            last_run_at = ?7,
+            next_run_at = ?8,
+            updated_at = ?9
+        WHERE id = ?10
       `).run(
+        patch.name ?? existing.name,
+        patch.prompt ?? existing.prompt,
+        patch.projectId === undefined ? existing.project_id : patch.projectId,
+        patch.scheduleJson ?? existing.schedule_json,
+        patch.autoArchiveNoop === undefined ? existing.auto_archive_noop : patch.autoArchiveNoop ? 1 : 0,
         patch.enabled === undefined ? existing.enabled : patch.enabled ? 1 : 0,
-        patch.lastRunAt ?? existing.last_run_at,
-        patch.nextRunAt ?? existing.next_run_at,
+        patch.lastRunAt === undefined ? existing.last_run_at : patch.lastRunAt,
+        patch.nextRunAt === undefined ? existing.next_run_at : patch.nextRunAt,
         now,
         id,
       );
