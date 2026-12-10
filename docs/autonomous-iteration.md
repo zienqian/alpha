@@ -1,6 +1,22 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Teams 反馈沉淀恢复
+## 当前轮次：2026-12-10，首次会话创建幂等性
+
+- 工作目录 `C:/Users/ziyang/project/alpha`，接续基线 `36679f3`；Teams 上一轮已结项。无适用 AGENTS.md，保留 `teams.test.ts` 既有修改和六份 HTML 原型。
+- **状态：实现与验证完成，本轮结项。** 本轮仅提交自己的 16 个文件：服务端创建路由/收据与专项、Web API/workspace/reload-drafts 与首次发送/项目测试、双语错误/types/review、两端 README 和本记录；保留用户原改动及下一轮独立搜索代码。
+- 已复现丢失创建响应后并发重试得到六个不同 ID，旧代码两项回归失败（`.nx/autonomous-creation-red.log`）。新增 `session-creations.db`，仅保存创建标识/参数 hash/项目与会话身份/时间/状态；FULL 同步预留后创建，完成保存收据。同标识同参数并发合并并返回当前快照，异参数 409；保持旧无标识 API 行为及 201 状态码。
+- 重启后恢复同一未发送草稿，已有归档则恢复最新对话和设置；不持久化草稿正文、不自动发消息、不让空草稿进入历史。默认工作区身份固定到第一次请求，不随全局配置变化。删除会话和移除项目先标记，旧请求 410；保留收据防止延迟重放。创建覆盖项目删除准入及服务关闭等待。
+- 隔离会话登记后复用相同目录/分支和用户文件；已知 Git 前置校验失败可修正后重试。Git 结果不确定且没有持久化资源证据时明确拒绝盲重试，保留现场；外部删除未清理的隔离目录时返回 WORKTREE_NOT_FOUND，不回落主仓库执行。
+- Web 创建标识跟随草稿与现有开发热更新恢复，导航/编辑/重试不改标识；Worktree 同页同项目/名称的失败重试复用，成功后新建用新标识。首次创建后仍先完成所选设置再发消息。新增中英冲突、删除和不确定结果提示，无依赖变化。
+- 最终服务端专项 **11 pass / 0 fail，88 assertions**（`.nx/autonomous-creation-targeted-final.log`），含真实 Git、普通/隔离两种独立 Bun 进程退出、真实登记落盘失败、六路并发、重启、默认目录改变、删除抑制、原设置及已保存对话恢复、legacy API 和准入/关闭等待。Web 首发专项 **11 pass**（`.nx/autonomous-creation-web-final.log`），另将恢复键的正例纳入最终全量；Worktree 既有专项 3 项通过。
+- 两端 build/typecheck/lint 通过（最终直接 Bun 包脚本六项均退出 0，`.nx/autonomous-creation-final-validation.log`），0 errors，服务端 55/Web 28 条既有 warnings，无新增。Nx 14 个含依赖任务汇总成功，但父 Bun 汇总后不退出，仅结束核验过 PID/父进程/命令的本轮残留。初次新增测试两处 nullable ID 类型错误已修。中英 i18n types/review/check 全通过（`.nx/autonomous-creation-i18n.log`），保留原 147 warnings、39 exceptions。
+- **最终完整服务端 376 pass / 0 fail，55 文件、3824 assertions、396.63 秒，退出 0**（`.nx/autonomous-creation-server-verified.log`）。**最终完整 Web 349 pass / 0 fail，59 文件、142.04 秒，退出 0**（`.nx/autonomous-creation-web-verified-final.log`）。最终 Worktree 并发旧回执只清除自己的重试键，防止清掉下一次创建；补完后 Web build/typecheck/lint 与全量均重新通过（`.nx/autonomous-creation-web-final-checks.log`）。`git diff --check` 和暂存范围检查通过。
+- 验证过程：Web 初轮 346 pass / 3 fail 均为 projects.test.tsx 旧请求体断言（原来期望 `{}`，现在携带 requestId），已改为继续验证省略 projectId 并要求 requestId。服务端初轮因最后补 worktree 丢失防护断言读取了已加载旧模块而失败，已停止核验身份的本轮旧测试进程并冻结代码完整重跑。最终均通过，无跳过测试或真实用户数据操作。后续轮次先做独立搜索测量，约定等待本轮结项再接服务端路由及共享文档。
+- 边界：单服务拥有数据库，不承诺跨服务或 Git/归档/收据的跨存储事务；没有物理断电/真实模型/真实数据库操作、性能收益主张、推送发布或服务重启。普通浏览器刷新仍不保证保留重试键和草稿；CLI connect/fork 无本轮新保证。无法确认的 Git 创建还需人工检查；收据不自动过期，需随服务目录备份。
+- 回退：整体 revert 本轮 `fix(sessions): make session creation retries idempotent`，旧版忽略新增收据数据库；回退后不保证创建去重。不要删除真实收据、数据库或工作区。
+- 下一轮先收尾已启动的独立搜索优化（`docs/session-search-iteration.md`），本轮提交后可接搜索路由。后续 P1 不确定 worktree 创建的显式恢复入口（Git 完成但资源注册未落盘时仍拒绝盲重试）；P2 SSE 规模测量。不要重复创建收据、Teams outbox 或会话列表摘要缓存。
+
+## 上一轮：2026-12-10，Teams 反馈沉淀恢复
 
 - 工作目录 `C:/Users/ziyang/project/alpha`，基线 `54c149f`；初查 T3 仅本轮活动，无适用 AGENTS.md；保留 `teams.test.ts` 既有状态和六份 HTML 原型。
 - **状态：实现与验证完成，本轮结项。** 修改 `teams/store.ts`、`taste.ts`、`coordinator.ts`，新增 `culture-recovery.ts` 和 `teams-culture-recovery.test.ts`，更新服务端 README。下一轮已开始独立会话创建幂等性，双方约定避开对方文件和共享暂存区，本轮仅提交自己的七个文件。

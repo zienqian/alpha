@@ -115,7 +115,7 @@ it.each([false, true])("sends an unselected chat to the default workspace (empty
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
   await waitFor(() => expect(api.fetch.mock.calls.some(([path]) => path.endsWith("/requests"))).toBe(true));
   const request = api.fetch.mock.calls.find(([path, init]) => path === "/api/sessions" && init.method === "POST");
-  expect(JSON.parse(String(request?.[1].body))).toEqual({});
+  expect(JSON.parse(String(request?.[1].body))).toEqual({ requestId: expect.any(String) });
   const id = new URL(window.location.href).searchParams.get("session");
   if (!id) throw new Error("Missing created session");
   expect(api.view(id).session.workspaceRoot).toBe("/home/test/.alphacode/workspace");
@@ -150,7 +150,7 @@ it("keeps default workspace drafts reachable after navigation and allows returni
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
   await waitFor(() => expect(api.fetch.mock.calls.some(([path]) => path.endsWith("/requests"))).toBe(true));
   const request = api.fetch.mock.calls.find(([path, init]) => path === "/api/sessions" && init.method === "POST");
-  expect(JSON.parse(String(request?.[1].body))).toEqual({});
+  expect(JSON.parse(String(request?.[1].body))).toEqual({ requestId: expect.any(String) });
 });
 
 it("preserves an unselected draft if default workspace creation fails and lets the user retry", async () => {

@@ -24,6 +24,7 @@ import {
 import { decodeUserInput } from "../input";
 import { archiveSearchMessages, searchSession } from "./search";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
+import { createSessionCreationStore } from "./session-creation";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
 import { createSkillRoutes } from "./skills";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
@@ -116,6 +117,8 @@ export async function startServer(options: ServerOptions) {
   const trace = createRuntimeTrace(traces);
   const receipts = join(options.directory, "requests");
   await mkdir(receipts, { recursive: true, mode: 0o700 });
+  const creations = createSessionCreationStore(join(options.directory, "session-creations.db"));
+  const creatingRequests = new Map<string, { hash: string; work: Promise<Entry> }>();
   const entries = new Map<string, Entry>();
   const opening = new Map<string, Promise<Entry>>();
   const managing = new Set<string>();
@@ -772,6 +775,10 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/sessions" && request.method === "POST") {
         const body = await jsonBody(request);
+        if (body.requestId !== undefined) {
+          const entry = await createRequestedSession(body);
+          return Response.json(snapshot(entry), { status: 201 });
+        }
         const projectId = body.projectId === undefined ? await ensureDefaultProject(registry, options.databasePath)
           : requiredString(body, "projectId", 100);
         const worktreeReq = parseWorktreeRequest(body.worktree);
@@ -970,10 +977,73 @@ export async function startServer(options: ServerOptions) {
     return fail(400, "INVALID_CONFIG");
   }
 
+  async function createRequestedSession(body: Record<string, unknown>): Promise<Entry> {
+    const requestId = requiredString(body, "requestId", 128);
+    if (!/^[a-zA-Z0-9_-]+$/.test(requestId)) return fail(400, "INVALID_REQUESTID");
+    const requestedProject = body.projectId === undefined ? undefined : requiredString(body, "projectId", 100);
+    const worktreeReq = parseWorktreeRequest(body.worktree);
+    const hash = digest(JSON.stringify([requestedProject ?? null, worktreeReq.enabled, worktreeReq.name ?? null]));
+    const existing = creations.get(requestId);
+    const pending = creatingRequests.get(requestId);
+    if ((existing && existing.hash !== hash) || (pending && pending.hash !== hash)) return fail(409, "SESSION_CREATE_CONFLICT");
+    if (existing?.status === "deleted") return fail(410, "SESSION_CREATE_DELETED");
+    if (pending) return pending.work;
+    const work = (async () => {
+      const projectId = existing?.projectId ?? requestedProject ?? await ensureDefaultProject(registry, options.databasePath);
+      if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+      const config = registry.configs.get(projectId);
+      if (!config) return fail(404, "PROJECT_NOT_FOUND");
+      const receipt = existing ?? creations.reserve(requestId, hash, projectId);
+      if (managing.has(receipt.sessionId)) return fail(409, "SESSION_BUSY");
+      const live = entries.get(receipt.sessionId);
+      if (live) { creations.complete(requestId); return live; }
+      const alreadyOpening = opening.get(receipt.sessionId);
+      if (alreadyOpening) return alreadyOpening;
+      creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
+      const initialize = (async () => {
+        const worktree = registry.getWorktree(receipt.sessionId);
+        if (worktree && !worktree.cleanedUpAt && !existsSync(worktree.path)) return fail(409, "WORKTREE_NOT_FOUND");
+        let entry: Entry;
+        if (worktreeReq.enabled && !worktree) {
+          // Git may have finished before the registry write. Never repeat an
+          // ambiguous external side effect after a crash or an I/O failure.
+          if (existing) return fail(409, "SESSION_CREATE_INTERRUPTED");
+          try { entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, undefined, receipt.sessionId); }
+          catch (error) {
+            const code = (error as { code?: string }).code;
+            if (["NOT_A_GIT_REPO", "WORKTREE_NO_COMMITS", "INVALID_WORKTREE_NAME", "WORKTREE_BRANCH_EXISTS"].includes(code ?? "")) {
+              creations.forgetUnstarted(requestId);
+            }
+            throw error;
+          }
+        } else {
+          const saved = await registry.store.read({ namespace: projectId, id: receipt.sessionId });
+          entry = await createEntry(projectId, saved ? receipt.sessionId : undefined, saved ? undefined : {
+            projectId, sessionId: receipt.sessionId, persisted: false, updatedAt: receipt.createdAt,
+            state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
+          }, worktree ? { worktree } : undefined);
+        }
+        creations.complete(requestId);
+        return entry;
+      })();
+      opening.set(receipt.sessionId, initialize);
+      try { return await initialize; }
+      finally {
+        opening.delete(receipt.sessionId);
+        const remaining = (creatingProjects.get(projectId) ?? 1) - 1;
+        if (remaining) creatingProjects.set(projectId, remaining);
+        else creatingProjects.delete(projectId);
+      }
+    })();
+    creatingRequests.set(requestId, { hash, work });
+    try { return await work; } finally { creatingRequests.delete(requestId); }
+  }
+
   async function createWorktreeSessionEntry(
     projectId: string,
     name?: string,
     runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number },
+    draftSessionId?: string,
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     const config = registry.configs.get(projectId);
@@ -982,16 +1052,20 @@ export async function startServer(options: ServerOptions) {
       workspaceRoot: config.workspaceRoot,
       worktreeBaseDir: join(options.directory, "worktrees"),
       projectId,
-      sessionId: randomUUID(),
+      sessionId: draftSessionId ?? randomUUID(),
       name,
     });
     try {
-      const entry = await createEntry(projectId, undefined, undefined, { ...runtimeOverrides, worktree });
+      if (draftSessionId) await registry.setWorktree(draftSessionId, worktree);
+      const entry = await createEntry(projectId, undefined, draftSessionId ? {
+        projectId, sessionId: draftSessionId, persisted: false,
+        state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
+      } : undefined, { ...runtimeOverrides, worktree });
       await registry.setWorktree(entry.chat.sessionId, worktree);
       changed();
       return entry;
     } catch (error) {
-      await removeSessionWorktree(worktree, { deleteBranch: true }).catch(() => undefined);
+      if (!draftSessionId) await removeSessionWorktree(worktree, { deleteBranch: true }).catch(() => undefined);
       throw error;
     }
   }
@@ -1431,6 +1505,7 @@ export async function startServer(options: ServerOptions) {
       || entry.chat.state.busy || entry.chat.state.closing || entry.chat.state.settingsSaving || entry.chat.state.approval)) return fail(409, "PROJECT_BUSY");
     removingProjects.add(projectId);
     try {
+      creations.deleteProject(projectId);
       for (const entry of live) {
         await entry.chat.close();
         entry.unsubscribe();
@@ -1457,6 +1532,7 @@ export async function startServer(options: ServerOptions) {
       const found = await registry.find(id);
       const owner = entry?.projectId ?? found?.projectId;
       if (owner && removingProjects.has(owner)) fail(409, "PROJECT_BUSY");
+      if (title === undefined) creations.deleteSession(id);
       if (!entry && !found) {
         if (title === undefined) { await removeContext(id); return Response.json({ ok: true }); } // Safe retry after a lost delete acknowledgement.
         return fail(404, "SESSION_NOT_FOUND");
@@ -1531,6 +1607,7 @@ export async function startServer(options: ServerOptions) {
     await personalService.close();
     await memoryService.close();
     await registry.close();
+    creations.close();
     if (!options.traces) await traces.close();
     throw error;
   }
@@ -1580,6 +1657,7 @@ export async function startServer(options: ServerOptions) {
       detachTrace();
       if (!options.traces) await traces.close();
       await registry.close();
+      creations.close();
       clearInterval(idle);
       for (const finish of streams) finish();
       await server.stop(true);

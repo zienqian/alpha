@@ -14,13 +14,88 @@ function setup() {
   const api = mockSessionApi();
   preserveReloadDrafts({ selectedSessionId: "local-first", localSessions: [{ id: "local-first", title: "保留标题" }],
     drafts: { "local-first": { text: "按我的设置执行", attachments: [], permissionMode: "full", interactionMode: "plan",
-      modelId: "selected-model", providerId: "selected-provider", reasoningEffort: "high" } } });
+      modelId: "selected-model", providerId: "selected-provider", reasoningEffort: "high", creationRequestId: "restored-first-creation" } } });
   const fetch = api.fetch.getMockImplementation();
   if (!fetch) throw new Error("Missing fetch fixture");
   return { api, fetch };
 }
 
 describe("first message preparation", () => {
+  it("retains a worktree creation key across a failed response and resets it after success", async () => {
+    const { api, fetch } = setup();
+    const keys: string[] = [];
+    let lost: string | undefined;
+    api.fetch.mockImplementation(async (url, init) => {
+      if (url !== "/api/sessions" || init.method !== "POST") return fetch(url, init);
+      const body = JSON.parse(String(init.body)) as { requestId: string; worktree: boolean };
+      expect(body.worktree).toBe(true);
+      keys.push(body.requestId);
+      if (keys.length === 1) {
+        lost = await (await fetch(url, init)).text();
+        throw new TypeError("Creation response lost");
+      }
+      if (keys.length === 2) return new Response(lost, { status: 201, headers: { "Content-Type": "application/json" } });
+      return fetch(url, init);
+    });
+    render(<AppProviders><App /></AppProviders>);
+    const createWorktree = async () => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: "alphacode-web 的工作区操作" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "新建 Worktree 隔离会话" }));
+    };
+    await createWorktree();
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    await createWorktree();
+    await waitFor(() => expect(new URL(window.location.href).searchParams.get("session")).toBeTruthy());
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+    await createWorktree();
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("reuses a draft's creation key after a lost response, navigation and changed text", async () => {
+    const { api, fetch } = setup();
+    const receipts = new Map<string, string>();
+    const keys: string[] = [];
+    let created = 0;
+    api.fetch.mockImplementation(async (url, init) => {
+      if (url !== "/api/sessions" || init.method !== "POST") return fetch(url, init);
+      const body = JSON.parse(String(init.body)) as { requestId?: string };
+      const key = body.requestId ?? `missing-${keys.length}`;
+      keys.push(key);
+      const prior = receipts.get(key);
+      if (prior) return new Response(prior, { status: 201, headers: { "Content-Type": "application/json" } });
+      const response = await fetch(url, init);
+      receipts.set(key, await response.text());
+      created++;
+      throw new TypeError("Creation response lost");
+    });
+    render(<AppProviders><App /></AppProviders>);
+    await screen.findByRole("textbox", { name: "消息草稿" });
+    fireEvent.click(send());
+    await waitFor(() => expect(keys).toHaveLength(1));
+    await waitFor(() => expect(send().disabled).toBe(false));
+    expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/requests"))).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
+    await screen.findByRole("heading", { name: "项目说明与约定" });
+    fireEvent.click(screen.getByRole("button", { name: "保留标题" }));
+    await waitFor(() => expect(input().textContent).toBe("按我的设置执行"));
+    replaceDraft(input(), "重试时更新了提示词");
+    fireEvent.click(send());
+    await waitFor(() => expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/requests"))).toHaveLength(1));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[0]).toBe("restored-first-creation");
+    expect(created).toBe(1);
+    const id = new URL(window.location.href).searchParams.get("session");
+    if (!id) throw new Error("Missing created session");
+    expect(api.view(id).state.permissionMode).toBe("full");
+    expect(api.view(id).state.interactionMode).toBe("plan");
+    expect(api.view(id).state.reasoningEffort).toBe("high");
+  });
+
   it("restores unfinished remote preparation from a saved text draft and waits for an explicit send", async () => {
     window.history.replaceState(null, "", "/?session=project-notes");
     const api = mockSessionApi();

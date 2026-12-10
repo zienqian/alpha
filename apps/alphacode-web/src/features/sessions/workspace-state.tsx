@@ -41,6 +41,7 @@ function useWorkspaceState() {
     || reload?.selectedSessionId || "local-initial");
   const selection = useRef(selectedSessionId);
   const creating = useRef(new Set<string>());
+  const worktreeCreations = useRef(new Map<string, string>());
   const [creatingIds, setCreatingIds] = useState<Record<string, boolean>>({});
   const [creationErrors, setCreationErrors] = useState<Record<string, string | undefined>>({});
   const uploading = useRef(new Set<string>());
@@ -77,7 +78,7 @@ function useWorkspaceState() {
       },
     };
   })), [client, gateway, draftStore]);
-  return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating,
+  return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating, worktreeCreations,
     creatingIds, setCreatingIds, creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
     openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, exportSessionId, setExportSessionId, replacements, setReplacements,

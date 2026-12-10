@@ -30,6 +30,8 @@ export interface SessionDraft {
   modelId?: string;
   providerId?: string;
   reasoningEffort?: ReasoningEffort;
+  // Stable for this local draft, including an unknown creation outcome.
+  creationRequestId?: string;
   // Retained on the remote draft until every first-message setting is saved.
   initialSetup?: { title?: string };
 }
@@ -388,7 +390,11 @@ export function useSessionWorkspace(paneId?: string) {
   async function newWorktreeSession(folderId?: string, name?: string) {
     const targetFolder = folders.find(folder => folder.id === folderId) ?? selectedFolder;
     const targetProjectId = targetFolder?.path ? targetFolder.id : undefined;
-    const created = await createSession(targetProjectId, { worktree: name ? { name } : true });
+    const scope = JSON.stringify([targetProjectId ?? null, name ?? null]);
+    const requestId = shared.worktreeCreations.current.get(scope) ?? crypto.randomUUID();
+    shared.worktreeCreations.current.set(scope, requestId);
+    const created = await createSession(targetProjectId, { worktree: name ? { name } : true, requestId });
+    if (shared.worktreeCreations.current.get(scope) === requestId) shared.worktreeCreations.current.delete(scope);
     restoreProject(created.session.projectId);
     const id = created.session.id;
     client.setQueryData(sessionKeys.detail(id), created);
@@ -547,7 +553,9 @@ export function useSessionWorkspace(paneId?: string) {
     try {
       if (isLocal) {
         const localId = id;
-        const created = await createSession(localSession?.folderId);
+        const requestId = draft.creationRequestId ?? crypto.randomUUID();
+        setDrafts(previous => ({ ...previous, [localId]: { ...(previous[localId] ?? draft), creationRequestId: requestId } }));
+        const created = await createSession(localSession?.folderId, { requestId });
         id = created.session.id;
         lockedIds.push(id);
         lock(id);
@@ -582,7 +590,7 @@ export function useSessionWorkspace(paneId?: string) {
       if (!attachmentIds) return;
       await actions.send(id, input, attachmentIds.length ? attachmentIds : undefined);
     } catch (cause) {
-      setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal ? t("errors:create") : actionErrorMessage(t, cause) }));
+      setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal && !(cause instanceof SessionApiError) ? t("errors:create") : actionErrorMessage(t, cause) }));
       void client.invalidateQueries({ queryKey: sessionKeys.list });
     } finally {
       for (const lockedId of lockedIds) creating.current.delete(lockedId);
