@@ -1,8 +1,9 @@
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { access, mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { PersonalIsolationMode, PersonalTaskKind } from "./contracts";
 
 const shortIdPattern = /^[a-z0-9_-]{4,24}$/;
+const merges = new Map<string, Promise<unknown>>();
 
 export interface GitResult {
   readonly exitCode: number;
@@ -130,35 +131,77 @@ export async function mergeTaskWorktree(input: {
   worktreePath: string;
   worktreeBranch: string;
   commitMessage: string;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
   const repo = await inspectGitRepo(input.workspaceRoot);
   if (!repo) return { ok: false, error: "NOT_A_GIT_REPO" };
 
+  // Different tasks (including projects registered from subdirectories) share
+  // the target index. Keep its entire merge/abort/cleanup transaction serialized.
+  const previous = merges.get(repo.repoRoot);
+  const pending = (async () => {
+    await previous?.catch(() => undefined);
+    return mergeIntoWorkspace(repo.repoRoot, input);
+  })();
+  merges.set(repo.repoRoot, pending);
+  try {
+    return await pending;
+  } finally {
+    if (merges.get(repo.repoRoot) === pending) merges.delete(repo.repoRoot);
+  }
+}
+
+async function mergeIntoWorkspace(repoRoot: string, input: {
+  workspaceRoot: string;
+  worktreePath: string;
+  worktreeBranch: string;
+  commitMessage: string;
+}): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
+  // Never abort somebody else's merge/rebase, or include their staged edits in
+  // our merge commit. Recheck after acquiring the per-target lock.
+  for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]) {
+    const path = await runGit(repoRoot, ["rev-parse", "--path-format=absolute", "--git-path", marker]);
+    if (path.exitCode !== 0) return { ok: false, error: "TARGET_STATE_UNAVAILABLE" };
+    if (await access(path.stdout.trim()).then(() => true, () => false)) return { ok: false, error: "TARGET_OPERATION_IN_PROGRESS" };
+  }
+  const targetStatus = await runGit(repoRoot, ["status", "--porcelain"]);
+  if (targetStatus.exitCode !== 0) return { ok: false, error: "TARGET_STATUS_FAILED" };
+  if (targetStatus.stdout.trim()) return { ok: false, error: "TARGET_WORKTREE_DIRTY" };
+
   // Commit any unstaged changes inside the isolated worktree first.
   const status = await runGit(input.worktreePath, ["status", "--porcelain"]);
-  if (status.exitCode === 0 && status.stdout.trim()) {
-    await runGit(input.worktreePath, ["add", "-A"]);
+  if (status.exitCode !== 0) return { ok: false, error: "WORKTREE_STATUS_FAILED" };
+  const branch = await runGit(input.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (branch.exitCode !== 0 || branch.stdout.trim() !== input.worktreeBranch) return { ok: false, error: "WORKTREE_BRANCH_CHANGED" };
+  if (status.stdout.trim()) {
+    const added = await runGit(input.worktreePath, ["add", "-A"]);
+    if (added.exitCode !== 0) return { ok: false, error: added.stderr.trim() || "WORKTREE_STAGE_FAILED" };
     const commit = await runGit(input.worktreePath, [
       "-c", "user.name=Alfi",
       "-c", "user.email=alfi@alphacode.local",
       "commit", "-m", input.commitMessage,
     ]);
-    if (commit.exitCode !== 0 && !commit.stdout.includes("nothing to commit")) {
+    if (commit.exitCode !== 0) {
       return { ok: false, error: commit.stderr.trim() || commit.stdout.trim() || "COMMIT_FAILED" };
     }
   }
 
-  const merge = await runGit(repo.repoRoot, ["merge", "--no-ff", "--no-edit", input.worktreeBranch]);
+  const merge = await runGit(repoRoot, ["merge", "--no-ff", "--no-edit", input.worktreeBranch]);
   if (merge.exitCode !== 0) {
-    await runGit(repo.repoRoot, ["merge", "--abort"]).catch(() => undefined);
+    const mergeHead = await runGit(repoRoot, ["rev-parse", "--verify", "MERGE_HEAD"]);
+    if (mergeHead.exitCode === 0) {
+      const abort = await runGit(repoRoot, ["merge", "--abort"]);
+      if (abort.exitCode !== 0) return { ok: false, error: `MERGE_ABORT_FAILED: ${abort.stderr.trim() || abort.stdout.trim()}` };
+    }
     return { ok: false, error: merge.stderr.trim() || merge.stdout.trim() || "MERGE_CONFLICT" };
   }
 
-  await cleanupTaskWorktree({
-    workspaceRoot: repo.repoRoot,
-    worktreePath: input.worktreePath,
-    worktreeBranch: input.worktreeBranch,
-  });
+  try {
+    await cleanupTaskWorktree({ workspaceRoot: repoRoot, worktreePath: input.worktreePath, worktreeBranch: input.worktreeBranch });
+  } catch (error) {
+    // The merge is already durable. A locked directory must not turn success
+    // into a retryable merge or erase the remaining resource references.
+    return { ok: true, cleanupError: error instanceof Error ? error.message : String(error) };
+  }
   return { ok: true };
 }
 
@@ -169,14 +212,13 @@ export async function cleanupTaskWorktree(input: {
 }): Promise<void> {
   if (!input.worktreePath && !input.worktreeBranch) return;
   const repo = await inspectGitRepo(input.workspaceRoot);
-  if (repo && input.worktreePath) {
-    await runGit(repo.repoRoot, ["worktree", "remove", "--force", input.worktreePath]).catch(() => undefined);
-    await runGit(repo.repoRoot, ["worktree", "prune"]).catch(() => undefined);
-  }
+  if (!repo) throw new Error("WORKTREE_CLEANUP_REPO_UNAVAILABLE");
   if (input.worktreePath) {
-    await rm(input.worktreePath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);
+    const removed = await runGit(repo.repoRoot, ["worktree", "remove", "--force", input.worktreePath]);
+    if (removed.exitCode !== 0) throw new Error(`WORKTREE_REMOVE_FAILED: ${removed.stderr.trim() || removed.stdout.trim()}`);
   }
-  if (repo && input.worktreeBranch) {
-    await runGit(repo.repoRoot, ["branch", "-D", input.worktreeBranch]).catch(() => undefined);
+  if (input.worktreeBranch) {
+    const deleted = await runGit(repo.repoRoot, ["branch", "-D", input.worktreeBranch]);
+    if (deleted.exitCode !== 0) throw new Error(`WORKTREE_BRANCH_DELETE_FAILED: ${deleted.stderr.trim() || deleted.stdout.trim()}`);
   }
 }

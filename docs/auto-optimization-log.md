@@ -801,3 +801,13 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 - **验证**：原实现 7 项回归全部复现失败；最终新增 16 项全部通过，包括真实 Git worktree 与真实 shell 子进程退出验证。服务端完整测试 **260/260，2378 assertions，176.88 秒**；Nx build/typecheck/lint **11 个任务成功**，既有 55 个 lint warning，变更文件单独 lint 无警告。
 - **边界**：不引入数据库迁移或新依赖；不提前强制释放不响应取消的执行。显式取消沿用删除临时分支语义，超时/关闭保留工作区。仅本地提交，未推送或发布，保留六份 HTML 原型。
 - **下一轮**：先处理 worktree 合并确认与取消、关闭的串行化，再处理 cron 稀疏日期与频率策略；详情和回退方式见 [自主迭代记录](autonomous-iteration.md)。
+
+---
+
+## 2026-12-10 — 自主深度迭代：worktree 合并确认与结项一致性
+
+- **接续问题**：上一轮 P1。合并确认没有参与关闭等待，重复确认、取消可交叉操作同一 worktree；Git 失败时无条件 abort，清理失败仍绕过 Git 删目录并误报完成。
+- **实现**：任务确认认领与去重、合并/取消先到者生效、关闭等待 Git 与确认历史持久化、失败保留确认供重试、重启保留待合并确认；同目标工作区串行合并，保护用户脏工作区及已有 Git 操作，检查来源分支与命令结果；清理失败保留资源记录，区分合并失败与合并成功后清理失败，Teams 调用方同步该语义。
+- **验证**：原实现 7 项失败回归复现，新增 16 项回归通过（真实 Git、pre-merge-commit hook 控制关闭边界、SQLite 历史持久化）；Nx build/typecheck/lint 11 个任务成功，既有 55 条 lint warning；完整服务测试 **276/276，48 文件，2580 assertions，203.90 秒** 通过，`git diff --check` 通过。
+- **边界**：无新依赖/schema 迁移，无外部推送或发布，保留六份 HTML 原型。互斥覆盖服务进程内 Git 合并入口，不提供外部 Git 客户端锁或断电事务原子性。
+- **下一轮与回退**：优先补强杀/断电后 Git 与 SQLite 结项对账，再处理 cron 稀疏日期和频率策略；按本轮本地提交整体 revert 可回退。详见 [自主迭代记录](autonomous-iteration.md)。

@@ -378,6 +378,7 @@ export function createPersonalStore(filename: string): PersonalStore {
         UPDATE personal_tasks
         SET status = 'interrupted', pending_confirm = NULL, updated_at = ?1
         WHERE status IN ('queued', 'running', 'waiting_confirm')
+          AND NOT (status = 'waiting_confirm' AND COALESCE(json_extract(pending_confirm, '$.kind'), '') = 'merge_worktree')
       `).run(now);
       return res.changes;
     },

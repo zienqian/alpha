@@ -1338,7 +1338,7 @@ export function createTeamsService(options: {
     room: TeamRoomRecord,
     outcome: "merged" | "closed",
     closeReason?: string,
-    opts?: { readonly skipWorktreeCleanup?: boolean },
+    opts?: { readonly skipWorktreeCleanup?: boolean; readonly cleanupError?: string },
   ): Promise<TeamRoomRecord> {
     // Immediately abort any running lifecycle/runtime before touching worktrees or status!
     abortChannel(room.id);
@@ -1360,7 +1360,9 @@ export function createTeamsService(options: {
     const now = new Date().toISOString();
     const refLabel = room.ghPrNumber ? `PR #${room.ghPrNumber}` : `本地分支 ${room.worktreeBranch ?? room.title}`;
     const summary = outcome === "merged"
-      ? `${refLabel} 已合并上线，隔离分支已清理归档。`
+      ? opts?.cleanupError
+        ? `${refLabel} 已合并，临时工作区清理失败（${opts.cleanupError}），已保留工作区记录供检查。`
+        : `${refLabel} 已合并上线，隔离分支已清理归档。`
       : `${refLabel} 已关闭（项目终止），隔离分支已销毁，主仓库零污染。`;
 
     store.appendMessage({
@@ -3395,8 +3397,10 @@ export function createTeamsService(options: {
         if (!merged.ok) {
           return { ok: false, room, message: `本地合并失败：${merged.error ?? "merge_failed"}` };
         }
-        const settled = await settleChannelPr(room, "merged", reason, { skipWorktreeCleanup: true });
-        return { ok: true, room: settled, message: `已将本地分支合入主分支并归档频道「${room.title}」。` };
+        const settled = await settleChannelPr(room, "merged", reason, { skipWorktreeCleanup: true, cleanupError: merged.cleanupError });
+        return { ok: true, room: settled, message: merged.cleanupError
+          ? `本地分支已合并并归档频道「${room.title}」，但临时工作区清理失败：${merged.cleanupError}`
+          : `已将本地分支合入主分支并归档频道「${room.title}」。` };
       }
       const settled = await settleChannelPr(room, outcome, reason);
       return {

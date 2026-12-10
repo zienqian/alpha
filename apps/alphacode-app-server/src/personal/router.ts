@@ -348,6 +348,8 @@ export function createPersonalService(options: {
   let busy = false;
   let thinking = false;
   let closed = false;
+  let closing: Promise<void> | undefined;
+  const confirmations = new Map<string, Promise<AlfiStateView>>();
   let lastError: string | undefined;
   let messages: AlfiMessage[] = parsePersistedMessages(store.getMeta(timelineMetaKey));
   let pendingContext: string[] = parsePendingContext(store.getMeta(pendingContextMetaKey));
@@ -1722,19 +1724,28 @@ export function createPersonalService(options: {
       return { requestId: id, status: "accepted" };
     },
 
-    async confirm(taskId, confirmId, choice) {
-      await ensureReady();
-      const matched = collectPendingConfirms().find(item => item.taskId === taskId && item.id === confirmId);
-      const chosen = matched?.options.find(opt => opt.id === choice);
-      if (chosen) {
-        messages = [...messages, { id: `confirm-user:${randomUUID()}`, role: "user", text: chosen.label, createdAt: new Date().toISOString() }];
-      }
-      const outcome = await executePendingAction(taskId, confirmId, choice);
-      appendSystemNotice(
-        outcome.replyText,
-        `[用户对确认项 ${taskId} 选择了「${chosen?.label ?? choice}」，结果：${outcome.replyText}]`,
-      );
-      return snapshot();
+    confirm(taskId, confirmId, choice) {
+      if (closed) return Promise.reject(new Error("PERSONAL_SERVICE_CLOSED"));
+      const key = JSON.stringify([taskId, confirmId, choice]);
+      const existing = confirmations.get(key);
+      if (existing) return existing;
+      const pending = (async () => {
+        await ensureReady();
+        if (closed) throw new Error("PERSONAL_SERVICE_CLOSED");
+        const matched = collectPendingConfirms().find(item => item.taskId === taskId && item.id === confirmId);
+        const chosen = matched?.options.find(opt => opt.id === choice);
+        if (chosen) {
+          messages = [...messages, { id: `confirm-user:${randomUUID()}`, role: "user", text: chosen.label, createdAt: new Date().toISOString() }];
+        }
+        const outcome = await executePendingAction(taskId, confirmId, choice);
+        appendSystemNotice(
+          outcome.replyText,
+          `[用户对确认项 ${taskId} 选择了「${chosen?.label ?? choice}」，结果：${outcome.replyText}]`,
+        );
+        return snapshot();
+      })().finally(() => { confirmations.delete(key); });
+      confirmations.set(key, pending);
+      return pending;
     },
 
     pushNotice(text: string, contextSummary?: string) {
@@ -1759,7 +1770,7 @@ export function createPersonalService(options: {
     },
 
     hasActiveWork() {
-      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
+      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1775,19 +1786,25 @@ export function createPersonalService(options: {
       return [...roots];
     },
 
-    async close() {
-      if (closed) return;
+    close() {
+      if (closing) return closing;
       closed = true;
       if (drainTimer) {
         clearTimeout(drainTimer);
         drainTimer = undefined;
       }
       runAbort?.abort();
-      await scheduler.close();
-      await activeRun?.catch(() => undefined);
-      await orchestrator.close();
-      await resetAgentForReload();
-      store.close();
+      closing = (async () => {
+        await scheduler.close();
+        await activeRun?.catch(() => undefined);
+        await orchestrator.close();
+        // Include the HTTP confirmation's timeline writes and snapshot, not
+        // only the underlying Git operation, before closing SQLite.
+        await Promise.allSettled([...confirmations.values()]);
+        await resetAgentForReload();
+        store.close();
+      })();
+      return closing;
     },
   };
 }

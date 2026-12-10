@@ -95,6 +95,7 @@ export function createPersonalOrchestrator(options: {
   readonly trace?: RuntimeTrace;
   readonly memoryService?: MemoryService;
   readonly createWorkerRuntime?: typeof createRuntime;
+  readonly mergeWorktree?: typeof mergeTaskWorktree;
   readonly maxConcurrentWorkers?: number;
   readonly stallTimeoutMs?: number;
   readonly watchdogIntervalMs?: number;
@@ -109,6 +110,8 @@ export function createPersonalOrchestrator(options: {
   const inFlightRuns = new Set<Promise<void>>();
   const dispatches = new Set<Promise<PersonalTaskRecord>>();
   const cancellations = new Map<string, Promise<{ ok: boolean; status?: string }>>();
+  type ConfirmResult = Awaited<ReturnType<PersonalOrchestrator["resolveConfirm"]>>;
+  const confirmations = new Map<string, { confirmId: string; choice: string; result: Promise<ConfirmResult> }>();
   let closed = false;
   let closing: Promise<void> | undefined;
 
@@ -443,6 +446,86 @@ export function createPersonalOrchestrator(options: {
     return { ok: true, status: "cancelled" };
   }
 
+  async function resolveConfirm(task: PersonalTaskRecord, choice: string): Promise<ConfirmResult> {
+    if (task.pendingConfirm?.kind === "tool_confirm") {
+      const allow = choice === "allow";
+      const worker = active.get(task.id);
+      if (!worker?.pendingApprovalResolve || worker.stopReason || closed) {
+        return { ok: false, replyText: "这个确认已经过期了。" };
+      }
+      options.store.updateTask(task.id, {
+        status: worker ? "running" : "completed",
+        pendingConfirm: null,
+      });
+      worker?.pendingApprovalResolve?.(allow);
+      options.onChanged?.();
+      return {
+        ok: true,
+        task: options.store.getTask(task.id),
+        replyText: allow ? "好，已经放行继续执行了。" : "行，已经拦下来不执行了。",
+      };
+    }
+
+    if (task.pendingConfirm?.kind === "merge_worktree") {
+      if (choice === "merge" && (!task.worktreePath || !task.worktreeBranch)) {
+        return { ok: false, task, replyText: "工作区信息不完整，已保留确认，请先检查任务分支。" };
+      }
+      if (choice === "merge" && task.worktreePath && task.worktreeBranch) {
+        const merged = await (options.mergeWorktree ?? mergeTaskWorktree)({
+          workspaceRoot: task.workspaceRoot,
+          worktreePath: task.worktreePath,
+          worktreeBranch: task.worktreeBranch,
+          commitMessage: `alfi: ${task.title}`,
+        });
+        if (!merged.ok) {
+          options.store.updateTask(task.id, {
+            status: "waiting_confirm",
+            resultSummary: merged.error ?? "MERGE_FAILED",
+          });
+          options.onChanged?.();
+          return {
+            ok: false,
+            task: options.store.getTask(task.id),
+            replyText: `合并未完成（${merged.error ?? "MERGE_FAILED"}），已保留分支 ${task.worktreeBranch} 和确认入口，处理后可重试或选择保留。`,
+          };
+        }
+        const updated = options.store.updateTask(task.id, {
+          status: "completed",
+          pendingConfirm: null,
+          ...(merged.cleanupError ? {} : { worktreePath: null, worktreeBranch: null }),
+        });
+        options.onChanged?.();
+        return {
+          ok: true,
+          task: updated,
+          replyText: merged.cleanupError
+            ? `改动已合并，但临时工作区清理失败（${merged.cleanupError}），已保留工作区记录供检查。`
+            : "好，已经合回主分支并顺手清理掉临时分支了。",
+        };
+      }
+
+      const kept = options.store.updateTask(task.id, {
+        status: "completed",
+        pendingConfirm: null,
+      });
+      options.onChanged?.();
+      return {
+        ok: true,
+        task: kept,
+        replyText: task.worktreeBranch
+          ? `行，先稳妥留在分支 ${task.worktreeBranch} 里，随时可以去看。`
+          : "行，先保留着不合并。",
+      };
+    }
+
+    const updated = options.store.updateTask(task.id, {
+      status: "completed",
+      pendingConfirm: null,
+    });
+    options.onChanged?.();
+    return { ok: true, task: updated, replyText: "收到。" };
+  }
+
   return {
     dispatchTask(input) {
       const pending = dispatchTask(input).finally(() => { dispatches.delete(pending); });
@@ -461,8 +544,17 @@ export function createPersonalOrchestrator(options: {
     },
 
     async cancelTask(taskId) {
-      const task = options.store.getTask(taskId);
+      let task = options.store.getTask(taskId);
       if (!task) return { ok: false };
+      const confirmation = confirmations.get(task.id);
+      if (confirmation) {
+        // Merge acceptance wins over a concurrent cancellation. In particular,
+        // a failed merge must not turn the waiting cancellation into data loss.
+        await confirmation.result;
+        if (task.pendingConfirm?.kind === "merge_worktree") return { ok: false, status: options.store.getTask(task.id)?.status };
+        task = options.store.getTask(taskId);
+        if (!task) return { ok: false };
+      }
       const pending = cancellations.get(task.id);
       if (pending) return pending;
       if (task.status === "cancelled") return { ok: true, status: task.status };
@@ -473,82 +565,28 @@ export function createPersonalOrchestrator(options: {
     },
 
     async resolveConfirm(taskId, confirmId, choice) {
+      if (closed) return { ok: false, replyText: "服务正在关闭，请稍后重试。" };
+      const pending = confirmations.get(taskId);
+      if (pending) {
+        return pending.confirmId === confirmId && pending.choice === choice
+          ? pending.result
+          : { ok: false, replyText: "这个确认正在处理中，请等待结果。" };
+      }
       const task = options.store.getTask(taskId);
-      if (closed || !task || cancellations.has(task.id) || active.get(task.id)?.stopReason || !task.pendingConfirm || task.pendingConfirm.id !== confirmId) {
+      if (!task || task.status !== "waiting_confirm" || cancellations.has(taskId) || active.get(taskId)?.stopReason || task.pendingConfirm?.id !== confirmId) {
         return { ok: false, replyText: "这个确认已经过期了。" };
       }
-
-      if (task.pendingConfirm.kind === "tool_confirm") {
-        const allow = choice === "allow";
-        const worker = active.get(task.id);
-        options.store.updateTask(task.id, {
-          status: worker ? "running" : "completed",
-          pendingConfirm: null,
-        });
-        worker?.pendingApprovalResolve?.(allow);
-        options.onChanged?.();
-        return {
-          ok: true,
-          task: options.store.getTask(task.id),
-          replyText: allow ? "好，已经放行继续执行了。" : "行，已经拦下来不执行了。",
-        };
+      if (!task.pendingConfirm.options.some(option => option.id === choice)) {
+        return { ok: false, replyText: "请选择这个确认提供的选项。" };
       }
-
-      if (task.pendingConfirm.kind === "merge_worktree") {
-        if (choice === "merge" && task.worktreePath && task.worktreeBranch) {
-          const merged = await mergeTaskWorktree({
-            workspaceRoot: task.workspaceRoot,
-            worktreePath: task.worktreePath,
-            worktreeBranch: task.worktreeBranch,
-            commitMessage: `alfi: ${task.title}`,
-          });
-          if (!merged.ok) {
-            options.store.updateTask(task.id, {
-              status: "failed",
-              pendingConfirm: null,
-              resultSummary: merged.error ?? "MERGE_FAILED",
-            });
-            options.onChanged?.();
-            return {
-              ok: false,
-              task: options.store.getTask(task.id),
-              replyText: `合并时遇到冲突（${merged.error ?? "MERGE_CONFLICT"}），改动已安全保留在分支 ${task.worktreeBranch} 里。`,
-            };
-          }
-          const updated = options.store.updateTask(task.id, {
-            status: "completed",
-            pendingConfirm: null,
-            worktreePath: null,
-            worktreeBranch: null,
-          });
-          options.onChanged?.();
-          return {
-            ok: true,
-            task: updated,
-            replyText: "好，已经合回主分支并顺手清理掉临时分支了。",
-          };
-        }
-
-        const kept = options.store.updateTask(task.id, {
-          status: "completed",
-          pendingConfirm: null,
-        });
-        options.onChanged?.();
-        return {
-          ok: true,
-          task: kept,
-          replyText: task.worktreeBranch
-            ? `行，先稳妥留在分支 ${task.worktreeBranch} 里，随时可以去看。`
-            : "行，先保留着不合并。",
-        };
-      }
-
-      const updated = options.store.updateTask(task.id, {
-        status: "completed",
-        pendingConfirm: null,
-      });
-      options.onChanged?.();
-      return { ok: true, task: updated, replyText: "收到。" };
+      // Reserve ownership before invoking asynchronous work or notification callbacks.
+      // An accepted confirmation drains even if close() is called in this same turn.
+      const result = Promise.resolve().then(() => resolveConfirm(task, choice)).catch(error => {
+        const reason = error instanceof Error ? error.message : String(error);
+        return { ok: false, task: options.store.getTask(taskId), replyText: `处理确认失败（${reason.slice(0, 400)}），已保留任务记录，请检查后重试。` };
+      }).finally(() => { confirmations.delete(taskId); });
+      confirmations.set(taskId, { confirmId, choice, result });
+      return result;
     },
 
     recallObject(id) {
@@ -572,7 +610,7 @@ export function createPersonalOrchestrator(options: {
     },
 
     hasActiveWork() {
-      return active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0;
+      return active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
     },
 
     close() {
@@ -588,7 +626,7 @@ export function createPersonalOrchestrator(options: {
       }
       closing = (async () => {
         await Promise.allSettled([...dispatches]);
-        await Promise.allSettled([...inFlightRuns, ...cancellations.values()]);
+        await Promise.allSettled([...inFlightRuns, ...cancellations.values(), ...[...confirmations.values()].map(pending => pending.result)]);
         options.onChanged?.();
       })();
       return closing;
