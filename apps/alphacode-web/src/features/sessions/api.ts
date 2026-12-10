@@ -289,6 +289,70 @@ export const mergeSessionWorktree = (id: string, options?: { readonly commitMess
 export const cleanupSessionWorktree = (id: string, options?: { readonly deleteBranch?: boolean }) =>
   requestJson<CleanupSessionWorktreeResponse>(`${sessionPath(id)}/worktree/cleanup`, AbortSignal.timeout(30_000), options ?? {});
 
+export type SessionExportFormat = "markdown" | "json";
+
+export interface SessionExportOptions {
+  readonly format: SessionExportFormat;
+  readonly includeTools: boolean;
+  readonly includeToolOutputs: boolean;
+  readonly redactSecrets: boolean;
+}
+
+export interface SessionExportPayload {
+  readonly format: SessionExportFormat;
+  readonly content: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly redactedCount: number;
+  readonly userMessages: number;
+  readonly assistantMessages: number;
+  readonly toolCalls: number;
+  readonly bytes: number;
+}
+
+export async function exportSession(
+  id: string,
+  options: SessionExportOptions,
+  signal: AbortSignal = AbortSignal.timeout(30_000),
+): Promise<SessionExportPayload> {
+  const params = new URLSearchParams({
+    format: options.format,
+    includeTools: String(options.includeTools),
+    includeToolOutputs: String(options.includeToolOutputs),
+    redactSecrets: String(options.redactSecrets),
+  });
+  const response = await fetch(`${sessionPath(id)}/export?${params.toString()}`, {
+    method: "GET",
+    signal,
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    headers: { Accept: options.format === "json" ? "application/json" : "text/markdown, text/plain" },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { code?: string };
+    throw new SessionApiError(response.status, body.code ?? `HTTP_${response.status}`);
+  }
+  const content = await response.text();
+  const parseHeaderInt = (name: string) => {
+    const raw = response.headers.get(name);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  };
+  const fallbackExt = options.format === "json" ? "json" : "md";
+  return {
+    format: options.format,
+    content,
+    filename: response.headers.get("x-export-filename") || `session.${fallbackExt}`,
+    mimeType: response.headers.get("content-type") || (options.format === "json" ? "application/json; charset=utf-8" : "text/markdown; charset=utf-8"),
+    redactedCount: parseHeaderInt("x-export-redacted"),
+    userMessages: parseHeaderInt("x-export-user-messages"),
+    assistantMessages: parseHeaderInt("x-export-assistant-messages"),
+    toolCalls: parseHeaderInt("x-export-tool-calls"),
+    bytes: new TextEncoder().encode(content).byteLength,
+  };
+}
+
 
 export async function uploadSessionFiles(id: string, files: readonly File[], signal: AbortSignal = AbortSignal.timeout(60_000)): Promise<ChatAttachment[]> {
   const form = new FormData();

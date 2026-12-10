@@ -14,6 +14,7 @@ import { ResumePanel } from "./components/resume-panel";
 import { RewindPanel, type RewindTurnItem } from "./components/rewind-panel";
 import { StatusBar } from "./components/status-bar";
 import { copyToClipboard } from "./clipboard";
+import { parseExportCommandArgs, writeSessionExportFile, type FormatSessionExport } from "./local-export";
 import { readClipboardImage, readClipboardText, type ClipboardImageFile } from "./clipboard-image";
 import { parseLocalCommand } from "./commands";
 import { openExternalEditor } from "./external-editor";
@@ -69,6 +70,7 @@ export function App(props: {
   initialBanner?: string;
   onChatChange?: (next: Chat) => void;
   onCopyText?: (text: string) => Promise<boolean>;
+  onExportSession?: FormatSessionExport;
   onEditExternal?: (draft: string) => Promise<string | undefined>;
   onReadClipboardImage?: () => Promise<ClipboardImageFile | undefined>;
   onReadClipboardText?: () => Promise<string | undefined>;
@@ -666,6 +668,75 @@ export function App(props: {
         void copyFn(latest.text).then(ok => {
           appendLocal(ok
             ? { kind: "notice", text: t("chat:copy.success", { count: latest.text.length }), tone: "success" }
+            : { kind: "notice", text: t("chat:copy.failed"), tone: "error" });
+        });
+        return;
+      }
+      case "export": {
+        if (state.messages.length === 0) {
+          appendLocal({ kind: "notice", text: t("chat:export.empty"), tone: "warning" });
+          return;
+        }
+        const parsedArgs = parseExportCommandArgs(local.arg);
+        if (!parsedArgs.ok) {
+          appendLocal({
+            kind: "notice",
+            text: parsedArgs.reason === "unknownFlag"
+              ? t("chat:export.unknownFlag", { flag: parsedArgs.flag })
+              : t("chat:export.tooManyPaths"),
+            tone: "error",
+          });
+          return;
+        }
+        if (!props.onExportSession) {
+          appendLocal({ kind: "notice", text: t("chat:export.empty"), tone: "warning" });
+          return;
+        }
+        const exported = props.onExportSession(chat, state, parsedArgs.value);
+        const sizeKb = Math.max(1, Math.round(exported.stats.bytes / 1024));
+        if (parsedArgs.value.path) {
+          const targetPath = parsedArgs.value.path;
+          void writeSessionExportFile(chat.workspaceRoot, targetPath, exported.content).then(
+            written => {
+              appendLocal({
+                kind: "notice",
+                text: exported.stats.redactedCount > 0
+                  ? t("chat:export.savedRedacted", {
+                      path: written.displayPath,
+                      sizeKb,
+                      count: exported.stats.redactedCount,
+                    })
+                  : t("chat:export.saved", { path: written.displayPath, sizeKb }),
+                tone: "success",
+              });
+            },
+            error => {
+              appendLocal({
+                kind: "notice",
+                text: t("chat:export.writeFailed", {
+                  path: targetPath,
+                  detail: error instanceof Error ? error.message : String(error),
+                }),
+                tone: "error",
+              });
+            },
+          );
+          return;
+        }
+        const copyFn = props.onCopyText ?? copyToClipboard;
+        void copyFn(exported.content).then(ok => {
+          appendLocal(ok
+            ? {
+                kind: "notice",
+                text: exported.stats.redactedCount > 0
+                  ? t("chat:export.copiedRedacted", {
+                      sizeKb,
+                      count: exported.stats.redactedCount,
+                      filename: exported.filename,
+                    })
+                  : t("chat:export.copied", { sizeKb, filename: exported.filename }),
+                tone: "success",
+              }
             : { kind: "notice", text: t("chat:copy.failed"), tone: "error" });
         });
         return;

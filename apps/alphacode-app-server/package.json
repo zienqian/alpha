@@ -69,6 +69,11 @@
       "types": "./dist/runtime/mcp.d.ts",
       "import": "./dist/runtime/mcp.js"
     },
+    "./export": {
+      "alpha-source": "./src/runtime/session-export.ts",
+      "types": "./dist/runtime/session-export.d.ts",
+      "import": "./dist/runtime/session-export.js"
+    },
     "./errors": {
       "alpha-source": "./src/errors.ts",
       "types": "./dist/errors.d.ts",

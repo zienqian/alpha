@@ -52,6 +52,7 @@ function useWorkspaceState() {
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [diffSheetOpen, setDiffSheetOpen] = useState(false);
   const [diffSelectedPath, setDiffSelectedPath] = useState<string | null>(null);
+  const [exportSessionId, setExportSessionId] = useState<string | undefined>(undefined);
   const [replacements, setReplacements] = useState<Record<string, string>>({});
   const [focusTarget, setFocusTarget] = useState<{ sessionId?: string; count: number }>({ count: 0 });
   const commands = useMemo(() => new SessionCommands(gateway, {
@@ -79,7 +80,7 @@ function useWorkspaceState() {
   return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating,
     creatingIds, setCreatingIds, creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
-    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, replacements, setReplacements,
+    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, exportSessionId, setExportSessionId, replacements, setReplacements,
     focusTarget, setFocusTarget, draftStore, commands };
 }
 

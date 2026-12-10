@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { Check, GitBranch, GitFork, PanelsTopLeft, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import { Check, Download, GitBranch, GitFork, PanelsTopLeft, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,7 @@ import { SessionApiError } from "./api";
 import { SessionTitle } from "./session-title";
 import type { Session } from "./types";
 
-export function SessionNavItem({ session, active, disabled, onSelect, onRename, onDelete, onFork, onAddToCanvas }: {
+export function SessionNavItem({ session, active, disabled, onSelect, onRename, onDelete, onFork, onExport, onAddToCanvas }: {
   session: Session;
   active: boolean;
   disabled?: boolean;
@@ -19,6 +19,7 @@ export function SessionNavItem({ session, active, disabled, onSelect, onRename, 
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onFork?: (id: string) => Promise<void>;
+  onExport?: (id: string) => void;
   onAddToCanvas?: () => void;
 }) {
   const { t } = useTranslation();
@@ -94,6 +95,7 @@ export function SessionNavItem({ session, active, disabled, onSelect, onRename, 
           }}>
             {onAddToCanvas && <DropdownMenuItem onSelect={onAddToCanvas}><PanelsTopLeft aria-hidden="true" />{t("sessions:canvas.add")}</DropdownMenuItem>}
             {onFork && !session.local && <DropdownMenuItem onSelect={() => { void onFork(session.id); }}><GitFork aria-hidden="true" />{t("sessions:fork")}</DropdownMenuItem>}
+            {onExport && !session.local && <DropdownMenuItem onSelect={() => { onExport(session.id); }}><Download aria-hidden="true" />{t("sessions:export.menuAction")}</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => { setTitle(session.title); setError(undefined); focusEditor.current = true; setEditing(true); }}><Pencil aria-hidden="true" />{t("sessions:rename")}</DropdownMenuItem>
             <DropdownMenuItem variant="destructive" onSelect={() => { setError(undefined); setConfirming(true); }}><Trash2 aria-hidden="true" />{t("sessions:delete")}</DropdownMenuItem>
           </DropdownMenuContent>

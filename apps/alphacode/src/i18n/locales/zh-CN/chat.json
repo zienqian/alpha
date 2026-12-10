@@ -48,6 +48,7 @@
     "argCompactFocus": "[保留重点]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",
     "argMcp": "[tools]",
+    "argExport": "[路径] [--json]",
     "new": "在当前工作区开启新会话",
     "resume": "浏览并切换到历史会话",
     "model": "切换模型、配置自定义 Provider 或推理强度（/models）",
@@ -62,6 +63,7 @@
     "review": "让 Agent 审查当前代码改动或指定范围",
     "init": "扫描仓库并在项目根目录生成或更新 AGENTS.md",
     "copy": "复制最新一条助手回复到剪贴板",
+    "export": "导出会话记录为 Markdown 或 JSON",
     "attach": "附加本地图片或文件到下一条消息",
     "memory": "查看、开关（on/off）或整理持久化记忆",
     "remember": "向持久化记忆写入一条固定笔记",
@@ -172,6 +174,16 @@
     "empty": "暂无可复制的助手回复。",
     "success": "已复制 {{count}} 个字符到剪贴板。",
     "failed": "无法访问系统剪贴板。"
+  },
+  "export": {
+    "empty": "当前会话还没有可导出的消息。",
+    "unknownFlag": "未知的 /export 选项：{{flag}}。支持：--json、--md、--no-tools、--no-outputs、--no-redact。",
+    "tooManyPaths": "/export 最多指定一个输出文件路径。",
+    "copied": "已复制会话记录（{{sizeKb}} KB）到剪贴板。传入路径（如 /export {{filename}}）可直接写入文件。",
+    "copiedRedacted_other": "已复制会话记录（{{sizeKb}} KB，已脱敏 {{count}} 处凭据）到剪贴板。使用 /export {{filename}} 可直接保存文件。",
+    "saved": "已将会话记录导出至 {{path}}（{{sizeKb}} KB）。",
+    "savedRedacted_other": "已将会话记录导出至 {{path}}（{{sizeKb}} KB，已脱敏 {{count}} 处凭据）。",
+    "writeFailed": "无法写入导出文件 {{path}}：{{detail}}"
   },
   "shell": {
     "running": "正在执行…",

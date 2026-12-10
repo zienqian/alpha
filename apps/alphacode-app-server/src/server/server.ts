@@ -11,6 +11,7 @@ import { isInteractionMode, isPermissionMode, isReasoningEffort } from "../runti
 import { isValidPermissionRule } from "../runtime/permission-rules";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, isRewindMode } from "../runtime/file-checkpoints";
 import { extractPlanFromTurns, serializeSessionPlan } from "../runtime/session-plan";
+import { exportSessionTranscript, type SessionExportFormat } from "../runtime/session-export";
 import {
   createSessionWorktree,
   inspectSessionWorktree,
@@ -765,7 +766,7 @@ export async function startServer(options: ServerOptions) {
         await webDirectory;
         return Response.json({ url: `${origin}/?session=${encodeURIComponent(entry.chat.sessionId)}` });
       }
-      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|checkpoints|queue))?$/.exec(path);
+      const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|checkpoints|queue|export))?$/.exec(path);
       if (match?.[1]) {
         const id = decodeURIComponent(match[1]);
         const action = match[2];
@@ -776,6 +777,9 @@ export async function startServer(options: ServerOptions) {
         if (request.method === "GET" && !action) return Response.json(snapshot(entry));
         if (request.method === "GET" && action === "checkpoints") {
           return sessionCheckpointsEntry(entry, url.searchParams);
+        }
+        if (request.method === "GET" && action === "export") {
+          return exportSessionEntry(entry, url.searchParams);
         }
         if (request.method === "GET" && action === "events") {
           server.timeout(request, 0);
@@ -860,6 +864,58 @@ export async function startServer(options: ServerOptions) {
     if (!await file.exists()) fail(404, "NOT_FOUND");
     if (appRoute && options.revision) return new Response((await file.text()).replace("<head>", `<head><meta name="alphacode-revision" content="${options.revision}">`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
     return new Response(file);
+  }
+
+  function parseBoolQuery(params: URLSearchParams, key: string, defaultValue: boolean): boolean {
+    const raw = params.get(key);
+    if (raw === null || raw === "") return defaultValue;
+    const lower = raw.toLowerCase();
+    if (lower === "1" || lower === "true") return true;
+    if (lower === "0" || lower === "false") return false;
+    return fail(400, "INVALID_CONFIG");
+  }
+
+  function exportSessionEntry(entry: Entry, params: URLSearchParams): Response {
+    const rawFormat = (params.get("format") ?? "markdown").toLowerCase();
+    if (rawFormat !== "markdown" && rawFormat !== "json") return fail(400, "INVALID_CONFIG");
+    const format: SessionExportFormat = rawFormat;
+    const includeTools = parseBoolQuery(params, "includeTools", true);
+    const includeToolOutputs = parseBoolQuery(params, "includeToolOutputs", true);
+    const redactSecrets = parseBoolQuery(params, "redactSecrets", true);
+    const download = parseBoolQuery(params, "download", false);
+    const view = snapshot(entry);
+    const exported = exportSessionTranscript({
+      sessionId: view.session.id,
+      title: view.session.title,
+      workspaceRoot: view.session.workspaceRoot,
+      modelId: view.modelId,
+      updatedAt: view.session.updatedAt,
+      worktree: view.session.worktree,
+      permissionMode: view.state.permissionMode,
+      interactionMode: view.state.interactionMode,
+      reasoningEffort: view.state.reasoningEffort,
+      sessionUsage: view.state.sessionUsage,
+      plan: view.state.plan,
+      messages: view.state.messages,
+    }, {
+      format,
+      includeTools,
+      includeToolOutputs,
+      redactSecrets,
+    });
+    const headers: Record<string, string> = {
+      "Content-Type": exported.mimeType,
+      "Cache-Control": "no-store",
+      "X-Export-Filename": exported.filename,
+      "X-Export-Redacted": String(exported.stats.redactedCount),
+      "X-Export-User-Messages": String(exported.stats.userMessages),
+      "X-Export-Assistant-Messages": String(exported.stats.assistantMessages),
+      "X-Export-Tool-Calls": String(exported.stats.toolCalls),
+    };
+    if (download) {
+      headers["Content-Disposition"] = `attachment; filename="${exported.filename}"`;
+    }
+    return new Response(exported.content, { status: 200, headers });
   }
 
   function parseWorktreeRequest(raw: unknown): { readonly enabled: boolean; readonly name?: string } {

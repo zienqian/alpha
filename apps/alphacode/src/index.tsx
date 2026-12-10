@@ -84,8 +84,9 @@ try {
     } else {
       const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);
       locale = resolveCliLocale(process.env, rawArgs, config.language);
-      const [{ connectWorkspace }, { runTerminal }] = await Promise.all([
+      const [{ connectWorkspace }, { exportSessionTranscript }, { runTerminal }] = await Promise.all([
         import("@alpha/alphacode-app-server/client"),
+        import("@alpha/alphacode-app-server/export"),
         import("./ui/terminal"),
       ]);
       const worktreeOption = parsedArgs.worktree === true ? true : typeof parsedArgs.worktree === "string" ? { name: parsedArgs.worktree } : undefined;
@@ -126,6 +127,19 @@ try {
           initialResume,
           initialBanner,
           onChatChange: next => { activeChat = next; },
+          onExportSession: (chat, state, options) => exportSessionTranscript({
+            sessionId: chat.sessionId,
+            title: state.sessionTitle,
+            workspaceRoot: chat.workspaceRoot,
+            modelId: chat.modelId,
+            worktree: chat.worktree,
+            permissionMode: state.permissionMode,
+            interactionMode: state.interactionMode,
+            reasoningEffort: state.reasoningEffort,
+            sessionUsage: state.sessionUsage,
+            plan: state.plan,
+            messages: state.messages,
+          }, options),
         });
       } finally {
         await activeChat.close();

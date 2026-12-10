@@ -34,6 +34,7 @@ interface SessionSidebarProps {
   onRenameSession: (id: string, title: string) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
   onForkSession?: (id: string) => Promise<void>;
+  onExportSession?: (id: string) => void;
   creatingIds: Record<string, boolean>;
   loading: boolean;
   refreshing: boolean;
@@ -55,7 +56,7 @@ interface SessionSidebarProps {
   onOpenEmployee?: (employeeId: string) => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -366,7 +367,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                               <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
-                                onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} />
+                                onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} onExport={onExportSession} />
                               {(session.status === "running" || completed.has(session.id)) && <span role="img"
                                 aria-label={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
                                 title={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}

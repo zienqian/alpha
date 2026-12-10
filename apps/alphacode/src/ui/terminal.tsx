@@ -3,6 +3,7 @@ import { createRoot } from "@opentui/react";
 import { finished } from "node:stream/promises";
 import type { Chat, ChatAttachment, SessionManager } from "@alpha/alphacode-app-server/contracts";
 import { App, type InitialResumeOptions } from "./app";
+import type { FormatSessionExport } from "./local-export";
 import type { ModelOption } from "./components/model-panel";
 import { openExternalEditor } from "./external-editor";
 import { VscodeImageOutput } from "./vscode-output";
@@ -18,6 +19,7 @@ export interface RunTerminalOptions {
   readonly initialResume?: InitialResumeOptions;
   readonly initialBanner?: string;
   readonly onChatChange?: (chat: Chat) => void;
+  readonly onExportSession?: FormatSessionExport;
 }
 
 export async function runTerminal(chat: Chat, locale: Locale, options: RunTerminalOptions = {}): Promise<void> {
@@ -59,6 +61,7 @@ export async function runTerminal(chat: Chat, locale: Locale, options: RunTermin
             activeChat = next;
             options.onChatChange?.(next);
           }}
+          onExportSession={options.onExportSession}
           onExit={exit}
         />
       </TerminalLanguageProvider>,

@@ -4,6 +4,7 @@ import {
   Brain,
   Coins,
   Compass,
+  Download,
   FileCode2,
   FileText,
   GitBranch,
@@ -40,6 +41,7 @@ export type SlashPaletteAction =
   | { kind: "new" }
   | { kind: "worktree" }
   | { kind: "fork" }
+  | { kind: "export" }
   | { kind: "memory" }
   | { kind: "hooks" }
   | { kind: "instructions" }
@@ -262,6 +264,16 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         action: { kind: "cost" },
       },
       {
+        id: "cmd:export",
+        group: "command",
+        name: "export",
+        description: t("sessions:slash.commands.export"),
+        disabled: options.isLocal,
+        disabledHint: options.isLocal ? savedOnlyHint : undefined,
+        tabFill: "/export",
+        action: { kind: "export" },
+      },
+      {
         id: "cmd:permissions",
         group: "command",
         name: "permissions",
@@ -455,6 +467,7 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "new": return <Plus className={iconClass} aria-hidden="true" />;
     case "worktree": return <GitBranchPlus className={iconClass} aria-hidden="true" />;
     case "fork": return <GitFork className={iconClass} aria-hidden="true" />;
+    case "export": return <Download className={iconClass} aria-hidden="true" />;
     case "memory":
     case "remember": return <Brain className={iconClass} aria-hidden="true" />;
     case "models": return <SlidersHorizontal className={iconClass} aria-hidden="true" />;

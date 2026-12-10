@@ -117,6 +117,12 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
           void workspace.forkSession(selectedSessionId);
         }
         break;
+      case "export":
+        if (!workspace.isLocal) {
+          workspace.updateDraft({ text: "" });
+          workspace.setExportSessionId(selectedSessionId);
+        }
+        break;
       case "insert":
         workspace.updateDraft({ text: action.text });
         workspace.focusComposer();

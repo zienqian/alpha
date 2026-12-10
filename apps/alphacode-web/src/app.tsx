@@ -10,6 +10,7 @@ import { HistoryNavigation } from "@/components/history-navigation";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
 import { SessionPage } from "@/features/sessions/session-page";
 import { SessionWorktreeBar } from "@/features/sessions/session-worktree-bar";
+import { SessionExportDialog } from "@/features/sessions/session-export-dialog";
 import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
 import { type GitScope } from "@/features/sessions/git-api";
 import { WorkspaceDiffSidebar } from "@/features/sessions/workspace-diff-sheet";
@@ -100,7 +101,7 @@ function WorkspaceLayout() {
       folders={folders} selectedSessionId={selectedSessionId} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
       onNewWorktreeSession={id => workspace.newWorktreeSession(id)}
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
-      onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} creatingIds={workspace.creatingIds}
+      onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} onExportSession={id => workspace.setExportSessionId(id)} creatingIds={workspace.creatingIds}
       onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
       teamsState={teamsState}
       activeChannelId={activeChannelId}
@@ -120,6 +121,11 @@ function WorkspaceLayout() {
       loading={workspace.index.isPending && workspace.projects.isPending} error={workspace.index.error ?? workspace.projects.error} refreshing={workspace.index.isFetching || workspace.projects.isFetching}
       onRefresh={() => { void workspace.index.refetch(); void workspace.projects.refetch(); }} />
     <CreateProjectDialog open={workspace.projectDialogOpen} onOpenChange={workspace.setProjectDialogOpen} onCreate={workspace.addProject} />
+    <SessionExportDialog
+      sessionId={workspace.exportSessionId}
+      sessionTitle={folders.flatMap(folder => folder.sessions).find(session => session.id === workspace.exportSessionId)?.title}
+      onOpenChange={open => { if (!open) workspace.setExportSessionId(undefined); }}
+    />
     <SidebarInset className="workspace-canvas min-h-0 min-w-0 overflow-hidden" data-docking={canvasOpen || undefined}>
       <header className="workspace-toolbar flex h-11 shrink-0 items-center gap-2 overflow-hidden px-3.5 sm:px-4">
         <SidebarTrigger mobileOnly aria-label={t("workspace:toggleSidebar")} title={t("workspace:toggleSidebarHint")} className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" />

@@ -20,6 +20,7 @@ export const commands = [
   { name: "/init", description: "chat:commands.init", allowWhileBusy: false },
   { name: "/rename", description: "chat:commands.rename", argumentHintKey: "chat:commands.argTitle", requiresArgument: true, allowWhileBusy: false },
   { name: "/copy", description: "chat:commands.copy", allowWhileBusy: true },
+  { name: "/export", description: "chat:commands.export", argumentHintKey: "chat:commands.argExport", allowWhileBusy: true },
   { name: "/attach", description: "chat:commands.attach", argumentHintKey: "chat:commands.argAttach", requiresArgument: true, allowWhileBusy: true },
   { name: "/memory", description: "chat:commands.memory", argumentHintKey: "chat:commands.argMemory", allowWhileBusy: false },
   { name: "/remember", description: "chat:commands.remember", argumentHintKey: "chat:commands.argNote", requiresArgument: true, allowWhileBusy: false },
@@ -106,6 +107,7 @@ export type ParsedLocalCommand =
   | { readonly kind: "attach"; readonly path: string }
   | { readonly kind: "attachClear" }
   | { readonly kind: "copy" }
+  | { readonly kind: "export"; readonly arg: string }
   | { readonly kind: "shell"; readonly command: string }
   | { readonly kind: "help" }
   | { readonly kind: "exit" };
@@ -168,6 +170,8 @@ export function parseLocalCommand(input: string): ParsedLocalCommand | undefined
     }
     case "/copy":
       return arg ? undefined : { kind: "copy" };
+    case "/export":
+      return { kind: "export", arg };
     case "/attach":
       if (!arg) return { kind: "attach", path: "" };
       if (arg.toLowerCase() === "clear") return { kind: "attachClear" };

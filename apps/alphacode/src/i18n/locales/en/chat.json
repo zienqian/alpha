@@ -49,6 +49,7 @@
     "argCompactFocus": "[focus]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",
     "argMcp": "[tools]",
+    "argExport": "[path] [--json]",
     "new": "Start a new session in this workspace",
     "resume": "Browse and switch to a previous session",
     "model": "Switch models, manage custom providers, or change reasoning effort (/models)",
@@ -63,6 +64,7 @@
     "review": "Ask the agent to review current changes or a scope",
     "init": "Inspect this repository and create or update AGENTS.md",
     "copy": "Copy the latest assistant reply to clipboard",
+    "export": "Export transcript as Markdown or JSON",
     "attach": "Attach a local image or file to your next message",
     "memory": "Inspect, toggle (on/off), or consolidate persistent memory",
     "remember": "Save a pinned note to persistent memory",
@@ -175,6 +177,18 @@
     "empty": "No assistant reply to copy yet.",
     "success": "Copied {{count}} characters to clipboard.",
     "failed": "Could not access the system clipboard."
+  },
+  "export": {
+    "empty": "No messages in this session to export yet.",
+    "unknownFlag": "Unknown /export option: {{flag}}. Supported: --json, --md, --no-tools, --no-outputs, --no-redact.",
+    "tooManyPaths": "Specify at most one output file path for /export.",
+    "copied": "Copied transcript ({{sizeKb}} KB) to clipboard. Pass a file path like /export {{filename}} to save to disk.",
+    "copiedRedacted_one": "Copied transcript ({{sizeKb}} KB, redacted {{count}} secret) to clipboard. Use /export {{filename}} to save to disk.",
+    "copiedRedacted_other": "Copied transcript ({{sizeKb}} KB, redacted {{count}} secrets) to clipboard. Use /export {{filename}} to save to disk.",
+    "saved": "Exported transcript to {{path}} ({{sizeKb}} KB).",
+    "savedRedacted_one": "Exported transcript to {{path}} ({{sizeKb}} KB, redacted {{count}} secret).",
+    "savedRedacted_other": "Exported transcript to {{path}} ({{sizeKb}} KB, redacted {{count}} secrets).",
+    "writeFailed": "Unable to write export to {{path}}: {{detail}}"
   },
   "shell": {
     "running": "Running…",

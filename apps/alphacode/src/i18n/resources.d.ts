@@ -33,6 +33,7 @@ export default interface Resources {
       "argAttach": "PATH",
       "argCompactFocus": "[focus]",
       "argEffort": "[level]",
+      "argExport": "[path] [--json]",
       "argFull": "[full]",
       "argMcp": "[tools]",
       "argMemory": "[on|off|list|search|pending|dream]",
@@ -51,6 +52,7 @@ export default interface Resources {
       "effort": "Set model reasoning effort (off/minimal/low/medium/high/xhigh)",
       "empty": "No matching commands · Esc Back",
       "exit": "Save and exit AlphaCode",
+      "export": "Export transcript as Markdown or JSON",
       "fork": "Fork this session into a new independent branch",
       "help": "Show available commands and keyboard shortcuts",
       "hooks": "Inspect configured lifecycle hooks, trust status, and session activity",
@@ -116,6 +118,18 @@ export default interface Resources {
       "switched": "Reasoning effort set to {{effort}}.",
       "unavailable": "Reasoning effort cannot be changed for this session.",
       "usage": "Usage: /effort off | minimal | low | medium | high | xhigh"
+    },
+    "export": {
+      "copied": "Copied transcript ({{sizeKb}} KB) to clipboard. Pass a file path like /export {{filename}} to save to disk.",
+      "copiedRedacted_one": "Copied transcript ({{sizeKb}} KB, redacted {{count}} secret) to clipboard. Use /export {{filename}} to save to disk.",
+      "copiedRedacted_other": "Copied transcript ({{sizeKb}} KB, redacted {{count}} secrets) to clipboard. Use /export {{filename}} to save to disk.",
+      "empty": "No messages in this session to export yet.",
+      "saved": "Exported transcript to {{path}} ({{sizeKb}} KB).",
+      "savedRedacted_one": "Exported transcript to {{path}} ({{sizeKb}} KB, redacted {{count}} secret).",
+      "savedRedacted_other": "Exported transcript to {{path}} ({{sizeKb}} KB, redacted {{count}} secrets).",
+      "tooManyPaths": "Specify at most one output file path for /export.",
+      "unknownFlag": "Unknown /export option: {{flag}}. Supported: --json, --md, --no-tools, --no-outputs, --no-redact.",
+      "writeFailed": "Unable to write export to {{path}}: {{detail}}"
     },
     "fork": {
       "busy": "Wait for the current task to finish before forking.",
