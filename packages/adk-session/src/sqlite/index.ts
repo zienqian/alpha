@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { randomUUID } from 'node:crypto';
 import type { SessionSnapshot, SessionStore } from '../contracts';
 import { snapshot, summary, validateKey } from '../internal/codec';
 import { Failure, ensure, safe } from '../internal/errors';
@@ -46,6 +47,8 @@ export async function createSqliteSessionStore(options: { readonly filename: str
     const update = connection.query('UPDATE sessions SET revision=revision+1,body=?,updated_at=? WHERE namespace=? AND id=? AND revision=? AND deleted=0');
     const remove = connection.query('UPDATE sessions SET revision=revision+1,deleted=1,body=NULL WHERE namespace=? AND id=? AND revision=? AND deleted=0');
     const dataVersion = connection.query('PRAGMA data_version');
+    const revision = connection.query('SELECT revision FROM sessions WHERE namespace=? AND id=? AND deleted=0');
+    const versionScope = randomUUID();
     const summaries = new Map<string, SummaryRow>();
     let cachedDataVersion: unknown;
     const cacheKey = (namespace: string, id: string) => JSON.stringify([namespace, id]);
@@ -70,6 +73,21 @@ export async function createSqliteSessionStore(options: { readonly filename: str
         }
       },
       async read(key) { try { guard(); validateKey(key); const row = get.get(key.namespace, key.id); return row === null ? undefined : decode(row); } catch (e) { throw safe(e); } },
+      async readConditional(key, previousVersion) {
+        try {
+          guard(); validateKey(key);
+          ensure(previousVersion === undefined || typeof previousVersion === 'string', 'SESSION_INPUT_INVALID');
+          return connection.transaction(() => {
+            const row = revision.get(key.namespace, key.id) as { revision: number } | null;
+            if (!row) return { status: 'missing' as const };
+            // Pin token and body to the same read snapshot. External commits
+            // invalidate even raw edits that did not advance the row revision.
+            const version = JSON.stringify([versionScope, key.namespace, key.id, dataVersion.values()[0]?.[0], row.revision]);
+            if (version === previousVersion) return { status: 'unchanged' as const, version };
+            return { status: 'found' as const, version, snapshot: decode(get.get(key.namespace, key.id)) };
+          })();
+        } catch (e) { throw safe(e); }
+      },
       async list(namespace, options) {
         try {
           guard(); const { after, limit } = listOptions(namespace, options);

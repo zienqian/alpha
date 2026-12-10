@@ -6,6 +6,14 @@ AlphaCode 的独立本地业务应用，位于 `apps/alphacode-app-server`。负
 
 职责类似 [Codex App Server](https://learn.chatgpt.com/docs/app-server)：将有状态的 Agent 能力通过协议提供给不同界面。当前沿用 AlphaCode HTTP/SSE 协议 v2，不实现 Codex JSON-RPC 协议，也不依赖 Codex。
 
+## 历史会话搜索
+
+`GET /api/sessions/search?q=...` 跨项目搜索标题、工作区、消息、附件名和完整归档工具参数/输出，不打开 Agent 或调用模型。保留 Unicode 不区分大小写的字面匹配、空白归一化、全部命中消息计数和最多三段预览；实时对话使用当前消息，已归档工具使用完整正文。
+
+服务实例保留最多 512 个会话、32 MiB 计费容量的归一化搜索文本（UTF-16 文本长度加记录开销估算，不是整个进程的堆/RSS 上限）。SQLite 条件读取检查归档版本；未变化时不解码正文，本地 CAS、删除和其他连接写入会更新结果，损坏正文仍报错。缓存满后保留已有条目，未缓存或超大归档继续完整搜索，避免全量扫描的 LRU 抖动。删除项目/会话在后续搜索中释放其条目，服务关闭清空缓存。扫描每 16 个会话或累计约 8 ms 在会话间让出事件循环并检查取消；单个归档解码和列表分页仍是同步操作。
+
+规模复现：`bun apps/alphacode-app-server/bench/session-search.js`（无缓存路径）、追加 `--indexed`（条件读取与缓存），或 `--http`（当前真实服务接口）。仅使用临时数据库和离线配置；测量方法、收益及外部写入后的重建边界见 [搜索迭代记录](../../docs/session-search-iteration.md)。
+
 ## 启动
 
 在仓库根目录执行：

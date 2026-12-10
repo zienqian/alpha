@@ -1,6 +1,15 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，首次会话创建幂等性
+## 当前轮次：2026-12-10，会话搜索有界缓存
+
+- **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`；开始基线 `36679f3`，等待上一轮 `1dc10af` 提交后接入路由。无适用 AGENTS.md，保留原 `teams.test.ts` 与六份 HTML 原型；未修改落后的 T3 worktree。
+- 证据：重复搜索大部分耗时来自完整归档读取/校验。新增可选 SQLite 条件读取（同事务绑定连接/作用域/data_version/revision 令牌）、服务级最多 512 条/32 MiB 计费文本缓存、完整工具与实时消息合并、取消让出点及关闭释放。保留搜索语义与自定义 Store 回退，无 schema/依赖/Web 改动。
+- 首版 LRU 超容量扫描抖动，实测没有收益；最终稳定准入并补回归。300 会话、53,951,970 bytes：真实 HTTP 9 次重复搜索中位 **220.96 → 18.81 ms（减少约 91.5%）**。外部写入会失效重建，不宣称冷扫描或持续写入收益；缓存为文本计费估算，不是进程 RSS 限额。
+- 新增 4 项 Session + 7 项搜索回归。完整 Session **65 pass / 0 fail**；新旧搜索及整个 server.test.ts **49 pass / 0 fail，475 assertions**。Nx build/typecheck/lint 11 个含依赖任务通过并退出 0，0 errors / 55 条既有 warnings；Session 独立类型检查通过。详情见 [搜索迭代记录](session-search-iteration.md)。
+- 仅本地修改和提交，无推送/发布/真实模型/用户数据库操作。回退本轮 `perf(search): cache bounded versioned archive projections` 即可，无数据清理。复现 `bun apps/alphacode-app-server/bench/session-search.js`，分别追加 `--indexed` / `--http`。
+- 下一轮：**P1 不确定 worktree 创建的显式恢复入口**；P2 SSE 规模测量。搜索热路径已完成，不重复列表或搜索缓存；冷搜索/超大归档同步解码保留为有测量依据后再推进的边界。
+
+## 上一轮：2026-12-10，首次会话创建幂等性
 
 - 工作目录 `C:/Users/ziyang/project/alpha`，接续基线 `36679f3`；Teams 上一轮已结项。无适用 AGENTS.md，保留 `teams.test.ts` 既有修改和六份 HTML 原型。
 - **状态：实现与验证完成，本轮结项。** 本轮仅提交自己的 16 个文件：服务端创建路由/收据与专项、Web API/workspace/reload-drafts 与首次发送/项目测试、双语错误/types/review、两端 README 和本记录；保留用户原改动及下一轮独立搜索代码。

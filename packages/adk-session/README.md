@@ -107,6 +107,8 @@ bun run --filter @alpha/adk-session example --sqlite
 
 SQLite 列表只查询分页元数据，并在单个 Store 内缓存最多 1,024 条已校验摘要（不缓存历史正文）。首次读取及缓存未命中时仍完整校验归档；重复列表无需解析历史。成功的本地 CAS 使对应摘要失效，其他连接或进程提交通过 `PRAGMA data_version` 使整个摘要缓存失效，关闭 Store 时释放缓存；分页元数据和按需正文读取位于同一个只读事务。`read()` 始终读取并校验完整归档。旧数据库无需迁移，原游标和列表排序保持兼容。
 
+派生数据缓存可使用可选的 `store.readConditional(key, version?)`：返回 `found`（校验后的 snapshot 与不透明 version）、`unchanged` 或 `missing`。SQLite 将连接身份、作用域、行 revision 和 `data_version` 绑定到同一读事务；没有变化时只读元数据，不解码正文。其他连接即使未提升 revision 的原地修改也会失效；新连接不接受旧连接令牌。令牌只用于该 Store/key 的临时缓存，不应持久化或解析。Memory 与第三方 Store 无需实现此可选方法，调用方应回退到普通 `read()`。这不增加 Store 的正文缓存，也不更改 `read()` 的校验语义。
+
 规模基准：在仓库根运行 `bun packages/adk-session/bench/list.js`。它只使用临时数据库，创建 300 个会话、约 54 MB 的合法归档，重开 Store 后分别输出首次分页扫描与 9 次重复扫描的计时。缓存收益主要适用于归档稳定期间的重复列表；首次加载、超过容量的扫描及外部持续写入仍需解码正文。全局搜索的正文匹配阶段不受此缓存加速，不能将列表数据解释为完整搜索耗时。
 
 [S2 Spec](../../docs/adk-session-s2-spec.md) · [S2 示例](../../docs/adk-session-example-s2.ts) · [S2 验收](../../docs/adk-session-s2-validation.md) · [Coding Agent 设计](../../docs/coding-agent-design-c1.html)

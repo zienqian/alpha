@@ -37,6 +37,11 @@ export interface SessionSnapshot {
   readonly revision: number;
   readonly data: SessionData;
 }
+/** Opaque versions belong to one store instance and key; never persist them. */
+export type ConditionalSessionRead =
+  | { readonly status: 'missing' }
+  | { readonly status: 'unchanged'; readonly version: string }
+  | { readonly status: 'found'; readonly version: string; readonly snapshot: SessionSnapshot };
 export interface SessionSummary {
   readonly id: string;
   readonly revision: number;
@@ -67,6 +72,8 @@ export interface SessionStore {
   readonly durability: 'memory' | 'transactional';
   create(key: SessionKey, data: SessionData): Promise<SessionSnapshot>;
   read(key: SessionKey): Promise<SessionSnapshot | undefined>;
+  /** Optional optimization for derived caches. Changed bodies must be validated as in read(). */
+  readConditional?(key: SessionKey, version?: string): Promise<ConditionalSessionRead>;
   list(namespace: string, options?: ListOptions): Promise<Page<SessionSummary>>;
   /** next=null tombstones the ID. Applied writes increment revision; IDs cannot be reused. */
   compareAndSet(key: SessionKey, expectedRevision: number, next: SessionData | null): Promise<CasResult>;
