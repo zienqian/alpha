@@ -42,7 +42,7 @@ function useWorkspaceState() {
   const selection = useRef(selectedSessionId);
   const creating = useRef(new Set<string>());
   const [creatingIds, setCreatingIds] = useState<Record<string, boolean>>({});
-  const [creationErrors, setCreationErrors] = useState<Record<string, boolean | undefined>>({});
+  const [creationErrors, setCreationErrors] = useState<Record<string, string | undefined>>({});
   const uploading = useRef(new Set<string>());
   const [uploadingIds, setUploadingIds] = useState<Record<string, boolean>>({});
   const [uploadErrors, setUploadErrors] = useState<Record<string, string | undefined>>({});

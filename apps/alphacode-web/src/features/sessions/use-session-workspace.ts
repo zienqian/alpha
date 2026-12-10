@@ -30,6 +30,8 @@ export interface SessionDraft {
   modelId?: string;
   providerId?: string;
   reasoningEffort?: ReasoningEffort;
+  // Retained on the remote draft until every first-message setting is saved.
+  initialSetup?: { title?: string };
 }
 
 const defaultDraftFolderId = "local-default-workspace";
@@ -96,7 +98,7 @@ export function useSessionWorkspace(paneId?: string) {
       ...localSessions.filter((session) => (session.folderId ?? defaultFolderId) === folder.id && (hasDraft(session.id) || session.title)),
       ...folder.sessions.filter(session => !emptyRemoteIds.has(session.id) || hasDraft(session.id))
         .map(session => emptyRemoteIds.has(session.id) ? { ...session, title: "", local: true } : session),
-    ].map(session => displaySession(creatingIds[session.id] ? { ...session, titleStatus: "pending" } : session)),
+    ].map(session => displaySession(creatingIds[session.id] && (session.local || drafts[session.id]?.initialSetup) ? { ...session, titleStatus: "pending" } : session)),
   }));
   const localSession = localSessions.find(session => session.id === selectedSessionId);
   const selectedFolderId = isLocal ? localSession?.folderId ?? defaultFolderId : history.data?.session.projectId;
@@ -280,7 +282,15 @@ export function useSessionWorkspace(paneId?: string) {
       setLocalSessions(previous => previous.map(session => session.id === id ? { ...session, title } : session));
       return;
     }
+    await saveSessionTitle(id, title);
+  }
+
+  async function saveSessionTitle(id: string, title: string) {
     const result = await gateway.rename(id, title);
+    setDrafts(previous => {
+      const current = previous[id];
+      return current?.initialSetup ? { ...previous, [id]: { ...current, initialSetup: {} } } : previous;
+    });
     await client.cancelQueries({ queryKey: sessionKeys.list });
     client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => previous?.map(info => info.id === id ? result.session : info));
     // Refetch detail snapshots to preserve their server sequence ordering.
@@ -317,22 +327,23 @@ export function useSessionWorkspace(paneId?: string) {
   const connected = history.connection === "connected";
   const busy = Boolean(history.data?.state.busy);
   const pendingAutoPermissionRef = useRef<string | null>(null);
-  const permissionMode = isLocal ? draft.permissionMode ?? "ask" : history.data?.state.permissionMode;
-  const interactionMode: InteractionMode = isLocal ? draft.interactionMode ?? "default" : (history.data?.state.interactionMode ?? "default");
-  const modelId = isLocal ? draft.modelId : history.data?.modelId;
-  const providerId = isLocal ? draft.providerId : history.data?.state.providerId;
-  const reasoningEffort = isLocal ? draft.reasoningEffort ?? "off" : (history.data?.state.reasoningEffort ?? "off");
+  const usesDraftSettings = isLocal || Boolean(draft.initialSetup);
+  const permissionMode = usesDraftSettings ? draft.permissionMode ?? "ask" : history.data?.state.permissionMode;
+  const interactionMode: InteractionMode = usesDraftSettings ? draft.interactionMode ?? "default" : (history.data?.state.interactionMode ?? "default");
+  const modelId = usesDraftSettings ? draft.modelId : history.data?.modelId;
+  const providerId = usesDraftSettings ? draft.providerId : history.data?.state.providerId;
+  const reasoningEffort = usesDraftSettings ? draft.reasoningEffort ?? "off" : (history.data?.state.reasoningEffort ?? "off");
   const canChangePermission = !creatingIds[selectedSessionId] && !actions.pending && !actions.controlling
     && (isLocal || connected && Boolean(history.data?.state.canSend)
       && !busy && !history.data?.state.queuedRequests?.length && !history.data?.state.closing && !history.data?.state.settingsSaving && !history.data?.state.approval);
   function changePermission(mode: PermissionMode) {
     if (!canChangePermission) return;
-    if (isLocal) updateDraft({ permissionMode: mode });
+    if (usesDraftSettings) updateDraft({ permissionMode: mode });
     else void actions.setPermissionMode(selectedSessionId, mode);
   }
   function changeInteractionMode(mode: InteractionMode) {
     if (!canChangePermission) return;
-    if (isLocal) updateDraft({ interactionMode: mode });
+    if (usesDraftSettings) updateDraft({ interactionMode: mode });
     else void actions.setInteractionMode(selectedSessionId, mode);
   }
   function togglePlanMode() {
@@ -342,7 +353,7 @@ export function useSessionWorkspace(paneId?: string) {
     if (!canChangePermission) return;
     const cleaned = nextModelId.trim();
     if (!cleaned) return;
-    if (isLocal) {
+    if (usesDraftSettings) {
       updateDraft({
         modelId: cleaned,
         providerId: nextProviderId === undefined ? draft.providerId : (nextProviderId.trim() || undefined),
@@ -356,7 +367,7 @@ export function useSessionWorkspace(paneId?: string) {
   }
   function changeReasoningEffort(effort: ReasoningEffort) {
     if (!canChangePermission) return;
-    if (isLocal) updateDraft({ reasoningEffort: effort });
+    if (usesDraftSettings) updateDraft({ reasoningEffort: effort });
     else void actions.setReasoningEffort(selectedSessionId, effort);
   }
   function approveWithAuto() {
@@ -521,49 +532,61 @@ export function useSessionWorkspace(paneId?: string) {
           && !history.data?.state.closing && !history.data?.state.settingsSaving)
       : canSend;
     if (!canSubmit || creating.current.has(selectedSessionId) || uploading.current.has(selectedSessionId)) return;
-    if (!isLocal) {
-      const attachmentIds = await uploadDraftAttachments(selectedSessionId, attachments);
-      if (!attachmentIds) return;
-      await actions.send(selectedSessionId, input, attachmentIds.length ? attachmentIds : undefined);
-      return;
-    }
-    const localId = selectedSessionId;
-    creating.current.add(localId);
-    setCreatingIds(previous => ({ ...previous, [localId]: true }));
-    setCreationErrors(previous => ({ ...previous, [localId]: undefined }));
-    setUploadErrors(previous => ({ ...previous, [localId]: undefined }));
+    // Hold both identities throughout creation, preparation, upload and admission.
+    // This lock is shared by all panes and outlives a view switching/unmounting.
+    const lockedIds = [selectedSessionId];
+    const lock = (id: string) => {
+      creating.current.add(id);
+      setCreatingIds(previous => ({ ...previous, [id]: true }));
+      setCreationErrors(previous => ({ ...previous, [id]: undefined }));
+      setUploadErrors(previous => ({ ...previous, [id]: undefined }));
+    };
+    lock(selectedSessionId);
+    let id = selectedSessionId;
+    let preparedDraft = draft;
     try {
-      const created = await createSession(localSession?.folderId);
-      restoreProject(created.session.projectId);
-      const id = created.session.id;
-      client.setQueryData(["session", id], created);
-      client.setQueryData<SessionInfo[]>(["sessions"], previous => [created.session, ...(previous ?? []).filter(info => info.id !== id)]);
-      if (!localSession?.folderId) client.setQueryData<ProjectInfo[]>(["projects"], previous => [
-        ...(previous ?? []).map(project => ({ ...project, isDefaultWorkspace: false })).filter(project => project.projectId !== created.session.projectId),
-        { projectId: created.session.projectId, workspaceRoot: created.session.workspaceRoot, defaultContext: created.session.defaultContext, isDefaultWorkspace: true },
-      ]);
-      void client.invalidateQueries({ queryKey: ["projects"] });
-      setDrafts(previous => ({ ...previous, [id]: previous[localId] ?? draft, [localId]: emptyDraft }));
-      setReplacements(previous => ({ ...previous, [localId]: id }));
-      setLocalSessions(previous => previous.map(session => session.id === localId ? { ...session, title: "" } : session));
-      if (selection.current === localId) selectSession(id, false, false);
-      const customTitle = localSessions.find(session => session.id === localId)?.title;
-      if (customTitle) await renameSession(id, customTitle);
-      // Apply the draft's displayed choice before admitting its first message.
-      // A failed save keeps the draft in the new session and never starts a run.
-      if (!await actions.setPermissionMode(id, draft.permissionMode ?? "ask")) return;
-      if (draft.interactionMode === "plan" && !await actions.setInteractionMode(id, "plan")) return;
-      if (draft.modelId && !await actions.setModel(id, draft.modelId, draft.providerId ?? "")) return;
-      if (draft.reasoningEffort && draft.reasoningEffort !== "off" && !await actions.setReasoningEffort(id, draft.reasoningEffort)) return;
+      if (isLocal) {
+        const localId = id;
+        const created = await createSession(localSession?.folderId);
+        id = created.session.id;
+        lockedIds.push(id);
+        lock(id);
+        restoreProject(created.session.projectId);
+        client.setQueryData(sessionKeys.detail(id), created);
+        client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => [created.session, ...(previous ?? []).filter(info => info.id !== id)]);
+        if (!localSession?.folderId) client.setQueryData<ProjectInfo[]>(["projects"], previous => [
+          ...(previous ?? []).map(project => ({ ...project, isDefaultWorkspace: false })).filter(project => project.projectId !== created.session.projectId),
+          { projectId: created.session.projectId, workspaceRoot: created.session.workspaceRoot, defaultContext: created.session.defaultContext, isDefaultWorkspace: true },
+        ]);
+        void client.invalidateQueries({ queryKey: ["projects"] });
+        preparedDraft = { ...draft, initialSetup: { title: localSession?.title || undefined } };
+        setDrafts(previous => ({ ...previous, [id]: { ...(previous[localId] ?? draft), initialSetup: preparedDraft.initialSetup }, [localId]: emptyDraft }));
+        setReplacements(previous => ({ ...previous, [localId]: id }));
+        setLocalSessions(previous => previous.map(session => session.id === localId ? { ...session, title: "" } : session));
+        if (selection.current === localId) selectSession(id, false, false);
+      }
+      if (preparedDraft.initialSetup) {
+        if (preparedDraft.initialSetup.title) await saveSessionTitle(id, preparedDraft.initialSetup.title);
+        // Retry preparation on this same remote session. A partial failure must
+        // never turn the next click into a send with server defaults.
+        if (!await actions.setPermissionMode(id, preparedDraft.permissionMode ?? "ask")) return;
+        if (!await actions.setInteractionMode(id, preparedDraft.interactionMode ?? "default")) return;
+        if (preparedDraft.modelId && !await actions.setModel(id, preparedDraft.modelId, preparedDraft.providerId ?? "")) return;
+        if (!await actions.setReasoningEffort(id, preparedDraft.reasoningEffort ?? "off")) return;
+        setDrafts(previous => {
+          const current = previous[id];
+          return current ? { ...previous, [id]: { ...current, initialSetup: undefined } } : previous;
+        });
+      }
       const attachmentIds = await uploadDraftAttachments(id, attachments);
       if (!attachmentIds) return;
       await actions.send(id, input, attachmentIds.length ? attachmentIds : undefined);
-    } catch {
-      setCreationErrors(previous => ({ ...previous, [localId]: true }));
-      void client.invalidateQueries({ queryKey: ["sessions"] });
+    } catch (cause) {
+      setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal ? t("errors:create") : actionErrorMessage(t, cause) }));
+      void client.invalidateQueries({ queryKey: sessionKeys.list });
     } finally {
-      creating.current.delete(localId);
-      setCreatingIds(previous => ({ ...previous, [localId]: false }));
+      for (const lockedId of lockedIds) creating.current.delete(lockedId);
+      setCreatingIds(previous => ({ ...previous, ...Object.fromEntries(lockedIds.map(lockedId => [lockedId, false])) }));
     }
   }
 
@@ -589,7 +612,7 @@ export function useSessionWorkspace(paneId?: string) {
     forkSession, loadSessionCheckpoints, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
     submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",
-    actionError: uploadErrors[selectedSessionId] ?? actions.error ?? (creationErrors[selectedSessionId] ? t("errors:create") : undefined) };
+    actionError: uploadErrors[selectedSessionId] ?? actions.error ?? creationErrors[selectedSessionId] };
 }
 
 export type SessionWorkspace = ReturnType<typeof useSessionWorkspace>;

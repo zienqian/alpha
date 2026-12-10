@@ -77,7 +77,7 @@ describe("composer approval modes", () => {
     expect(api.fetch.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
     await waitFor(() => expect(trigger()).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
+    expect(screen.getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBeNull();
     act(() => window.history.back());
     await waitFor(() => expect(trigger("完全访问")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
@@ -118,6 +118,6 @@ describe("composer approval modes", () => {
     expect(await screen.findByText("权限保存失败，请重试。")).toBeTruthy();
     expect(sends()).toHaveLength(0);
     expect(input().textContent).toBe("不要直接执行");
-    await waitFor(() => expect(trigger()).toBeTruthy());
+    await waitFor(() => expect(trigger("完全访问")).toBeTruthy());
   });
 });

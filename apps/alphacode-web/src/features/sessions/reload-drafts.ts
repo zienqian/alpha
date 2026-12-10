@@ -24,6 +24,8 @@ export function readReloadDrafts(): ReloadDrafts | undefined {
         && (item.title === undefined || typeof item.title === "string"))
       || !value.drafts || typeof value.drafts !== "object" || !Object.values(value.drafts).every(item =>
         item && typeof item === "object" && "text" in item && typeof item.text === "string" && "attachments" in item && Array.isArray(item.attachments) && item.attachments.length === 0
+        && (!("initialSetup" in item) || item.initialSetup === undefined || (item.initialSetup !== null && typeof item.initialSetup === "object"
+          && (!("title" in item.initialSetup) || item.initialSetup.title === undefined || typeof item.initialSetup.title === "string")))
         && (!("permissionMode" in item) || item.permissionMode === undefined || item.permissionMode === "ask" || item.permissionMode === "auto" || item.permissionMode === "full"))) return undefined;
     return value;
   } catch { return undefined; }
