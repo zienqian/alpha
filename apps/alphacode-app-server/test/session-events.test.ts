@@ -3,6 +3,40 @@ import type { SessionView } from "../src/server/protocol";
 import { sseFixture } from "./sse-fixture";
 import { waitFor } from "./helpers";
 
+test("multiple HTTP clients share one serialization per session notification and receive the same current state", async () => {
+  const fixture = await sseFixture(64 * 1024);
+  const abort = new AbortController();
+  const work: Promise<void>[] = [];
+  try {
+    const initial = await fixture.connect();
+    const chat = fixture.chats.get(initial.session.id);
+    const message = chat?.state.messages[0];
+    if (!chat || !message) throw new Error("Missing chat");
+    const text = message.text;
+    let serializations = 0;
+    Object.defineProperty(message, "text", { enumerable: true, get() { serializations++; return text; } });
+    const values = Array.from({ length: 4 }, () => [] as SessionView[]);
+    for (const clientValues of values) {
+      work.push(fixture.client.subscribe<SessionView>(`/api/sessions/${initial.session.id}/events`,
+        value => clientValues.push(value), abort.signal));
+    }
+    await waitFor(() => values.every(clientValues => clientValues.length === 1));
+    serializations = 0;
+    for (let update = 1; update <= 5; update++) {
+      chat.state.sessionTitle = `shared-${update}`;
+      chat.emit();
+      await waitFor(() => values.every(clientValues => clientValues.at(-1)?.session.title === `shared-${update}`));
+    }
+    expect(serializations).toBe(5);
+    const first = values[0];
+    if (!first) throw new Error("Missing first client");
+    for (const clientValues of values) {
+      expect(clientValues).toEqual(first);
+      expect(clientValues.at(-1)?.state.messages[0]?.text).toBe(text);
+    }
+  } finally { abort.abort(); await Promise.all(work); await fixture.dispose(); }
+});
+
 test("native project registration refreshes shared configuration in existing session subscriptions", async () => {
   const fixture = await sseFixture();
   const abort = new AbortController();

@@ -125,3 +125,137 @@ test("existing client ignores heartbeat comments and reconnects with a fresh ful
     expect(requests).toBe(2);
   } finally { abort.abort(); await work; hub.close(); }
 });
+
+test("shared projections encode once per notification, even with a repeated event id", async () => {
+  let revision = 0, projections = 0, serializations = 0;
+  const hub = createSnapshotStreams({ eventId: () => "constant", onDisconnect() { /* No server lifecycle. */ } });
+  const open = () => reader(hub.stream(() => {
+    projections++;
+    return { toJSON() { serializations++; return { revision, text: "长历史🙂".repeat(1000) }; } };
+  }, new AbortController().signal, undefined, "a", "view"));
+  const clients = Array.from({ length: 8 }, open);
+  try {
+    await Promise.all(clients.map(client => client.read()));
+    projections = 0; serializations = 0;
+    for (revision = 1; revision <= 3; revision++) {
+      hub.changed("a");
+      const frames = await Promise.all(clients.map(async client => decode(await client.read())));
+      expect(new Set(frames).size).toBe(1);
+      expect(frames[0]).toContain(`"revision":${revision}`);
+      expect(frames[0]).toContain("长历史🙂");
+      expect(projections).toBe(revision);
+      expect(serializations).toBe(revision);
+    }
+  } finally { hub.close(); }
+});
+
+test("sharing is opt-in and separates projection keys and scopes on configuration broadcasts", async () => {
+  const hub = createSnapshotStreams({ eventId: () => "server:1", onDisconnect() { /* No server lifecycle. */ } });
+  const definitions = [
+    { scope: "a", key: "view", value: "a-view" },
+    { scope: "a", key: "view", value: "a-view" },
+    { scope: "a", key: "details", value: "a-details" },
+    { scope: "b", key: "view", value: "b-view" },
+    { scope: undefined, key: "view", value: "global" },
+    { scope: "a", key: undefined, value: "private-1" },
+    { scope: "a", key: undefined, value: "private-2" },
+  ];
+  let projections = 0;
+  const clients = definitions.map(item => reader(hub.stream(() => { projections++; return item.value; },
+    new AbortController().signal, undefined, item.scope, item.key)));
+  try {
+    await Promise.all(clients.map(client => client.read()));
+    projections = 0;
+    hub.changed();
+    const frames = await Promise.all(clients.map(async client => decode(await client.read())));
+    expect(frames).toEqual(definitions.map(item => `id: server:1\ndata: "${item.value}"\n\n`));
+    expect(projections).toBe(6);
+  } finally { hub.close(); }
+});
+
+test("shared slow consumers coalesce independently, catch up fresh and do not cache reconnects", async () => {
+  let revision = 0, projections = 0;
+  const hub = createSnapshotStreams({ eventId: () => `server:${revision}`, onDisconnect() { /* No server lifecycle. */ } });
+  const open = () => reader(hub.stream(() => { projections++; return revision; },
+    new AbortController().signal, undefined, "a", "view"));
+  const slow = open(), fast = [open(), open()];
+  try {
+    await Promise.all(fast.map(client => client.read()));
+    for (revision = 1; revision <= 100; revision++) {
+      hub.changed("a");
+      const frames = await Promise.all(fast.map(async client => decode(await client.read())));
+      expect(frames).toEqual([`id: server:${revision}\ndata: ${revision}\n\n`, `id: server:${revision}\ndata: ${revision}\n\n`]);
+    }
+    expect(projections).toBe(103); // Three initial frames plus 100 shared updates.
+    revision = 101; // Delayed pull and reconnect must read now, not the last broadcast.
+    expect(decode(await slow.read())).toContain("data: 0\n");
+    expect(decode(await slow.read())).toBe("id: server:101\ndata: 101\n\n");
+    expect(projections).toBe(104);
+    expect(decode(await open().read())).toBe("id: server:101\ndata: 101\n\n");
+    expect(projections).toBe(105);
+  } finally { hub.close(); }
+});
+
+test("shared streams still check individual liveness and release aborted clients exactly once", async () => {
+  let alive = true, disconnected = 0, revision = 0;
+  const hub = createSnapshotStreams({ eventId: () => `server:${revision}`, onDisconnect() { disconnected++; } });
+  const abort = new AbortController();
+  const open = (signal: AbortSignal, check?: () => boolean) => reader(hub.stream(() => revision, signal, check, "a", "view"));
+  const survivor = open(new AbortController().signal);
+  const deleted = open(new AbortController().signal, () => alive);
+  const cancelled = open(abort.signal);
+  try {
+    await Promise.all([survivor.read(), deleted.read(), cancelled.read()]);
+    revision++; alive = false; abort.abort();
+    hub.changed("a");
+    expect(decode(await survivor.read())).toContain("data: 1\n");
+    expect((await deleted.read()).done).toBe(true);
+    expect((await cancelled.read()).done).toBe(true);
+    expect(hub.size).toBe(1);
+    expect(disconnected).toBe(2);
+    hub.close(); hub.close();
+    expect(disconnected).toBe(3);
+  } finally { hub.close(); }
+});
+
+test("projection and encoding failures close only their client and do not poison shared frames", async () => {
+  let fail = false, disconnected = 0;
+  const hub = createSnapshotStreams({ eventId: () => "server:1", onDisconnect() { disconnected++; } });
+  const open = (value: () => unknown, key: string) => reader(hub.stream(value, new AbortController().signal, undefined, "a", key));
+  const projection = open(() => { if (fail) throw new Error("projection failed"); return "ready"; }, "projection");
+  const encoding = open(() => fail ? 1n : "ready", "encoding");
+  const survivor = open(() => "valid", "projection");
+  try {
+    await Promise.all([projection.read(), encoding.read(), survivor.read()]);
+    fail = true;
+    hub.changed("a");
+    await expect(projection.read()).rejects.toThrow("projection failed");
+    await expect(encoding.read()).rejects.toThrow();
+    expect(decode(await survivor.read())).toContain('data: "valid"');
+    expect(hub.size).toBe(1);
+    expect(disconnected).toBe(2);
+    const initialFailure = open(() => { throw new Error("initial failed"); }, "initial");
+    await expect(initialFailure.read()).rejects.toThrow("initial failed");
+    expect(hub.size).toBe(1);
+    expect(disconnected).toBe(3);
+  } finally { hub.close(); }
+});
+
+test("a nested notification cannot reuse an outer notification's stale frame", async () => {
+  let revision = 0, nested = false;
+  const hub = createSnapshotStreams({ eventId: () => `server:${revision}`, onDisconnect() { /* No server lifecycle. */ } });
+  const first = reader(hub.stream(() => revision, new AbortController().signal, undefined, "a", "view"));
+  const trigger = reader(hub.stream(() => {
+    if (nested) { nested = false; revision++; hub.changed("b"); }
+    return revision;
+  }, new AbortController().signal, undefined, "a"));
+  const last = reader(hub.stream(() => revision, new AbortController().signal, undefined, "a", "view"));
+  try {
+    await Promise.all([first.read(), trigger.read(), last.read()]);
+    revision = 1; nested = true;
+    hub.changed("a");
+    expect(decode(await first.read())).toContain("data: 1\n");
+    await trigger.read();
+    expect(decode(await last.read())).toBe("id: server:2\ndata: 2\n\n");
+  } finally { hub.close(); }
+});

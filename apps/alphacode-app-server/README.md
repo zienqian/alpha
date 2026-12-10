@@ -10,7 +10,9 @@ AlphaCode 的独立本地业务应用，位于 `apps/alphacode-app-server`。负
 
 会话 SSE 仅订阅自己的会话变更，Personal、Teams、Trace 使用独立通知范围；全局列表订阅仍收到全部变化，项目和配置变更继续广播。初连/重连发送完整快照，15 秒心跳改为 SSE 注释，避免重复传输长历史。背压保留一个已编码帧和待刷新标记，慢客户端恢复读取后收到最新状态，不阻塞其他客户端。协议 v2 与快照结构不变；事件序号可以跳跃，心跳不代表数据更新。
 
-离线规模复现：`bun apps/alphacode-app-server/bench/session-events.js`。使用真实 loopback HTTP、临时 SQLite 和可控聊天状态，覆盖多会话/多客户端；测量与边界见 [SSE 迭代记录](../../docs/session-events-iteration.md)。单个活跃会话仍发送全量快照，并未实现增量协议或跨客户端序列化缓存。
+同一次通知中，同会话可立即接收的客户端共用一次快照投影、JSON 序列化和 UTF-8 编码。复用仅持续到同步通知结束，不跨变化保留历史；慢客户端恢复和重连重新投影当前状态。投影失败只关闭对应连接并释放监听，不中断其他客户端更新。不同会话及不同投影不共享内容。
+
+离线规模复现：`bun apps/alphacode-app-server/bench/session-events.js`（多会话范围）与 `bun apps/alphacode-app-server/bench/session-fanout.js`（同会话长历史、多客户端）。使用真实 loopback HTTP、临时 SQLite 和可控聊天状态；测量与边界见 [SSE 范围记录](../../docs/session-events-iteration.md) 和 [同会话复用记录](../../docs/session-fanout-iteration.md)。每个客户端仍接收完整快照，网络字节量不因编码复用而减少，尚无增量协议或跨通知的快照缓存。
 
 ## 历史会话搜索
 

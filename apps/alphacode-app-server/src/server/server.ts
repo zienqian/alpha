@@ -827,6 +827,7 @@ export async function startServer(options: ServerOptions) {
             request.signal,
             () => entries.has(id) || rewinding.has(id),
             `session:${id}`,
+            "session-view",
           );
         }
         if (request.method !== "POST") fail(405, "METHOD_NOT_ALLOWED");

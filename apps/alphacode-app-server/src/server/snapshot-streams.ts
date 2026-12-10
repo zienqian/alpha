@@ -8,8 +8,13 @@ export function createSnapshotStreams(options: {
   const closers = new Set<() => void>();
   const encoder = new TextEncoder();
   const heartbeatFrame = encoder.encode(": heartbeat\n\n");
+  // Only the synchronous notification fan-out owns this cache. Never retain history
+  // between changes: reconnects and delayed pulls must project current state.
+  type Frame = { eventId: string; bytes: Uint8Array };
+  let broadcastFrames: Map<string | undefined, Map<string, Frame>> | undefined;
 
-  function stream(value: () => unknown, signal: AbortSignal, alive = () => true, scope?: string) {
+  /** sharedKey explicitly identifies identical, synchronous projections within a scope. */
+  function stream(value: () => unknown, signal: AbortSignal, alive = () => true, scope?: string, sharedKey?: string) {
     let controller: ReadableStreamDefaultController<Uint8Array>;
     let dirty = true;
     let heartbeatPending = false;
@@ -33,7 +38,23 @@ export function createSnapshotStreams(options: {
       if (dirty) {
         dirty = false;
         heartbeatPending = false;
-        controller.enqueue(encoder.encode(`id: ${options.eventId()}\ndata: ${JSON.stringify(value())}\n\n`));
+        try {
+          const eventId = options.eventId();
+          let frames = broadcastFrames?.get(scope);
+          let frame = sharedKey === undefined ? undefined : frames?.get(sharedKey);
+          if (!frame || frame.eventId !== eventId) {
+            frame = { eventId, bytes: encoder.encode(`id: ${eventId}\ndata: ${JSON.stringify(value())}\n\n`) };
+            if (sharedKey !== undefined && broadcastFrames) {
+              if (!frames) { frames = new Map(); broadcastFrames.set(scope, frames); }
+              frames.set(sharedKey, frame);
+            }
+          }
+          controller.enqueue(frame.bytes);
+        } catch (error) {
+          // One failed projection must not strand its timer or block other subscribers.
+          controller.error(error);
+          finish();
+        }
       } else if (heartbeatPending) {
         heartbeatPending = false;
         controller.enqueue(heartbeatFrame);
@@ -64,12 +85,16 @@ export function createSnapshotStreams(options: {
     get size() { return closers.size; },
     /** Unscoped observers receive every change; an unscoped change broadcasts configuration changes. */
     changed(scope?: string) {
-      if (scope === undefined) {
-        for (const listeners of groups.values()) for (const notify of listeners) notify();
-      } else {
-        for (const notify of groups.get(undefined) ?? []) notify();
-        for (const notify of groups.get(scope) ?? []) notify();
-      }
+      const previous = broadcastFrames;
+      broadcastFrames = new Map();
+      try {
+        if (scope === undefined) {
+          for (const listeners of groups.values()) for (const notify of listeners) notify();
+        } else {
+          for (const notify of groups.get(undefined) ?? []) notify();
+          for (const notify of groups.get(scope) ?? []) notify();
+        }
+      } finally { broadcastFrames = previous; }
     },
     close() { for (const finish of closers) finish(); },
   };

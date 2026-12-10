@@ -1,6 +1,15 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Web 会话创建恢复
+## 当前轮次：2026-12-10，同会话 SSE 多客户端编码复用
+
+- **状态：实现与验证完成，本轮结项。** 在指定目录 `C:/Users/ziyang/project/alpha` 接续基线 `601bedd`；T3 初查仅本轮活动，无适用 AGENTS.md。用户 `teams.test.ts` 和六份 HTML 原型保留，不改落后的 T3 worktree。
+- 接续上一轮 P1。真实 HTTP 红测试复现四客户端五更新序列化 20 次（预期 5）。实现一次同步通知内按范围/投影 key/事件 ID 复用完整编码帧；仅会话路由显式启用，不缓存跨通知状态。每连接背压、存活、延迟 pull/重连保持独立；投影/编码失败清理该连接，不阻断其他订阅。
+- 三轮真实 HTTP 基准（12 客户端/1 MiB 正文/40 更新）：序列化 **480 → 40**，同步通知中位 **19.1619 → 2.3047 ms**，全部客户端投递等待中位 **58.0121 → 48.2652 ms**；各客户端均收到 40 更新，总字节量保持 503,692,464。总进程 CPU 范围重叠，不声称稳定 CPU、RSS 或浏览器渲染收益。[详细测量与边界](session-fanout-iteration.md)。
+- 新增 7 项回归，专项 **16 pass / 0 fail、287 assertions**。首轮新测试索引类型错误已修；最终 Nx build/typecheck/lint **11 个含依赖任务成功、退出 0，0 errors / 55 既有 warnings**。最终完整服务端 **412 pass / 0 fail、59 文件、4349 assertions、364.25 秒、退出 0**。日志 `.nx/autonomous-fanout-{red,targeted,checks-final,full}.log`。
+- 本轮范围：server/{server,snapshot-streams}、两份专项、bench/session-fanout.js、两份 README、本记录及两份 SSE 记录，**仅本轮 10 文件本地提交**。`git diff --check` 通过。无协议/schema/依赖/Web 变化，无外部发布、模型调用或真实数据库操作。
+- 下一轮 P1：长历史 token/tool 高频更新的全量传输成本，先用可重复流式负载衡量字节与状态新鲜度，再选择有界合并或兼容增量；P2：Teams 分频道通知范围。不要重复会话恢复、列表/搜索缓存或本轮通知内编码复用。回退本轮 `perf(server): share session snapshot encoding within notifications` 即可，无数据清理。
+
+## 上一轮：2026-12-10，Web 会话创建恢复
 
 - **状态：实现与验证完成，本轮结项。** 目录 `C:/Users/ziyang/project/alpha`；与上一轮协调后接续服务端提交 `6486c90`，只改 Web 与两份迭代记录。无适用 AGENTS.md；用户 `teams.test.ts` 与六份 HTML 原型保留。
 - 设置页新增可搜索、默认折叠的会话创建恢复区。按需分页发现 pending，手动检查 Git 证据及原因，明确续接原会话；成功显式打开，不自动导航或发送消息。原工作区/分支和错误保留，失败强制重检，busy/blocked/deleted 不提供续接。
