@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { PromptInput } from "@/components/ai-elements/prompt-input";
+import type { MarkdownEditorApi, MarkdownEditorCursorContext } from "@/components/ai-elements/markdown-editor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { sessionErrorMessage, worktreeErrorMessage } from "./api";
@@ -10,6 +11,13 @@ import { SessionPlanBar } from "./session-plan";
 import { SessionQueue } from "./session-queue";
 import { SessionRetry } from "./session-retry";
 import { SlashCommandPalette, useSlashCommandPalette, type SlashPaletteAction } from "./slash-command-palette";
+import {
+  FileMentionPalette,
+  formatMentionInsertion,
+  useFileMentionPalette,
+  type FileMentionQueryMatch,
+} from "./file-mention-palette";
+import type { WorkspaceFileEntry, WorkspaceFileScope } from "./file-mention-api";
 import type { SessionWorkspace } from "./use-session-workspace";
 import { presentNotice } from "@/i18n/presentation";
 import { cn } from "@/lib/utils";
@@ -37,8 +45,11 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const { t } = useTranslation();
   const { selectedFolder, selectedSession, selectedSessionId, draft } = workspace;
   const [worktreeSlashError, setWorktreeSlashError] = useState<string>();
+  const editorApiRef = useRef<MarkdownEditorApi | null>(null);
+  const [cursorContext, setCursorContext] = useState<MarkdownEditorCursorContext>({ textBeforeCursor: "", inCode: false });
   useEffect(() => {
     setWorktreeSlashError(undefined);
+    setCursorContext({ textBeforeCursor: "", inCode: false });
   }, [selectedSessionId]);
   const isWelcome = workspace.isWelcome;
   const view = workspace.history.data;
@@ -150,6 +161,49 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     onExecute: handleSlashAction,
     onReplaceDraft: handleReplaceDraft,
   });
+
+  const workspaceFileScope = useMemo<WorkspaceFileScope | undefined>(() => {
+    if (!workspace.isLocal && selectedSessionId) {
+      return { kind: "session", id: selectedSessionId };
+    }
+    if (selectedFolder?.path) {
+      return { kind: "project", id: selectedFolder.id };
+    }
+    return undefined;
+  }, [workspace.isLocal, selectedSessionId, selectedFolder?.id, selectedFolder?.path]);
+
+  const effectiveTextBeforeCursor = draft.text ? cursorContext.textBeforeCursor : "";
+
+  const handleSelectMentionFile = useCallback((entry: WorkspaceFileEntry, match: FileMentionQueryMatch) => {
+    const insertion = formatMentionInsertion(entry.path);
+    if (editorApiRef.current?.replaceTextBeforeCursor(match.replaceLength, insertion)) {
+      return;
+    }
+    const nextText = draft.text.endsWith(match.token)
+      ? `${draft.text.slice(0, draft.text.length - match.replaceLength)}${insertion}`
+      : `${draft.text}${insertion}`;
+    workspace.updateDraft({ text: nextText });
+    workspace.focusComposer();
+  }, [draft.text, workspace]);
+
+  const fileMentionPalette = useFileMentionPalette({
+    scope: workspaceFileScope,
+    textBeforeCursor: effectiveTextBeforeCursor,
+    inCode: cursorContext.inCode,
+    suppressed: slashPalette.open,
+    onSelectFile: handleSelectMentionFile,
+  });
+
+  const handleEditorKeyDown = useCallback((event: KeyboardEvent): boolean => (
+    slashPalette.handleKeyDown(event) || fileMentionPalette.handleKeyDown(event)
+  ), [slashPalette, fileMentionPalette]);
+
+  const handleMentionFileTrigger = useCallback(() => {
+    if (editorApiRef.current?.insertMentionTrigger()) return;
+    const prefix = draft.text && !/[\s([{"']$/.test(draft.text) ? " @" : "@";
+    workspace.updateDraft({ text: `${draft.text}${prefix}` });
+    workspace.focusComposer();
+  }, [draft.text, workspace]);
   const composer = <>
     {workspace.busy && view?.state.modelActivity?.retry && <SessionRetry retry={view.state.modelActivity.retry}
       disabled={!workspace.connected || workspace.actions.controlling || !view.requestId || view.state.phase === "stopping"}
@@ -167,19 +221,37 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
     <PromptInput key={`composer-${selectedSessionId}`} draft={draft} onChange={workspace.updateDraft} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
       folder={isWelcome ? selectedFolder : undefined}
-      onEditorKeyDown={slashPalette.handleKeyDown}
+      onEditorKeyDown={handleEditorKeyDown}
+      onCursorContextChange={setCursorContext}
+      editorApiRef={editorApiRef}
+      onMentionFile={workspaceFileScope ? handleMentionFileTrigger : undefined}
       composerOverlay={
-        <SlashCommandPalette
-          open={slashPalette.open}
-          items={slashPalette.items}
-          activeIndex={slashPalette.activeIndex}
-          loadingSkills={slashPalette.loadingSkills}
-          untrustedSkillCount={slashPalette.untrustedSkillCount}
-          onDismiss={slashPalette.dismiss}
-          onManageSkills={() => handleSlashAction({ kind: "navigate", path: "/skills" })}
-          onHover={slashPalette.setActiveIndex}
-          onSelect={slashPalette.selectItem}
-        />
+        <>
+          <SlashCommandPalette
+            open={slashPalette.open}
+            items={slashPalette.items}
+            activeIndex={slashPalette.activeIndex}
+            loadingSkills={slashPalette.loadingSkills}
+            untrustedSkillCount={slashPalette.untrustedSkillCount}
+            onDismiss={slashPalette.dismiss}
+            onManageSkills={() => handleSlashAction({ kind: "navigate", path: "/skills" })}
+            onHover={slashPalette.setActiveIndex}
+            onSelect={slashPalette.selectItem}
+          />
+          <FileMentionPalette
+            open={fileMentionPalette.open}
+            query={fileMentionPalette.query}
+            files={fileMentionPalette.files}
+            totalIndexed={fileMentionPalette.totalIndexed}
+            loading={fileMentionPalette.loading}
+            fetching={fileMentionPalette.fetching}
+            error={fileMentionPalette.error}
+            activeIndex={fileMentionPalette.activeIndex}
+            onDismiss={fileMentionPalette.dismiss}
+            onHover={fileMentionPalette.setActiveIndex}
+            onSelect={fileMentionPalette.selectFile}
+          />
+        </>
       }
       projectPicker={isWelcome && (selectedFolder || (!workspace.projects.isPending && !workspace.index.isPending)) ? <ProjectPicker folders={workspace.folders.filter(folder => folder.path)} selectedId={selectedFolder?.path ? selectedFolder.id : undefined} onSelect={workspace.selectProject}
         onCreate={() => workspace.setProjectDialogOpen(true)} disabled={Boolean(workspace.submitting)} /> : undefined}

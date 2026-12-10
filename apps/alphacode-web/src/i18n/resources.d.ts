@@ -255,6 +255,27 @@ export default interface Resources {
     "manageBusy": "This session is running or saving. Try again shortly.",
     "matchCount_one": "{{count}} match",
     "matchCount_other": "{{count}} matches",
+    "mention": {
+      "ariaLabel": "Workspace files",
+      "empty": "No workspace files match “@{{query}}”.",
+      "emptyWorkspace": "No files found in this workspace.",
+      "error": "Unable to search workspace files. Try again shortly.",
+      "filesHeading": "All files",
+      "heading": "Workspace files",
+      "indexedCount": "{{shown}} / {{total}}",
+      "loading": "Indexing workspace files…",
+      "modifiedHeading": "Modified files",
+      "resultCount_one": "{{count}} matching file",
+      "resultCount_other": "{{count}} matching files",
+      "status": {
+        "added": "Added",
+        "modified": "Modified",
+        "renamed": "Renamed",
+        "untracked": "Untracked"
+      },
+      "triggerLabel": "Mention workspace file",
+      "triggerTooltip": "Mention a workspace file (@)"
+    },
     "messageCount_one": "{{count}} message",
     "messageCount_other": "{{count}} messages",
     "messageHistory": "Messages",

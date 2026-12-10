@@ -440,5 +440,25 @@
     "initAgents": "初始化 AGENTS.md",
     "reviewPrompt": "请对当前工作区未提交及已暂存的变更进行全面代码审查（使用 git status 和 git diff）。重点关注正确性 Bug、回归风险、边界情况、安全问题与缺失的测试覆盖。按严重程度排序列出问题并给出准确的文件路径与行号引用；除非我明确要求，否则不要修改文件。",
     "initPrompt": "请检查当前仓库的目录结构、技术栈、构建/检查/测试命令以及核心开发约定，然后在工作区根目录创建（或更新已有的）简洁实用的 AGENTS.md，帮助后续编码代理高效协作。请包含项目概览、目录说明、常用命令、架构与测试规范及注意事项，确保内容与实际代码一致、不写空话。"
+  },
+  "mention": {
+    "triggerLabel": "引用工作区文件",
+    "triggerTooltip": "引用工作区文件 (@)",
+    "ariaLabel": "工作区文件列表",
+    "heading": "工作区文件",
+    "modifiedHeading": "已修改的文件",
+    "filesHeading": "全部文件",
+    "indexedCount": "{{shown}} / {{total}}",
+    "loading": "正在索引工作区文件…",
+    "error": "无法检索工作区文件，请稍后重试。",
+    "empty": "没有匹配“@{{query}}”的工作区文件。",
+    "emptyWorkspace": "当前工作区未找到可引用的文件。",
+    "resultCount_other": "找到 {{count}} 个匹配文件",
+    "status": {
+      "modified": "已修改",
+      "added": "新增",
+      "renamed": "重命名",
+      "untracked": "未跟踪"
+    }
   }
 }

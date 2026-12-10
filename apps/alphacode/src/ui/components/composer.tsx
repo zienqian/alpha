@@ -5,7 +5,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatSkill, InteractionMode, PermissionMode } from "@alpha/alphacode-app-server/contracts";
 import { isImmediateLocalCommand, matchingCommands, permissionOptions } from "../commands";
 import { createPasteStore, normalizePastedText, shouldFoldPaste } from "../paste-folding";
-import { extractMentionQuery, listWorkspaceFiles, rankWorkspaceFiles } from "../workspace-files";
+import {
+  extractMentionQuery,
+  formatMentionToken,
+  listWorkspaceFiles,
+  listWorkspaceGitStatuses,
+  rankWorkspaceFiles,
+  type WorkspaceGitFileStatus,
+} from "../workspace-files";
 import { CommandPanel } from "./command-panel";
 import { MentionPanel } from "./mention-panel";
 import { colors } from "../theme";
@@ -50,6 +57,7 @@ export function Composer(props: {
   const [mentionState, setMentionState] = useState({ dismissed: false, selected: 0 });
   const mentionStateRef = useRef(mentionState);
   const [workspaceFiles, setWorkspaceFiles] = useState<readonly string[] | undefined>(undefined);
+  const [workspaceGitStatuses, setWorkspaceGitStatuses] = useState<ReadonlyMap<string, WorkspaceGitFileStatus> | undefined>(undefined);
   const [filesLoading, setFilesLoading] = useState(false);
   const loadedRootRef = useRef<string | undefined>(undefined);
   const historyIndexRef = useRef(-1);
@@ -61,8 +69,8 @@ export function Composer(props: {
   const mentionMatch = !menu.permission && !slashMatch ? extractMentionQuery(draft, cursorOffset) : undefined;
   const hasMention = Boolean(mentionMatch);
   const rankedFiles = useMemo(
-    () => (mentionMatch && workspaceFiles ? rankWorkspaceFiles(workspaceFiles, mentionMatch.query) : []),
-    [mentionMatch, workspaceFiles],
+    () => (mentionMatch && workspaceFiles ? rankWorkspaceFiles(workspaceFiles, mentionMatch.query, 30, workspaceGitStatuses) : []),
+    [mentionMatch, workspaceFiles, workspaceGitStatuses],
   );
   const rankedFilesRef = useRef(rankedFiles);
   rankedFilesRef.current = rankedFiles;
@@ -99,6 +107,7 @@ export function Composer(props: {
     if (!props.workspaceRoot) return;
     if (loadedRootRef.current === props.workspaceRoot) return;
     setWorkspaceFiles(undefined);
+    setWorkspaceGitStatuses(undefined);
   }, [props.workspaceRoot]);
 
   useEffect(() => {
@@ -107,10 +116,14 @@ export function Composer(props: {
     let active = true;
     const targetRoot = props.workspaceRoot;
     setFilesLoading(true);
-    void listWorkspaceFiles(targetRoot).then(files => {
+    void Promise.all([
+      listWorkspaceFiles(targetRoot),
+      listWorkspaceGitStatuses(targetRoot),
+    ]).then(([files, gitStatuses]) => {
       if (!active) return;
       loadedRootRef.current = targetRoot;
       setWorkspaceFiles(files);
+      setWorkspaceGitStatuses(gitStatuses);
       setFilesLoading(false);
     }).catch(() => {
       if (active) setFilesLoading(false);
@@ -200,7 +213,7 @@ export function Composer(props: {
     const prefix = draftRef.current.slice(0, matchStart);
     const suffix = draftRef.current.slice(matchEnd);
     const spacer = suffix.startsWith(" ") ? "" : " ";
-    const inserted = `@${file}${spacer}`;
+    const inserted = `${formatMentionToken(file)}${spacer}`;
     const nextText = `${prefix}${inserted}${suffix}`;
     input.current.setText(nextText);
     input.current.cursorOffset = prefix.length + inserted.length;
@@ -427,7 +440,7 @@ export function Composer(props: {
           currentMode={props.permissionMode} busy={props.busy} settingsSaving={props.settingsSaving} />
       )}
       {mentionPanelOpen && mentionMatch && (
-        <MentionPanel query={mentionMatch.query} files={rankedFiles} loading={filesLoading} selected={mentionState.selected} />
+        <MentionPanel query={mentionMatch.query} files={rankedFiles} gitStatuses={workspaceGitStatuses} loading={filesLoading} selected={mentionState.selected} />
       )}
       <box id="composer" flexDirection="row" backgroundColor={colors.surface}
         flexShrink={0} padding={1}>

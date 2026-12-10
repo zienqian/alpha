@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/react";
-import { useId, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from "react";
-import { ArrowUp, Compass, Folder, LaptopMinimal, LoaderCircle, Paperclip, Square, Upload, X } from "lucide-react";
+import { useId, useRef, useState, type ChangeEvent, type DragEvent, type MutableRefObject, type ReactNode } from "react";
+import { ArrowUp, AtSign, Compass, Folder, LaptopMinimal, LoaderCircle, Paperclip, Square, Upload, X } from "lucide-react";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SessionDraft } from "@/features/sessions/use-session-workspace";
@@ -9,7 +9,7 @@ import type { ContextUsage, InteractionMode, PermissionMode, ReasoningEffort, Se
 import { SessionPermissions } from "@/features/sessions/session-permissions";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
 import { ContextUsageIndicator } from "@/features/sessions/context-usage";
-import { MarkdownEditor } from "@/components/ai-elements/markdown-editor";
+import { MarkdownEditor, type MarkdownEditorApi, type MarkdownEditorCursorContext } from "@/components/ai-elements/markdown-editor";
 import { DraftAttachmentList } from "@/components/ai-elements/attachment-list";
 import { cn } from "@/lib/utils";
 
@@ -23,10 +23,13 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   permissionMode, onPermissionChange, canChangePermission, permissionSaving,
   interactionMode = "default", onTogglePlanMode,
   modelId, providerId, reasoningEffort, onModelChange, onReasoningEffortChange, modelSaving = false,
-  folder, projectPicker, composerOverlay, onEditorKeyDown, contextUsage, sessionUsage, showContextUsage = false, onCompact, canCompact = false }: {
+  folder, projectPicker, composerOverlay, onEditorKeyDown, onCursorContextChange, editorApiRef, onMentionFile, contextUsage, sessionUsage, showContextUsage = false, onCompact, canCompact = false }: {
   projectPicker?: ReactNode;
   composerOverlay?: ReactNode;
   onEditorKeyDown?: (event: KeyboardEvent) => boolean;
+  onCursorContextChange?: (context: MarkdownEditorCursorContext) => void;
+  editorApiRef?: MutableRefObject<MarkdownEditorApi | null>;
+  onMentionFile?: () => void;
   contextUsage?: ContextUsage;
   sessionUsage?: SessionUsage;
   showContextUsage?: boolean;
@@ -141,6 +144,8 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
         )}
         <MarkdownEditor value={draft.text} onChange={text => onChange({ text })}
           onKeyDown={onEditorKeyDown}
+          onCursorContextChange={onCursorContextChange}
+          editorApiRef={editorApiRef}
           onTogglePlanMode={canChangePermission && onTogglePlanMode ? onTogglePlanMode : undefined}
           onPasteFiles={onAddFiles ? files => { if (!attachDisabled) onAddFiles(files); } : undefined}
           label={t("sessions:draft")} placeholder={t(busy ? "sessions:queuePlaceholder" : interactionMode === "plan" ? "sessions:plan.placeholder" : "sessions:placeholder")}
@@ -161,6 +166,23 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
                 </InputGroupButton>
               </TooltipTrigger>
               <TooltipContent>{t("sessions:addAttachment")}</TooltipContent>
+            </Tooltip>
+          )}
+          {onMentionFile && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <InputGroupButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                  disabled={Boolean(submitting || uploading)}
+                  aria-label={t("sessions:mention.triggerLabel")}
+                  onClick={onMentionFile}
+                >
+                  <AtSign className="size-icon" aria-hidden="true" />
+                </InputGroupButton>
+              </TooltipTrigger>
+              <TooltipContent>{t("sessions:mention.triggerTooltip")}</TooltipContent>
             </Tooltip>
           )}
           <SessionPermissions mode={permissionMode} onChange={onPermissionChange} disabled={!canChangePermission}

@@ -388,6 +388,42 @@ export function mockSessionApi() {
         diagnostics: [],
       });
     }
+    if (/^\/api\/(?:projects|sessions)\/[^/]+\/files\/search$/.test(pathname) && (init.method ?? "GET") === "GET") {
+      const q = (parsedUrl.searchParams.get("q") ?? "").trim().toLowerCase();
+      const catalog: Array<{ path: string; gitStatus?: "modified" | "added" | "renamed" | "untracked"; staged?: boolean }> = [
+        { path: "apps/alphacode-web/src/features/sessions/session-pane.tsx", gitStatus: "modified", staged: false },
+        { path: "apps/alphacode-web/src/features/sessions/file-mention-palette.tsx", gitStatus: "untracked", staged: false },
+        { path: "README.md" },
+        { path: "package.json" },
+        { path: "packages/adk/src/core/create-agent.ts" },
+        { path: "docs/design notes.md" },
+      ];
+      const files = catalog
+        .map(item => {
+          if (!q) return item;
+          const lower = item.path.toLowerCase();
+          const idx = lower.indexOf(q);
+          if (idx >= 0) {
+            return { ...item, matchIndices: Array.from({ length: q.length }, (_, offset) => idx + offset) };
+          }
+          let qi = 0;
+          const indices: number[] = [];
+          for (let i = 0; i < lower.length && qi < q.length; i++) {
+            if (lower[i] === q[qi]) {
+              indices.push(i);
+              qi++;
+            }
+          }
+          return qi === q.length ? { ...item, matchIndices: indices } : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      return Response.json({
+        files,
+        totalIndexed: catalog.length,
+        truncated: false,
+        isGitRepo: true,
+      });
+    }
     if (pathname === "/api/settings/memory") {
       if ((init.method ?? "GET") === "GET") {
         return Response.json({ ...memorySettings });

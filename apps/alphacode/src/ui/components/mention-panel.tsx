@@ -1,10 +1,22 @@
 import { useTerminalDimensions } from "@opentui/react";
 import { useTranslation } from "../../i18n/react";
 import { colors } from "../theme";
+import type { WorkspaceGitFileStatus } from "../workspace-files";
+
+function statusTag(status: WorkspaceGitFileStatus | undefined): { label: string; color: string } | undefined {
+  switch (status) {
+    case "modified": return { label: "[M]", color: colors.warning };
+    case "added": return { label: "[A]", color: colors.success };
+    case "renamed": return { label: "[R]", color: colors.accent };
+    case "untracked": return { label: "[U]", color: colors.success };
+    default: return undefined;
+  }
+}
 
 export function MentionPanel(props: {
   query: string;
   files: readonly string[];
+  gitStatuses?: ReadonlyMap<string, WorkspaceGitFileStatus>;
   loading: boolean;
   selected: number;
 }) {
@@ -36,6 +48,7 @@ export function MentionPanel(props: {
       {visible.map((file, offset) => {
         const index = start + offset;
         const active = index === clamped;
+        const tag = statusTag(props.gitStatuses?.get(file));
         return (
           <box key={file} flexDirection="row" height={1} gap={1}
             backgroundColor={active ? colors.selection : colors.background}>
@@ -43,6 +56,7 @@ export function MentionPanel(props: {
             <text fg={colors.foreground} flexGrow={1} minWidth={0} height={1} truncate wrapMode="none">
               @{file}
             </text>
+            {tag && <text flexShrink={0} fg={tag.color}>{tag.label}</text>}
           </box>
         );
       })}

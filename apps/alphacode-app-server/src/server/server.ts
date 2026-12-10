@@ -29,6 +29,7 @@ import { createSkillRoutes } from "./skills";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
 import { sessionFile } from "./files";
 import { applyWorkspaceGitFileAction, readWorkspaceGitSnapshot } from "./git";
+import { searchWorkspaceFiles } from "./workspace-files";
 import { artifactDocument, artifactForPath, documentWrites } from './artifacts';
 import { documentResponse } from "./document-response";
 import {
@@ -592,6 +593,40 @@ export async function startServer(options: ServerOptions) {
           }
         }
         return sessionFile(sessionWorkspaceRoot, url);
+      }
+      const projectFilesSearchMatch = /^\/api\/projects\/([^/]+)\/files\/search$/.exec(path);
+      if (projectFilesSearchMatch?.[1]) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const projectId = decodeURIComponent(projectFilesSearchMatch[1]);
+        if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+        const config = registry.configs.get(projectId);
+        if (!config) return fail(404, "PROJECT_NOT_FOUND");
+        const rawLimit = Number(url.searchParams.get("limit") ?? "");
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : undefined;
+        return Response.json(await searchWorkspaceFiles(config.workspaceRoot, {
+          query: url.searchParams.get("q") ?? "",
+          limit,
+          refresh: url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true",
+        }));
+      }
+      const sessionFilesSearchMatch = /^\/api\/sessions\/([^/]+)\/files\/search$/.exec(path);
+      if (sessionFilesSearchMatch?.[1]) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const id = decodeURIComponent(sessionFilesSearchMatch[1]);
+        const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
+        const projectId = entry?.projectId ?? saved?.projectId;
+        const savedWorktree = registry.getWorktree(id);
+        const workspaceRoot = entry?.chat.workspaceRoot
+          ?? (savedWorktree && !savedWorktree.cleanedUpAt && existsSync(savedWorktree.path) ? savedWorktree.path : saved?.config.workspaceRoot);
+        if (!projectId || !workspaceRoot) return fail(404, "SESSION_NOT_FOUND");
+        if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
+        const rawLimit = Number(url.searchParams.get("limit") ?? "");
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : undefined;
+        return Response.json(await searchWorkspaceFiles(workspaceRoot, {
+          query: url.searchParams.get("q") ?? "",
+          limit,
+          refresh: url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true",
+        }));
       }
       const projectGitMatch = /^\/api\/projects\/([^/]+)\/git(?:\/(action))?$/.exec(path);
       if (projectGitMatch?.[1]) {

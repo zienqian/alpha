@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Marked, type marked } from "marked";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -9,17 +9,36 @@ import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 
+export interface MarkdownEditorCursorContext {
+  readonly textBeforeCursor: string;
+  readonly inCode: boolean;
+}
+
+export interface MarkdownEditorApi {
+  replaceTextBeforeCursor(charsBack: number, replacement: string): boolean;
+  insertMentionTrigger(): boolean;
+}
+
 interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
   onKeyDown?: (event: KeyboardEvent) => boolean;
+  onCursorContextChange?: (context: MarkdownEditorCursorContext) => void;
+  editorApiRef?: MutableRefObject<MarkdownEditorApi | null>;
   onTogglePlanMode?: () => void;
   onPasteFiles?: (files: File[]) => void;
   canSend: boolean;
   label: string;
   placeholder: string;
   focusRequest: number;
+}
+
+function readCursorContext(editor: Editor): MarkdownEditorCursorContext {
+  const { $from } = editor.state.selection;
+  const textBeforeCursor = $from.parent.textBetween(0, $from.parentOffset, "\n", "\0");
+  const inCode = Boolean($from.parent.type.spec.code) || editor.isActive("code") || editor.isActive("codeBlock");
+  return { textBeforeCursor, inCode };
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
@@ -116,9 +135,47 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       const value = updated.isEmpty ? "" : updated.getMarkdown();
       lastValue.current = value;
       current.current.onChange(value);
+      current.current.onCursorContextChange?.(readCursorContext(updated));
+    },
+    onSelectionUpdate({ editor: updated }) {
+      current.current.onCursorContextChange?.(readCursorContext(updated));
     },
   });
   editorRef.current = editor;
+
+  useEffect(() => {
+    const apiRef = props.editorApiRef;
+    if (!apiRef) return;
+    if (!editor) {
+      apiRef.current = null;
+      return;
+    }
+    apiRef.current = {
+      replaceTextBeforeCursor(charsBack: number, replacement: string) {
+        const { state, view } = editor;
+        const { from, to } = state.selection;
+        const start = Math.max(state.selection.$from.start(), from - Math.max(0, charsBack));
+        const tr = state.tr.insertText(replacement, start, to).scrollIntoView();
+        view.dispatch(tr);
+        view.focus();
+        return true;
+      },
+      insertMentionTrigger() {
+        const { state, view } = editor;
+        const { from, to } = state.selection;
+        const before = state.selection.$from.parent.textBetween(0, state.selection.$from.parentOffset, "\n", "\0");
+        const needsSpace = before.length > 0 && !/[\s([{"']$/.test(before);
+        const text = needsSpace ? " @" : "@";
+        const tr = state.tr.insertText(text, from, to).scrollIntoView();
+        view.dispatch(tr);
+        view.focus();
+        return true;
+      },
+    };
+    return () => {
+      apiRef.current = null;
+    };
+  }, [editor, props.editorApiRef]);
 
   useEffect(() => {
     if (!editor || props.value === lastValue.current) return;
@@ -139,6 +196,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       selection: TextSelection.atEnd(doc),
       plugins: editor.state.plugins,
     }));
+    current.current.onCursorContextChange?.(readCursorContext(editor));
   }, [editor, props.value]);
 
   useEffect(() => {

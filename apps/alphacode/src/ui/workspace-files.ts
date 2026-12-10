@@ -16,6 +16,8 @@ const ignoredDirectories = new Set([
   "target",
 ]);
 
+export type WorkspaceGitFileStatus = "modified" | "added" | "renamed" | "untracked";
+
 export interface MentionMatch {
   readonly start: number;
   readonly end: number;
@@ -26,12 +28,16 @@ export interface MentionMatch {
 export function extractMentionQuery(text: string, cursorOffset = text.length): MentionMatch | undefined {
   const end = Math.max(0, Math.min(cursorOffset, text.length));
   const before = text.slice(0, end);
-  const match = /(?:^|[\s([{"'])@([^\s@]*)$/.exec(before);
+  const match = /(?:^|[\s([{"'（【「])@([^\s@]*)$/.exec(before);
   if (!match) return undefined;
   const full = match[0];
   const query = match[1] ?? "";
   const atOffset = full.lastIndexOf("@");
   return { start: match.index + atOffset, end, query };
+}
+
+export function formatMentionToken(file: string): string {
+  return /\s/.test(file) ? `@"${file}"` : `@${file}`;
 }
 
 function normalizePath(path: string): string {
@@ -91,6 +97,41 @@ async function listViaWalk(workspaceRoot: string, limit: number): Promise<string
   return results;
 }
 
+export async function listWorkspaceGitStatuses(workspaceRoot: string): Promise<Map<string, WorkspaceGitFileStatus>> {
+  const statuses = new Map<string, WorkspaceGitFileStatus>();
+  try {
+    const proc = Bun.spawn(
+      ["git", "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "-uall"],
+      { cwd: workspaceRoot, stdout: "pipe", stderr: "ignore" },
+    );
+    const timeout = setTimeout(() => { try { proc.kill(); } catch { /* ignore */ } }, 2000);
+    try {
+      const [output, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      if (code !== 0) return statuses;
+      const records = output.split("\0");
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (!record || record.length < 4) continue;
+        const x = record[0] ?? " ";
+        const y = record[1] ?? " ";
+        if (x === "R" || x === "C" || y === "R" || y === "C") i += 1;
+        if (x === "D" || y === "D") continue;
+        const path = normalizePath(record.slice(3).trim());
+        if (!path) continue;
+        if (x === "?" && y === "?") statuses.set(path, "untracked");
+        else if (x === "R" || y === "R") statuses.set(path, "renamed");
+        else if (x === "A" || y === "A") statuses.set(path, "added");
+        else statuses.set(path, "modified");
+      }
+      return statuses;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return statuses;
+  }
+}
+
 export async function listWorkspaceFiles(workspaceRoot: string, limit = 2000): Promise<string[]> {
   const rgFiles = await listViaRipgrep(workspaceRoot, limit);
   if (rgFiles) return rgFiles;
@@ -128,11 +169,28 @@ function scoreFile(path: string, queryLower: string): number {
   return 100 + score - Math.min(80, path.length);
 }
 
-export function rankWorkspaceFiles(files: readonly string[], query: string, maxResults = 30): string[] {
+function gitStatusPriority(status: WorkspaceGitFileStatus | undefined): number {
+  switch (status) {
+    case "modified": return 4;
+    case "added": return 3;
+    case "renamed": return 2;
+    case "untracked": return 1;
+    default: return 0;
+  }
+}
+
+export function rankWorkspaceFiles(
+  files: readonly string[],
+  query: string,
+  maxResults = 30,
+  gitStatuses?: ReadonlyMap<string, WorkspaceGitFileStatus>,
+): string[] {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) {
     return [...files]
       .sort((a, b) => {
+        const gitDiff = gitStatusPriority(gitStatuses?.get(b)) - gitStatusPriority(gitStatuses?.get(a));
+        if (gitDiff !== 0) return gitDiff;
         const depthDiff = a.split("/").length - b.split("/").length;
         return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
       })
@@ -141,7 +199,10 @@ export function rankWorkspaceFiles(files: readonly string[], query: string, maxR
   const scored: { path: string; score: number }[] = [];
   for (const path of files) {
     const score = scoreFile(path, trimmed);
-    if (score >= 0) scored.push({ path, score });
+    if (score >= 0) {
+      const gitBoost = gitStatuses?.has(path) ? 45 : 0;
+      scored.push({ path, score: score + gitBoost });
+    }
   }
   scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
   return scored.slice(0, maxResults).map(item => item.path);
