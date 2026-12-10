@@ -1,0 +1,377 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import type { ChatRuntime, RequestApproval } from "../src/chat/contracts";
+import type { AppConfig } from "../src/config";
+import { createPersonalOrchestrator, type WorkerEventNotice } from "../src/personal/orchestrator";
+import { createPersonalScheduler } from "../src/personal/scheduler";
+import { createPersonalStore } from "../src/personal/store";
+import { runGit } from "../src/personal/worktree";
+import { createRegistry } from "../src/server/storage";
+import { textResponse, toolResponse, waitFor, type RequestBody } from "./helpers";
+
+function deferred() {
+  let finish = () => { /* Assigned synchronously by the Promise constructor. */ };
+  const promise = new Promise<void>(resolve => { finish = resolve; });
+  return { promise, resolve: finish };
+}
+
+function controlledRuntime() {
+  const sent = deferred();
+  const cancelled = deferred();
+  const finishSend = deferred();
+  const closing = deferred();
+  const finishClose = deferred();
+  let sends = 0;
+  const runtime: ChatRuntime = {
+    sessionTitle: "worker", modelId: "offline", workspaceRoot: "", sessionId: "worker",
+    permissionMode: "full", messages: [], unsaved: false, blocked: false,
+    async setPermissionMode() { /* Unused by the orchestrator. */ },
+    subscribe: () => () => { /* This controlled runtime has no event source. */ },
+    async send() { sends++; sent.resolve(); await finishSend.promise; return { status: "completed" }; },
+    cancel() { cancelled.resolve(); },
+    async close() { closing.resolve(); await finishClose.promise; },
+  };
+  return {
+    runtime, sent, cancelled, finishSend, closing, finishClose,
+    get sends() { return sends; },
+    release() { finishSend.resolve(); finishClose.resolve(); },
+  };
+}
+
+type OrchestratorOptions = Parameters<typeof createPersonalOrchestrator>[0];
+
+async function fixture(overrides: Partial<OrchestratorOptions> = {}, git = false) {
+  const root = await mkdtemp(join(tmpdir(), "alpha-worker-lifecycle-"));
+  const databasePath = join(root, "sessions.db");
+  const store = createPersonalStore(join(root, "personal.db"));
+  const registry = await createRegistry(databasePath, root);
+  const config: AppConfig = {
+    workspaceRoot: root, databasePath, configDirectory: join(root, "config"),
+    modelId: "offline", baseURL: "https://offline.invalid/v1", apiKeyEnv: "UNUSED", noAuth: true,
+    skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+  };
+  if (git) {
+    await writeFile(join(root, "README.md"), "# Fixture\n");
+    for (const args of [["init"], ["add", "README.md"], ["-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "init"]]) {
+      expect((await runGit(root, args)).exitCode).toBe(0);
+    }
+  }
+  const events: WorkerEventNotice[] = [];
+  const orchestrator = createPersonalOrchestrator({
+    databasePath, registry, store, worktreeBaseDir: join(root, "worktrees"),
+    resolveBaseConfig: async () => ({ projectId: "project", config }),
+    onEvent: event => events.push(event), ...overrides,
+  });
+  return {
+    root, store, config, events, orchestrator,
+    dispatch: () => orchestrator.dispatchTask({ title: "Work", goal: "Check lifecycle", kind: git ? "coding" : "research" }),
+    async close() {
+      await orchestrator.close();
+      store.close();
+      await registry.close();
+      if (dirname(resolve(root)) !== resolve(tmpdir()) || !basename(root).startsWith("alpha-worker-lifecycle-")) throw new Error("Unsafe cleanup");
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
+
+test("cancel during runtime initialization never sends work and waits for runtime disposal", async () => {
+  const creating = deferred();
+  const initialized = deferred();
+  const worker = controlledRuntime();
+  const f = await fixture({ createWorkerRuntime: async () => { creating.resolve(); await initialized.promise; return worker.runtime; } });
+  try {
+    const task = await f.dispatch();
+    await creating.promise;
+    let settled = false;
+    const cancel = f.orchestrator.cancelTask(task.id).then(result => { settled = true; return result; });
+    await Bun.sleep(10);
+    expect(settled).toBe(false);
+    expect(f.events).toHaveLength(0);
+    initialized.resolve();
+    await worker.closing.promise;
+    expect(worker.sends).toBe(0);
+    expect(f.orchestrator.hasActiveWork()).toBe(true);
+    worker.finishClose.resolve();
+    expect(await cancel).toEqual({ ok: true, status: "cancelled" });
+    expect(f.events.map(event => event.kind)).toEqual(["cancelled"]);
+  } finally { initialized.resolve(); worker.release(); await f.close(); }
+});
+
+test("cancellation preserves a live worktree until send and close drain, and settles once", async () => {
+  const worker = controlledRuntime();
+  const f = await fixture({ createWorkerRuntime: async () => worker.runtime }, true);
+  const cancellations: Promise<unknown>[] = [];
+  try {
+    const task = await f.dispatch();
+    if (!task.worktreePath) throw new Error("Expected isolated worktree");
+    await worker.sent.promise;
+    const first = f.orchestrator.cancelTask(task.id);
+    const second = f.orchestrator.cancelTask(task.id);
+    cancellations.push(first, second);
+    await worker.cancelled.promise;
+    await Bun.sleep(30);
+    expect(existsSync(task.worktreePath)).toBe(true);
+    expect(f.store.getTask(task.id)?.status).toBe("running");
+    expect(f.events).toHaveLength(0);
+    worker.finishSend.resolve();
+    await worker.closing.promise;
+    expect(existsSync(task.worktreePath)).toBe(true);
+    expect(f.orchestrator.hasActiveWork()).toBe(true);
+    worker.finishClose.resolve();
+    await Promise.all([first, second]);
+    expect(existsSync(task.worktreePath)).toBe(false);
+    expect(f.store.getTask(task.id)).toMatchObject({ status: "cancelled" });
+    expect(f.events.map(event => event.kind)).toEqual(["cancelled"]);
+  } finally { worker.release(); await Promise.allSettled(cancellations); await f.close(); }
+});
+
+test("a worker closing its resources retains its concurrency slot and completion event", async () => {
+  const worker = controlledRuntime();
+  const successor = controlledRuntime();
+  let creations = 0;
+  const f = await fixture({ maxConcurrentWorkers: 1, createWorkerRuntime: async () => (++creations === 1 ? worker : successor).runtime });
+  try {
+    const first = await f.dispatch();
+    await worker.sent.promise;
+    worker.finishSend.resolve();
+    await worker.closing.promise;
+    const second = await f.dispatch();
+    expect(f.store.getTask(first.id)?.status).toBe("running");
+    expect(second.status).toBe("queued");
+    expect(creations).toBe(1);
+    expect(f.events).toHaveLength(0);
+    worker.finishClose.resolve();
+    await successor.sent.promise;
+    expect(f.events.map(event => event.kind)).toEqual(["completed"]);
+  } finally { worker.release(); successor.release(); await f.close(); }
+});
+
+test("watchdog retains schedule ownership until the stalled runtime actually closes", async () => {
+  const worker = controlledRuntime();
+  const f = await fixture({
+    createWorkerRuntime: async () => worker.runtime, stallTimeoutMs: 10, watchdogIntervalMs: 5,
+    onEvent: notice => scheduler.handleTaskEvent(notice),
+  });
+  const scheduler = createPersonalScheduler({ store: f.store, orchestrator: f.orchestrator, resolveProjectName: () => undefined, onChanged() { /* No UI in this fixture. */ }, pollIntervalMs: 60_000 });
+  try {
+    const schedule = scheduler.create({ name: "Check", prompt: "Check", expression: "every 30m" });
+    const result = await scheduler.runNow(schedule.id);
+    if (!result.task) throw new Error("Expected worker");
+    await worker.sent.promise;
+    await worker.cancelled.promise;
+    expect(scheduler.getView(schedule.id)?.running).toBe(true);
+    expect((await scheduler.runNow(schedule.id)).ok).toBe(false);
+    worker.finishSend.resolve();
+    await worker.closing.promise;
+    expect(scheduler.getView(schedule.id)?.running).toBe(true);
+    worker.finishClose.resolve();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    expect(scheduler.getView(schedule.id)).toMatchObject({ running: false, lastRunStatus: "failed" });
+    expect(f.store.getTask(result.task.id)?.status).toBe("failed");
+  } finally { worker.release(); await scheduler.close(); await f.close(); }
+});
+
+test("close interrupts running and queued work, rejects admission, and is awaitable repeatedly", async () => {
+  const worker = controlledRuntime();
+  const f = await fixture({ maxConcurrentWorkers: 1, createWorkerRuntime: async () => worker.runtime });
+  try {
+    const running = await f.dispatch();
+    await worker.sent.promise;
+    const queued = await f.dispatch();
+    let closed = false;
+    const first = f.orchestrator.close();
+    const second = f.orchestrator.close().then(() => { closed = true; });
+    await worker.cancelled.promise;
+    await expect(f.dispatch()).rejects.toThrow("ORCHESTRATOR_CLOSED");
+    expect(closed).toBe(false);
+    worker.release();
+    await Promise.all([first, second]);
+    expect(f.store.getTask(running.id)?.status).toBe("interrupted");
+    expect(f.store.getTask(queued.id)?.status).toBe("interrupted");
+    expect(worker.sends).toBe(1);
+    expect(f.orchestrator.hasActiveWork()).toBe(false);
+  } finally { worker.release(); await f.close(); }
+});
+
+test("close drains admitted configuration resolution without creating late tasks", async () => {
+  const resolving = deferred();
+  const resolved = deferred();
+  const f = await fixture({ resolveBaseConfig: async () => { resolving.resolve(); await resolved.promise; return { projectId: "project", config: f.config }; } });
+  try {
+    const dispatch = f.dispatch().catch((error: unknown) => error);
+    await resolving.promise;
+    expect(f.orchestrator.hasActiveWork()).toBe(true);
+    let closed = false;
+    const close = f.orchestrator.close().then(() => { closed = true; });
+    await Bun.sleep(10);
+    expect(closed).toBe(false);
+    resolved.resolve();
+    expect(await dispatch).toMatchObject({ message: "ORCHESTRATOR_CLOSED" });
+    await close;
+    expect(f.store.listTasks()).toHaveLength(0);
+    expect(f.orchestrator.hasActiveWork()).toBe(false);
+  } finally { resolved.resolve(); await f.close(); }
+});
+
+test("cancelling a settled task is idempotent and preserves completed results", async () => {
+  const worker = controlledRuntime();
+  const f = await fixture({ createWorkerRuntime: async () => worker.runtime });
+  try {
+    const task = await f.dispatch();
+    worker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    expect(await f.orchestrator.cancelTask(task.id)).toEqual({ ok: false, status: "completed" });
+    expect(f.store.getTask(task.id)?.status).toBe("completed");
+    expect(f.events.map(event => event.kind)).toEqual(["completed"]);
+  } finally { worker.release(); await f.close(); }
+});
+
+test("close drains an admitted git allocation and removes its unowned worktree and branch", async () => {
+  const f = await fixture({}, true);
+  try {
+    const dispatch = f.dispatch().catch((error: unknown) => error);
+    // Let configuration resolve and allocation enter its first filesystem await.
+    await Promise.resolve();
+    const close = f.orchestrator.close();
+    expect(await dispatch).toMatchObject({ message: "ORCHESTRATOR_CLOSED" });
+    await close;
+    expect(f.store.listTasks()).toHaveLength(0);
+    const worktrees = await runGit(f.root, ["worktree", "list", "--porcelain"]);
+    expect(worktrees.exitCode).toBe(0);
+    expect(worktrees.stdout.match(/^worktree /gm)).toHaveLength(1);
+    const branches = await runGit(f.root, ["branch", "--list", "alphacode/alfi/*"]);
+    expect(branches.exitCode).toBe(0);
+    expect(branches.stdout.trim()).toBe("");
+  } finally { await f.close(); }
+});
+
+test("cancelling while resolving worker configuration never creates a runtime", async () => {
+  const resolving = deferred();
+  const resolved = deferred();
+  let resolutions = 0;
+  let creations = 0;
+  const worker = controlledRuntime();
+  const f = await fixture({
+    resolveBaseConfig: async () => {
+      if (++resolutions === 2) { resolving.resolve(); await resolved.promise; }
+      return { projectId: "project", config: f.config };
+    },
+    createWorkerRuntime: async () => { creations++; return worker.runtime; },
+  });
+  try {
+    const task = await f.dispatch();
+    await resolving.promise;
+    const cancel = f.orchestrator.cancelTask(task.id);
+    resolved.resolve();
+    expect(await cancel).toEqual({ ok: true, status: "cancelled" });
+    expect(creations).toBe(0);
+  } finally { resolved.resolve(); worker.release(); await f.close(); }
+});
+
+test("cancelling queued work never starts it or interrupts the active task", async () => {
+  const worker = controlledRuntime();
+  let creations = 0;
+  const f = await fixture({ maxConcurrentWorkers: 1, createWorkerRuntime: async () => { creations++; return worker.runtime; } });
+  try {
+    const running = await f.dispatch();
+    await worker.sent.promise;
+    const queued = await f.dispatch();
+    expect(await f.orchestrator.cancelTask(queued.id)).toEqual({ ok: true, status: "cancelled" });
+    expect(await f.orchestrator.cancelTask(queued.id)).toEqual({ ok: true, status: "cancelled" });
+    expect(f.store.getTask(running.id)?.status).toBe("running");
+    worker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    expect(creations).toBe(1);
+    expect(f.events.map(event => event.kind)).toEqual(["cancelled", "completed"]);
+  } finally { worker.release(); await f.close(); }
+});
+
+test.each(["failed", "limited", "cancelled"] as const)("runtime result %s is not announced as a successful task", async status => {
+  const worker = controlledRuntime();
+  worker.runtime.send = async () => ({ status });
+  const f = await fixture({ createWorkerRuntime: async () => worker.runtime });
+  try {
+    const task = await f.dispatch();
+    worker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    expect(f.store.getTask(task.id)).toMatchObject({ status: "failed", resultSummary: `WORKER_${status.toUpperCase()}` });
+    expect(f.events.map(event => event.kind)).toEqual(["failed"]);
+  } finally { worker.release(); await f.close(); }
+});
+
+test("failed runtime disposal preserves the worktree and reports a failure", async () => {
+  const worker = controlledRuntime();
+  worker.runtime.close = async () => { throw new Error("PERSIST_FAILED"); };
+  const f = await fixture({ createWorkerRuntime: async () => worker.runtime }, true);
+  try {
+    const task = await f.dispatch();
+    await worker.sent.promise;
+    const cancel = f.orchestrator.cancelTask(task.id);
+    worker.finishSend.resolve();
+    expect(await cancel).toEqual({ ok: false, status: "failed" });
+    expect(f.store.getTask(task.id)).toMatchObject({ status: "failed", resultSummary: "PERSIST_FAILED", worktreePath: task.worktreePath });
+    expect(existsSync(task.worktreePath ?? "")).toBe(true);
+    expect(f.events.map(event => event.kind)).toEqual(["failed"]);
+  } finally { worker.release(); await f.close(); }
+});
+
+test("cancellation from an approval notification cannot strand the worker or allow the command", async () => {
+  const worker = controlledRuntime();
+  const signal = new AbortController().signal;
+  let approve: RequestApproval | undefined;
+  let allowed: boolean | undefined;
+  let cancellation: Promise<unknown> | undefined;
+  worker.runtime.send = async () => {
+    if (!approve) throw new Error("Expected approval callback");
+    allowed = await approve({ name: "run_command", preview: { type: "command", shell: "shell", cwd: ".", command: "git push origin main" } }, signal);
+    return { status: "completed" };
+  };
+  const f = await fixture({
+    createWorkerRuntime: async (_config, options) => { approve = options?.approve; return worker.runtime; },
+    onEvent: notice => {
+      f.events.push(notice);
+      if (notice.kind === "waiting_confirm") cancellation = f.orchestrator.cancelTask(notice.task.id);
+    },
+  });
+  try {
+    const task = await f.dispatch();
+    worker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    await cancellation;
+    expect(allowed).toBe(false);
+    expect(f.store.getTask(task.id)?.status).toBe("cancelled");
+    expect(f.store.getTask(task.id)?.pendingConfirm).toBeUndefined();
+    expect(f.events.map(event => event.kind)).toEqual(["waiting_confirm", "cancelled"]);
+  } finally { worker.release(); await f.close(); }
+});
+
+test("real worker cancellation drains a running shell process before returning", async () => {
+  let calls = 0;
+  const f = await fixture({ providerOverride: () => ({ fetch: async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as RequestBody;
+    if (!body.stream) return Response.json({ choices: [{ message: { content: "Worker" }, finish_reason: "stop" }] });
+    return ++calls === 1 ? toolResponse("run_command", { command: "bun lifecycle-worker.cjs" }) : textResponse("Done");
+  } }) });
+  let pid: number | undefined;
+  try {
+    await writeFile(join(f.root, "lifecycle-worker.cjs"), "require('node:fs').writeFileSync('worker.pid', String(process.pid)); setInterval(() => {}, 1000);\n");
+    const task = await f.orchestrator.dispatchTask({ title: "Process cancellation", goal: "Run the fixture command", kind: "personal_doc" });
+    const pidFile = join(f.root, "worker.pid");
+    await waitFor(() => existsSync(pidFile));
+    const childPid = Number(await readFile(pidFile, "utf8"));
+    pid = childPid;
+    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+    process.kill(childPid, 0);
+    expect(await f.orchestrator.cancelTask(task.id)).toEqual({ ok: true, status: "cancelled" });
+    expect(() => process.kill(childPid, 0)).toThrow();
+    expect(f.events.map(event => event.kind)).toEqual(["cancelled"]);
+    expect(calls).toBe(1);
+  } finally {
+    await f.close();
+    if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* The cancellation already terminated it. */ } }
+  }
+}, 15_000);

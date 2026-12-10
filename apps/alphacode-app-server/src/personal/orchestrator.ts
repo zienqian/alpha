@@ -66,7 +66,9 @@ interface ActiveWorker {
   runtime?: ChatRuntime;
   lastActivityAt: number;
   pendingApprovalResolve?: (allow: boolean) => void;
-  aborted: boolean;
+  stopReason?: "cancelled" | "stalled" | "interrupted";
+  run?: Promise<void>;
+  finishing: boolean;
 }
 
 export interface PersonalOrchestrator {
@@ -92,6 +94,7 @@ export function createPersonalOrchestrator(options: {
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly trace?: RuntimeTrace;
   readonly memoryService?: MemoryService;
+  readonly createWorkerRuntime?: typeof createRuntime;
   readonly maxConcurrentWorkers?: number;
   readonly stallTimeoutMs?: number;
   readonly watchdogIntervalMs?: number;
@@ -104,28 +107,27 @@ export function createPersonalOrchestrator(options: {
   const active = new Map<string, ActiveWorker>();
   const queue: string[] = [];
   const inFlightRuns = new Set<Promise<void>>();
+  const dispatches = new Set<Promise<PersonalTaskRecord>>();
+  const cancellations = new Map<string, Promise<{ ok: boolean; status?: string }>>();
   let closed = false;
+  let closing: Promise<void> | undefined;
+
+  function stopWorker(worker: ActiveWorker, reason: NonNullable<ActiveWorker["stopReason"]>) {
+    // The first stop request owns the outcome. Shutdown must not turn a user's
+    // cancellation into an interruption, or a watchdog failure into success.
+    if (worker.stopReason) return;
+    worker.stopReason = reason;
+    worker.pendingApprovalResolve?.(false);
+    worker.runtime?.cancel();
+  }
 
   const watchdog = setInterval(() => {
     if (closed) return;
     const now = Date.now();
     for (const worker of active.values()) {
-      if (worker.pendingApprovalResolve || worker.aborted) continue;
+      if (worker.pendingApprovalResolve || worker.stopReason || worker.finishing) continue;
       if (now - worker.lastActivityAt > stallTimeoutMs) {
-        worker.aborted = true;
-        worker.runtime?.cancel();
-        const updated = options.store.updateTask(worker.taskId, {
-          status: "failed",
-          resultSummary: "后台任务长时间无响应，已自动停止。",
-        });
-        if (updated) {
-          options.onChanged?.();
-          options.onEvent?.({
-            kind: "stalled",
-            task: updated,
-            message: `「${updated.title}」在后台卡住了，我已经帮它停掉了，需要的话可以再让我重跑一次。`,
-          });
-        }
+        stopWorker(worker, "stalled");
       }
     }
   }, watchdogIntervalMs);
@@ -138,21 +140,18 @@ export function createPersonalOrchestrator(options: {
       if (!nextId) break;
       const task = options.store.getTask(nextId);
       if (!task || task.status !== "queued") continue;
-      const runPromise = runWorker(task).finally(() => {
+      const worker: ActiveWorker = { taskId: task.id, lastActivityAt: Date.now(), finishing: false };
+      active.set(task.id, worker);
+      const runPromise = runWorker(task, worker).finally(() => {
         inFlightRuns.delete(runPromise);
         pumpQueue();
       });
+      worker.run = runPromise;
       inFlightRuns.add(runPromise);
     }
   }
 
-  async function runWorker(initialTask: PersonalTaskRecord) {
-    const worker: ActiveWorker = {
-      taskId: initialTask.id,
-      lastActivityAt: Date.now(),
-      aborted: false,
-    };
-    active.set(initialTask.id, worker);
+  async function runWorker(initialTask: PersonalTaskRecord, worker: ActiveWorker) {
     options.store.updateTask(initialTask.id, {
       status: "running",
       lastActivityAt: new Date().toISOString(),
@@ -163,9 +162,15 @@ export function createPersonalOrchestrator(options: {
     let streamBuffer = "";
     let lastAssistantText = "";
     let lastOutputRef: string | undefined;
+    let outcome: {
+      patch: Parameters<PersonalStore["updateTask"]>[1];
+      kind: WorkerEventNotice["kind"];
+      message: string;
+    } | undefined;
 
     try {
       const resolved = await options.resolveBaseConfig(initialTask.projectId);
+      if (worker.stopReason) return;
       const executionConfig: AppConfig = {
         ...resolved.config,
         // Keep background Worker sessions isolated from the user's main sessions.db
@@ -177,7 +182,7 @@ export function createPersonalOrchestrator(options: {
       };
 
       const approve = async (action: ApprovalRequest, signal: AbortSignal): Promise<boolean> => {
-        if (signal.aborted || closed || worker.aborted) return false;
+        if (signal.aborted || closed || worker.stopReason) return false;
         const command = action.preview.type === "command" ? action.preview.command : undefined;
         if (!command || !isRedLineCommand(command)) {
           return true;
@@ -219,6 +224,8 @@ export function createPersonalOrchestrator(options: {
           };
           worker.pendingApprovalResolve = finish;
           signal.addEventListener("abort", onAbort, { once: true });
+          // The notification above can synchronously trigger cancellation.
+          if (signal.aborted || closed || worker.stopReason) finish(false);
         });
       };
 
@@ -228,7 +235,7 @@ export function createPersonalOrchestrator(options: {
           : process.env[name],
       };
 
-      runtime = await createRuntime(executionConfig, {
+      runtime = await (options.createWorkerRuntime ?? createRuntime)(executionConfig, {
         approve,
         provider: providerOptions,
         draftSessionId: initialTask.workerSessionId,
@@ -236,6 +243,7 @@ export function createPersonalOrchestrator(options: {
         memory: options.memoryService ? { service: options.memoryService, writeMode: "readonly" } : undefined,
       });
       worker.runtime = runtime;
+      if (worker.stopReason) return;
 
       const unsubscribe = runtime.subscribe(event => {
         worker.lastActivityAt = Date.now();
@@ -258,12 +266,16 @@ export function createPersonalOrchestrator(options: {
             ? "你正在作为 Alfi 的后台代码 Worker 在独立 git worktree 分支中执行任务。直接完成修改并运行相关验证，最后用 2~3 句话简明总结改动与验证结果。"
             : "你正在作为 Alfi 的后台个人工作区 Worker 执行任务。请将整理好的笔记/文档保存在当前工作区，最后用 1~2 句话告诉用户保存的文件名和核心要点。";
 
-        await runtime.send(`${promptPrefix}\n\n任务目标：${initialTask.goal}`, `alfi-worker:${initialTask.id}`);
+        const result = await runtime.send(`${promptPrefix}\n\n任务目标：${initialTask.goal}`, `alfi-worker:${initialTask.id}`);
+        if (!worker.stopReason && result.status !== "completed") {
+          throw new Error(result.error ?? `WORKER_${result.status.toUpperCase()}`);
+        }
       } finally {
         unsubscribe();
       }
 
-      if (worker.aborted || closed) return;
+      if (worker.stopReason) return;
+      worker.finishing = true;
 
       let capturedSummary = lastAssistantText.trim() || streamBuffer.trim();
       if (!capturedSummary && runtime) {
@@ -275,8 +287,10 @@ export function createPersonalOrchestrator(options: {
 
       if (initialTask.isolationMode === "git_worktree" && initialTask.worktreePath && initialTask.worktreeBranch) {
         const changed = await hasWorktreeChanges(initialTask.worktreePath, initialTask.baseCommit);
+        if (worker.stopReason) return;
         if (changed) {
           const changedFiles = await listWorktreeChangedFiles(initialTask.worktreePath, initialTask.baseCommit);
+          if (worker.stopReason) return;
           const fileListText = changedFiles.length > 0
             ? changedFiles.slice(0, 5).map(file => `\`${file}\``).join("、") + (changedFiles.length > 5 ? ` 等 ${changedFiles.length} 个文件` : "")
             : "";
@@ -299,110 +313,148 @@ export function createPersonalOrchestrator(options: {
             ],
             createdAt: new Date().toISOString(),
           };
-          const updated = options.store.updateTask(initialTask.id, {
+          outcome = { patch: {
             status: "waiting_confirm",
             pendingConfirm: confirm,
             resultSummary: storedSummary.slice(0, 1600),
             outputRef: lastOutputRef ?? changedFiles[0] ?? null,
-          });
-          options.onChanged?.();
-          if (updated) {
-            options.onEvent?.({
-              kind: "waiting_confirm",
-              task: updated,
-              message: `${summary}\n\n${confirm.prompt}`,
-            });
-          }
+          }, kind: "waiting_confirm", message: `${summary}\n\n${confirm.prompt}` };
           return;
         }
-        await cleanupTaskWorktree({
-          workspaceRoot: initialTask.workspaceRoot,
-          worktreePath: initialTask.worktreePath,
-          worktreeBranch: initialTask.worktreeBranch,
-        });
       }
 
       const summary = capturedSummary.slice(0, 1200) || `已完成「${initialTask.title}」。`;
-      const done = options.store.updateTask(initialTask.id, {
+      const outputName = lastOutputRef ? basename(lastOutputRef) : "";
+      const fileHint = outputName && !summary.includes(outputName) ? `（[${outputName}](${outputName})）` : "";
+      outcome = { patch: {
         status: "completed",
         pendingConfirm: null,
         resultSummary: summary,
         outputRef: lastOutputRef ?? null,
-      });
-      options.onChanged?.();
-      if (done) {
-        const outputName = done.outputRef ? basename(done.outputRef) : "";
-        const fileHint = outputName && !summary.includes(outputName) ? `（[${outputName}](${outputName})）` : "";
-        options.onEvent?.({
-          kind: "completed",
-          task: done,
-          message: `${summary}${fileHint}`,
-        });
-      }
+      }, kind: "completed", message: `${summary}${fileHint}` };
     } catch (error) {
-      if (worker.aborted || closed) return;
+      if (worker.stopReason) return;
       const reason = error instanceof Error ? error.message : String(error);
-      const failed = options.store.updateTask(initialTask.id, {
+      outcome = { patch: {
         status: "failed",
         pendingConfirm: null,
         resultSummary: reason.slice(0, 400),
-      });
-      options.onChanged?.();
-      if (failed) {
-        options.onEvent?.({
-          kind: "failed",
-          task: failed,
-          message: `后台处理「${failed.title}」时遇到一点问题：${reason.slice(0, 160)}`,
-        });
-      }
+      }, kind: "failed", message: `后台处理「${initialTask.title}」时遇到一点问题：${reason.slice(0, 160)}` };
     } finally {
-      active.delete(initialTask.id);
-      if (runtime) await runtime.close().catch(() => undefined);
+      // Hold the slot and schedule ownership through execution, persistence and
+      // workspace cleanup. A cancellation request is not proof of termination.
+      worker.finishing = true;
+      try {
+        if (runtime) await runtime.close();
+        if (worker.stopReason === "cancelled" || (!worker.stopReason && outcome?.kind === "completed")) {
+          await cleanupTaskWorktree(initialTask);
+          if (outcome) outcome.patch = { ...outcome.patch, worktreePath: null, worktreeBranch: null };
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        outcome = { patch: { status: "failed", pendingConfirm: null, resultSummary: reason.slice(0, 400) }, kind: "failed", message: `后台任务收尾失败：${reason.slice(0, 160)}` };
+        // Preserve the workspace if disposing resources failed.
+        worker.stopReason = undefined;
+      }
+      try {
+        if (worker.stopReason) {
+          const reason = worker.stopReason;
+          const stopped = options.store.updateTask(initialTask.id, {
+            status: reason === "stalled" ? "failed" : reason,
+            pendingConfirm: null,
+            ...(reason === "cancelled" ? { worktreePath: null, worktreeBranch: null } : {}),
+            ...(reason === "stalled" ? { resultSummary: "后台任务长时间无响应，已自动停止。" } : {}),
+          });
+          options.onChanged?.();
+          if (stopped && reason !== "interrupted") options.onEvent?.({
+            kind: reason,
+            task: stopped,
+            message: reason === "cancelled" ? `已停止后台任务「${stopped.title}」。` : `「${stopped.title}」在后台卡住了，我已经帮它停掉了，需要的话可以再让我重跑一次。`,
+          });
+        } else if (outcome) {
+          const updated = options.store.updateTask(initialTask.id, outcome.patch);
+          options.onChanged?.();
+          if (updated) options.onEvent?.({ kind: outcome.kind, task: updated, message: outcome.message });
+        }
+      } finally {
+        active.delete(initialTask.id);
+      }
     }
   }
 
+  async function dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord> {
+    if (closed) throw new Error("ORCHESTRATOR_CLOSED");
+    const resolved = await options.resolveBaseConfig(input.projectId);
+    if (closed) throw new Error("ORCHESTRATOR_CLOSED");
+    const id = input.taskId ?? randomUUID();
+    const shortId = makeShortId();
+    const allocation = await allocateTaskWorkspace({
+      kind: input.kind,
+      workspaceRoot: resolved.config.workspaceRoot,
+      projectId: resolved.projectId,
+      shortId,
+      worktreeBaseDir: options.worktreeBaseDir,
+    });
+    if (closed) {
+      await cleanupTaskWorktree({ workspaceRoot: resolved.config.workspaceRoot, ...allocation });
+      throw new Error("ORCHESTRATOR_CLOSED");
+    }
+    const now = new Date().toISOString();
+    const record = options.store.createTask({
+      id,
+      shortId,
+      title: input.title.trim().slice(0, 120),
+      goal: input.goal.trim().slice(0, 8000),
+      kind: input.kind,
+      projectId: resolved.projectId,
+      workspaceRoot: resolved.config.workspaceRoot,
+      isolationMode: allocation.isolationMode,
+      ...(allocation.worktreePath ? { worktreePath: allocation.worktreePath } : {}),
+      ...(allocation.worktreeBranch ? { worktreeBranch: allocation.worktreeBranch } : {}),
+      ...(allocation.baseCommit ? { baseCommit: allocation.baseCommit } : {}),
+      workerSessionId: randomUUID(),
+      status: "queued",
+      lastActivityAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    queue.push(record.id);
+    options.onChanged?.();
+    pumpQueue();
+    return options.store.getTask(record.id) ?? record;
+  }
+
+  async function cancelTask(task: PersonalTaskRecord): Promise<{ ok: boolean; status?: string }> {
+    const queuedIdx = queue.indexOf(task.id);
+    if (queuedIdx >= 0) queue.splice(queuedIdx, 1);
+    const worker = active.get(task.id);
+    if (worker) {
+      stopWorker(worker, "cancelled");
+      await worker.run;
+      const status = options.store.getTask(task.id)?.status;
+      return { ok: status === "cancelled", status };
+    }
+    await cleanupTaskWorktree(task);
+    const cancelled = options.store.updateTask(task.id, {
+      status: "cancelled", pendingConfirm: null, worktreePath: null, worktreeBranch: null,
+    });
+    options.onChanged?.();
+    if (cancelled) options.onEvent?.({ kind: "cancelled", task: cancelled, message: `已停止后台任务「${cancelled.title}」。` });
+    return { ok: true, status: "cancelled" };
+  }
+
   return {
-    async dispatchTask(input) {
-      const resolved = await options.resolveBaseConfig(input.projectId);
-      const id = input.taskId ?? randomUUID();
-      const shortId = makeShortId();
-      const allocation = await allocateTaskWorkspace({
-        kind: input.kind,
-        workspaceRoot: resolved.config.workspaceRoot,
-        projectId: resolved.projectId,
-        shortId,
-        worktreeBaseDir: options.worktreeBaseDir,
-      });
-      const now = new Date().toISOString();
-      const record = options.store.createTask({
-        id,
-        shortId,
-        title: input.title.trim().slice(0, 120),
-        goal: input.goal.trim().slice(0, 8000),
-        kind: input.kind,
-        projectId: resolved.projectId,
-        workspaceRoot: resolved.config.workspaceRoot,
-        isolationMode: allocation.isolationMode,
-        ...(allocation.worktreePath ? { worktreePath: allocation.worktreePath } : {}),
-        ...(allocation.worktreeBranch ? { worktreeBranch: allocation.worktreeBranch } : {}),
-        ...(allocation.baseCommit ? { baseCommit: allocation.baseCommit } : {}),
-        workerSessionId: randomUUID(),
-        status: "queued",
-        lastActivityAt: now,
-        createdAt: now,
-        updatedAt: now,
-      });
-      queue.push(record.id);
-      options.onChanged?.();
-      pumpQueue();
-      return options.store.getTask(record.id) ?? record;
+    dispatchTask(input) {
+      const pending = dispatchTask(input).finally(() => { dispatches.delete(pending); });
+      dispatches.add(pending);
+      return pending;
     },
 
     async steerTask(taskId, instruction) {
       const task = options.store.getTask(taskId);
       if (!task) return { ok: false };
       const worker = active.get(task.id);
-      if (!worker?.runtime?.steer) return { ok: false, status: task.status };
+      if (closed || worker?.stopReason || worker?.finishing || !worker?.runtime?.steer) return { ok: false, status: task.status };
       const steered = await worker.runtime.steer(instruction);
       if (steered) worker.lastActivityAt = Date.now();
       return { ok: steered, status: task.status };
@@ -411,37 +463,18 @@ export function createPersonalOrchestrator(options: {
     async cancelTask(taskId) {
       const task = options.store.getTask(taskId);
       if (!task) return { ok: false };
-      const queuedIdx = queue.indexOf(task.id);
-      if (queuedIdx >= 0) queue.splice(queuedIdx, 1);
-      const worker = active.get(task.id);
-      if (worker) {
-        worker.aborted = true;
-        worker.pendingApprovalResolve?.(false);
-        worker.runtime?.cancel();
-      }
-      if (task.worktreePath || task.worktreeBranch) {
-        await cleanupTaskWorktree({
-          workspaceRoot: task.workspaceRoot,
-          worktreePath: task.worktreePath,
-          worktreeBranch: task.worktreeBranch,
-        });
-      }
-      const cancelled = options.store.updateTask(task.id, {
-        status: "cancelled",
-        pendingConfirm: null,
-        worktreePath: null,
-        worktreeBranch: null,
-      });
-      options.onChanged?.();
-      if (cancelled) {
-        options.onEvent?.({ kind: "cancelled", task: cancelled, message: `已停止后台任务「${cancelled.title}」。` });
-      }
-      return { ok: true, status: "cancelled" };
+      const pending = cancellations.get(task.id);
+      if (pending) return pending;
+      if (task.status === "cancelled") return { ok: true, status: task.status };
+      if (closed || !["queued", "running", "waiting_confirm"].includes(task.status)) return { ok: false, status: task.status };
+      const cancellation = cancelTask(task).finally(() => { cancellations.delete(task.id); });
+      cancellations.set(task.id, cancellation);
+      return cancellation;
     },
 
     async resolveConfirm(taskId, confirmId, choice) {
       const task = options.store.getTask(taskId);
-      if (!task || !task.pendingConfirm || task.pendingConfirm.id !== confirmId) {
+      if (closed || !task || cancellations.has(task.id) || active.get(task.id)?.stopReason || !task.pendingConfirm || task.pendingConfirm.id !== confirmId) {
         return { ok: false, replyText: "这个确认已经过期了。" };
       }
 
@@ -539,19 +572,26 @@ export function createPersonalOrchestrator(options: {
     },
 
     hasActiveWork() {
-      return active.size > 0 || queue.length > 0;
+      return active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0;
     },
 
-    async close() {
+    close() {
+      if (closing) return closing;
       closed = true;
       clearInterval(watchdog);
+      for (const taskId of queue) {
+        options.store.updateTask(taskId, { status: "interrupted", pendingConfirm: null });
+      }
       queue.length = 0;
       for (const worker of active.values()) {
-        worker.aborted = true;
-        worker.pendingApprovalResolve?.(false);
-        worker.runtime?.cancel();
+        stopWorker(worker, "interrupted");
       }
-      await Promise.allSettled([...inFlightRuns]);
+      closing = (async () => {
+        await Promise.allSettled([...dispatches]);
+        await Promise.allSettled([...inFlightRuns, ...cancellations.values()]);
+        options.onChanged?.();
+      })();
+      return closing;
     },
   };
 }

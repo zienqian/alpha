@@ -1,6 +1,36 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，后台定时任务可靠性
+## 当前轮次：2026-12-10，后台 worker 停止与资源回收
+
+- 工作目录：`C:/Users/ziyang/project/alpha`，基线 `b6c7c4e`。
+- 初始检查：主仓库已跟踪文件干净；T3 仅本轮运行，无其他同项目活动任务；祖先和仓库内未发现适用的 AGENTS.md。按用户指定位置直接修改主仓库，未使用落后于 main 的 T3 worktree。保留六份未跟踪 HTML 原型。
+- 状态：实现与验证完成，可接续下一轮。本轮范围为 orchestrator、生命周期测试和两份记录及服务说明。
+
+### 实际改动
+
+- 统一取消、watchdog 超时和关闭的停止原因，等待执行、runtime 关闭和工作区清理后再保存终态及通知；收尾期间保留并发槽与定时计划运行锁。原实现会提前通知失败/取消、提前释放并发槽，并可能删除仍被工具使用的 worktree。
+- 在配置读取与 runtime 初始化的异步边界检查停止请求，已取消任务不再调用模型。并发取消合并为同一次操作；排队取消不会启动 worker；已完成/失败结果不被取消覆盖。
+- 派发配置读取和 worktree 分配纳入活动工作与关闭等待，关闭后拒绝新派发，清理尚未归属任务的 worktree；队列和运行任务保存为 interrupted。关闭也等待取消清理，避免数据库先关。
+- 模型运行返回 failed/limited/cancelled 不再误报成功；runtime close 失败则保留工作区、返回失败。修复审批通知同步触发取消时漏掉取消信号的窗口。
+- 新增可注入的 worker runtime 工厂用于确定性控制异步阶段，无运行时依赖变化；更新服务说明。
+
+### 验证
+
+- 先对原实现运行 7 项回归，7 项均失败；修复后通过。最终生命周期文件 **16 pass / 0 fail，79 assertions，3.37 秒**。
+- 覆盖初始化取消、并发取消、实际 Git worktree 清理顺序、并发槽、watchdog 与真实 scheduler 的运行锁、关闭及队列、在途 worktree 分配补偿清理、失败返回值、持久化关闭失败、审批通知时取消。
+- 真实执行集成：离线模型调用 `run_command` 启动常驻 Bun 子进程；取消返回后以 PID 检查确认进程已退出，且不再请求下一轮模型。这是可靠性验证，不是性能提升测量。
+- `NX_DAEMON=false NX_TUI=false bun --bun run nx run-many -t build,typecheck,lint -p @alpha/alphacode-app-server --skip-nx-cache --output-style=static` 通过（11 个任务）。既有 55 个 lint warning；首次检查发现新增测试的 5 个 lint 错误，全部修复。最终新增测试类型检查、两个变更 TS 文件 lint 均退出 0，无警告。
+- `bun test ./apps/alphacode-app-server/test --timeout 30000`：**260 pass / 0 fail，47 文件，2378 assertions，176.88 秒**。包含全部 16 项新增回归、真实 30 秒调度集成、个人任务合并和 Teams 端到端流程。日志：`.nx/autonomous-worker-tests.log`、`.nx/autonomous-worker-checks.log`。`git diff --check` 通过。
+
+### 边界、回退与下一轮
+
+- 无 schema 迁移、新依赖或外部发布；按本轮本地提交 `fix(personal): drain workers before releasing task ownership` 整体 `git revert <commit>` 可回退。README 记录了取消仍会删除临时工作区，超时/关闭保留工作区的既有语义。
+- 若底层执行或初始化完全不响应取消，操作继续等待并保留资源占用，不假报停止成功；没有额外实现强制杀死服务进程或新的超时策略。
+- **P1（下一轮）**：worktree 结项事务一致性。`resolveConfirm` 的合并异步操作尚未纳入关闭追踪；合并请求与重复确认/取消之间需要串行化，避免同一工作区交叉合并和删除。先写回归，再决定实现边界。
+- **P1（后续）**：cron 日期边界与频率策略。`scheduler.ts` 仍有 366 天搜索上限，cron 没有自然间隔的 5 分钟下限；稀疏日期可能找不到未来运行时间。应明确语义并补日期测试。
+- **P2**：按可重复测量检查 SSE 全量快照和会话搜索规模成本，再决定性能改造。
+
+## 上一轮：2026-12-10，后台定时任务可靠性
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `2259179`。
 - 状态：已完成实现及验证，可继续下一轮。修改范围为 `personal/scheduler.ts`、`personal/orchestrator.ts`、`personal/router.ts`、`server/server.ts`、服务说明与相关测试。

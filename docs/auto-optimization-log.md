@@ -791,3 +791,13 @@ Records each scheduled optimization pass so subsequent runs avoid duplication an
 - **验证**：先复现 6 项失败回归；服务端完整测试 241/241 通过（173.75 秒），最终新增生命周期测试 12/12 通过；Nx build/typecheck/lint 11 个任务通过，无新增 lint 警告。真实默认 30 秒定时器验证无 HTTP 保活仍自动执行，暂停后正常空闲退出。
 - **续接与优先级**：详见 [自主迭代记录](autonomous-iteration.md)。下一轮优先验证取消/watchdog 后底层 worker 实际退出与后续派发之间的并发边界，再处理 cron 频率和稀疏日期规则。
 - **交付**：本地修改与提交，无推送/发布；保留已有 HTML 原型。无 schema 迁移，按本轮提交整体 revert 可回退。
+
+---
+
+## 2026-12-10 — 自主深度迭代：后台 worker 停止、回收与派发一致性
+
+- **接续问题**：上一轮 P1。取消在执行退出前清理 worktree，初始化取消后仍可能发送模型请求；watchdog 提前释放计划锁；正常完成在 runtime 关闭前释放并发槽；关闭遗漏在途派发/取消与队列状态。
+- **实现**：统一停止原因，等待 send/close/清理后发布终态；异步初始化检查停止；并发取消去重、保护既有终态；关闭拒绝新工作、等待在途分配与清理、撤销未归属 worktree、保存 interrupted 队列。处理 runtime 非成功返回和 close 失败，避免误报成功；修复审批通知触发取消的竞争窗口。
+- **验证**：原实现 7 项回归全部复现失败；最终新增 16 项全部通过，包括真实 Git worktree 与真实 shell 子进程退出验证。服务端完整测试 **260/260，2378 assertions，176.88 秒**；Nx build/typecheck/lint **11 个任务成功**，既有 55 个 lint warning，变更文件单独 lint 无警告。
+- **边界**：不引入数据库迁移或新依赖；不提前强制释放不响应取消的执行。显式取消沿用删除临时分支语义，超时/关闭保留工作区。仅本地提交，未推送或发布，保留六份 HTML 原型。
+- **下一轮**：先处理 worktree 合并确认与取消、关闭的串行化，再处理 cron 稀疏日期与频率策略；详情和回退方式见 [自主迭代记录](autonomous-iteration.md)。
