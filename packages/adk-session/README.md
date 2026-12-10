@@ -105,6 +105,10 @@ bun run --filter @alpha/adk-session example --sqlite
 
 显式真实模型验证：`bun apps/example-agent/integration/session-live.js`（默认读取 `~/.alphacode/config.yaml`，也支持 `--config <path>`）。它使用临时 SQLite，验证工具结果、关闭重开后的历史与重复请求去重，不在默认离线测试里执行。
 
+SQLite 列表只查询分页元数据，并在单个 Store 内缓存最多 1,024 条已校验摘要（不缓存历史正文）。首次读取及缓存未命中时仍完整校验归档；重复列表无需解析历史。成功的本地 CAS 使对应摘要失效，其他连接或进程提交通过 `PRAGMA data_version` 使整个摘要缓存失效，关闭 Store 时释放缓存；分页元数据和按需正文读取位于同一个只读事务。`read()` 始终读取并校验完整归档。旧数据库无需迁移，原游标和列表排序保持兼容。
+
+规模基准：在仓库根运行 `bun packages/adk-session/bench/list.js`。它只使用临时数据库，创建 300 个会话、约 54 MB 的合法归档，重开 Store 后分别输出首次分页扫描与 9 次重复扫描的计时。缓存收益主要适用于归档稳定期间的重复列表；首次加载、超过容量的扫描及外部持续写入仍需解码正文。全局搜索的正文匹配阶段不受此缓存加速，不能将列表数据解释为完整搜索耗时。
+
 [S2 Spec](../../docs/adk-session-s2-spec.md) · [S2 示例](../../docs/adk-session-example-s2.ts) · [S2 验收](../../docs/adk-session-s2-validation.md) · [Coding Agent 设计](../../docs/coding-agent-design-c1.html)
 
 S1 文档为历史设计；S2 移除了 createAgent 配置、session.prompt / abort 和 Session 转发 Agent 事件，使用方需迁移调用，不需要迁移 formatVersion=1 数据。

@@ -1,6 +1,15 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，Teams 恢复证据、在线对账与失败重试入口
+## 当前轮次：2026-12-10，会话列表规模优化
+
+- 状态：**实现与验证完成，本轮结项。** 初查主仓库 b83b540 时上一轮仍验证 Teams，因此本轮只修改独立的 `packages/adk-session`，待上一轮提交 661d7b6 并结束后更新本记录。保留既有 `teams.test.ts` 未提交修改与六份 HTML 原型；未使用落后的 T3 worktree。未找到适用 AGENTS.md。
+- 问题与改动：侧栏与搜索前置列表每次都解码/复制/校验完整归档。新增最多 1,024 条的摘要缓存，仅缓存标题、状态、时间和 revision；按需读取正文，成功本地写入精确失效，外部提交整体失效，关闭释放。同一只读事务保证分页元数据和正文一致；保持旧数据库、原游标、read 校验与公开 API。
+- 测量：Bun 1.4.4 / Windows，300 会话、53,946,190 bytes，9 次重复全列表扫描中位数从 **169.75 ms 到 0.99 ms**。本地更新后 1.24 ms，外部连接更新失效后 141.00 ms。仅列表阶段收益，不宣称完整搜索或冷启动改善。可运行 `bun packages/adk-session/bench/list.js` 复现。
+- 验证：新增 7 项回归；最终 Session 包 **61 pass / 0 fail**（含旧 SQLite 夹具与跨进程测试）；服务端列表/项目/管理/搜索 **14 pass / 0 fail，117 assertions**；Nx build/typecheck/lint/test 成功。中途共享分页提取引入的 memory cursor 错误已修复，最终无本轮失败。
+- 边界与回退：无 schema/依赖变更，无推送/发布/真实库操作；外部频繁提交或超容量扫描会重新解码。按本轮提交 `perf(session): cache bounded SQLite list summaries` 整体 revert 可回退。详细测量、日志、并发边界及复现见 [会话列表迭代记录](session-list-iteration.md)。
+- 下一轮优先：P1 修复上一轮已确认的 Web 验证基线 19 项失败；P1 Teams 成员履历/culture 幂等补记；P2 完整搜索正文扫描和 SSE 规模测量。列表优化已完成，不要重复实现。
+
+## 上一轮：2026-12-10，Teams 恢复证据、在线对账与失败重试入口
 
 - 工作目录：`C:/Users/ziyang/project/alpha`，基线 `b83b540`。初查上一轮仍全量验证，先只改 Web；收到其提交完成消息后才接续后端与本记录。祖先及仓库未找到适用 AGENTS.md，保留六份 HTML 原型，未使用落后的 T3 worktree。
 - 状态：**实现与验证完成，本轮结项。**

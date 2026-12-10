@@ -1,9 +1,13 @@
 import { Database } from 'bun:sqlite';
 import type { SessionSnapshot, SessionStore } from '../contracts';
-import { snapshot, validateKey } from '../internal/codec';
+import { snapshot, summary, validateKey } from '../internal/codec';
 import { Failure, ensure, safe } from '../internal/errors';
 import { integer, keys, record, text } from '../internal/json';
-import { listOptions, page } from '../internal/pagination';
+import { listOptions, summaryPage, type SummaryRow } from '../internal/pagination';
+
+// Retain only validated summaries, never archive bodies. Titles are bounded by
+// the codec (4 KiB), so idle stores cannot retain unbounded conversation history.
+const maxCachedSummaries = 1024;
 
 const schema = `CREATE TABLE sessions (
   namespace TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -41,6 +45,10 @@ export async function createSqliteSessionStore(options: { readonly filename: str
     const insert = connection.query('INSERT INTO sessions(namespace,id,revision,created_at,updated_at,body) VALUES(?,?,0,?,?,?)');
     const update = connection.query('UPDATE sessions SET revision=revision+1,body=?,updated_at=? WHERE namespace=? AND id=? AND revision=? AND deleted=0');
     const remove = connection.query('UPDATE sessions SET revision=revision+1,deleted=1,body=NULL WHERE namespace=? AND id=? AND revision=? AND deleted=0');
+    const dataVersion = connection.query('PRAGMA data_version');
+    const summaries = new Map<string, SummaryRow>();
+    let cachedDataVersion: unknown;
+    const cacheKey = (namespace: string, id: string) => JSON.stringify([namespace, id]);
     let closed = false, closePromise: Promise<void> | undefined;
     const guard = () => ensure(!closed, 'STORE_CLOSED');
     function decode(row: unknown): SessionSnapshot {
@@ -65,10 +73,31 @@ export async function createSqliteSessionStore(options: { readonly filename: str
       async list(namespace, options) {
         try {
           guard(); const { after, limit } = listOptions(namespace, options);
-          const query = connection.query('SELECT id,revision,body FROM sessions WHERE namespace=? AND deleted=0' +
+          const query = connection.query('SELECT id,revision,created_at FROM sessions WHERE namespace=? AND deleted=0' +
             (after ? ' AND (created_at < ? OR (created_at = ? AND id < ? COLLATE BINARY))' : '') + ' ORDER BY created_at DESC,id DESC LIMIT ?');
-          const rows = after ? query.all(namespace, after.createdAt, after.createdAt, after.id, limit + 1) : query.all(namespace, limit + 1);
-          return page(namespace, rows.map(decode), options);
+          // A read transaction pins metadata, body reads and data_version to one
+          // SQLite snapshot. External commits invalidate even same-revision raw
+          // edits; local CAS invalidates its key only after a successful commit.
+          return connection.transaction(() => {
+            const rows = (after ? query.all(namespace, after.createdAt, after.createdAt, after.id, limit + 1) : query.all(namespace, limit + 1)) as { id: string; revision: number; created_at: string }[];
+            const version = dataVersion.values()[0]?.[0];
+            if (version !== cachedDataVersion) { summaries.clear(); cachedDataVersion = version; }
+            return summaryPage(namespace, rows.map(row => {
+              const key = cacheKey(namespace, row.id);
+              let cached = summaries.get(key);
+              if (!cached || cached.value.revision !== row.revision || cached.createdAt !== row.created_at) {
+                const saved = decode(get.get(namespace, row.id));
+                cached = { createdAt: saved.data.createdAt, value: summary(saved) };
+              }
+              summaries.delete(key);
+              summaries.set(key, cached);
+              if (summaries.size > maxCachedSummaries) {
+                const oldest = summaries.keys().next().value;
+                if (oldest !== undefined) summaries.delete(oldest);
+              }
+              return cached;
+            }), options);
+          })();
         } catch (e) { throw safe(e); }
       },
       async compareAndSet(key, expectedRevision, next) {
@@ -76,12 +105,14 @@ export async function createSqliteSessionStore(options: { readonly filename: str
           guard(); validateKey(key); ensure(integer(expectedRevision) && expectedRevision < Number.MAX_SAFE_INTEGER, 'SESSION_INPUT_INVALID');
           const value = next === null ? null : snapshot({ revision: expectedRevision + 1, data: next }, key.id);
           const result = connection.transaction(() => value ? update.run(JSON.stringify(value.data), value.data.updatedAt, key.namespace, key.id, expectedRevision) : remove.run(key.namespace, key.id, expectedRevision)).immediate();
+          if (result.changes === 1) summaries.delete(cacheKey(key.namespace, key.id));
           return Object.freeze(result.changes === 1 ? { applied: true, revision: expectedRevision + 1 } : { applied: false });
         } catch (e) { throw safe(e); }
       },
       close() {
         if (!closePromise) {
           closed = true;
+          summaries.clear();
           closePromise = Promise.resolve().then(() => { try { connection.close(); } catch (e) { throw safe(e); } });
         }
         return closePromise;
