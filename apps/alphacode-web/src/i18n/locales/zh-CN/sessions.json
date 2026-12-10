@@ -284,6 +284,8 @@
       "skills": "打开技能市场与管理",
       "hooks": "查看已配置的生命周期钩子与会话执行记录",
       "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
+      "mcp": "查看已连接的 MCP 服务与发现的工具",
+      "mcpArg": "[tools]",
       "cost": "查看本会话预估费用、Token 明细与缓存节省",
       "permissions": "查看或管理权限 allow/ask/deny 规则",
       "permissionsHint": "[allow|ask|deny|test|clear]",

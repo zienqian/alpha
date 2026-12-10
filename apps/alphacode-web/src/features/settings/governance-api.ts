@@ -141,6 +141,79 @@ export interface InstructionsSettingsView {
   };
 }
 
+export interface McpServerView {
+  name: string;
+  transport: "stdio" | "http";
+  scope: "user" | "project";
+  sourcePath: string;
+  disabled: boolean;
+  trusted: boolean;
+  timeoutMs?: number;
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  envKeys?: string[];
+  url?: string;
+  headerKeys?: string[];
+}
+
+export interface McpSourceView {
+  scope: "user" | "project";
+  path: string;
+  exists: boolean;
+  trusted: boolean;
+  loaded: number;
+}
+
+export interface McpDiagnosticView {
+  severity: "warning" | "error";
+  code: string;
+  path: string;
+  server?: string;
+  detail?: string;
+}
+
+export interface McpSettingsView {
+  userConfigPath: string;
+  projectId?: string;
+  projects: GovernanceProjectSummary[];
+  servers: McpServerView[];
+  sources: McpSourceView[];
+  diagnostics: McpDiagnosticView[];
+}
+
+export interface McpDiscoveredToolView {
+  name: string;
+  qualifiedName: string;
+  serverName: string;
+  description: string;
+  annotations?: {
+    title?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+  };
+}
+
+export interface McpTestStatusView {
+  name: string;
+  transport: "stdio" | "http";
+  scope: "user" | "project";
+  sourcePath: string;
+  disabled: boolean;
+  status: "connected" | "disabled" | "error" | "untrusted";
+  tools: McpDiscoveredToolView[];
+  serverInfo?: { name?: string; version?: string };
+  protocolVersion?: string;
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface McpTestResponse {
+  status: McpTestStatusView;
+}
+
 async function requestJson<T>(
   path: string,
   signal: AbortSignal,
@@ -177,6 +250,9 @@ export const hooksSettingsQueryKey = (projectId?: string) =>
 
 export const instructionsSettingsQueryKey = (projectId?: string) =>
   ["settings", "instructions", projectId ?? ""] as const;
+
+export const mcpSettingsQueryKey = (projectId?: string) =>
+  ["settings", "mcp", projectId ?? ""] as const;
 
 export function getPermissionsSettings(
   signal: AbortSignal,
@@ -237,4 +313,24 @@ export function getInstructionsSettings(
 ): Promise<InstructionsSettingsView> {
   const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
   return requestJson<InstructionsSettingsView>(`/api/settings/instructions${query}`, signal);
+}
+
+export function getMcpSettings(
+  signal: AbortSignal,
+  projectId?: string,
+): Promise<McpSettingsView> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return requestJson<McpSettingsView>(`/api/settings/mcp${query}`, signal);
+}
+
+export function testMcpServerConnection(input: {
+  serverName: string;
+  projectId?: string;
+}): Promise<McpTestResponse> {
+  return requestJson<McpTestResponse>(
+    "/api/settings/mcp/test",
+    AbortSignal.timeout(20_000),
+    input,
+    "POST",
+  );
 }

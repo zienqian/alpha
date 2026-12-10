@@ -11,6 +11,7 @@ import {
   GitFork,
   Hammer,
   Minimize2,
+  Plug,
   Plus,
   Settings,
   ShieldCheck,
@@ -42,6 +43,7 @@ export type SlashPaletteAction =
   | { kind: "memory" }
   | { kind: "hooks" }
   | { kind: "instructions" }
+  | { kind: "mcp" }
   | { kind: "cost" }
   | { kind: "permissions" }
   | { kind: "insert"; text: string }
@@ -241,6 +243,16 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         action: { kind: "instructions" },
       },
       {
+        id: "cmd:mcp",
+        group: "command",
+        name: "mcp",
+        description: t("sessions:slash.commands.mcp"),
+        argumentHint: t("sessions:slash.commands.mcpArg"),
+        disabled: options.busy || !options.canSendCommand,
+        tabFill: "/mcp ",
+        action: { kind: "mcp" },
+      },
+      {
         id: "cmd:cost",
         group: "command",
         name: "cost",
@@ -437,6 +449,7 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "review": return <FileCode2 className={iconClass} aria-hidden="true" />;
     case "init":
     case "instructions": return <FileText className={iconClass} aria-hidden="true" />;
+    case "mcp": return <Plug className={iconClass} aria-hidden="true" />;
     case "cost": return <Coins className={iconClass} aria-hidden="true" />;
     case "compact": return <Minimize2 className={iconClass} aria-hidden="true" />;
     case "new": return <Plus className={iconClass} aria-hidden="true" />;

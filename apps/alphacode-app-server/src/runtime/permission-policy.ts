@@ -76,6 +76,9 @@ export function evaluatePermissionPolicy(
 
   if (interactionMode === "plan") {
     if (action.kind === "read") return { decision: "allow", source: "plan" };
+    if (action.kind === "custom" && action.call.name.startsWith("mcp__") && action.call.effect === "read") {
+      return { decision: "allow", source: "plan" };
+    }
     if (action.kind === "command" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
       return { decision: "allow", source: "plan" };
     }
@@ -104,7 +107,15 @@ export function evaluatePermissionPolicy(
   }
 
   if (mode === "full") return { decision: "allow", source: "mode" };
-  if (action.kind === "custom") return { decision: "deny", source: "mode" };
+  if (action.kind === "custom") {
+    if (action.call.name.startsWith("mcp__")) {
+      if (mode === "auto" && action.call.effect === "read") {
+        return { decision: "allow", source: "mode" };
+      }
+      return { decision: "ask", source: "mode" };
+    }
+    return { decision: "deny", source: "mode" };
+  }
   if (action.kind !== "command") return { decision: "allow", source: "mode" };
   if (mode === "auto" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
     return { decision: "allow", source: "mode" };

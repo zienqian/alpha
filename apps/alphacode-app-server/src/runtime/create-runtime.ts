@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
+import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionPlan, SessionUsage } from "../chat/contracts";
@@ -39,6 +39,7 @@ import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSett
 import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
 import { formatInstructionsStatus, inspectGlobalInstructions } from "./instructions";
+import { formatMcpStatus, loadRuntimeMcpConfig } from "./mcp";
 import { parseInput, encodeAttachmentInput } from "../input";
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
@@ -242,6 +243,8 @@ export async function createRuntime(config: AppConfig, options: {
   let titleSaving: Promise<void> | undefined;
   let loadedSkills: LoadSkillsResult = { skills: [], diagnostics: [] };
   let loadedHooks: LoadHooksResult = { hooks: [], diagnostics: [], sources: [] };
+  let loadedMcpConfig: McpConfigLoadResult = { servers: [], untrustedServers: [], sources: [], diagnostics: [] };
+  let mcpSession: McpSessionManager<undefined> | undefined;
   let instructionsSnapshot: ProjectInstructionsSnapshot | undefined;
   let loadedPermissions: LoadedPermissionRules = {
     user: defaultPermissionsSettings,
@@ -366,6 +369,7 @@ export async function createRuntime(config: AppConfig, options: {
     } : undefined);
     loadedHooks = await loadRuntimeHooks(config, cwd);
     loadedPermissions = await loadRuntimePermissionRules(config, cwd);
+    loadedMcpConfig = await loadRuntimeMcpConfig(config, cwd);
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
@@ -450,6 +454,12 @@ export async function createRuntime(config: AppConfig, options: {
             : {}),
         });
       }
+      if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
+        mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
+          cwd,
+          untrustedServers: loadedMcpConfig.untrustedServers,
+        });
+      }
       agent = await createCodingAgent({
         // The first model call happens after the Session plugin has persisted
         // admission. Title generation must not run for rejected/local prompts.
@@ -459,6 +469,7 @@ export async function createRuntime(config: AppConfig, options: {
           onStreamStart: () => startTitle(model),
         }), cwd,
         skills: loadedSkills.skills,
+        ...(mcpSession && mcpSession.tools.length > 0 ? { extraTools: mcpSession.tools } : {}),
         projectInstructions: {
           onSnapshot: snapshot => {
             instructionsSnapshot = snapshot;
@@ -580,7 +591,9 @@ export async function createRuntime(config: AppConfig, options: {
           try {
             const suggestedRule = action.preview.type === "command"
               ? suggestCommandApprovalRule(action.preview.command)
-              : undefined;
+              : action.call.name.startsWith("mcp__")
+                ? action.call.name
+                : undefined;
             allowed = await approve({
               name: action.call.name,
               assistantId: action.call.assistantId, callId: action.call.callId,
@@ -985,6 +998,32 @@ export async function createRuntime(config: AppConfig, options: {
         }
         if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {
           return { status: "completed", localText: formatHooksStatus(loadedHooks, hookStats) };
+        }
+        if (!hasAttachments && command.kind === "command" && command.name === "mcp") {
+          const arg = command.arguments.trim().toLowerCase();
+          if (arg && arg !== "tools" && arg !== "status") {
+            return {
+              status: "completed",
+              localText: "Usage: /mcp [tools]",
+            };
+          }
+          if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
+            mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
+              cwd,
+              untrustedServers: loadedMcpConfig.untrustedServers,
+              signal: preparation.signal,
+            });
+          }
+          return {
+            status: "completed",
+            localText: formatMcpStatus({
+              statuses: mcpSession?.statuses ?? [],
+              sources: loadedMcpConfig.sources,
+              diagnostics: [...loadedMcpConfig.diagnostics, ...(mcpSession?.diagnostics ?? [])],
+              tools: mcpSession?.toolDefinitions ?? [],
+              showTools: arg === "tools",
+            }),
+          };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "instructions" && !command.arguments.trim()) {
           const snapshot = instructionsSnapshot ?? await inspectProjectInstructions({ cwd });
@@ -1455,6 +1494,8 @@ export async function createRuntime(config: AppConfig, options: {
         subscriptions.clear();
         detachTrace?.();
         await session?.close();
+        await mcpSession?.close().catch(() => undefined);
+        mcpSession = undefined;
         await activeManager.close();
         await activeStore.close();
         contextStore?.close();

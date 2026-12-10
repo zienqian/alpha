@@ -209,4 +209,94 @@ describe("Settings Governance Workbench (Memory sub-toggles, Permission Rules, S
     expect(screen.getByRole("heading", { name: "项目指令与分层规则" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "生命周期钩子" })).toBeNull();
   });
+
+  it("renders MCP servers, shows untrusted badges, and tests live connections in Settings", async () => {
+    apiMock.overrides.set(
+      "/api/settings/mcp",
+      vi.fn(async () => Response.json({
+        userConfigPath: "/home/test/.alphacode/mcp.json",
+        projectId: "proj-1",
+        projects: [{ id: "proj-1", name: "alpha", path: "/repo/alpha", trusted: false }],
+        servers: [
+          {
+            name: "docs",
+            transport: "http",
+            scope: "user",
+            sourcePath: "/home/test/.alphacode/mcp.json",
+            disabled: false,
+            trusted: true,
+            url: "https://mcp.example.com/mcp",
+            headerKeys: ["Authorization"],
+          },
+          {
+            name: "repo-tool",
+            transport: "stdio",
+            scope: "project",
+            sourcePath: "/repo/alpha/.alphacode/mcp.json",
+            disabled: false,
+            trusted: false,
+            command: "node",
+            args: ["server.js"],
+          },
+        ],
+        sources: [
+          { scope: "user", path: "/home/test/.alphacode/mcp.json", exists: true, trusted: true, loaded: 1 },
+          { scope: "project", path: "/repo/alpha/.alphacode/mcp.json", exists: true, trusted: false, loaded: 0 },
+        ],
+        diagnostics: [
+          {
+            severity: "warning",
+            code: "MCP_PROJECT_UNTRUSTED",
+            path: "/repo/alpha/.alphacode/mcp.json",
+            detail: "Skipped 1 project MCP server(s).",
+          },
+        ],
+      })),
+    );
+    const testMock = vi.fn(async () => Response.json({
+      status: {
+        name: "docs",
+        transport: "http",
+        scope: "user",
+        sourcePath: "/home/test/.alphacode/mcp.json",
+        disabled: false,
+        status: "connected",
+        latencyMs: 24,
+        tools: [
+          {
+            name: "search_docs",
+            qualifiedName: "mcp__docs__search_docs",
+            serverName: "docs",
+            description: "Search docs",
+            annotations: { readOnlyHint: true },
+          },
+        ],
+      },
+    }));
+    apiMock.overrides.set("/api/settings/mcp/test", testMock);
+
+    renderApp();
+
+    expect(await screen.findByRole("heading", { name: "MCP 服务" })).toBeTruthy();
+    expect(await screen.findByText("docs")).toBeTruthy();
+    expect(screen.getByText("repo-tool")).toBeTruthy();
+    expect(screen.getByText("请求头：Authorization")).toBeTruthy();
+    expect(screen.getByText(/MCP_PROJECT_UNTRUSTED/)).toBeTruthy();
+
+    // Only the trusted enabled server gets a Test connection button.
+    const testButtons = screen.getAllByRole("button", { name: "测试连接" });
+    expect(testButtons).toHaveLength(1);
+    fireEvent.click(testButtons[0]!);
+
+    await waitFor(() => expect(testMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("search_docs")).toBeTruthy();
+    expect(screen.getByText("只读")).toBeTruthy();
+    expect(screen.getByText("1 个工具 · 24 ms")).toBeTruthy();
+
+    // Settings search filters to MCP section cleanly.
+    const search = screen.getByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: "mcp.json" } });
+    expect(screen.getByRole("heading", { name: "MCP 服务" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "生命周期钩子" })).toBeNull();
+  });
 });

@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { getProviderApiKey, maskApiKey, parseGlobalConfig, type GlobalDefaults } from "@alpha/alphacode-app-server/settings";
 import { loadRuntimeHooks } from "@alpha/alphacode-app-server/hooks";
 import { loadRuntimeInstructionsInfo } from "@alpha/alphacode-app-server/instructions";
+import { loadRuntimeMcpConfig, userMcpConfigPath } from "@alpha/alphacode-app-server/mcp";
 import { parseCliArgs } from "./cli-args";
 import { createI18n, namespaces, type Translate } from "./i18n/instance";
 import type { Locale } from "./i18n/locale";
@@ -237,6 +238,36 @@ export async function runDoctor(options: {
     label: t("cli:doctor.hooksLabel"),
     status: hooksStatus,
     detail: hooksDetail,
+  });
+
+  const mcpResult = await loadRuntimeMcpConfig(
+    { configDirectory: configDir, skills: defaults.skills },
+    workspaceExists ? workspaceRoot : undefined,
+    env,
+  );
+  const mcpStdioCount = mcpResult.servers.filter(s => s.transport === "stdio" && !s.disabled).length;
+  const mcpHttpCount = mcpResult.servers.filter(s => s.transport === "http" && !s.disabled).length;
+  const mcpActiveCount = mcpStdioCount + mcpHttpCount;
+  const firstMcpDiag = mcpResult.diagnostics[0];
+  const mcpStatus: DoctorCheck["status"] = mcpResult.diagnostics.length > 0 ? "warn" : "ok";
+  const mcpDetail = mcpResult.diagnostics.length > 0
+    ? t("cli:doctor.mcpWarning", {
+      count: mcpActiveCount,
+      warnings: mcpResult.diagnostics.length,
+      detail: firstMcpDiag ? `${firstMcpDiag.code}${firstMcpDiag.detail ? ` (${firstMcpDiag.detail})` : ""}` : "",
+    })
+    : mcpResult.servers.length > 0
+      ? t("cli:doctor.mcpConfigured", {
+        count: mcpResult.servers.length,
+        stdio: mcpStdioCount,
+        http: mcpHttpCount,
+      })
+      : t("cli:doctor.mcpNone", { file: userMcpConfigPath(configDir) });
+  checks.push({
+    id: "mcp",
+    label: t("cli:doctor.mcpLabel"),
+    status: mcpStatus,
+    detail: mcpDetail,
   });
 
   const databasePath = env.ALPHACODE_DB !== undefined

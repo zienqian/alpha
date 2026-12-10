@@ -1,7 +1,7 @@
 import type { Shell } from './process/shell';
 import type { SkillMetadata } from './skills/contracts';
 import type { LifecycleHooksOptions } from './hooks/contracts';
-import type { AgentOptions, AppOption, Awaitable, JsonObject, ToolContext, ValidatedCall } from '@alpha/adk/core';
+import type { AgentOptions, AppOption, Awaitable, JsonObject, Tool, ToolContext, ValidatedCall } from '@alpha/adk/core';
 import type { LanguageModel } from '@alpha/provider';
 import type { ArtifactStore, ContextReader, ContextScope } from '@alpha/adk-artifact';
 
@@ -278,6 +278,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly initialPlan?: SessionPlan | null;
   /** Opt-in scoped subagent delegation (`delegate_task` tool with explore/general profiles and depth=1 guard). */
   readonly subagents?: boolean | SubagentOptions;
+  /** Additional custom tools (such as MCP tools) appended alongside the built-in coding tools. */
+  readonly extraTools?: readonly Tool<CodingContext<C>>[];
 };
 export interface FileSnapshot {
   readonly path: string;

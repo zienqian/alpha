@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { getMemorySettings, memorySettingsQueryKey, updateMemorySettings, type MemorySettingsPatch } from "./memory-api";
 import { HooksSettingsSection } from "./hooks-settings";
 import { InstructionsSettingsSection } from "./instructions-settings";
+import { McpSettingsSection } from "./mcp-settings";
 import { PermissionsSettingsSection } from "./permissions-settings";
 import { ProvidersSettingsSection } from "./providers-settings";
 
@@ -110,7 +111,7 @@ export function SettingsPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: "theme" | "language" | "memory" | "providers" | "governance" | "hooks" | "instructions") => {
+  const matches = (field: "theme" | "language" | "memory" | "providers" | "governance" | "hooks" | "instructions" | "mcp") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
@@ -135,6 +136,10 @@ export function SettingsPage() {
         t("settings:instructions.sectionSubtitle", { lng }),
         t("settings:instructions.globalTitle", { lng }),
         "AGENTS.md", "CLAUDE.md", "rules",
+      ] : field === "mcp" ? [
+        t("settings:mcp.sectionTitle", { lng }),
+        t("settings:mcp.sectionSubtitle", { lng }),
+        "MCP", "mcp.json", "stdio", "http",
       ] : field === "memory" ? [
         t("settings:preferences", { lng }),
         t("settings:memory.label", { lng }),
@@ -156,7 +161,8 @@ export function SettingsPage() {
   const showGovernance = matches("governance");
   const showHooks = matches("hooks");
   const showInstructions = matches("instructions");
-  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions);
+  const showMcp = matches("mcp");
+  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions) + Number(showMcp);
 
   async function handleMemoryPatch(patch: MemorySettingsPatch) {
     if (memorySaving) return;
@@ -326,6 +332,8 @@ export function SettingsPage() {
       {showHooks && <HooksSettingsSection />}
 
       {showInstructions && <InstructionsSettingsSection />}
+
+      {showMcp && <McpSettingsSection />}
 
       {resultCount === 0 && <Empty className="mt-8 rounded-2xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
         <EmptyHeader>

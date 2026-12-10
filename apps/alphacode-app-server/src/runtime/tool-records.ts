@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ToolResultMessage } from "@alpha/adk/core";
+import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
 import type { ToolDiffLine, ToolDiffPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
@@ -74,6 +75,7 @@ function buildCreateDiff(content: string, maxLines = 14): ToolDiffPreview {
 
 export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const name = displayText(call.name, 80), args = call.arguments;
+  const mcpParts = parseMcpQualifiedToolName(call.name);
   const command = call.name === "run_command" ? displayText(args.command, 512) : undefined;
   const path = displayText(args.path, 256) || undefined;
   const target = command
@@ -81,6 +83,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
       : call.name === "readSkill" ? displayText(args.name, 64)
       : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
       : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
+      : mcpParts ? `${mcpParts.server}/${mcpParts.tool}`
       : path)
     || name;
   const subagentProfile = call.name === "delegate_task"
@@ -94,7 +97,8 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "search" ? `Search: ${target}`
     : call.name === "list_files" ? `List files: ${path || "."}`
     : call.name === "update_plan" ? "Update task plan"
-    : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}` : `Run tool: ${name}`;
+    : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
+    : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
   const description = displayText(args.description);
   const diff = call.name === "edit_file" && typeof args.oldText === "string" && typeof args.newText === "string"
     ? buildEditDiff(args.oldText, args.newText)
@@ -154,6 +158,10 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     const warning = typeof data.warning === "string" ? data.warning.trim() : "";
     return [summary, warning ? `Note: ${warning}` : ""].filter(Boolean).join("\n\n");
   }
+  if (name.startsWith("mcp__")) {
+    if (typeof data.output === "string") return data.output;
+    if (typeof data.message === "string") return data.message;
+  }
   return JSON.stringify(data, null, 2);
 }
 
@@ -198,7 +206,7 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
       output = reason || code;
     }
   }
-  if (codingTools.has(tool.name) && result.execution === "succeeded") {
+  if ((codingTools.has(tool.name) || tool.name.startsWith("mcp__")) && result.execution === "succeeded") {
     let value: unknown;
     try { value = JSON.parse(result.content); } catch { /* Invalid known-tool results cannot imply success. */ }
     if (!isObject(value) || typeof value.ok !== "boolean") {

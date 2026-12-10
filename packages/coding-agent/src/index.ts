@@ -13,6 +13,17 @@ export type {
   HookSourceSummary, LoadHooksOptions, LoadHooksResult, LifecycleHookOutcome, LifecycleHookExecution,
   LifecycleHooksOptions,
 } from './hooks/index';
+export {
+  sanitizeMcpSegment, formatMcpQualifiedToolName, parseMcpQualifiedToolName,
+  parseMcpConfig, loadMcpConfig, formatMcpCallResult, connectMcpServer, connectMcpServers, testMcpServer,
+} from './mcp/index';
+export type {
+  McpTransport, McpServerScope, McpServerStatusState, McpServerBaseConfig,
+  McpStdioServerConfig, McpHttpServerConfig, McpServerConfig, McpDiagnostic,
+  McpSourceStatus, McpConfigLoadResult, LoadMcpConfigOptions, McpToolAnnotations,
+  McpToolDefinition, McpServerRuntimeStatus, McpToolCallResult, McpConnectOptions,
+  McpClientHandle, McpSessionManager, ParseMcpConfigOptions, ParseMcpConfigResult,
+} from './mcp/index';
 export type { Shell } from './process/shell';
 export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,

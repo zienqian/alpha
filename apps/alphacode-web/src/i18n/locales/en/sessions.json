@@ -296,6 +296,8 @@
       "skills": "Open Skills management",
       "hooks": "Inspect configured lifecycle hooks and session activity",
       "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
+      "mcp": "Inspect connected MCP servers and discovered tools",
+      "mcpArg": "[tools]",
       "cost": "Inspect estimated session cost, token breakdown, and cache savings",
       "permissions": "Inspect or manage permission allow/ask/deny rules",
       "permissionsHint": "[allow|ask|deny|test|clear]",

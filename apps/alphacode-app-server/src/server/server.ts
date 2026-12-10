@@ -648,6 +648,8 @@ export async function startServer(options: ServerOptions) {
         || path.startsWith("/api/settings/permissions/")
         || path === "/api/settings/hooks"
         || path === "/api/settings/instructions"
+        || path === "/api/settings/mcp"
+        || path.startsWith("/api/settings/mcp/")
       ) {
         return governanceRoutes(request, url);
       }

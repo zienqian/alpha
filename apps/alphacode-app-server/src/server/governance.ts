@@ -1,7 +1,11 @@
 import { basename, join } from "node:path";
 import {
+  testMcpServer,
   type CodingAction,
   type LifecycleHookEvent,
+  type McpDiagnostic,
+  type McpServerRuntimeStatus,
+  type McpSourceStatus,
   type ProjectInstructionDiagnostic,
   type ProjectInstructionSource,
 } from "@alpha/coding-agent";
@@ -18,6 +22,7 @@ import {
 } from "../global-config";
 import { loadRuntimeHooks } from "../runtime/hooks";
 import { loadRuntimeInstructionsInfo, type GlobalInstructionsInfo } from "../runtime/instructions";
+import { loadRuntimeMcpConfig, sanitizeMcpServerForView, userMcpConfigPath, type SanitizedMcpServerView } from "../runtime/mcp";
 import { evaluatePermissionPolicy } from "../runtime/permission-policy";
 import {
   loadRuntimePermissionRules,
@@ -124,6 +129,19 @@ export interface InstructionsSettingsView {
     readonly maxBytes: number;
     readonly maxDynamicBytes: number;
   };
+}
+
+export interface McpSettingsView {
+  readonly userConfigPath: string;
+  readonly projectId?: string;
+  readonly projects: readonly GovernanceProjectSummary[];
+  readonly servers: readonly SanitizedMcpServerView[];
+  readonly sources: readonly McpSourceStatus[];
+  readonly diagnostics: readonly McpDiagnostic[];
+}
+
+export interface McpTestResponse {
+  readonly status: McpServerRuntimeStatus;
 }
 
 export interface GovernanceRouteOptions {
@@ -337,6 +355,26 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
+  async function buildMcpView(requestedProjectId: string | null): Promise<McpSettingsView> {
+    const ctx = await resolveContext(requestedProjectId);
+    const loaded = await loadRuntimeMcpConfig(
+      { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
+      ctx.projectConfig?.workspaceRoot,
+    );
+    const servers: SanitizedMcpServerView[] = [
+      ...loaded.servers.map(server => sanitizeMcpServerForView(server, true)),
+      ...loaded.untrustedServers.map(server => sanitizeMcpServerForView(server, false)),
+    ];
+    return {
+      userConfigPath: userMcpConfigPath(ctx.configDirectory),
+      ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
+      projects: ctx.projects,
+      servers,
+      sources: loaded.sources,
+      diagnostics: loaded.diagnostics,
+    };
+  }
+
   return async (request: Request, url: URL): Promise<Response> => {
     const path = url.pathname;
     const requestedProjectId = url.searchParams.get("projectId");
@@ -471,6 +509,39 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     if (path === "/api/settings/instructions") {
       if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
       return Response.json(await buildInstructionsView(requestedProjectId));
+    }
+
+    if (path === "/api/settings/mcp") {
+      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+      return Response.json(await buildMcpView(requestedProjectId));
+    }
+
+    if (path === "/api/settings/mcp/test") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      const serverName = typeof body.serverName === "string" ? body.serverName.trim() : "";
+      if (!serverName || serverName.length > 64) return fail(400, "INVALID_MCP_SERVER");
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+      const ctx = await resolveContext(bodyProjectId);
+      const loaded = await loadRuntimeMcpConfig(
+        { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
+        ctx.projectConfig?.workspaceRoot,
+      );
+      const untrusted = loaded.untrustedServers.find(s => s.name === serverName);
+      if (untrusted && !loaded.servers.some(s => s.name === serverName)) {
+        return fail(403, "MCP_PROJECT_UNTRUSTED");
+      }
+      const target = loaded.servers.find(s => s.name === serverName);
+      if (!target) return fail(404, "MCP_SERVER_NOT_FOUND");
+      const status = await testMcpServer(target, {
+        cwd: ctx.projectConfig?.workspaceRoot,
+        timeoutMs: Math.min(target.timeoutMs ?? 15_000, 15_000),
+        signal: request.signal,
+      });
+      const response: McpTestResponse = { status };
+      return Response.json(response);
     }
 
     return fail(404, "NOT_FOUND");

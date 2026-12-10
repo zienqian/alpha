@@ -1,5 +1,5 @@
-import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets } from '@alpha/coding-agent';
-import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats, ProjectInstructionsOptions, ProjectInstructionsSnapshot } from '@alpha/coding-agent';
+import { createCodingAgent, createLifecycleHooksPlugin, createLoopGuardPlugin, codingTools, delegateTaskTool, readFileTool, updatePlanTool, loadHooks, loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, inspectProjectInstructions, parseRuleMarkdown, matchesRulePaths, extractImportTargets, loadMcpConfig, parseMcpConfig, connectMcpServers, testMcpServer, formatMcpQualifiedToolName, parseMcpQualifiedToolName } from '@alpha/coding-agent';
+import type { SkillMetadata, LoadSkillsResult, SkillContent, LoopGuardIntervention, LoopGuardOptions, LifecycleHookExecution, LifecycleHooksOptions, LoadHooksResult, SessionPlan, SubagentOptions, SubagentProfile, SubagentStats, ProjectInstructionsOptions, ProjectInstructionsSnapshot, McpConfigLoadResult, McpSessionManager, McpServerRuntimeStatus } from '@alpha/coding-agent';
 import type { CodingPolicy, CodingApproval, CodingContext } from '@alpha/coding-agent';
 import type { LanguageModel } from '@alpha/provider';
 import { createAgent, createTool, type Agent, type ToolContext } from '@alpha/adk/core';
@@ -62,6 +62,14 @@ const instOpts: ProjectInstructionsOptions = {
 const inspected: Promise<ProjectInstructionsSnapshot> = inspectProjectInstructions({ cwd, ...instOpts });
 void [inspected, parseRuleMarkdown(''), matchesRulePaths('a/b.ts', ['a/**']), extractImportTargets('@docs/a.md')];
 void createCodingAgent({ model, cwd, projectInstructions: instOpts });
+const mcpCfg: Promise<McpConfigLoadResult> = loadMcpConfig({ userConfigPath: `${cwd}/mcp.json`, projectTrusted: true });
+const mcpParsed = parseMcpConfig('{}', { scope: 'user', path: 'mcp.json' });
+const mcpMgr: Promise<McpSessionManager> = connectMcpServers(mcpParsed.servers, { cwd });
+const mcpTest: Promise<McpServerRuntimeStatus> = testMcpServer(mcpParsed.servers[0]);
+const mcpName: string = formatMcpQualifiedToolName('docs', 'search');
+const mcpParts = parseMcpQualifiedToolName(mcpName);
+void [mcpCfg, mcpMgr, mcpTest, mcpParts];
+void createCodingAgent({ model, cwd, appContext: { tenant: 'a' }, extraTools: [custom] });
 // @ts-expect-error Static coding tools require a CodingContext, not raw application data.
 void createAgent({ model, instructions: '', appContext: { tenant: 'a' }, tools: codingTools });
 // @ts-expect-error Custom tools must agree with caller application data.

@@ -436,6 +436,31 @@ export function mockSessionApi() {
     if (pathname === "/api/settings/instructions" && (init.method ?? "GET") === "GET") {
       return Response.json(buildInstructionsView());
     }
+    if (pathname === "/api/settings/mcp" && (init.method ?? "GET") === "GET") {
+      return Response.json({
+        userConfigPath: "/home/test/.alphacode/mcp.json",
+        projectId: projects[0]?.projectId,
+        projects: projects.map(p => ({ id: p.projectId, name: p.name ?? p.projectId, path: p.workspaceRoot, trusted: true })),
+        servers: [],
+        sources: [{ scope: "user", path: "/home/test/.alphacode/mcp.json", exists: false, trusted: true, loaded: 0 }],
+        diagnostics: [],
+      });
+    }
+    if (pathname === "/api/settings/mcp/test" && init.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { serverName?: string };
+      return Response.json({
+        status: {
+          name: body.serverName ?? "docs",
+          transport: "http",
+          scope: "user",
+          sourcePath: "/home/test/.alphacode/mcp.json",
+          disabled: false,
+          status: "connected",
+          latencyMs: 18,
+          tools: [],
+        },
+      });
+    }
     if (path === "/api/projects" && init.method === "POST") {
       const body = JSON.parse(String(init.body));
       const projectId = infos.find(info => info.workspaceRoot === body.workspaceRoot)?.projectId ?? crypto.randomUUID();

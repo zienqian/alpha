@@ -138,7 +138,7 @@ export function normalizePermissionToolName(name: string): string | undefined {
   if (trimmed === "*") return "*";
   const alias = TOOL_ALIASES[trimmed.toLowerCase()];
   if (alias) return alias;
-  if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(trimmed)) return trimmed;
+  if (/^[A-Za-z_][A-Za-z0-9_.*-]*$/.test(trimmed)) return trimmed;
   return undefined;
 }
 
@@ -401,6 +401,9 @@ function toolMatchesRule(ruleTool: string, action: CodingAction): boolean {
   if (ruleTool === "write") {
     return action.kind === "edit" || action.kind === "create"
       || action.call.name === "edit_file" || action.call.name === "create_file";
+  }
+  if (ruleTool.includes("*") || ruleTool.includes("?")) {
+    return matchWildcard(ruleTool, action.call.name);
   }
   return ruleTool === action.call.name;
 }

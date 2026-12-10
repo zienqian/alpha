@@ -13,15 +13,22 @@ import { createSkillsPlugin } from './skills/plugin';
 import { buildCodingInstructions } from './instructions';
 
 export async function createCodingAgent<C = undefined>(options: CodingAgentOptions<C>): Promise<Agent<CodingContext<C>>> {
-  const { cwd: directory, shell, hands, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
+  const { cwd: directory, shell, hands, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, extraTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
   const subagentsEnabled = Boolean(subagents);
-  const tools = selectedTools ?? [
+  const baseTools = selectedTools ?? [
     ...codingTools,
     updatePlanTool,
     ...(subagentsEnabled ? [delegateTaskTool] : []),
     readSkillTool,
     ...(readContext || artifacts ? [readContextTool] : []),
   ];
+  const seenToolNames = new Set(baseTools.map(tool => tool.info.name));
+  const appendedTools = (extraTools ?? []).filter(tool => {
+    if (seenToolNames.has(tool.info.name)) return false;
+    seenToolNames.add(tool.info.name);
+    return true;
+  });
+  const tools = appendedTools.length > 0 ? [...baseTools, ...appendedTools] : baseTools;
   const hasReadSkillTool = tools.includes(readSkillTool);
   const hasUpdatePlanTool = tools.includes(updatePlanTool);
   const hasDelegateTaskTool = tools.includes(delegateTaskTool);
