@@ -25,6 +25,7 @@ import {
 import { decodeUserInput } from "../input";
 import { createSessionSearchIndex, searchSessions } from "./search-index";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
+import { createSnapshotStreams } from "./snapshot-streams";
 import { createSessionCreationStore } from "./session-creation";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
 import { createSkillRoutes } from "./skills";
@@ -127,18 +128,20 @@ export async function startServer(options: ServerOptions) {
   const rewinding = new Set<string>();
   const removingProjects = new Set<string>();
   const creatingProjects = new Map<string, number>();
-  const listeners = new Set<() => void>();
-  const streams = new Set<() => void>();
   const running = new Set<Promise<void>>();
   let sequence = 0;
-  let connections = 0;
   let operations = 0;
   let lastActivity = Date.now();
   let closed = false;
   let stopping: Promise<void> | undefined;
   let webDirectory: Promise<string> | undefined;
   let updating = options.paused ?? false;
-  const changed = () => { sequence++; lastActivity = Date.now(); for (const listener of listeners) listener(); };
+  const streams = createSnapshotStreams({
+    eventId: () => `${instanceId}:${sequence}`,
+    onDisconnect: () => { lastActivity = Date.now(); },
+  });
+  const stream = streams.stream;
+  const changed = (scope?: string) => { sequence++; lastActivity = Date.now(); streams.changed(scope); };
   const skillRoutes = createSkillRoutes(registry.configs, {
     onChanged: changed,
     onSkillsSettingsChanged: registry.updateSkills,
@@ -157,7 +160,7 @@ export async function startServer(options: ServerOptions) {
     uploads,
     provider: { getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name] },
   }));
-  const detachTrace = traces.subscribe(() => changed());
+  const detachTrace = traces.subscribe(() => changed("traces"));
   const memoryRoutes = createMemoryRoutes({
     service: memoryService,
     onChanged: changed,
@@ -180,7 +183,7 @@ export async function startServer(options: ServerOptions) {
     providerOverride: options.personalProvider,
     connectorFetch: options.personalConnectorFetch,
     teamsService: () => teamsServiceRef.current,
-    onChanged: changed,
+    onChanged: () => changed("personal"),
   });
   const teamsService = createTeamsService({
     instanceId,
@@ -198,12 +201,12 @@ export async function startServer(options: ServerOptions) {
         `团队频道「${notice.room.title}」(roomId=${notice.room.id}, kind=${notice.kind}${notice.room.ghPrNumber ? `, pr=#${notice.room.ghPrNumber}` : ""})`,
       );
     },
-    onChanged: changed,
+    onChanged: () => changed("teams"),
   });
   teamsServiceRef.current = teamsService;
   const teamRoutes = createTeamRoutes({
     service: teamsService,
-    stream: (read, signal) => stream(read, signal),
+    stream: (read, signal) => stream(read, signal, undefined, "teams"),
   });
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
@@ -219,7 +222,7 @@ export async function startServer(options: ServerOptions) {
   });
   const personalRoutes = createPersonalRoutes({
     service: personalService,
-    stream: (read, signal) => stream(read, signal),
+    stream: (read, signal) => stream(read, signal, undefined, "personal"),
   });
   const traceRoutes = createTraceRoutes({ service: traces,
     async session(id) {
@@ -236,7 +239,7 @@ export async function startServer(options: ServerOptions) {
         return turn?.messages ?? live ?? [];
       } };
     },
-    stream(request) { return stream(() => ({ instanceId, revision: sequence, health: traces.health }), request.signal); },
+    stream(request) { return stream(() => ({ instanceId, revision: sequence, health: traces.health }), request.signal, undefined, "traces"); },
   });
 
   async function createEntry(
@@ -288,10 +291,10 @@ export async function startServer(options: ServerOptions) {
         entry.approvalId = entry.approval ? randomUUID() : undefined;
       }
       entry.updatedAt = new Date().toISOString();
-      changed();
+      changed(`session:${entry.chat.sessionId}`);
     });
     entries.set(chat.sessionId, entry);
-    changed();
+    changed(`session:${entry.chat.sessionId}`);
     return entry;
   }
 
@@ -339,39 +342,6 @@ export async function startServer(options: ServerOptions) {
     };
   }
 
-  function stream(value: () => unknown, signal: AbortSignal, alive = () => true) {
-    const encoder = new TextEncoder();
-    let controller: ReadableStreamDefaultController<Uint8Array>;
-    let dirty = true;
-    let ended = false;
-    const flush = () => {
-      if (!ended && dirty && controller.desiredSize !== null && controller.desiredSize > 0) {
-        dirty = false;
-        controller.enqueue(encoder.encode(`id: ${instanceId}:${sequence}\ndata: ${JSON.stringify(value())}\n\n`));
-      }
-    };
-    const notify = () => { if (!alive()) { finish(); return; } dirty = true; flush(); };
-    const heartbeat = setInterval(notify, 15000);
-    const finish = () => {
-      if (ended) return;
-      ended = true;
-      clearInterval(heartbeat);
-      listeners.delete(notify); streams.delete(finish);
-      signal.removeEventListener("abort", finish);
-      connections--; lastActivity = Date.now();
-      try { controller.close(); } catch { return; }
-    };
-    connections++;
-    listeners.add(notify);
-    streams.add(finish);
-    const body = new ReadableStream<Uint8Array>({
-      start(target) { controller = target; if (signal.aborted) finish(); else { signal.addEventListener("abort", finish, { once: true }); flush(); } },
-      pull() { flush(); },
-      cancel() { finish(); },
-    }, { highWaterMark: 1 });
-    return new Response(body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
-  }
-
   function canAccept(entry: Entry) {
     const state = entry.chat.state;
     return entries.get(entry.chat.sessionId) === entry && !removingProjects.has(entry.projectId)
@@ -386,7 +356,7 @@ export async function startServer(options: ServerOptions) {
         const next = entry.queue.shift();
         if (!next) break;
         entry.requestId = next.journal.requestId;
-        changed();
+        changed(`session:${entry.chat.sessionId}`);
         try {
           // send resolves only after the runtime has finished saving this turn.
           const visibleAttachments = next.attachments?.map(item => toChatAttachment(item, sessionUploadUrl(entry.chat.sessionId, item.id)));
@@ -396,13 +366,13 @@ export async function startServer(options: ServerOptions) {
         } finally {
           entry.requestId = undefined;
           entry.activeRun = undefined;
-          changed();
+          changed(`session:${entry.chat.sessionId}`);
         }
       }
     }).catch(() => { console.error("REQUEST_FINALIZATION_FAILED"); }).finally(() => {
       entry.draining = undefined;
       running.delete(work);
-      changed();
+      changed(`session:${entry.chat.sessionId}`);
       drain(entry);
     });
     entry.draining = work;
@@ -415,7 +385,7 @@ export async function startServer(options: ServerOptions) {
     if (!closing && entry.queue[index]?.steering) fail(409, "SESSION_BUSY");
     const [queued] = entry.queue.splice(index, 1);
     if (!queued) return false;
-    changed();
+    changed(`session:${entry.chat.sessionId}`);
     await writeJson(queued.file, { ...queued.journal, status: "interrupted" });
     return true;
   }
@@ -452,19 +422,19 @@ export async function startServer(options: ServerOptions) {
         if (!consumed) return;
         const index = entry.queue.indexOf(queued);
         if (index >= 0) entry.queue.splice(index, 1);
-        changed();
+        changed(`session:${entry.chat.sessionId}`);
         // The steering message is part of the current persisted turn.
         await active;
         await writeJson(queued.file, { ...queued.journal, status: "settled" });
       }).catch(() => { console.error("QUEUE_STEERING_FAILED"); }).finally(() => {
         queued.steering = false;
         running.delete(work);
-        changed();
+        changed(`session:${entry.chat.sessionId}`);
         drain(entry);
       });
       running.add(work);
     } else return fail(400, "INVALID_QUEUE_ACTION");
-    changed();
+    changed(`session:${entry.chat.sessionId}`);
     return Response.json(snapshot(entry));
   }
 
@@ -501,7 +471,7 @@ export async function startServer(options: ServerOptions) {
       await writeJson(file, journal);
       entry.queue.push({ input, ...(attachments?.length ? { attachments } : {}), journal, file });
       drain(entry);
-      changed();
+      changed(`session:${entry.chat.sessionId}`);
       return Response.json({ requestId, status: "accepted" }, { status: 202 });
     } finally {
       release();
@@ -746,6 +716,8 @@ export async function startServer(options: ServerOptions) {
         const worktreeReq = parseWorktreeRequest(body.worktree);
         if (config.sessionId && worktreeReq.enabled) fail(400, "INVALID_CONFIG");
         const projectId = await registry.register(config, body.credential as string | undefined);
+        // Native connect can replace shared project configuration used by other snapshots.
+        changed();
         const runtimeOverrides = (config.maxModelCalls !== undefined || config.maxBudgetUsd !== undefined)
           ? {
             ...(config.maxModelCalls !== undefined ? { maxModelCalls: config.maxModelCalls } : {}),
@@ -819,6 +791,7 @@ export async function startServer(options: ServerOptions) {
             () => snapshot(entries.get(id) ?? entry),
             request.signal,
             () => entries.has(id) || rewinding.has(id),
+            `session:${id}`,
           );
         }
         if (request.method !== "POST") fail(405, "METHOD_NOT_ALLOWED");
@@ -1066,7 +1039,7 @@ export async function startServer(options: ServerOptions) {
         state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
       } : undefined, { ...runtimeOverrides, worktree });
       await registry.setWorktree(entry.chat.sessionId, worktree);
-      changed();
+      changed(`session:${entry.chat.sessionId}`);
       return entry;
     } catch (error) {
       if (!draftSessionId) await removeSessionWorktree(worktree, { deleteBranch: true }).catch(() => undefined);
@@ -1136,6 +1109,7 @@ export async function startServer(options: ServerOptions) {
     const cleanupRequested = body.cleanup === true;
     const commitMessage = typeof body.commitMessage === "string" ? body.commitMessage : undefined;
     managing.add(id);
+    changed(`session:${id}`);
     if (cleanupRequested) rewinding.add(id);
     try {
       const mergeResult = await mergeSessionWorktree(worktree, { commitMessage, cleanup: false });
@@ -1177,7 +1151,7 @@ export async function startServer(options: ServerOptions) {
         }
       }
       rewinding.delete(id);
-      changed();
+      changed(`session:${id}`);
       const status = await inspectSessionWorktree(updated);
       return Response.json({
         worktree: updated,
@@ -1188,6 +1162,7 @@ export async function startServer(options: ServerOptions) {
     } finally {
       rewinding.delete(id);
       managing.delete(id);
+      changed(`session:${id}`);
     }
   }
 
@@ -1206,6 +1181,7 @@ export async function startServer(options: ServerOptions) {
     }
     const deleteBranch = body.deleteBranch !== false;
     managing.add(id);
+    changed(`session:${id}`);
     rewinding.add(id);
     try {
       const priorState = snapshot(entry).state;
@@ -1235,7 +1211,7 @@ export async function startServer(options: ServerOptions) {
           },
         }, { worktree: updated });
       rewinding.delete(id);
-      changed();
+      changed(`session:${id}`);
       const status = await inspectSessionWorktree(updated);
       return Response.json({
         worktree: updated,
@@ -1245,6 +1221,7 @@ export async function startServer(options: ServerOptions) {
     } finally {
       rewinding.delete(id);
       managing.delete(id);
+      changed(`session:${id}`);
     }
   }
 
@@ -1386,6 +1363,7 @@ export async function startServer(options: ServerOptions) {
     }
     const mode = rawMode ?? "conversation";
     managing.add(id);
+    changed(`session:${id}`);
     rewinding.add(id);
     try {
       const projectId = entry.projectId;
@@ -1466,7 +1444,7 @@ export async function startServer(options: ServerOptions) {
 
       const reopened = await createEntry(projectId, id);
       rewinding.delete(id);
-      changed();
+      changed(`session:${id}`);
       return Response.json({
         view: snapshot(reopened),
         rewoundPrompt,
@@ -1476,6 +1454,7 @@ export async function startServer(options: ServerOptions) {
     } finally {
       rewinding.delete(id);
       managing.delete(id);
+      changed(`session:${id}`);
     }
   }
 
@@ -1514,18 +1493,23 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
         entry.unsubscribe();
         entries.delete(entry.chat.sessionId);
-        changed();
+        changed(`session:${entry.chat.sessionId}`);
       }
       // Unregister only: local files, saved conversations and traces remain recoverable.
       await registry.unregister(projectId);
       changed();
       return Response.json({ ok: true });
-    } finally { removingProjects.delete(projectId); }
+    } finally {
+      removingProjects.delete(projectId);
+      // A failed removal can leave live sessions whose admission must be restored.
+      for (const entry of entries.values()) if (entry.projectId === projectId) changed(`session:${entry.chat.sessionId}`);
+    }
   }
 
   async function manageSession(id: string, request: Request) {
     if (managing.has(id)) return fail(409, "SESSION_BUSY");
     managing.add(id);
+    changed(`session:${id}`);
     try {
       const title = request.method === "PATCH" ? requiredString(await jsonBody(request), "title", 200).trim() : undefined;
       if (title !== undefined && displayText(title, 200) !== title) fail(400, "INVALID_TITLE");
@@ -1556,7 +1540,7 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
         entry.unsubscribe();
         entries.delete(id);
-        changed();
+        changed(`session:${id}`);
       }
       const saved = await registry.store.read(key);
       if (!saved) {
@@ -1578,7 +1562,7 @@ export async function startServer(options: ServerOptions) {
       const result = await registry.store.compareAndSet(key, saved.revision,
         title === undefined ? null : { ...saved.data, title, updatedAt });
       if (!result.applied) fail(409, "SESSION_CONFLICT");
-      changed();
+      changed(`session:${id}`);
       if (title === undefined) {
         await removeContext(id, projectId);
         if (archiveWorktree) {
@@ -1591,7 +1575,7 @@ export async function startServer(options: ServerOptions) {
       if (!config) return fail(404, "PROJECT_NOT_FOUND");
       return Response.json({ session: { id, projectId, workspaceRoot: config.workspaceRoot, title, titleStatus: "ready", updatedAt,
         status: saved.data.turns.at(-1)?.historyStatus === "blocked" ? "blocked" : "ready", defaultContext: modelContext(config.modelId, config.contextWindow) } });
-    } finally { managing.delete(id); }
+    } finally { managing.delete(id); changed(`session:${id}`); }
   }
 
   try {
@@ -1640,7 +1624,7 @@ export async function startServer(options: ServerOptions) {
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
   const idle = setInterval(() => {
-    if (!closed && !stopping && !updating && !connections && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
+    if (!closed && !stopping && !updating && !streams.size && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
       void close().then(() => options.onIdle?.()).catch(() => { console.error("SERVER_IDLE_CLOSE_FAILED"); });
     }
   }, Math.min(idleMs, 1000));
@@ -1665,7 +1649,7 @@ export async function startServer(options: ServerOptions) {
       await registry.close();
       creations.close();
       clearInterval(idle);
-      for (const finish of streams) finish();
+      streams.close();
       await server.stop(true);
       closed = true;
     })().catch(error => { stopping = undefined; throw error; });

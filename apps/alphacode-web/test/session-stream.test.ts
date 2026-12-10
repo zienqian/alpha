@@ -40,6 +40,40 @@ describe("snapshot transport", () => {
     } finally { abort.abort(); vi.useRealTimers(); }
   });
 
+  it("comment heartbeats keep an idle connection alive without publishing duplicate snapshots", async () => {
+    vi.useFakeTimers();
+    const abort = new AbortController();
+    const stream: { controller?: ReadableStreamDefaultController<Uint8Array>; signal?: AbortSignal } = {};
+    const fetch = vi.fn(async (_path: string, init: RequestInit) => {
+      stream.signal = init.signal ?? undefined;
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        stream.controller = controller;
+        controller.enqueue(encoder.encode('data: {"sequence":1}\n\n'));
+        init.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const receive = vi.fn(), connection = vi.fn();
+    const task = subscribeSnapshots("/events", receive, abort.signal, connection);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(15000);
+        stream.controller?.enqueue(encoder.encode(": heartbeat\n\n"));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(receive).toHaveBeenCalledTimes(1);
+      expect(connection).toHaveBeenCalledTimes(1);
+      expect(connection).toHaveBeenCalledWith("connected");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(stream.signal?.aborted).toBe(false);
+      // If heartbeats stop, the existing 45-second watchdog still detects it.
+      await vi.advanceTimersByTimeAsync(45000);
+      expect(stream.signal?.aborted).toBe(true);
+      expect(connection).toHaveBeenCalledWith("reconnecting");
+    } finally { abort.abort(); await task; vi.useRealTimers(); }
+  });
+
   it("does not retry a forbidden stream or parse an HTML dev-server response as SSE", async () => {
     const abort = new AbortController();
     const status = vi.fn();

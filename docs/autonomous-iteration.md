@@ -1,6 +1,19 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，worktree 创建中断恢复
+## 当前轮次：2026-12-10，SSE 范围通知与轻量心跳
+
+- **状态：实现与验证完成，本轮结项。** 指定工作目录 `C:/Users/ziyang/project/alpha`，基线 `8d371d4`；无适用 AGENTS.md，T3 仅本轮活动。保留原 `teams.test.ts` 修改和六份 HTML 原型，不改旧 T3 worktree、不重启用户服务。
+- 接续上一轮 P1；真实 HTTP 基准复现 9 个会话/18 客户端/128 KiB 历史/40 次单会话更新导致 640 份无关快照、84,385,280 bytes。原实现新增 HTTP 隔离回归失败（预期 1 份、实际 11 份）。
+- 实现按会话及 Personal/Teams/Trace 分组通知；全局观察者和跨范围配置广播保留。抽取快照流管理，15 秒注释心跳、消费者独立背压、积压只记录 dirty 并在恢复后投影最新状态；删除/关闭释放监听和计时器。补齐重命名/回退/worktree 管理锁获取释放及项目删除失败后的通知，修复过去依赖心跳纠正的 canQueue 过期；正常与失败路径均回归。无协议/schema/依赖变更。
+- 三轮独立前后基准：无关帧/字节均降为 0，两个活跃客户端各收到全部 40 更新；同步通知中位 0.8513 → 0.0927 ms，投递等待中位 5.1919 → 1.8199 ms，整段进程 CPU 中位 391 → 78 ms。后者包括客户端与 GET，不是独立序列化 CPU；没有浏览器渲染、RSS 或真实网络收益主张。详情与复现见 [SSE 迭代记录](session-events-iteration.md)。
+- 服务端新增专项 9 项通过；Web SSE 4 pass（含新增心跳 watchdog）；桌面代理/协议 13 pass、142 assertions。服务端 Nx build/typecheck/lint 11 个含依赖任务成功、退出 0，0 errors / 原有 55 warnings；Web 测试类型检查及单文件 lint 通过。
+- Web 本机 Node 26 原生 localStorage 与 jsdom 冲突，进程内关闭 experimental-webstorage 后通过；没有修改全局工具链。初次测试夹具缺失字段及类型问题已修。初次失败 Nx 汇总后未退出，仅核验并结束本轮 PID，最终 Nx 正常退出。
+- 首轮全量 395 pass / 1 fail，仅新删除测试误把 HTTP chunk 当整帧；已修正排空后验证 EOF/404，并保留原生连接更新共享配置的广播。完整重跑 **397 pass / 0 fail，58 文件、4098 assertions、351.49 秒，退出 0**（`.nx/autonomous-sse-full-final.log`）。此后新增管理锁释放回归先失败，再补齐通知；最终相关路由/SSE 五文件 **65 pass / 0 fail，705 assertions、22.94 秒，退出 0**（`.nx/autonomous-sse-final-routes.log`），Nx build/typecheck/lint 再通过。明确全量结果早于最后锁通知补丁，补丁由最终专项覆盖。
+- 本轮只本地提交 11 文件：服务端 server/snapshot-streams、三份测试/夹具、bench/session-events.js；Web session-stream 测试；两份 README、本记录与 SSE 记录。最终 diff 检查通过。下一轮在本轮收尾期间新增独立恢复测试/文档，已协调共享路由待本轮提交后接入；未纳入本轮暂存或测试结论，server.ts 管理锁补丁仅更新原已暂存 blob，保留工作树。
+- 边界：一帧限制为应用 ReadableStream 队列，不含 Bun/OS 网络缓冲；同会话多客户端仍分别序列化完整快照，Teams 尚未细分频道，全局列表仍接收所有变化。无外部发布。
+- 回退：整体 revert 本轮 `perf(server): scope snapshot events and send lightweight heartbeats`，不需要数据清理。下一轮 P1：尚不确定的 worktree 创建提供只读诊断及明确人工续接；P2：同会话长历史/多客户端或 Teams 频道规模基准后再考虑缓存/增量。
+
+## 上一轮：2026-12-10，worktree 创建中断恢复
 
 - **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`，基线 `0bdd601`；开始时仅本轮 T3 活动，无适用 AGENTS.md。保留原 `teams.test.ts` 状态、六份 HTML 原型和运行中的用户 CLI/服务，未修改 T3 旧 worktree。
 - 范围：`src/runtime/session-worktree.ts`、`src/server/{server,session-creation,storage}.ts`、`test/{session-creation,session-worktree}.test.ts`、服务端 README 和本记录，共八个文件，仅提交本轮范围。

@@ -6,6 +6,12 @@ AlphaCode 的独立本地业务应用，位于 `apps/alphacode-app-server`。负
 
 职责类似 [Codex App Server](https://learn.chatgpt.com/docs/app-server)：将有状态的 Agent 能力通过协议提供给不同界面。当前沿用 AlphaCode HTTP/SSE 协议 v2，不实现 Codex JSON-RPC 协议，也不依赖 Codex。
 
+## 实时快照同步
+
+会话 SSE 仅订阅自己的会话变更，Personal、Teams、Trace 使用独立通知范围；全局列表订阅仍收到全部变化，项目和配置变更继续广播。初连/重连发送完整快照，15 秒心跳改为 SSE 注释，避免重复传输长历史。背压保留一个已编码帧和待刷新标记，慢客户端恢复读取后收到最新状态，不阻塞其他客户端。协议 v2 与快照结构不变；事件序号可以跳跃，心跳不代表数据更新。
+
+离线规模复现：`bun apps/alphacode-app-server/bench/session-events.js`。使用真实 loopback HTTP、临时 SQLite 和可控聊天状态，覆盖多会话/多客户端；测量与边界见 [SSE 迭代记录](../../docs/session-events-iteration.md)。单个活跃会话仍发送全量快照，并未实现增量协议或跨客户端序列化缓存。
+
 ## 历史会话搜索
 
 `GET /api/sessions/search?q=...` 跨项目搜索标题、工作区、消息、附件名和完整归档工具参数/输出，不打开 Agent 或调用模型。保留 Unicode 不区分大小写的字面匹配、空白归一化、全部命中消息计数和最多三段预览；实时对话使用当前消息，已归档工具使用完整正文。
