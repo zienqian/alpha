@@ -21,12 +21,17 @@ export function createSessionCreationStore(filename: string) {
       sessionId TEXT NOT NULL UNIQUE, createdAt TEXT NOT NULL, status TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS session_creations_project ON session_creations(projectId);
+    CREATE INDEX IF NOT EXISTS session_creations_pending ON session_creations(requestId) WHERE status = 'pending';
     CREATE TABLE IF NOT EXISTS session_creation_worktrees (
       requestId TEXT PRIMARY KEY, worktree TEXT NOT NULL
     );`);
   return {
     get(requestId: string) {
       return db.query<CreationReceipt, [string]>("SELECT * FROM session_creations WHERE requestId = ?").get(requestId) ?? undefined;
+    },
+    listPending(after: string, limit: number) {
+      return db.query<Omit<CreationReceipt, "hash">, [string, number]>(`SELECT requestId, projectId, sessionId, createdAt, status
+        FROM session_creations WHERE status = 'pending' AND requestId > ? ORDER BY requestId LIMIT ?`).all(after, limit);
     },
     reserve(requestId: string, hash: string, projectId: string): CreationReceipt {
       const receipt: CreationReceipt = { requestId, hash, projectId, sessionId: randomUUID(), createdAt: new Date().toISOString(), status: "pending" };

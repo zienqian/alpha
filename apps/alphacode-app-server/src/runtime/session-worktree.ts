@@ -143,18 +143,26 @@ export async function createSessionWorktree(input: {
   return prepared;
 }
 
-/** Read-only reconciliation: never recreates a missing or ambiguous checkout. */
-export async function recoverSessionWorktree(
+export type WorktreeRecoveryReason = "verified" | "repository_unavailable" | "repository_mismatch"
+  | "path_unavailable" | "path_mismatch" | "registration_missing" | "locked" | "detached"
+  | "prunable" | "branch_mismatch" | "git_check_failed" | "checkout_mismatch"
+  | "repository_metadata_mismatch" | "history_mismatch";
+
+/** Read-only evidence. It is a point-in-time diagnosis, never authorization to skip a later check. */
+export async function diagnoseSessionWorktree(
   prepared: SessionWorktree,
   workspaceRoot: string,
-): Promise<SessionWorktree | undefined> {
+): Promise<WorktreeRecoveryReason> {
   const samePath = (a: string, b: string) => process.platform === "win32"
     ? a.toLowerCase() === b.toLowerCase() : a === b;
   const repo = await inspectGitRepo(workspaceRoot);
   const path = await realpath(prepared.path).catch(() => undefined);
-  if (!repo || !path || !samePath(repo.repoRoot, prepared.repoRoot) || !samePath(path, prepared.path)) return undefined;
+  if (!repo) return "repository_unavailable";
+  if (!samePath(repo.repoRoot, prepared.repoRoot)) return "repository_mismatch";
+  if (!path) return "path_unavailable";
+  if (!samePath(path, prepared.path)) return "path_mismatch";
   const listing = await runGit(repo.repoRoot, ["worktree", "list", "--porcelain", "-z"]);
-  if (listing.exitCode !== 0) return undefined;
+  if (listing.exitCode !== 0) return "git_check_failed";
   let registered = false;
   for (const block of listing.stdout.split("\0\0")) {
     const fields = block.split("\0");
@@ -162,12 +170,15 @@ export async function recoverSessionWorktree(
     if (!listedPath) continue;
     const canonical = await realpath(listedPath).catch(() => undefined);
     if (!canonical || !samePath(canonical, path)) continue;
-    if (!fields.includes(`branch refs/heads/${prepared.branch}`)
-      || fields.some(field => /^(bare|detached|locked|prunable)( |$)/.test(field))) return undefined;
+    if (fields.some(field => /^locked( |$)/.test(field))) return "locked";
+    if (fields.some(field => /^prunable( |$)/.test(field))) return "prunable";
+    if (fields.includes("detached")) return "detached";
+    if (fields.includes("bare")) return "checkout_mismatch";
+    if (!fields.includes(`branch refs/heads/${prepared.branch}`)) return "branch_mismatch";
     registered = true;
     break;
   }
-  if (!registered) return undefined;
+  if (!registered) return "registration_missing";
   // A stale registration or copied .git file must not attach another repository.
   const [top, common, rootCommon, branch, ancestor] = await Promise.all([
     runGit(path, ["rev-parse", "--show-toplevel"]),
@@ -176,14 +187,24 @@ export async function recoverSessionWorktree(
     runGit(path, ["symbolic-ref", "HEAD"]),
     runGit(path, ["merge-base", "--is-ancestor", prepared.baseCommit, "HEAD"]),
   ]);
-  if ([top, common, rootCommon, branch, ancestor].some(result => result.exitCode !== 0)
-    || branch.stdout.trim() !== `refs/heads/${prepared.branch}`) return undefined;
+  if ([top, common, rootCommon, branch].some(result => result.exitCode !== 0)) return "git_check_failed";
+  if (branch.stdout.trim() !== `refs/heads/${prepared.branch}`) return "branch_mismatch";
+  if (ancestor.exitCode === 1) return "history_mismatch";
+  if (ancestor.exitCode !== 0) return "git_check_failed";
   const [actualTop, actualCommon, expectedCommon] = await Promise.all(
     [top.stdout, common.stdout, rootCommon.stdout].map(value => realpath(value.trim()).catch(() => undefined)),
   );
-  if (!actualTop || !actualCommon || !expectedCommon || !samePath(actualTop, path)
-    || !samePath(actualCommon, expectedCommon)) return undefined;
-  return prepared;
+  if (!actualTop || !samePath(actualTop, path)) return "checkout_mismatch";
+  if (!actualCommon || !expectedCommon || !samePath(actualCommon, expectedCommon)) return "repository_metadata_mismatch";
+  return "verified";
+}
+
+/** Read-only reconciliation: never recreates a missing or ambiguous checkout. */
+export async function recoverSessionWorktree(
+  prepared: SessionWorktree,
+  workspaceRoot: string,
+): Promise<SessionWorktree | undefined> {
+  return await diagnoseSessionWorktree(prepared, workspaceRoot) === "verified" ? prepared : undefined;
 }
 
 export async function inspectSessionWorktree(worktree: SessionWorktree): Promise<SessionWorktreeStatus> {

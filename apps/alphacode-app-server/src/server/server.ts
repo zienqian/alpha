@@ -26,7 +26,8 @@ import { decodeUserInput } from "../input";
 import { createSessionSearchIndex, searchSessions } from "./search-index";
 import { createRegistry, digest, readJson, writeJson } from "./storage";
 import { createSnapshotStreams } from "./snapshot-streams";
-import { createSessionCreationStore } from "./session-creation";
+import { createSessionCreationStore, type CreationReceipt } from "./session-creation";
+import { diagnoseSessionCreation } from "./session-creation-recovery";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
 import { createSkillRoutes } from "./skills";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
@@ -682,6 +683,40 @@ export async function startServer(options: ServerOptions) {
         return Response.json({ ok: true }, { status: 202 });
       }
       if (path === "/api/events" && request.method === "GET") { server.timeout(request, 0); return stream(() => ({ instanceId, sequence }), request.signal); }
+      if (path === "/api/session-creations") {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const after = url.searchParams.get("after") ?? "";
+        const rawLimit = url.searchParams.get("limit") ?? "50";
+        if ((after && !/^[a-zA-Z0-9_-]{1,128}$/.test(after)) || !/^\d+$/.test(rawLimit)) return fail(400, "INVALID_QUERY");
+        const limit = Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return fail(400, "INVALID_QUERY");
+        const rows = creations.listPending(after, limit + 1);
+        return Response.json({ creations: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]?.requestId ?? null : null });
+      }
+      const creationMatch = /^\/api\/session-creations\/([^/]+)(\/recover)?$/.exec(path);
+      if (creationMatch?.[1]) {
+        const requestId = decodeURIComponent(creationMatch[1]);
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(requestId)) return fail(400, "INVALID_REQUESTID");
+        if (request.method !== (creationMatch[2] ? "POST" : "GET")) return fail(405, "METHOD_NOT_ALLOWED");
+        if (creationMatch[2]) {
+          const body = await jsonBody(request);
+          if (Object.keys(body).length) return fail(400, "INVALID_BODY");
+          const receipt = creations.get(requestId);
+          if (!receipt) return fail(404, "SESSION_CREATION_NOT_FOUND");
+          if (receipt.status === "deleted") return fail(410, "SESSION_CREATE_DELETED");
+          // No new resource creation and no caller-supplied path, branch or project.
+          if (!creations.getWorktree(requestId)) return fail(409, "SESSION_CREATE_INTERRUPTED");
+          const entry = await initializeRequestedSession(requestId, receipt.hash, receipt.projectId, { enabled: true }, receipt);
+          return Response.json(snapshot(entry));
+        }
+        const receipt = creations.get(requestId);
+        if (!receipt) return fail(404, "SESSION_CREATION_NOT_FOUND");
+        return Response.json(await diagnoseSessionCreation({ receipt, worktree: creations.getWorktree(requestId),
+          workspaceRoot: registry.configs.get(receipt.projectId)?.workspaceRoot,
+          busy: creatingRequests.has(requestId) || opening.has(receipt.sessionId) || managing.has(receipt.sessionId)
+            || removingProjects.has(receipt.projectId),
+        }));
+      }
       if (path === "/api/sessions" && request.method === "GET") {
         const sessions = await registry.list();
         return Response.json({ sessions: sessions.map(item => { const entry = entries.get(item.id); return entry ? snapshot(entry).session : item; })
@@ -947,6 +982,16 @@ export async function startServer(options: ServerOptions) {
     const worktreeReq = parseWorktreeRequest(body.worktree);
     const hash = digest(JSON.stringify([requestedProject ?? null, worktreeReq.enabled, worktreeReq.name ?? null]));
     const existing = creations.get(requestId);
+    return initializeRequestedSession(requestId, hash, requestedProject, worktreeReq, existing);
+  }
+
+  async function initializeRequestedSession(
+    requestId: string,
+    hash: string,
+    requestedProject: string | undefined,
+    worktreeReq: { readonly enabled: boolean; readonly name?: string },
+    existing: CreationReceipt | undefined,
+  ): Promise<Entry> {
     const pending = creatingRequests.get(requestId);
     if ((existing && existing.hash !== hash) || (pending && pending.hash !== hash)) return fail(409, "SESSION_CREATE_CONFLICT");
     if (existing?.status === "deleted") return fail(410, "SESSION_CREATE_DELETED");
@@ -959,7 +1004,7 @@ export async function startServer(options: ServerOptions) {
       const receipt = existing ?? creations.reserve(requestId, hash, projectId);
       if (managing.has(receipt.sessionId)) return fail(409, "SESSION_BUSY");
       const live = entries.get(receipt.sessionId);
-      if (live) { creations.complete(requestId); return live; }
+      if (live && receipt.status === "ready") return live;
       const alreadyOpening = opening.get(receipt.sessionId);
       if (alreadyOpening) return alreadyOpening;
       creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
@@ -975,6 +1020,9 @@ export async function startServer(options: ServerOptions) {
           }
         }
         if (worktree && !worktree.cleanedUpAt && !existsSync(worktree.path)) return fail(409, "WORKTREE_NOT_FOUND");
+        // Initialization may have succeeded while the final receipt write failed.
+        // A pending receipt still needs reconciliation even if its Chat is alive.
+        if (live) { creations.complete(requestId); return live; }
         let entry: Entry;
         if (worktreeReq.enabled && !worktree) {
           // Git may have finished before the registry write. Never repeat an

@@ -1,4 +1,5 @@
 import type { ChatSkill, ChatState, ContextUsage, SessionWorktree } from "../chat/contracts";
+export type { CreationRecoveryState, SessionCreationDiagnostic, SessionCreationPage } from "./session-creation-recovery";
 
 export const protocolVersion = 2;
 

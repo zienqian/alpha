@@ -59,6 +59,28 @@ Web / App 未选择项目时，`POST /api/sessions` 可省略 `projectId`。服�
 
 保证范围是单个服务拥有同一数据库（沿用 daemon 锁）；收据与 Git/会话归档并非跨存储事务，核对期间外部 Git 客户端修改现场也不具备原子性。未模拟物理断电；收据与资源记录需随服务目录备份且当前不做过期清理。仅回退 worktree 恢复改动时，旧版忽略新增资源表、保留原创建去重，但不能接回尚未登记的 worktree；无需删表、收据或工作区。若再回退首次创建去重功能，则旧版忽略整个附加数据库，不再提供创建去重。
 
+### 创建中断的诊断与人工续接
+
+浏览器刷新丢失创建标识时，可通过本地维护 API 找回待完成请求，无需手工查询或修改 SQLite。接口沿用服务的 Host/Origin 与原生 Bearer 访问规则，返回 `Cache-Control: no-store`；不返回参数 hash、凭据或草稿正文。协议类型从 `/protocol` 导出。
+
+1. `GET /api/session-creations?limit=50` 返回 `{ creations, nextCursor }`，只列出 pending 收据的 `requestId/projectId/sessionId/createdAt/status`。按 requestId 排序，后续传 `after=<nextCursor>`；每页 1–100 条，默认 50。列表不执行 Git 检查，活跃创建也可能出现在其中；它不是历史会话列表，跨页期间新产生且排序更早的记录需刷新第一页发现。
+2. `GET /api/session-creations/:requestId` 返回同一收据、已记录的 worktree（路径、原仓库、分支及基点）与 `recovery: { state, reason }`。`available/verified` 表示当前 Git 证据足以接回；`busy/operation_in_progress` 表示创建/管理操作正在进行；`ready/creation_complete` 和 `deleted/creation_deleted` 表示收据已完成或删除，不是当前 Git 健康检查。
+3. 确认诊断后调用 `POST /api/session-creations/:requestId/recover`，JSON 正文必须为 `{}`。服务重新核对资源，只补登记并恢复原会话，返回 HTTP 200 的 `SessionView`；可使用其中的会话 ID 访问现有会话链接或 GET/SSE。重复续接或与原创建请求并发时复用一次初始化，返回同一 ID 和当前会话。它不创建新 worktree、不运行模型、不发送消息、不清理文件。
+
+阻塞诊断与处理方向：
+
+| reason | 含义与下一步 |
+| --- | --- |
+| `locked` | Git worktree 被锁；先确认维护者是否仍在使用，锁解除后重新诊断。接口不会自动解锁。 |
+| `detached` / `branch_mismatch` | 当前分支与原计划不符；检查用户提交及工作区后决定是否恢复原分支，再重新诊断。 |
+| `history_mismatch` | 原基点不是当前 HEAD 的祖先；保留现场，人工核对分支历史，不能强制接管。 |
+| `repository_unavailable` / `repository_mismatch` / `repository_metadata_mismatch` | 原仓库不可用、项目指向其他仓库或 Git 公共数据目录不符；核对配置、仓库位置和 `.git` 关联。 |
+| `path_unavailable` / `path_mismatch` / `registration_missing` / `checkout_mismatch` / `prunable` | 目录或 Git 登记无法对应；人工检查原路径与 Git worktree 列表。接口不会重建、prune 或删除资源。 |
+| `missing_evidence` | 没有持久化资源计划，可能是旧请求或普通会话创建；该入口拒绝推断恢复。原参数仍在时可使用原创建请求重试；否则先人工检查现场。 |
+| `project_missing` / `git_check_failed` | 项目配置丢失，或 Git 检查无法完成；修复配置、访问权限或 Git 环境后重新检查。 |
+
+未知标识返回 404；不确定资源返回 `409 SESSION_CREATE_INTERRUPTED`；已删除收据返回 410，不能复活；项目/会话忙碌返回 409，关闭中返回 503。Git 可接回并不保证登记文件可写，遇到 500 应检查服务数据目录的 I/O 问题后重试。诊断仅表示观察时刻的证据，没有与外部 Git 操作之间的事务锁；恢复执行仍会重新核对。当前入口是维护 API，Web 的待恢复列表和按钮将在后续阶段接入。回退本轮可保留新增 pending 查询索引，不需要清理数据。
+
 ### Alfi 后台定时巡检
 
 有启用且具有有效下次执行时间的 Alfi 定时计划时，服务保持运行，即使所有客户端已断开；暂停或删除最后一个计划后恢复默认空闲退出。计划每 30 秒检查一次，到期后执行只读巡检，不依赖客户端发送请求。待到期计划不会阻碍热更新；交接期间暂停派发，交接失败恢复后继续检查。

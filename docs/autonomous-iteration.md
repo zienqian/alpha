@@ -1,6 +1,16 @@
 # Alpha 自主迭代续接记录
 
-## 当前轮次：2026-12-10，SSE 范围通知与轻量心跳
+## 当前轮次：2026-12-10，创建中断诊断与显式续接
+
+- **状态：实现与验证完成，本轮结项。** 工作目录 `C:/Users/ziyang/project/alpha`；已与上一轮协调，待 SSE 提交 `b9c71f4` 后才接共享路由和文档。无适用 AGENTS.md，保留用户 `teams.test.ts` 与六份 HTML 原型。
+- 实现创建收据有界游标分页、只读 Git 原因诊断、按持久化标识显式续接。复用原创建 single-flight、项目准入、删除抑制和关闭等待，不要求用户保留原请求参数，不创建/重建/删除 Git 资源。诊断与原自动恢复共用同一证据检查。
+- 新增独立 `session-creation-recovery.test.ts`，原实现四项失败；另用 SQLite trigger 复现初始化成功/收据写失败时在线重试跳过 Git 核对（期望 409，实际 200），已修复 pending 内存会话的快速路径。最终新旧创建/工作区专项 **29 pass / 0 fail，323 assertions**（`.nx/autonomous-creation-diagnostics-targeted-final.log`）。
+- Nx build/typecheck/lint 最终 **11 项成功、退出 0，0 errors / 原有 55 warnings**（`.nx/autonomous-creation-diagnostics-checks-final.log`）。初轮夹具未在重启前清理注入的登记目录阻塞，已修正；新增两处非空断言警告已清除。发现收据快速路径问题后核验 PID/父进程并停止仅本轮测试树；冻结源码后完整服务端 **405 pass / 0 fail，59 文件、4201 assertions、362.27 秒、退出 0**（`.nx/autonomous-creation-diagnostics-full-final.log`）。
+- 范围：runtime/session-worktree、server/{session-creation,session-creation-recovery,server,protocol}、新专项、两份 README、本记录及 [详细续接记录](session-creation-recovery-iteration.md)。暂不修改 Web。无性能收益主张、模型调用、发布或用户服务重启。
+- `git diff --check` 通过，仅本轮 10 文件本地提交。下一轮已独立开始 Web 维护面板及 `docs/session-creation-recovery-web-iteration.md`，约定本轮提交后再更新总记录，未纳入本轮提交/验证。P1 收尾该 Web 面板：展示待恢复列表/原因并显式续接；P2 SSE 同会话长历史规模测量。诊断不是外部 Git 事务锁，无计划的旧请求仍需人工检查，不强制接管。
+- 回退：整体 revert 本轮 `feat(sessions): diagnose and resume interrupted creations`，保留 pending 查询索引即可，无需清理收据或工作区。
+
+## 上一轮：2026-12-10，SSE 范围通知与轻量心跳
 
 - **状态：实现与验证完成，本轮结项。** 指定工作目录 `C:/Users/ziyang/project/alpha`，基线 `8d371d4`；无适用 AGENTS.md，T3 仅本轮活动。保留原 `teams.test.ts` 修改和六份 HTML 原型，不改旧 T3 worktree、不重启用户服务。
 - 接续上一轮 P1；真实 HTTP 基准复现 9 个会话/18 客户端/128 KiB 历史/40 次单会话更新导致 640 份无关快照、84,385,280 bytes。原实现新增 HTTP 隔离回归失败（预期 1 份、实际 11 份）。
