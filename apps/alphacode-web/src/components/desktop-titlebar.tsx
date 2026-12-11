@@ -11,6 +11,7 @@ export type DesktopCommand =
   | "open-settings"
   | "open-skills"
   | "open-alfi"
+  | "open-schedules"
   | "keyboard-shortcuts";
 
 declare global {

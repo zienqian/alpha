@@ -37,5 +37,5 @@ export type {
   FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
   EditMatchStrategy, AggregateEditMatchStrategy, EditOperation, EditNearestMatch, ApplyEditsResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
-  HandsCommandOptions, HandsBackend,
+  HandsCommandOptions, CommandInterceptor, HandsBackend,
 } from './contracts';

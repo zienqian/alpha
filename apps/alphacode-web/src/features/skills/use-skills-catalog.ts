@@ -95,6 +95,7 @@ export function useSkillsCatalog(projectId: string | undefined) {
     queryKey,
     queryFn: ({ signal }) => listSkills(projectId, signal),
     placeholderData: keepPreviousData,
+    refetchOnMount: "always",
     retry: false,
   });
 

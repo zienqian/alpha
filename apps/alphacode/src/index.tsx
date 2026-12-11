@@ -22,7 +22,19 @@ const preSeparatorArgs = doubleDashIndex === -1 ? rawArgs : rawArgs.slice(0, dou
 let locale = resolveLocale("system", [process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale]);
 try {
   locale = await startupLocale(process.env, rawArgs);
-  if (preSeparatorArgs.some(arg => arg === "--help" || arg === "-h")) {
+  if (rawArgs[0] === "schedule") {
+    const { runScheduleCli } = await import("@alpha/alphacode-app-server/schedule-cli");
+    const result = await runScheduleCli(rawArgs.slice(1), { env: process.env, cwd: process.cwd() });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    process.exitCode = result.exitCode;
+  } else if (rawArgs[0] === "memory") {
+    const { runMemoryCli } = await import("@alpha/alphacode-app-server/memory-cli");
+    const result = await runMemoryCli(rawArgs.slice(1), { env: process.env, cwd: process.cwd() });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    process.exitCode = result.exitCode;
+  } else if (preSeparatorArgs.some(arg => arg === "--help" || arg === "-h")) {
     console.log(bootstrapTranslator(locale)("help", { version }));
   } else if (preSeparatorArgs.some(arg => arg === "--version" || arg === "-v")) {
     console.log(`alphacode ${version}`);

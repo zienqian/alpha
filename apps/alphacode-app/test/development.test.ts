@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build as buildElectron } from "vite-plugin-electron";
+import { desktopEntryViteConfig } from "../scripts/dev";
 import { developmentAPI } from "../scripts/dev-api";
 
 test("the development bridge forwards JSON and SSE, rejects cross-site requests, and cancels streams", async () => {
@@ -43,5 +48,21 @@ test("the development bridge forwards JSON and SSE, rejects cross-site requests,
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test("development Electron entries build as self-contained .cjs files without shared .js chunks", async () => {
+  const outDir = await mkdtemp(join(tmpdir(), "alphacode-app-dev-build-"));
+  try {
+    await buildElectron({ vite: desktopEntryViteConfig("preload", outDir) });
+    await buildElectron({ vite: desktopEntryViteConfig("main", outDir) });
+    const entries = (await readdir(outDir)).sort();
+    expect(entries).toEqual(["main.cjs", "preload.cjs"]);
+    for (const file of entries) {
+      const code = await readFile(join(outDir, file), "utf8");
+      expect(code).not.toMatch(/\brequire\(\s*["']\.\.?\//);
+    }
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
   }
 });

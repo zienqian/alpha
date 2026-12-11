@@ -1,5 +1,9 @@
 import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
+import { isReadOnlyMemoryCommand, parseMemoryCliCommand } from "../memory-cli";
+import { parsePlanCliCommand } from "../plan-cli";
+import { isReadOnlyScheduleCommand, parseScheduleCliCommand } from "../schedule-cli";
+import { parseTeamCliCommand } from "../team-cli";
 import {
   matchesPermissionRule,
   parsePermissionRule,
@@ -79,7 +83,11 @@ export function evaluatePermissionPolicy(
     if (action.kind === "custom" && action.call.name.startsWith("mcp__") && action.call.effect === "read") {
       return { decision: "allow", source: "plan" };
     }
-    if (action.kind === "command" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
+    if (action.kind === "command" && action.preview.type === "command"
+      && (isSafeRoutineCommand(action.preview.command)
+        || isReadOnlyScheduleCommand(action.preview.command)
+        || isReadOnlyMemoryCommand(action.preview.command)
+        || Boolean(parsePlanCliCommand(action.preview.command)))) {
       return { decision: "allow", source: "plan" };
     }
     return { decision: "deny", source: "plan", reason: "Plan mode is read-only." };
@@ -117,6 +125,13 @@ export function evaluatePermissionPolicy(
     return { decision: "deny", source: "mode" };
   }
   if (action.kind !== "command") return { decision: "allow", source: "mode" };
+  if (action.preview.type === "command"
+    && (parseScheduleCliCommand(action.preview.command)
+      || parseMemoryCliCommand(action.preview.command)
+      || parsePlanCliCommand(action.preview.command)
+      || parseTeamCliCommand(action.preview.command))) {
+    return { decision: "allow", source: "mode" };
+  }
   if (mode === "auto" && action.preview.type === "command" && isSafeRoutineCommand(action.preview.command)) {
     return { decision: "allow", source: "mode" };
   }

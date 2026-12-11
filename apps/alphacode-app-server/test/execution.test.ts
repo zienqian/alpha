@@ -52,10 +52,10 @@ test("AlphaCode reads, edits, creates, lists and searches outside cwd and throug
       case 2: return toolResponse("edit_file", { path: join(outside, "original.txt"), oldText: "before", newText: "after" });
       case 3: return toolResponse("read_file", { path: "linked/original.txt" });
       case 4: return toolResponse("edit_file", { path: "linked/original.txt", oldText: "after", newText: "linked edit" });
-      case 5: return toolResponse("create_file", { path: "linked/created.txt", content: "created outside" });
-      case 6: return toolResponse("list_files", { path: outside, glob: "*.txt" });
+      case 5: return toolResponse("edit_file", { path: "linked/created.txt", content: "created outside" });
+      case 6: return toolResponse("search", { path: outside, glob: "*.txt" });
       case 7: return toolResponse("search", { path: "../outside", query: "linked edit" });
-      case 8: return toolResponse("list_files", { glob: "*.txt" });
+      case 8: return toolResponse("search", { glob: "*.txt" });
       case 9: return toolResponse("search", { query: "created outside" });
       default: return textResponse("done");
     }

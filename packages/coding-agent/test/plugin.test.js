@@ -37,7 +37,7 @@ test('ordinary Agent exposes strict tools and projects cwd, actual shell and cac
   const agent = await createCodingAgent({ model, cwd: f.cwd });
   assert.deepEqual(agent.state.messages, []);
   await agent.prompt('one'); await f.write('AGENTS.md', 'changed'); await agent.prompt('two');
-  const input = model.inputs[0]; assert.equal(input.tools.length, 8);
+  const input = model.inputs[0]; assert.equal(input.tools.length, 5);
   for (const tool of input.tools) { assert.equal(tool.inputSchema.type, 'object'); assert.equal(tool.inputSchema.additionalProperties, false); }
   assert.ok(input.messages[0].content.includes(f.cwd)); assert.match(input.messages[0].content, /Shell: (powershell|posix|cmd) \(/);
   assert.match(model.inputs[1].messages[1].content, /Use bun:test/);
@@ -49,7 +49,7 @@ test('ordinary Agent exposes strict tools and projects cwd, actual shell and cac
 
 test('read/edit/create preserves exact text and emits facts, create never overwrites', async () => {
   await using f = await fixture({ a: '\ufeffhello\r\nbye\r\n' }); const events = [];
-  const model = fakeModel(request(call('read_file', { path: 'a' })), request(call('edit_file', { path: 'a', oldText: 'hello', newText: 'world' })), request(call('create_file', { path: 'b', content: 'new' })), request(call('create_file', { path: 'b', content: 'overwrite' })), answer());
+  const model = fakeModel(request(call('read_file', { path: 'a' })), request(call('edit_file', { path: 'a', oldText: 'hello', newText: 'world' })), request(call('edit_file', { path: 'b', content: 'new' })), request(call('edit_file', { path: 'b', content: 'overwrite' })), answer());
   const agent = await createCodingAgent({ model, cwd: f.cwd, onEvent: e => events.push(e) });
   assert.equal((await agent.prompt('edit')).status, 'completed');
   assert.equal(await f.read('a'), '\ufeffworld\r\nbye\r\n'); assert.equal(await f.read('b'), 'new');
@@ -69,7 +69,7 @@ test('consecutive edits, post-create edits and read-only commands keep valid obs
     request(call('edit_file', { path: 'a', oldText: 'two', newText: 'TWO' })),
     request(call('run_command', { command: scriptCommand('noop.cjs') })),
     request(call('edit_file', { path: 'a', oldText: 'three', newText: 'THREE' })),
-    request(call('create_file', { path: 'created.txt', content: 'alpha' })),
+    request(call('edit_file', { path: 'created.txt', content: 'alpha' })),
     request(call('edit_file', { path: 'created.txt', oldText: 'alpha', newText: 'beta' })),
     request(call('run_command', { command: scriptCommand('mutate.cjs') })),
     request(call('edit_file', { path: 'a', oldText: 'ONE', newText: 'stale' })),
@@ -156,7 +156,7 @@ for (const mode of ['missing', 'deny', 'throw']) test(`command approval ${mode} 
 
 test('late approval after cancellation cannot run; close drains approval', async () => {
   await using f = await fixture(); const gate = deferred(), entered = deferred(); let context;
-  const agent = await createCodingAgent({ cwd: f.cwd, model: fakeModel(request(call('create_file', { path: 'a', content: 'bad' }))),
+  const agent = await createCodingAgent({ cwd: f.cwd, model: fakeModel(request(call('edit_file', { path: 'a', content: 'bad' }))),
     hooks: { beforeModel: [(messages, ctx) => { context = ctx.app; return messages; }] },
     policy: { decide: () => 'ask' }, approve() { entered.resolve(); return gate.promise; } });
   const run = agent.prompt('run'); await entered.promise; agent.abort(); let closed = false;
@@ -309,7 +309,7 @@ test('same cwd allows multiple agents; subsets and fresh observations', async ()
   await second.prompt('edit'); assert.equal(results(second)[0].data.code, 'FILE_NOT_READ'); assert.equal(await f.read('a'), 'before');
   await first.close(); await second.close();
   const emptyModel = fakeModel(answer()), empty = await createCodingAgent({ cwd: f.cwd, tools: [], model: emptyModel });
-  await empty.prompt('hi'); assert.deepEqual(emptyModel.inputs[0].tools, []); await empty.close(); assert.equal(codingTools.length, 6);
+  await empty.prompt('hi'); assert.deepEqual(emptyModel.inputs[0].tools, []); await empty.close(); assert.equal(codingTools.length, 4);
 });
 
 test('disabled shell leaves file tools and chat usable', async () => {
@@ -325,7 +325,7 @@ for (const failSave of [false, true]) test(`Session reattach/flush never repeats
   const memory = createMemorySessionStore(); let unavailable = failSave;
   const store = { ...memory, async compareAndSet(key, revision, data) { if (unavailable && data?.turns.length) throw Error('offline'); return memory.compareAndSet(key, revision, data); } };
   const session = await createSession({ store, namespace: 'test', agentKey: f.cwd });
-  const model = fakeModel(request(call('create_file', { path: 'a', content: 'once' })), request(call('run_command', { command: scriptCommand('effect.cjs') })), answer());
+  const model = fakeModel(request(call('edit_file', { path: 'a', content: 'once' })), request(call('run_command', { command: scriptCommand('effect.cjs') })), answer());
   const agent = await createCodingAgent({ cwd: f.cwd, model, approve: () => 'allow', plugins: [createSessionPlugin({ session })] });
   const result = await agent.prompt('task', { requestId: 'same' }); assert.equal(result.status, 'completed');
   assert.equal(session.state.persistence.status, failSave ? 'pending' : 'saved'); unavailable = false; await session.flush(); await agent.close();
@@ -344,7 +344,7 @@ test('file.changed events include beforeContent and afterContent snapshots for c
     model: fakeModel(
       request(call('read_file', { path: 'a.txt' })),
       request(call('edit_file', { path: 'a.txt', oldText: 'before', newText: 'after' })),
-      request(call('create_file', { path: 'created.txt', content: 'brand new\n' })),
+      request(call('edit_file', { path: 'created.txt', content: 'brand new\n' })),
       answer(),
     ),
   });

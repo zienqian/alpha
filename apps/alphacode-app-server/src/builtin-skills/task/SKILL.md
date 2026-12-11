@@ -1,0 +1,44 @@
+---
+name: task
+description: List registered projects, dispatch background isolated workers, inspect/steer/cancel tasks, recall results, and resolve pending user confirmations via the built-in `alphacode task` CLI command.
+user-invocable: false
+---
+
+# Background Tasks & Confirmations (`alphacode task`)
+
+Use the built-in `alphacode task` command via `run_cli` to inspect registered projects, orchestrate background workers, and resolve confirmed actions. Run one clean `alphacode task ...` command per call.
+
+## Commands
+
+- **List registered local projects & personal workspace**:
+  ```bash
+  alphacode task projects
+  ```
+- **Dispatch an async background worker** (`--kind personal_doc|research|coding`):
+  ```bash
+  alphacode task dispatch --title "<Short title>" --goal "<Full goal and constraints>" --kind coding [--project <projectId-or-name>]
+  ```
+- **List recent and running background tasks**:
+  ```bash
+  alphacode task list
+  ```
+- **Recall a task's detailed result, branch, or output file path**:
+  ```bash
+  alphacode task recall <taskId>
+  ```
+- **Steer a running task with updated instructions**:
+  ```bash
+  alphacode task steer <taskId> --instruction "<Updated guidance>"
+  ```
+- **Cancel a running task**:
+  ```bash
+  alphacode task cancel <taskId>
+  ```
+- **List pending user confirmation actions** (branch merges, red-line commands, external webhooks):
+  ```bash
+  alphacode task confirm-list
+  ```
+- **Execute a user's explicit confirmation or rejection** (`choice`: `merge` / `keep` / `allow` / `deny` / `send` / `cancel`):
+  ```bash
+  alphacode task confirm <taskId> --choice <choice> [--confirm-id <confirmId>]
+  ```

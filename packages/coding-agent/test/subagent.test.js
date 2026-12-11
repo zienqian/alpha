@@ -10,9 +10,9 @@ test('explore subagent runs read-only tools in isolated context, reports stats/u
   const events = [];
   const exploreModel = fakeModel(
     input => {
-      // Explore subagent must only see read-only tools (no edit_file, create_file, run_command, delegate_task).
+      // Explore subagent must only see read-only tools (no edit_file, run_command, delegate_task).
       const toolNames = input.tools.map(t => t.name).sort();
-      assert.deepEqual(toolNames, ['list_files', 'readSkill', 'read_file', 'search']);
+      assert.deepEqual(toolNames, ['readSkill', 'read_file', 'search']);
       return request(call('search', { query: 'AUTH_HEADER' }, 'sub-c1'));
     },
     () => ({
@@ -208,7 +208,7 @@ test('maxTurns limit returns partial summary with warning instead of failing', a
   await using dir = await fixture({ 'x.ts': 'export const x = 1;\n' });
   const childModel = fakeModel(
     request(call('read_file', { path: 'x.ts' }, 'r1')),
-    request(call('list_files', {}, 'l1')),
+    request(call('search', {}, 'l1')),
   );
   const parentModel = fakeModel(
     request(call('delegate_task', {

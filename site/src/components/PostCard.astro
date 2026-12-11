@@ -1,0 +1,62 @@
+---
+import type { BlogPost } from '../utils/posts';
+import { estimateReadingMinutes, formatDate } from '../utils/posts';
+import { withBase } from '../utils/url';
+
+interface Props {
+  post: BlogPost;
+}
+
+const { post } = Astro.props;
+const readingMinutes = estimateReadingMinutes(post.body);
+const postUrl = withBase(`/posts/${post.id}`);
+---
+
+<article class="group rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-5 transition-colors hover:border-[var(--accent)]/45 sm:p-6">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-subtle)]">
+    <time datetime={post.data.pubDate.toISOString()} class="tabular-nums">
+      {formatDate(post.data.pubDate)}
+    </time>
+    <span aria-hidden="true">·</span>
+    <span class="tabular-nums">约 {readingMinutes} 分钟阅读</span>
+    {
+      post.data.featured && (
+        <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)]">
+          精选
+        </span>
+      )
+    }
+    {
+      post.data.draft && (
+        <span class="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-600 dark:text-amber-400">
+          草稿
+        </span>
+      )
+    }
+  </div>
+
+  <h2 class="mt-2.5 text-lg font-semibold tracking-tight text-[var(--fg)] sm:text-xl">
+    <a href={postUrl} class="transition-colors group-hover:text-[var(--accent)]">
+      {post.data.title}
+    </a>
+  </h2>
+
+  <p class="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--fg-muted)]">
+    {post.data.description}
+  </p>
+
+  {
+    post.data.tags.length > 0 && (
+      <div class="mt-4 flex flex-wrap gap-1.5">
+        {post.data.tags.map((tag) => (
+          <a
+            href={withBase(`/tags/${encodeURIComponent(tag)}`)}
+            class="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--fg-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+          >
+            #{tag}
+          </a>
+        ))}
+      </div>
+    )
+  }
+</article>

@@ -29,7 +29,7 @@ import {
   type PersonalScheduleView,
 } from "./api";
 
-interface SchedulePreset {
+export interface SchedulePreset {
   readonly expression: string;
   readonly labelKey:
     | "workspace:alfiSchedulePresetEvery30m"
@@ -38,7 +38,7 @@ interface SchedulePreset {
     | "workspace:alfiSchedulePresetWeeklyMon";
 }
 
-const SCHEDULE_PRESETS: readonly SchedulePreset[] = [
+export const SCHEDULE_PRESETS: readonly SchedulePreset[] = [
   { expression: "every 30m", labelKey: "workspace:alfiSchedulePresetEvery30m" },
   { expression: "daily 09:00", labelKey: "workspace:alfiSchedulePresetDaily9" },
   { expression: "weekdays 09:00", labelKey: "workspace:alfiSchedulePresetWeekdays9" },
@@ -60,7 +60,7 @@ interface FieldErrors {
   readonly prompt?: string;
 }
 
-function formatScheduleTime(iso: string | undefined, locale: string): string | null {
+export function formatScheduleTime(iso: string | undefined, locale: string): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -78,7 +78,7 @@ function formatScheduleTime(iso: string | undefined, locale: string): string | n
   }
 }
 
-function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
+export function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
   const { t } = useTranslation();
 
   if (item.running) {

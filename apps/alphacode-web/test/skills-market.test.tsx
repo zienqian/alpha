@@ -31,6 +31,13 @@ function fixture(): SkillCatalog {
 
 function setup(data = fixture()) {
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/api/skins")) {
+      return Response.json({
+        skins: [],
+        settings: { activeSkinId: "native-default", wallpaperOpacity: 0.68, surfaceOpacity: 0.64 },
+        skinsDirectory: "",
+      });
+    }
     if (init?.method === "POST") {
       return Response.json({ installed: ["new-skill"], directory: data.directories[0]?.path, requiresNewSession: true }, { status: 201 });
     }
@@ -157,6 +164,7 @@ describe("Skills marketplace", () => {
   it("rejects oversized uploads before sending and handles service failure with retry", async () => {
     const { fetch } = setup();
     await screen.findByText("code-review");
+    expect(screen.queryByRole("button", { name: "刷新技能" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "添加技能" }));
     const file = new File(["x"], "too-big.zip");
     Object.defineProperty(file, "size", { value: skillUploadLimit + 1 });
@@ -166,7 +174,7 @@ describe("Skills marketplace", () => {
     expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "关闭安装表单" }));
     fetch.mockResolvedValueOnce(Response.json({ code: "SERVER_ERROR" }, { status: 500 }));
-    fireEvent.click(screen.getByRole("button", { name: "刷新技能" }));
+    await chooseSelect(screen.getByRole("combobox", { name: "当前项目" }), "beta");
     await screen.findByRole("button", { name: "重试" });
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试" })).toBeNull());
@@ -199,19 +207,28 @@ describe("Skills marketplace", () => {
     expect(fetch.mock.calls.find(([, init]) => init?.method === "POST")?.[0]).toBe("/api/skills/install?projectId=beta&directoryId=user-local");
   });
 
-  it("navigates through the sidebar and returns to session preserving the chat draft", async () => {
+  it("navigates through the sidebar, auto-refreshes when re-entering, and returns to session preserving the chat draft", async () => {
     const api = mockSessionApi();
     window.history.replaceState(null, "", "/?session=project-notes");
     const projectId = api.view("project-notes").session.projectId;
-    api.overrides.set(`/api/skills?projectId=${projectId}`, () => Response.json(fixture()));
+    let skillsLoads = 0;
+    api.overrides.set(`/api/skills?projectId=${projectId}`, () => {
+      skillsLoads += 1;
+      return Response.json(fixture());
+    });
     render(<AppProviders><App /></AppProviders>);
     await screen.findByRole("heading", { name: "项目说明与约定", level: 1 });
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "保留我的草稿");
     fireEvent.click(screen.getByRole("button", { name: "技能市场" }));
     await screen.findByRole("heading", { name: "技能市场", level: 1 });
+    await screen.findByText("code-review");
+    expect(skillsLoads).toBe(1);
     expect(window.location.pathname).toBe("/skills");
-    fireEvent.click(screen.getByRole("button", { name: "返回会话" }));
+    expect(screen.queryByRole("button", { name: "返回会话" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
     expect((screen.getByRole("textbox", { name: "消息草稿" })).textContent).toBe("保留我的草稿");
-    expect(window.location.pathname).toBe("/");
+    fireEvent.click(screen.getByRole("button", { name: "技能市场" }));
+    await waitFor(() => expect(skillsLoads).toBe(2));
   });
 });

@@ -87,7 +87,7 @@ function buildPivotGuidance(toolName: string, errorCode?: string, targetPath?: s
     case 'FILE_NOT_READ':
       return `Re-read the file${target} with read_file to inspect exact current lines before retrying an edit.`;
     case 'FILE_EXISTS':
-      return `The file${target} already exists; use read_file + edit_file instead of repeating create_file.`;
+      return `The file${target} already exists; use read_file + edit_file (with oldText/newText) instead of creating it again.`;
     case 'COMMAND_EXIT_NONZERO':
       return 'Inspect stderr/exitCode and fix the root cause or run a narrower diagnostic command instead of re-running the identical command.';
     case 'RESULT_TOO_LARGE':

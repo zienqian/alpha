@@ -200,13 +200,11 @@ test("Alfi dispatches background coding worker in isolated git worktree and merg
     const isRouter = systemText.includes("Super-agent Router");
 
     if (isRouter) {
+      expect(body.tools.map(t => t.function.name).sort()).toEqual(["readSkill", "run_cli"]);
       routerCalls++;
       if (routerCalls === 1) {
-        return toolResponse("dispatch_task", {
-          title: "添加问候文件",
-          goal: "在仓库里创建 hello.txt 并写入 hello from alfi",
-          kind: "coding",
-          projectId: targetProjectId,
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "添加问候文件" --goal "在仓库里创建 hello.txt 并写入 hello from alfi" --kind coding --project "${targetProjectId}"`,
         });
       }
       return textResponse("好，已经开独立分支去改了，改完叫你。");
@@ -214,7 +212,7 @@ test("Alfi dispatches background coding worker in isolated git worktree and merg
 
     workerCalls++;
     if (workerCalls === 1) {
-      return toolResponse("create_file", {
+      return toolResponse("edit_file", {
         path: "hello.txt",
         content: "hello from alfi\n",
       });
@@ -424,11 +422,8 @@ test("MCP Streamable HTTP handles initialize, Mcp-Session-Id, SSE frames, and We
   const fixture = await personalFixture(() => {
     turn++;
     if (turn === 1) {
-      return toolResponse("use_connector", {
-        action: "call",
-        connectorId: "webhook",
-        operation: "send_message",
-        params: { text: "今晚 8 点准时发版" },
+      return toolResponse("run_cli", {
+        command: 'alphacode connector call webhook send_message --params \'{"text":"今晚 8 点准时发版"}\'',
       });
     }
     return textResponse("准备发到飞书群：「今晚 8 点准时发版」，确认发出去吗？");
@@ -521,10 +516,8 @@ test("Alfi Connectors store masked credentials, pass live test, and execute via 
   const fixture = await personalFixture(body => {
     turn++;
     if (turn === 1) {
-      return toolResponse("use_connector", {
-        action: "call",
-        connectorId: "github",
-        operation: "list_notifications",
+      return toolResponse("run_cli", {
+        command: "alphacode connector call github list_notifications",
       });
     }
     toolPayload = body.messages.at(-1)?.content ?? "";
@@ -661,11 +654,8 @@ test("Alfi resolves pending actions through natural chat via resolve_pending_act
     turn++;
     const lastUser = [...body.messages].reverse().find(m => m.role === "user")?.content ?? "";
     if (turn === 1) {
-      return toolResponse("use_connector", {
-        action: "call",
-        connectorId: "webhook",
-        operation: "send_message",
-        params: { text: "纯对话确认发出测试" },
+      return toolResponse("run_cli", {
+        command: 'alphacode connector call webhook send_message --params \'{"text":"纯对话确认发出测试"}\'',
       });
     }
     if (turn === 2) {
@@ -675,11 +665,8 @@ test("Alfi resolves pending actions through natural chat via resolve_pending_act
       capturedPromptWithPending = lastUser;
       const taskMatch = /taskId=([^,\s]+)/.exec(lastUser);
       const confirmMatch = /confirmId=([^,\s]+)/.exec(lastUser);
-      return toolResponse("resolve_pending_action", {
-        action: "resolve",
-        taskId: taskMatch?.[1] ?? "",
-        confirmId: confirmMatch?.[1] ?? "",
-        choice: "send",
+      return toolResponse("run_cli", {
+        command: `alphacode task confirm "${taskMatch?.[1] ?? ""}" --confirm-id "${confirmMatch?.[1] ?? ""}" --choice send`,
       });
     }
     return textResponse("好，已经帮你发出去了。");

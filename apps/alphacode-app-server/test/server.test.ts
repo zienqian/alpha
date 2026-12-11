@@ -84,7 +84,7 @@ test('document artifacts survive workspace changes and restart; model input and 
   const revised = original.replace('Original', 'Revised');
   const refs: string[] = [];
   const fixture = await serverFixture((body, count) => {
-    if (count === 1) return toolResponse('create_file', { path: 'report.html', content: original });
+    if (count === 1) return toolResponse('edit_file', { path: 'report.html', content: original });
     if (count === 2) {
       const data = JSON.parse(body.messages.at(-1)?.content ?? '{}').data;
       refs.push(data.artifact.reference);

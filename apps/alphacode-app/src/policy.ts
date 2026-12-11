@@ -51,7 +51,7 @@ export function assetPath(directory: string, pathname: string) {
   if (decoded.includes("\0") || decoded.includes("\\")) throw new Error("INVALID_ASSET_PATH");
   const segments = decoded.split("/").filter(Boolean);
   if (segments.some(segment => segment === "." || segment === "..")) throw new Error("INVALID_ASSET_PATH");
-  const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?|teams\/(?:channels|employees)\/[^/]+\/?)?$/.test(decoded);
+  const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|teams\/(?:channels|employees)\/[^/]+\/?)?$/.test(decoded);
   const file = resolve(directory, appRoute ? "index.html" : `.${decoded}`);
   const within = relative(directory, file);
   if (!within || within.startsWith("..") || isAbsolute(within)) throw new Error("INVALID_ASSET_PATH");

@@ -121,7 +121,7 @@ test("plan mode permits explore subagent without approval and blocks general sub
       });
     }
     if (index === 2) {
-      return toolResponse("list_files", {});
+      return toolResponse("search", {});
     }
     if (index === 3) {
       return textResponse("Found hello.txt.");

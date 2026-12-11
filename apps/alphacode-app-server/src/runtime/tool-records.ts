@@ -170,7 +170,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const command = call.name === "run_command" ? displayText(args.command, 512) : undefined;
   const path = displayText(args.path, 256) || undefined;
   const target = command
-    || (call.name === "search" ? displayText(args.query, 256)
+    || (call.name === "search" ? (displayText(args.query, 256) || path || ".")
       : call.name === "readSkill" ? displayText(args.name, 64)
       : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
       : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
@@ -180,13 +180,15 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const subagentProfile = call.name === "delegate_task"
     ? (args.profile === "general" ? "general" : "explore")
     : undefined;
+  const isCreateEdit = call.name === "edit_file" && typeof args.content === "string";
+  const isListSearch = call.name === "search" && args.query === undefined;
   const fallback = call.name === "run_command" ? `Run command: ${command || name}`
     : call.name === "read_file" ? `Read file: ${path || "file"}`
     : call.name === "readSkill" ? `Read skill: ${target}`
+    : isCreateEdit || call.name === "create_file" ? `Create file: ${path || "file"}`
     : call.name === "edit_file" ? `Edit file: ${path || "file"}`
-    : call.name === "create_file" ? `Create file: ${path || "file"}`
+    : isListSearch || call.name === "list_files" ? `List files: ${path || "."}`
     : call.name === "search" ? `Search: ${target}`
-    : call.name === "list_files" ? `List files: ${path || "."}`
     : call.name === "update_plan" ? "Update task plan"
     : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
     : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
@@ -197,7 +199,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     ? buildEditDiff(firstEditHunk.oldText, firstEditHunk.newText)
     : editHunks && editHunks.length > 1
       ? buildMultiEditDiff(editHunks)
-      : call.name === "create_file" && typeof args.content === "string"
+      : (isCreateEdit || call.name === "create_file") && typeof args.content === "string"
         ? buildCreateDiff(args.content)
         : undefined;
   return {
@@ -225,13 +227,41 @@ function preview(text: string): Pick<ToolRecord, "output" | "outputLines" | "omi
   return { output, outputLines, omittedLines, truncated: clipped };
 }
 
+function formatPlanDataOutput(data: Record<string, unknown>): string {
+  if (data.cleared === true) return "Plan cleared.";
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const items = Array.isArray(data.items)
+    ? data.items.flatMap(entry => {
+      if (!isObject(entry) || typeof entry.step !== "string" || typeof entry.status !== "string") return [];
+      const marker = entry.status === "completed" ? "[x]"
+        : entry.status === "in_progress" ? "[>]"
+        : entry.status === "cancelled" ? "[-]"
+        : "[ ]";
+      return [`${marker} ${displayText(entry.step, 160)}`];
+    })
+    : [];
+  return [summary, ...items].filter(Boolean).join("\n");
+}
+
 function codingOutput(name: string, data: Record<string, unknown>): string {
-  if (name === "run_command") return [
-    typeof data.stdout === "string" ? data.stdout.trimEnd() : "",
-    typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "",
-  ].filter(Boolean).join("\n");
+  if (name === "run_command") {
+    const stdout = typeof data.stdout === "string" ? data.stdout.trimEnd() : "";
+    const stderr = typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "";
+    if (!stderr && stdout.startsWith("{") && stdout.includes("\"cleared\"") && stdout.includes("\"items\"")) {
+      try {
+        const parsed = JSON.parse(stdout) as unknown;
+        if (isObject(parsed) && parsed.ok === true && (typeof parsed.cleared === "boolean" || Array.isArray(parsed.items))) {
+          return formatPlanDataOutput(parsed);
+        }
+      } catch {
+        // Fall through to raw stdout display.
+      }
+    }
+    return [stdout, stderr].filter(Boolean).join("\n");
+  }
   if ((name === "read_file" || name === "read_context") && typeof data.content === "string") return data.content;
   if (name === "edit_file") {
+    if (data.created === true) return "File created.";
     if (data.changed === true) {
       const editsApplied = typeof data.editsApplied === "number" && data.editsApplied > 1 ? data.editsApplied : undefined;
       const strategy = isMatchStrategy(data.matchStrategy) && data.matchStrategy !== "exact" ? data.matchStrategy : undefined;
@@ -347,9 +377,9 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
             }
           }
         }
-        if (value.ok && tool.name === "create_file" && data.created === true) record.summaryCode = "FILE_CREATED";
-        record.truncated = data.truncated === true || (tool.name === "read_context" && data.hasMore === true);
-        record.outputIncomplete = data.outputIncomplete === true || (tool.name === "read_context" && data.complete === false);
+        if (value.ok && (tool.name === "create_file" || tool.name === "edit_file") && data.created === true) record.summaryCode = "FILE_CREATED";
+        record.truncated = data.truncated === true || ((tool.name === "read_context" || tool.name === "read_file") && data.hasMore === true);
+        record.outputIncomplete = data.outputIncomplete === true || ((tool.name === "read_context" || tool.name === "read_file") && data.complete === false);
         if (typeof data.exitCode === "number" && Number.isInteger(data.exitCode)) {
           record.exitCode = data.exitCode;
           if (data.exitCode !== 0) record.status = "failed";

@@ -1,7 +1,8 @@
+import { Link, useInRouterContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
 import { presentNote, presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "@/i18n/presentation";
-import { AlertTriangle, BookOpen, Bot, ChevronRight, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Wrench } from "lucide-react";
+import { AlertTriangle, BookOpen, Bot, Brain, CalendarClock, ChevronRight, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Users, Wrench } from "lucide-react";
 import { ChainOfThought } from "@/components/ai-elements/chain-of-thought";
 import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -18,9 +19,37 @@ const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">
   mixed: "tools:diff.strategy.mixed",
 };
 
-function toolIcon(name?: string, subagent?: ToolSubagentSummary) {
+function isScheduleCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
+  return tool?.name === "run_command" && /^\s*alphacode\s+schedule(?:\s|$)/.test(tool.command ?? "");
+}
+
+function isMemoryCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
+  return tool?.name === "run_command" && /^\s*alphacode\s+memory(?:\s|$)/.test(tool.command ?? "");
+}
+
+function isPlanCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
+  return tool?.name === "run_command" && /^\s*alphacode\s+plan(?:\s|$)/.test(tool.command ?? "");
+}
+
+function isTeamCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
+  return tool?.name === "run_command" && /^\s*alphacode\s+team(?:\s|$)/.test(tool.command ?? "");
+}
+
+function toolIcon(name?: string, subagent?: ToolSubagentSummary, command?: string) {
   if (name === "delegate_task" || subagent) {
     return subagent?.profile === "general" ? Bot : Compass;
+  }
+  if (isScheduleCommand({ name, command })) {
+    return CalendarClock;
+  }
+  if (isMemoryCommand({ name, command })) {
+    return Brain;
+  }
+  if (isPlanCommand({ name, command })) {
+    return ListTodo;
+  }
+  if (isTeamCommand({ name, command })) {
+    return Users;
   }
   switch (name) {
     case "read_file": return FileText;
@@ -104,12 +133,13 @@ export function ToolActivity({ messages, active = false }: { messages: SessionMe
 export function ToolMessage({ message, active = false }: { message: SessionMessage; active?: boolean }) {
   const tool = message.tool;
   const { t } = useTranslation();
+  const inRouter = useInRouterContext();
   const running = active && tool?.status === "running";
   const failed = tool?.status === "failed" || tool?.status === "outcome_unknown";
   const subagent = tool?.subagent;
   const diff = tool?.diff;
   const hasDiffLines = Boolean(diff && diff.lines.length > 0);
-  const Icon = toolIcon(tool?.name, subagent);
+  const Icon = toolIcon(tool?.name, subagent, tool?.command);
   const label = (tool ? presentToolDescription(t, tool) : message.content) || t("tools:call");
   const outputText = tool ? presentToolOutput(t, tool) || message.content : message.content;
   const hasExtraOutput = Boolean(tool?.output && tool.output.includes("\n"));
@@ -193,6 +223,15 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
               </>
             )}
             {(tool.cwd || tool.path) && <span className="min-w-0 font-mono text-[0.6875rem] break-all text-muted-foreground">{[tool.cwd, tool.path].filter(Boolean).join(" · ")}</span>}
+            {isScheduleCommand(tool) && tool.status === "succeeded" && inRouter && (
+              <Link
+                to="/schedules"
+                className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <CalendarClock className="size-3 text-muted-foreground" aria-hidden="true" />
+                {t("workspace:schedulesOpenModule")}
+              </Link>
+            )}
           </div>
         )}
         {tool?.command && (

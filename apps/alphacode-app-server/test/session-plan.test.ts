@@ -43,25 +43,20 @@ async function planWorkspace(
   return {
     config,
     provider: { fetch },
-    dispose: () => rm(root, { recursive: true, force: true }),
+    dispose: () => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }),
   };
 }
 
-test("update_plan streams live plan state, persists across session reopen, and clears cleanly", async () => {
+test("alphacode plan CLI streams live plan state, persists across session reopen, and clears cleanly", async () => {
   const ws = await planWorkspace((_body, index) => {
     if (index === 1) {
-      return toolResponse("update_plan", {
-        explanation: "Deliver plan tracker",
-        plan: [
-          { id: "s1", step: "Inspect runtime", status: "completed" },
-          { id: "s2", step: "Persist plan metadata", status: "in_progress" },
-          { id: "s3", step: "Render UI strip", status: "pending" },
-        ],
+      return toolResponse("run_command", {
+        command: 'alphacode plan set --explanation "Deliver plan tracker" --step "completed:Inspect runtime" --step "in_progress:Persist plan metadata" --step "pending:Render UI strip"',
       });
     }
     if (index === 2) return textResponse("Plan created.");
     if (index === 3) {
-      return toolResponse("update_plan", { plan: [] });
+      return toolResponse("run_command", { command: "alphacode plan clear" });
     }
     return textResponse("Plan cleared.");
   });
@@ -73,17 +68,20 @@ test("update_plan streams live plan state, persists across session reopen, and c
     const snapshots: Array<number | undefined> = [];
     chat.subscribe(state => snapshots.push(state.plan?.items.length));
 
-    await chat.send("Start multi-step work");
-    expect(chat.state.plan?.explanation).toBe("Deliver plan tracker");
-    expect(chat.state.plan?.items).toHaveLength(3);
-    expect(chat.state.plan?.items[1]?.status).toBe("in_progress");
-    expect(snapshots).toContain(3);
+    try {
+      await chat.send("Start multi-step work");
+      expect(chat.state.plan?.explanation).toBe("Deliver plan tracker");
+      expect(chat.state.plan?.items).toHaveLength(3);
+      expect(chat.state.plan?.items[1]?.status).toBe("in_progress");
+      expect(snapshots).toContain(3);
 
-    const planToolMessage = chat.state.messages.find(m => m.tool?.name === "update_plan");
-    expect(planToolMessage?.tool?.status).toBe("succeeded");
-    expect(planToolMessage?.tool?.output).toContain("1/3 completed");
-    expect(planToolMessage?.tool?.output).toContain("[>] Persist plan metadata");
-    await chat.close();
+      const planToolMessage = chat.state.messages.find(m => m.tool?.name === "run_command" && m.tool.command?.includes("alphacode plan"));
+      expect(planToolMessage?.tool?.status).toBe("succeeded");
+      expect(planToolMessage?.tool?.output).toContain("1/3 completed");
+      expect(planToolMessage?.tool?.output).toContain("Persist plan metadata");
+    } finally {
+      await chat.close();
+    }
 
     // Reopen the same session and verify plan restored from persisted metadata.
     const reopenedRuntime = await createRuntime({ ...ws.config, sessionId }, { provider: ws.provider });
@@ -111,15 +109,12 @@ test("update_plan streams live plan state, persists across session reopen, and c
   }
 });
 
-test("update_plan is permitted without approval in read-only plan interaction mode", async () => {
+test("alphacode plan CLI is permitted without approval in read-only plan interaction mode", async () => {
   let approvalsRequested = 0;
   const ws = await planWorkspace((_body, index) => {
     if (index === 1) {
-      return toolResponse("update_plan", {
-        plan: [
-          { step: "Audit callers", status: "in_progress" },
-          { step: "Draft migration plan", status: "pending" },
-        ],
+      return toolResponse("run_command", {
+        command: 'alphacode plan set --step "in_progress:Audit callers" --step "pending:Draft migration plan"',
       });
     }
     return textResponse("Here is the plan.");

@@ -410,7 +410,7 @@ test("End-to-end /api/teams lifecycle: launch channel -> PM/Coder/QA -> PR -> qu
       return textResponse("已收敛方案：在侧栏新增分段 Tab，验收条件 2 条。");
     }
     if (count === 2) {
-      return toolResponse("create_file", {
+      return toolResponse("edit_file", {
         path: "sidebar-tab.ts",
         content: "export const tab = 'channels';\n",
       });
@@ -582,13 +582,16 @@ test("Phase 2 & 3 E2E: QA rejection auto-skill + PR conflict auto-rebase + DM pr
       }));
     }
 
-    // 2) DM propose_channel flow
+    // 2) DM propose_channel flow (via Builtin team Skill + controlled alphacode team propose CLI, 0 extraTools)
     if (stage === "dm_propose") {
+      const toolNames = body.tools.map(t => t.function.name);
+      expect(toolNames).not.toContain("propose_channel");
+      expect(toolNames).not.toContain("ask_colleague");
+      expect(toolNames).not.toContain("invite_colleague");
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult && promptText.includes("全员交给你")) {
-        return toolResponse("propose_channel", {
-          title: "状态同步优化",
-          goal: "修复后台任务状态同步与重启恢复",
+        return toolResponse("run_command", {
+          command: 'alphacode team propose --title "状态同步优化" --goal "修复后台任务状态同步与重启恢复"',
         });
       }
       return textResponse("收到，已经拉起「状态同步优化」频道并叫齐同事开干了！");
@@ -598,10 +601,10 @@ test("Phase 2 & 3 E2E: QA rejection auto-skill + PR conflict auto-rebase + DM pr
     if (stage === "race") {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (promptText.includes("方案 A（最小侵入") && !hasToolResult) {
-        return toolResponse("create_file", { path: "race-a.ts", content: "export const a = 1;\n" });
+        return toolResponse("edit_file", { path: "race-a.ts", content: "export const a = 1;\n" });
       }
       if (promptText.includes("替代方案 B") && !hasToolResult) {
-        return toolResponse("create_file", { path: "race-b.ts", content: "export const b = 2;\n" });
+        return toolResponse("edit_file", { path: "race-b.ts", content: "export const b = 2;\n" });
       }
       return textResponse("本路方案实现与单测已跑通。");
     }
@@ -616,7 +619,7 @@ test("Phase 2 & 3 E2E: QA rejection auto-skill + PR conflict auto-rebase + DM pr
     if (promptText.includes("当前隔离 Worktree 中完成最小")) {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("create_file", { path: "recover.ts", content: "export const recover = 1;\n" });
+        return toolResponse("edit_file", { path: "recover.ts", content: "export const recover = 1;\n" });
       }
       return textResponse("已修改 recover.ts。");
     }
@@ -633,7 +636,7 @@ test("Phase 2 & 3 E2E: QA rejection auto-skill + PR conflict auto-rebase + DM pr
     if (promptText.includes("发现了以下问题并打回")) {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("create_file", { path: "recover-fix.ts", content: "export const fixed = true;\n" });
+        return toolResponse("edit_file", { path: "recover-fix.ts", content: "export const fixed = true;\n" });
       }
       return textResponse("已补齐 keep 路径与 CRLF 兼容断言。");
     }
@@ -738,7 +741,7 @@ test("Dogfood regression: interrupted running channels recover on startup and of
     if (promptText.includes("当前隔离 Worktree 中完成最小")) {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("create_file", { path: "local-win.ts", content: "export const ok = true;\n" });
+        return toolResponse("edit_file", { path: "local-win.ts", content: "export const ok = true;\n" });
       }
       return textResponse("已在本地隔离分支创建 local-win.ts。");
     }
@@ -830,7 +833,7 @@ test("v2 Reliability: transient model error auto-retries once, persistent failur
             headers: { "content-type": "application/json" },
           });
         }
-        return toolResponse("create_file", { path: "retry-ok.ts", content: "export const retried = true;\n" });
+        return toolResponse("edit_file", { path: "retry-ok.ts", content: "export const retried = true;\n" });
       }
       return textResponse("已在隔离分支创建 retry-ok.ts。");
     }
@@ -926,33 +929,31 @@ test("v2 Adaptive Doc Channel + Hired Specialist + Consolidated proposal.md + Al
   const fx = await teamsServerFixture(body => {
     const promptText = body.messages.map(m => typeof m.content === "string" ? m.content : "").join("\n");
 
-    // 1) HR hiring specialist 沈砚 via DM tool
+    // 1) HR hiring specialist 沈砚 via 2-tool virtual CLI (readSkill + run_cli)
     if (promptText.includes("以下是近期私聊记录") && promptText.includes("招一名 RSI")) {
+      expect(body.tools.map(t => t.function.name).sort()).toEqual(["readSkill", "run_cli"]);
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("hire_or_recall_employee", {
-          name: "沈砚",
-          role: "RSI 架构研究专家",
-          bio: "负责 Alpha RSI 架构演进、评估指标与安全闭环设计",
-          toolPolicy: "readonly_doc",
+        return toolResponse("run_cli", {
+          command: 'alphacode hr hire --name "沈砚" --role "RSI 架构研究专家" --bio "负责 Alpha RSI 架构演进、评估指标与安全闭环设计" --policy readonly_doc',
         });
       }
       return textResponse("已招聘 RSI 架构研究专家 沈砚 加入团队。");
     }
 
-    // 2) Alfi direct channel inspection & directive flow
+    // 2) Alfi direct channel inspection & directive flow (2-tool virtual CLI)
     if (promptText.includes("你是 Alfi") && promptText.includes("看看方案频道")) {
+      expect(body.tools.map(t => t.function.name).sort()).toEqual(["readSkill", "run_cli"]);
       alfiStep++;
       if (alfiStep === 1) {
-        return toolResponse("list_team_channels", {});
+        return toolResponse("run_cli", { command: "alphacode team list" });
       }
       if (alfiStep === 2) {
-        return toolResponse("read_team_channel", { roomId: capturedChannelId, limit: 10 });
+        return toolResponse("run_cli", { command: `alphacode team read "${capturedChannelId}" --limit 10` });
       }
       if (alfiStep === 3) {
-        return toolResponse("message_team_channel", {
-          roomId: capturedChannelId,
-          content: "请 @沈砚 补充一下分阶段灰度验收指标",
+        return toolResponse("run_cli", {
+          command: `alphacode team message "${capturedChannelId}" --text "请 @沈砚 补充一下分阶段灰度验收指标"`,
         });
       }
       return textResponse("我看过「Alpha RSI 演进方案」频道了，完整方案已沉淀，我也已经让沈砚补充灰度验收指标。");
@@ -1052,7 +1053,7 @@ test("v2 Autonomy CI Patrol: root-cause deduplication opens 1 channel for 3 fail
     if (promptText.includes("当前隔离 Worktree 中完成最小")) {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("create_file", { path: "ci-fix.ts", content: "export const ciFixed = true;\n" });
+        return toolResponse("edit_file", { path: "ci-fix.ts", content: "export const ciFixed = true;\n" });
       }
       return textResponse("已定位并修复 CI。");
     }
@@ -1125,7 +1126,7 @@ test("v2 Proactive Employee Initiative: multi-role rotation scouts real codebase
     if (promptText.includes("当前隔离 Worktree 中完成最小")) {
       const hasToolResult = body.messages.some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("create_file", { path: "proactive-idea.ts", content: "export const proactive = true;\n" });
+        return toolResponse("edit_file", { path: "proactive-idea.ts", content: "export const proactive = true;\n" });
       }
       return textResponse("已实现自驱改进并跑绿测试。");
     }
@@ -1268,7 +1269,7 @@ test("Channel cancel, resume, traceSummary telemetry, and live worktree preview 
       }
       if (!wroteFile && !body.messages.some(m => m.role === "tool")) {
         wroteFile = true;
-        return toolResponse("create_file", {
+        return toolResponse("edit_file", {
           path: "telemetry-note.ts",
           content: "export const telemetry = 'active';\n",
         });

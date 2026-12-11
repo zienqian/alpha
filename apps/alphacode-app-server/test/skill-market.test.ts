@@ -176,7 +176,7 @@ test("the real server accepts ZIP uploads, protects origins and loads installs o
   try {
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` };
     const original = await (await fetch(`${server.origin}/api/connect`, { method: "POST", headers, body: JSON.stringify({ config: f.config }), proxy: false })).json() as SessionView;
-    expect(original.skills).toHaveLength(0);
+    expect(original.skills.map(skill => skill.name)).toEqual(["plan", "schedule"]);
     const body = zip([{ path: "review/SKILL.md", bytes: document("review") }, { path: "review/references/large.txt", bytes: Buffer.alloc(300_000, 120) }]);
     const endpoint = `${server.origin}/api/skills/install?projectId=${original.session.projectId}`;
     const forbidden = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/zip", Origin: "https://untrusted.example" }, body, proxy: false });
@@ -186,9 +186,9 @@ test("the real server accepts ZIP uploads, protects origins and loads installs o
     const catalog = await (await fetch(`${server.origin}/api/skills`, { proxy: false })).json() as Awaited<ReturnType<typeof skillCatalog>>;
     expect(catalog.skills[0]?.name).toBe("review");
     const next = await (await fetch(`${server.origin}/api/sessions`, { method: "POST", headers, body: JSON.stringify({ projectId: original.session.projectId }), proxy: false })).json() as SessionView;
-    expect(next.skills.map(skill => skill.name)).toEqual(["review"]);
+    expect(next.skills.map(skill => skill.name)).toEqual(["review", "plan", "schedule"]);
     const previous = await (await fetch(`${server.origin}/api/sessions/${original.session.id}`, { proxy: false })).json() as SessionView;
-    expect(previous.skills).toHaveLength(0);
+    expect(previous.skills.map(skill => skill.name)).toEqual(["plan", "schedule"]);
   } finally { await server.close(); }
 });
 

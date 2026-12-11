@@ -12,7 +12,7 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
+import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionPlan, SessionUsage } from "../chat/contracts";
@@ -51,6 +51,11 @@ import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheck
 import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
 import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } from "./session-worktree";
+import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
+import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
+import { createRuntimePlanCommandInterceptor } from "../plan-cli";
+
+export type { RuntimeScheduleOptions } from "../schedule-cli";
 
 function sumSessionUsage(turns: readonly SessionTurn[]): SessionUsage {
   let inputTokens = 0;
@@ -84,7 +89,7 @@ function createPlanModePlugin(isPlanMode: () => boolean): Plugin<CodingContext<u
           {
             id,
             role: "user",
-            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools (including delegate_task with profile=\"explore\" for broad investigation), use update_plan to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
+            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools (including delegate_task with profile=\"explore\" for broad investigation), use readSkill(\"plan\") and `alphacode plan` to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
           },
           ...messages,
         ]
@@ -106,8 +111,10 @@ export interface RuntimeMemoryOptions {
 export interface RuntimeTeamOptions {
   readonly extraSkillRoots?: readonly SkillRoot[];
   readonly allowedSkillNames?: readonly string[];
+  readonly builtinSkillNames?: readonly string[];
   readonly extraInstructions?: string;
   readonly policyGuard?: (action: CodingAction) => CodingDecision | undefined;
+  readonly commandInterceptor?: CommandInterceptor;
   readonly extraPlugins?: readonly Plugin<CodingContext<undefined>>[];
 }
 
@@ -129,6 +136,7 @@ export async function createRuntime(config: AppConfig, options: {
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
   team?: RuntimeTeamOptions;
+  schedules?: RuntimeScheduleOptions;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -142,6 +150,7 @@ export async function createRuntime(config: AppConfig, options: {
   let checkpointStore: FileCheckpointStore | undefined;
   let activeTurnIndex = 0;
   let memoryHandle: MemoryPluginHandle<CodingContext<undefined>> | undefined;
+  let memoryCliContext: MemoryCliContext | undefined;
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
   let activeModel: LanguageModel | undefined;
@@ -363,10 +372,24 @@ export async function createRuntime(config: AppConfig, options: {
     if (saved) await contextManager.load();
     const agentKey = saved?.data.agentKey === `alphacode-v1:${settings.modelId}`
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
-    loadedSkills = await loadRuntimeSkills(config, cwd, options.team ? {
-      extraRoots: options.team.extraSkillRoots,
-      allowedNames: options.team.allowedSkillNames,
-    } : undefined);
+    const memoryEnabledAtStartup = Boolean(
+      options.memory
+      && options.memory.enabled !== false
+      && (options.memory.enabled === true || await options.memory.service.isEnabled()),
+    );
+    const builtinSkillNames = Array.from(new Set([
+      "plan",
+      ...(options.schedules ? ["schedule"] : []),
+      ...(memoryEnabledAtStartup ? ["memory"] : []),
+      ...(options.team?.builtinSkillNames ?? []),
+    ]));
+    loadedSkills = await loadRuntimeSkills(config, cwd, {
+      ...(options.team ? {
+        extraRoots: options.team.extraSkillRoots,
+        allowedNames: options.team.allowedSkillNames,
+      } : {}),
+      ...(builtinSkillNames.length > 0 ? { builtinNames: builtinSkillNames } : {}),
+    });
     loadedHooks = await loadRuntimeHooks(config, cwd);
     loadedPermissions = await loadRuntimePermissionRules(config, cwd);
     loadedMcpConfig = await loadRuntimeMcpConfig(config, cwd);
@@ -438,21 +461,38 @@ export async function createRuntime(config: AppConfig, options: {
         const memSettings = await memoryCfg.service.getSettings();
         const projectScope: MemoryScope = { type: "project", id: namespace };
         const userScope: MemoryScope = { type: "user", id: "default" };
+        const readScopes = memoryCfg.readScopes ?? [userScope, projectScope];
+        const writableScopes = memoryCfg.writableScopes ?? [projectScope, userScope];
         memoryWriteMode = memoryCfg.writeMode ?? "direct";
         memoryPrimaryScope = memoryCfg.writeScope ?? projectScope;
+        const historySearcher = memoryWriteMode === "direct"
+          ? createSessionHistorySearcher({ store: sessionStore, namespaces: [namespace] })
+          : undefined;
         memoryHandle = createMemoryPlugin<CodingContext<undefined>>({
           store: memoryCfg.service.store,
-          readScopes: memoryCfg.readScopes ?? [userScope, projectScope],
+          readScopes,
           writeScope: memoryPrimaryScope,
-          writableScopes: memoryCfg.writableScopes ?? [projectScope, userScope],
+          writableScopes,
           writeMode: memoryWriteMode,
           maxIndexLines: memSettings.maxIndexLines,
           maxIndexBytes: memSettings.maxIndexBytes,
           proposedBy: memoryCfg.proposedBy,
-          ...(memoryWriteMode === "direct"
-            ? { historySearcher: createSessionHistorySearcher({ store: sessionStore, namespaces: [namespace] }) }
-            : {}),
+          registerTools: false,
+          cliMode: true,
+          ...(historySearcher ? { historySearcher } : {}),
         });
+        memoryCliContext = {
+          store: memoryCfg.service.store,
+          readScopes,
+          writeScope: memoryPrimaryScope,
+          writableScopes,
+          writeMode: memoryWriteMode,
+          maxIndexLines: memSettings.maxIndexLines,
+          maxIndexBytes: memSettings.maxIndexBytes,
+          proposedBy: memoryCfg.proposedBy,
+          ...(historySearcher ? { historySearcher } : {}),
+          onWrite: () => memoryHandle?.markWritten(),
+        };
       }
       if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
         mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
@@ -460,6 +500,36 @@ export async function createRuntime(config: AppConfig, options: {
           untrustedServers: loadedMcpConfig.untrustedServers,
         });
       }
+      const interceptors: CommandInterceptor[] = [
+        createRuntimePlanCommandInterceptor({
+          getPlan: () => sessionPlan,
+          setPlan: nextPlan => {
+            sessionPlan = nextPlan && nextPlan.items.length > 0 ? nextPlan : undefined;
+            planDirty = true;
+            for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: sessionPlan });
+          },
+        }),
+        ...(options.schedules
+          ? [createRuntimeScheduleCommandInterceptor({
+            schedules: options.schedules,
+            sessionId,
+            getSessionTitle: () => title || undefined,
+          })]
+          : []),
+        ...(memoryCliContext
+          ? [createRuntimeMemoryCommandInterceptor(() => memoryCliContext)]
+          : []),
+        ...(options.team?.commandInterceptor ? [options.team.commandInterceptor] : []),
+      ];
+      const commandInterceptor: CommandInterceptor | undefined = interceptors.length > 0
+        ? async (cmdInput, cmdOptions) => {
+          for (const intercept of interceptors) {
+            const outcome = await intercept(cmdInput, cmdOptions);
+            if (outcome) return outcome;
+          }
+          return undefined;
+        }
+        : undefined;
       agent = await createCodingAgent({
         // The first model call happens after the Session plugin has persisted
         // admission. Title generation must not run for rejected/local prompts.
@@ -470,6 +540,7 @@ export async function createRuntime(config: AppConfig, options: {
         }), cwd,
         skills: loadedSkills.skills,
         ...(mcpSession && mcpSession.tools.length > 0 ? { extraTools: mcpSession.tools } : {}),
+        ...(commandInterceptor ? { commandInterceptor } : {}),
         projectInstructions: {
           onSnapshot: snapshot => {
             instructionsSnapshot = snapshot;

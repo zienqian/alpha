@@ -25,11 +25,12 @@ export function fileInputReferences(store: ArtifactStore, scope: ContextScope) {
         if (value.ok !== true || value.data?.artifact?.reference !== artifact.reference || value.data?.afterRevision !== source.revision) continue;
         // Missing/corrupt evidence keeps the original input available. No tool is replayed.
         const snapshot = await store.get(scope, artifact.reference);
-        if (call.name === 'create_file' && call.arguments.content !== snapshot.content) continue;
-        const reference = call.name === 'create_file' ? artifact.reference : await referenceForMessage(scope, assistant);
-        for (const field of call.name === 'create_file' ? ['content'] : ['oldText', 'newText']) {
+        const isCreateCall = call.name === 'create_file' || (call.name === 'edit_file' && typeof call.arguments.content === 'string');
+        if (isCreateCall && call.arguments.content !== snapshot.content) continue;
+        const reference = isCreateCall ? artifact.reference : await referenceForMessage(scope, assistant);
+        for (const field of isCreateCall ? ['content'] : ['oldText', 'newText']) {
           const content = call.arguments[field], key = JSON.stringify([assistant.id, call.id, field]);
-          if (typeof content !== 'string' || (call.name === 'edit_file' && content.length < 1024) || seen.has(key)) continue;
+          if (typeof content !== 'string' || (!isCreateCall && content.length < 1024) || seen.has(key)) continue;
           seen.add(key); references.push({ assistantId: assistant.id, callId: call.id, field, reference });
         }
       } catch { /* Retain canonical input when a snapshot cannot be verified. */ }

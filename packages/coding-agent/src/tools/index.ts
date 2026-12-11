@@ -14,7 +14,7 @@ import { delegateTaskTool, prepareDelegateTask } from './delegate-task';
 import type { Prepare } from './shared';
 
 export { readFileTool, listFilesTool, searchTool, createFileTool, editFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool };
-export const codingTools = Object.freeze([readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool]);
+export const codingTools = Object.freeze([readFileTool, searchTool, editFileTool, runCommandTool]);
 const preparations: Readonly<Record<string, readonly [CodingActionKind, Prepare]>> = Object.freeze({
   read_file: ['read', prepareRead], list_files: ['search', prepareList], search: ['search', prepareSearch],
   create_file: ['create', prepareCreate], edit_file: ['edit', prepareEdit], run_command: ['command', prepareCommand],
@@ -39,7 +39,10 @@ export async function prepareCodingCall(
     && (call.name !== 'delegate_task' || hasDelegateTaskTool)
     ? preparations[call.name]
     : undefined;
-  let plan: CodingPlan = { kind: entry?.[0] ?? 'custom', args: { ...call.arguments }, preview: { type: 'custom', description: call.name } };
+  const initialKind: CodingActionKind = call.name === 'edit_file' && typeof call.arguments.content === 'string'
+    ? 'create'
+    : (entry?.[0] ?? 'custom');
+  let plan: CodingPlan = { kind: initialKind, args: { ...call.arguments }, preview: { type: 'custom', description: call.name } };
   try { if (entry) plan = await entry[1](context, plan.args, signal); }
   catch (cause) {
     checkSignal(signal);

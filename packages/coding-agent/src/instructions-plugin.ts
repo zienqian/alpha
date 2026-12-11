@@ -248,7 +248,7 @@ export function createProjectInstructionsPlugin<C = undefined>(
         if (!pending || result.execution !== 'succeeded') return result.content;
 
         const touched: string[] = [];
-        if (pending.path && pending.path !== '.') touched.push(pending.path);
+        if (pending.path && pending.path !== '.' && !pending.path.startsWith('context://')) touched.push(pending.path);
         for (const discovered of extractPathsFromToolResult(pending.name, result.content)) {
           touched.push(discovered);
         }

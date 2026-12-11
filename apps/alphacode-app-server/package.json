@@ -74,6 +74,16 @@
       "types": "./dist/runtime/session-export.d.ts",
       "import": "./dist/runtime/session-export.js"
     },
+    "./schedule-cli": {
+      "alpha-source": "./src/schedule-cli.ts",
+      "types": "./dist/schedule-cli.d.ts",
+      "import": "./dist/schedule-cli.js"
+    },
+    "./memory-cli": {
+      "alpha-source": "./src/memory-cli.ts",
+      "types": "./dist/memory-cli.d.ts",
+      "import": "./dist/memory-cli.js"
+    },
     "./errors": {
       "alpha-source": "./src/errors.ts",
       "types": "./dist/errors.d.ts",

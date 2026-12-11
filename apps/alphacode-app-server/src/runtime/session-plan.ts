@@ -59,29 +59,40 @@ export function serializeSessionPlan(plan: SessionPlan | undefined): JsonObject 
  */
 export function extractPlanFromTurns(turns: readonly SessionTurn[]): SessionPlan | undefined {
   for (let t = turns.length - 1; t >= 0; t--) {
-    const turn = turns[t]!;
-    const planCallIds = new Set<string>();
+    const turn = turns[t];
+    if (!turn) continue;
+    const planCallKinds = new Map<string, "tool" | "cli">();
     for (const message of turn.messages) {
       if (message.role === "assistant" && Array.isArray(message.toolCalls)) {
         for (const call of message.toolCalls) {
           if (call.name === "update_plan") {
-            planCallIds.add(`${message.id}:${call.id}`);
+            planCallKinds.set(`${message.id}:${call.id}`, "tool");
+          } else if (call.name === "run_command" && typeof call.arguments?.command === "string") {
+            const cmd = call.arguments.command.trim();
+            if (/^alphacode\s+plan\s+(set|update|clear)\b/.test(cmd)) {
+              planCallKinds.set(`${message.id}:${call.id}`, "cli");
+            }
           }
         }
       }
     }
-    if (planCallIds.size === 0) continue;
+    if (planCallKinds.size === 0) continue;
     for (let m = turn.messages.length - 1; m >= 0; m--) {
-      const message = turn.messages[m]!;
-      if (message.role !== "toolResult" || message.execution !== "succeeded") continue;
-      if (!planCallIds.has(`${message.assistantId}:${message.callId}`)) continue;
+      const message = turn.messages[m];
+      if (!message || message.role !== "toolResult" || message.execution !== "succeeded") continue;
+      const kind = planCallKinds.get(`${message.assistantId}:${message.callId}`);
+      if (!kind) continue;
       try {
         const parsed = JSON.parse(message.content) as unknown;
         if (!isRecord(parsed) || parsed.ok !== true || !isRecord(parsed.data)) continue;
-        if (parsed.data.cleared === true) return undefined;
+        const payload = kind === "cli"
+          ? (typeof parsed.data.stdout === "string" ? (JSON.parse(parsed.data.stdout) as unknown) : undefined)
+          : parsed.data;
+        if (!isRecord(payload)) continue;
+        if (payload.cleared === true) return undefined;
         const restored = restoreSessionPlan({
-          explanation: parsed.data.explanation,
-          items: parsed.data.items,
+          explanation: payload.explanation,
+          items: payload.items,
           updatedAt: turn.committedAt,
         });
         if (restored) return restored;

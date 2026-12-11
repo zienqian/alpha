@@ -214,7 +214,7 @@ test("HTTP server captures turn file checkpoints and supports code, both, and co
           if (step === 3) return textResponse("Updated hello.ts to v1.");
           // Turn 1: edit hello.ts to version 2 + create extra.ts
           if (step === 4) return toolCallResponse("c3", "edit_file", { path: "hello.ts", oldText: "version = 1", newText: "version = 2" });
-          if (step === 5) return toolCallResponse("c4", "create_file", { path: "extra.ts", content: "export const extra = true;\n" });
+          if (step === 5) return toolCallResponse("c4", "edit_file", { path: "extra.ts", content: "export const extra = true;\n" });
           if (step === 6) return textResponse("Updated hello.ts to v2 and created extra.ts.");
           return textResponse("Done.");
         },

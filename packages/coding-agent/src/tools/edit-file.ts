@@ -1,7 +1,8 @@
 import { createTool, type ToolContext } from '@alpha/adk/core';
 import { z } from 'zod';
 import type { CodingContext, EditOperation } from '../contracts';
-import { failure, relativePath } from '../internal';
+import { resolveCodingPath } from '../hands';
+import { byteLength, clip, failure, relativePath } from '../internal';
 import { applyEditOperations, formatUnifiedDiff } from './edit-matcher';
 import { executeWrite, type Prepare } from './shared';
 
@@ -29,10 +30,32 @@ function extractOperations(args: Record<string, unknown>): EditOperation[] {
       ...(args.replaceAll === true ? { replaceAll: true } : {}),
     }];
   }
-  throw failure('INVALID_EDIT', { hint: 'Provide either oldText/newText or a non-empty edits array.' });
+  throw failure('INVALID_EDIT', { hint: 'Provide content (create new file), oldText/newText, or a non-empty edits array.' });
 }
 
 export const prepareEdit: Prepare = async (context, args, signal) => {
+  if (typeof args.content === 'string') {
+    const path = context.fileAccess === 'host'
+      ? await resolveCodingPath(context, args.path as string, true, false)
+      : relativePath(args.path as string);
+    const content = args.content;
+    if (await context.hands.readFile(path, signal)) throw failure('FILE_EXISTS');
+    const diff = `+++ ${path}\n${content}`;
+    return {
+      kind: 'create',
+      args: { ...args, path },
+      write: { path, content, expectedRevision: null },
+      beforeContent: null,
+      preview: {
+        type: 'diff',
+        path,
+        beforeRevision: null,
+        diff: clip(diff, 16384),
+        truncated: byteLength(diff) > 16384,
+      },
+    };
+  }
+
   const snapshot = await context.hands.readFile(
     context.fileAccess === 'host' ? args.path as string : relativePath(args.path as string),
     signal,
@@ -79,19 +102,22 @@ export const prepareEdit: Prepare = async (context, args, signal) => {
 export const editFileTool = createTool({
   name: 'edit_file',
   effect: 'write',
-  description: 'Edit a previously read file. Provide either (oldText, newText, optional replaceAll) for a single edit, or edits: [{ oldText, newText, replaceAll? }] for atomic multi-hunk edits in one call. Tolerates minor CRLF, trailing-whitespace, or indentation drift when unique; rejects ambiguous or stale versions with line diagnostics.',
+  description: 'Edit a previously read file OR create a brand-new UTF-8 file. To create a new file (never overwrites existing files), pass content. To edit an existing file, pass either (oldText, newText, optional replaceAll) or edits: [{ oldText, newText, replaceAll? }] for atomic multi-hunk edits.',
   input: z.strictObject({
     path: z.string().min(1).max(512),
+    content: z.string().max(1048576).optional(),
     oldText: z.string().min(1).max(1048576).optional(),
     newText: z.string().max(1048576).optional(),
     replaceAll: z.boolean().optional(),
     edits: z.array(editHunkSchema).min(1).max(32).optional(),
   }).refine(value => {
+    const hasCreate = value.content !== undefined;
     const hasSingle = value.oldText !== undefined || value.newText !== undefined || value.replaceAll !== undefined;
     const hasMulti = value.edits !== undefined;
-    if (hasSingle && hasMulti) return false;
-    if (hasMulti) return true;
+    const modes = Number(hasCreate) + Number(hasSingle) + Number(hasMulti);
+    if (modes !== 1) return false;
+    if (hasCreate || hasMulti) return true;
     return value.oldText !== undefined && value.newText !== undefined;
-  }, { message: 'Provide either (oldText and newText) or edits, not both.' }),
-  execute: (_args, ctx: ToolContext<CodingContext>) => executeWrite(ctx, 'edit'),
+  }, { message: 'Provide exactly one of: content (to create a new file), (oldText and newText), or edits.' }),
+  execute: (args, ctx: ToolContext<CodingContext>) => executeWrite(ctx, args.content !== undefined ? 'create' : 'edit'),
 });

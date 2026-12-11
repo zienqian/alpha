@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Folder, Hash, Keyboard, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { CalendarClock, Folder, Hash, Keyboard, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import type { TeamsStateView } from "@/features/teams/api";
@@ -44,6 +44,10 @@ interface SessionSidebarProps {
   onRefresh: () => void;
   onOpenAlfi?: () => void;
   alfiActive?: boolean;
+  onOpenSchedules?: () => void;
+  schedulesActive?: boolean;
+  activeScheduleCount?: number;
+  runningScheduleCount?: number;
   onOpenSkills?: () => void;
   skillsActive?: boolean;
   onOpenSettings: () => void;
@@ -66,7 +70,7 @@ interface SessionSidebarProps {
   themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
@@ -169,6 +173,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("sessions:new")} onClick={() => startSession()}><SquarePen aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("sessions:new")}</TooltipContent></Tooltip>
+          {onOpenSchedules && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="rail-action relative hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:schedulesTitle")} aria-current={schedulesActive ? "page" : undefined} onClick={onOpenSchedules}>
+              <CalendarClock aria-hidden="true" />
+              {runningScheduleCount > 0 ? (
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-sky-500 motion-safe:animate-pulse" />
+              ) : activeScheduleCount > 0 ? (
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500" />
+              ) : null}
+            </Button>
+          </TooltipTrigger><TooltipContent side="right">{t("workspace:schedulesTitle")}</TooltipContent></Tooltip>}
           <Tooltip><TooltipTrigger asChild>
             <Button ref={searchTriggerRef} variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("sessions:search")} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><Search aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("sessions:search")}</TooltipContent></Tooltip>
@@ -188,7 +202,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {folders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:folder", { name: folder.name })} aria-expanded={false}
-                data-active={!alfiActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id}
+                data-active={!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id}
                 onClick={() => { setSidebarTab("projects"); folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{folder.name}</TooltipContent></Tooltip>)}
             {error && <Tooltip><TooltipTrigger asChild>
@@ -211,6 +225,24 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
             aria-current={alfiActive ? "page" : undefined} onClick={() => { onOpenAlfi(); setOpenMobile(false); }}>
             <AlfiMiniIcon className="size-icon shrink-0" /><span>{t("workspace:alfi")}</span>
+          </Button>}
+          <Button variant="ghost" size="sm"
+            className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+            onClick={() => startSession()}>
+            <SquarePen className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span className="truncate">{t("workspace:newConversation")}</span>
+          </Button>
+          {onOpenSchedules && <Button variant="ghost" size="sm"
+            className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+            aria-current={schedulesActive ? "page" : undefined} onClick={() => { onOpenSchedules(); setOpenMobile(false); }}>
+            <CalendarClock className="size-icon text-(--sidebar-muted)" aria-hidden="true" />
+            <span className="truncate">{t("workspace:schedulesTitle")}</span>
+            {runningScheduleCount > 0 ? (
+              <LoaderCircle aria-hidden="true" className="ms-auto size-3.5 shrink-0 animate-spin text-sky-600 motion-reduce:animate-none dark:text-sky-400" />
+            ) : activeScheduleCount > 0 ? (
+              <span className="ms-auto rounded-full bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] leading-none font-medium tabular-nums text-(--sidebar-muted) dark:bg-white/[0.08]">
+                {activeScheduleCount}
+              </span>
+            ) : null}
           </Button>}
           <Button ref={searchTriggerRef} variant="ghost" size="sm" static
             className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
@@ -386,7 +418,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                         <SidebarMenuSub className="mx-0 mt-0.5 translate-x-0 gap-0.5 border-0 p-0">
                           {folder.sessions.map((session) => (
                             <SidebarMenuSubItem key={session.id} className="relative">
-                              <SessionNavItem session={session} active={!alfiActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id} disabled={creatingIds[session.id]}
+                              <SessionNavItem session={session} active={!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
                                 onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} onExport={onExportSession} />
@@ -446,6 +478,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       onOpenSettings={() => { onOpenSettings(); setOpenMobile(false); }}
       onOpenSkills={onOpenSkills ? () => { onOpenSkills(); setOpenMobile(false); } : undefined}
       onOpenAlfi={onOpenAlfi ? () => { onOpenAlfi(); setOpenMobile(false); } : undefined}
+      onOpenSchedules={onOpenSchedules ? () => { onOpenSchedules(); setOpenMobile(false); } : undefined}
       onToggleSidebar={() => toggleSidebar()}
       onCycleTheme={onCycleTheme}
       themeMode={themeMode}

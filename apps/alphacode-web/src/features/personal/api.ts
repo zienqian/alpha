@@ -54,6 +54,15 @@ export interface ConnectorCatalogItem {
 
 export type PersonalScheduleRunStatus = "idle" | "running" | "completed" | "noop" | "failed";
 
+export interface PersonalScheduleRunRecord {
+  readonly taskId: string;
+  readonly status: PersonalScheduleRunStatus;
+  readonly summary?: string;
+  readonly outputRef?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export interface PersonalScheduleView {
   readonly id: string;
   readonly name: string;
@@ -68,9 +77,18 @@ export interface PersonalScheduleView {
   readonly nextRunAt?: string;
   readonly lastRunStatus: PersonalScheduleRunStatus;
   readonly lastTaskId?: string;
+  readonly lastResultSummary?: string;
+  readonly sourceSessionId?: string;
+  readonly sourceSessionTitle?: string;
+  readonly recentRuns?: readonly PersonalScheduleRunRecord[];
   readonly running: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface SchedulesSnapshot {
+  readonly schedules: PersonalScheduleView[];
+  readonly projects: PersonalScheduleProjectOption[];
 }
 
 export interface PersonalScheduleProjectOption {
@@ -237,6 +255,8 @@ export function createAlfiSchedule(input: {
   projectId?: string;
   autoArchiveNoop?: boolean;
   enabled?: boolean;
+  sourceSessionId?: string;
+  sourceSessionTitle?: string;
 }): Promise<{ schedule: PersonalScheduleView }> {
   return requestJson("/api/personal/schedules", {
     method: "POST",
@@ -282,4 +302,12 @@ export function subscribeAlfiState(
   onConnection?: (status: ConnectionStatus) => void,
 ): Promise<void> {
   return subscribeSnapshots<AlfiStateView>("/api/personal/alfi/events", receive, signal, onConnection);
+}
+
+export function subscribeSchedules(
+  receive: (snapshot: SchedulesSnapshot) => void,
+  signal: AbortSignal,
+  onConnection?: (status: ConnectionStatus) => void,
+): Promise<void> {
+  return subscribeSnapshots<SchedulesSnapshot>("/api/personal/schedules/events", receive, signal, onConnection);
 }

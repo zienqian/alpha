@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import type { Chat, ApprovalRequest } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
 import { createApplication } from "../application";
@@ -155,12 +155,6 @@ export async function startServer(options: ServerOptions) {
     configDirectory: options.configDirectory,
   });
   const uploads = createUploadStore(join(options.directory, "uploads"));
-  const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {
-    restore, trace: config.traceEnabled === false ? undefined : trace,
-    memory: { service: memoryService },
-    uploads,
-    provider: { getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name] },
-  }));
   const detachTrace = traces.subscribe(() => changed("traces"));
   const memoryRoutes = createMemoryRoutes({
     service: memoryService,
@@ -186,6 +180,27 @@ export async function startServer(options: ServerOptions) {
     teamsService: () => teamsServiceRef.current,
     onChanged: () => changed("personal"),
   });
+  const resolveScheduleProject = (query: string): string | undefined => {
+    if (registry.configs.has(query)) return query;
+    const lower = query.trim().toLowerCase();
+    for (const [id, cfg] of registry.configs.entries()) {
+      const name = (cfg.projectName || basename(cfg.workspaceRoot)).toLowerCase();
+      if (name === lower || cfg.workspaceRoot.toLowerCase() === lower) return id;
+    }
+    return undefined;
+  };
+  const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {
+    restore, trace: config.traceEnabled === false ? undefined : trace,
+    memory: { service: memoryService },
+    uploads,
+    schedules: {
+      scheduler: personalService.scheduler,
+      projectId: config.sessionNamespace ?? resolveScheduleProject(config.projectRoot ?? config.workspaceRoot),
+      listProjects: () => personalService.listProjects(),
+      resolveProject: resolveScheduleProject,
+    },
+    provider: { getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name] },
+  }));
   const teamsService = createTeamsService({
     instanceId,
     databasePath: options.databasePath,
@@ -896,7 +911,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:alfi\/?|settings\/?|skills\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);
@@ -1650,7 +1665,7 @@ export async function startServer(options: ServerOptions) {
     throw error;
   }
   const server = Bun.serve({
-    hostname: "127.0.0.1", port: options.port ?? 0, maxRequestBodySize: maxRequestUploadBytes,
+    hostname: "127.0.0.1", port: options.port ?? 0, maxRequestBodySize: Math.max(maxRequestUploadBytes, 85 * 1024 * 1024),
     async fetch(request, serving) {
       operations++; lastActivity = Date.now();
       try {
@@ -1658,7 +1673,7 @@ export async function startServer(options: ServerOptions) {
         response.headers.set("Cache-Control", "no-store");
         response.headers.set("X-Content-Type-Options", "nosniff");
         response.headers.set("Referrer-Policy", "no-referrer");
-        if (!response.headers.has("Content-Security-Policy")) response.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        if (!response.headers.has("Content-Security-Policy")) response.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         return response;
       } catch (error) {
         const known = error as { status?: number; code?: string };

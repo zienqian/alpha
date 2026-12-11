@@ -1,9 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
-import { X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DesktopTitlebar, type DesktopCommand } from "@/components/desktop-titlebar";
 import { HistoryNavigation } from "@/components/history-navigation";
@@ -21,9 +19,11 @@ import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/
 import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
+import { fetchAlfiSchedules, subscribeSchedules, type PersonalScheduleView } from "@/features/personal/api";
 import { deleteTeamChannel, fetchTeamsState, subscribeTeamsState, type TeamsStateView } from "@/features/teams/api";
 
 const AlfiPage = lazy(() => import("@/features/personal/alfi-page").then(module => ({ default: module.AlfiPage })));
+const SchedulesPage = lazy(() => import("@/features/personal/schedules-page").then(module => ({ default: module.SchedulesPage })));
 const ChannelPage = lazy(() => import("@/features/teams/channel-page").then(module => ({ default: module.ChannelPage })));
 const EmployeeDmPage = lazy(() => import("@/features/teams/employee-dm-page").then(module => ({ default: module.EmployeeDmPage })));
 const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
@@ -32,6 +32,18 @@ const SettingsPage = lazy(() => import("@/features/settings/settings-page").then
 function SkillsPage() {
   const workspace = useOutletContext<SessionWorkspace>();
   return <SkillsMarket initialProjectId={workspace.selectedFolder?.id} showHeader={false} />;
+}
+
+function SchedulesRoute() {
+  const navigate = useNavigate();
+  const workspace = useOutletContext<SessionWorkspace>();
+  return (
+    <SchedulesPage
+      defaultProjectId={workspace.selectedFolder?.id}
+      onOpenSession={id => workspace.selectSession(id)}
+      onOpenAlfi={() => void navigate("/alfi")}
+    />
+  );
 }
 
 function WorkspaceCommandBridge({
@@ -86,6 +98,7 @@ function WorkspaceLayout() {
   const experiments = useExperimentalFeatures();
   const navigate = useNavigate();
   const alfiOpen = Boolean(useMatch("/alfi"));
+  const schedulesOpen = Boolean(useMatch("/schedules"));
   const channelMatch = useMatch("/teams/channels/:roomId");
   const employeeMatch = useMatch("/teams/employees/:employeeId");
   const activeChannelId = channelMatch?.params.roomId ? decodeURIComponent(channelMatch.params.roomId) : undefined;
@@ -93,15 +106,43 @@ function WorkspaceLayout() {
   const teamOpen = Boolean(activeChannelId || activeEmployeeId);
   const settingsOpen = Boolean(useMatch("/settings"));
   const skillsOpen = Boolean(useMatch("/skills"));
-  const sessionOpen = !alfiOpen && !teamOpen && !settingsOpen && !skillsOpen;
+  const sessionOpen = !alfiOpen && !schedulesOpen && !teamOpen && !settingsOpen && !skillsOpen;
   const canvasOpen = sessionOpen;
-  const contentId = alfiOpen ? "alfi-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
+  const contentId = alfiOpen ? "alfi-content" : schedulesOpen ? "schedules-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : skillsOpen ? "skills-content" : "session-content";
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
   const [teamsState, setTeamsState] = useState<TeamsStateView | null>(null);
   const [teamsSubscribed, setTeamsSubscribed] = useState(false);
+  const [scheduleItems, setScheduleItems] = useState<PersonalScheduleView[]>([]);
+  const [schedulesSubscribed, setSchedulesSubscribed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
+
+  useEffect(() => {
+    if (schedulesOpen || alfiOpen) setSchedulesSubscribed(true);
+  }, [schedulesOpen, alfiOpen]);
+
+  useEffect(() => {
+    if (!schedulesSubscribed) return;
+    const controller = new AbortController();
+    let active = true;
+    void fetchAlfiSchedules()
+      .then(result => {
+        if (!active) return;
+        setScheduleItems(result.schedules);
+        return subscribeSchedules(snapshot => {
+          if (active) setScheduleItems(snapshot.schedules);
+        }, controller.signal);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [schedulesSubscribed]);
+
+  const activeScheduleCount = scheduleItems.filter(item => item.enabled).length;
+  const runningScheduleCount = scheduleItems.filter(item => item.running).length;
 
   useEffect(() => {
     if (teamOpen) setTeamsSubscribed(true);
@@ -122,6 +163,8 @@ function WorkspaceLayout() {
   useEffect(() => {
     const viewTitle = alfiOpen
       ? t("workspace:alfi")
+      : schedulesOpen
+        ? t("workspace:schedulesTitle")
       : teamOpen
         ? t("workspace:teamsTabChannels")
       : settingsOpen
@@ -132,9 +175,9 @@ function WorkspaceLayout() {
           ? t("workspace:title")
           : selectedSession?.title?.trim() || t("sessions:new");
     document.title = `${viewTitle} · AlphaCode`;
-  }, [alfiOpen, teamOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
+  }, [alfiOpen, schedulesOpen, teamOpen, settingsOpen, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
-  const openPage = useCallback((pathname: "/alfi" | "/settings" | "/skills") => {
+  const openPage = useCallback((pathname: "/alfi" | "/schedules" | "/settings" | "/skills") => {
     if (location.pathname !== pathname) void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
   }, [location.pathname, navigate, selectedSessionId, workspace.isLocal]);
   const returnToSession = useCallback(() => workspace.selectSession(selectedSessionId), [workspace, selectedSessionId]);
@@ -207,6 +250,11 @@ function WorkspaceLayout() {
         setShortcutsOpen(false);
         openPage("/alfi");
         break;
+      case "open-schedules":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        openPage("/schedules");
+        break;
     }
   }, [workspace, selectedFolder?.id, toggleDiff, openPage]);
 
@@ -223,6 +271,9 @@ function WorkspaceLayout() {
       selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
       onRenameSession={workspace.renameSession} onDeleteSession={workspace.deleteSession} onForkSession={id => workspace.forkSession(id)} onExportSession={id => workspace.setExportSessionId(id)} creatingIds={workspace.creatingIds}
       onOpenAlfi={() => openPage("/alfi")} alfiActive={alfiOpen}
+      onOpenSchedules={() => openPage("/schedules")} schedulesActive={schedulesOpen}
+      activeScheduleCount={activeScheduleCount}
+      runningScheduleCount={runningScheduleCount}
       teamsState={teamsState}
       activeChannelId={activeChannelId}
       activeEmployeeId={activeEmployeeId}
@@ -259,17 +310,13 @@ function WorkspaceLayout() {
       <header className="workspace-toolbar flex h-11 shrink-0 items-center gap-2 overflow-hidden px-3.5 sm:px-4">
         <SidebarTrigger mobileOnly aria-label={t("workspace:toggleSidebar")} title={t("workspace:toggleSidebarHint")} className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" />
         <HistoryNavigation />
-        {(settingsOpen || skillsOpen) ? <>
+        {(settingsOpen || skillsOpen || schedulesOpen) ? <>
           <span aria-hidden="true" className="select-none text-xs text-(--sidebar-muted)/50">/</span>
           <div className="flex min-w-0 flex-1 items-center gap-2 text-[0.8125rem] leading-[1.4]">
             <span className="truncate font-medium tracking-[-0.008em] text-foreground">
-              {settingsOpen ? t("settings:title") : t("skills:market.title")}
+              {settingsOpen ? t("settings:title") : skillsOpen ? t("skills:market.title") : t("workspace:schedulesTitle")}
             </span>
           </div>
-          <Button variant="ghost" size="icon-sm" className="shrink-0 text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
-            aria-label={t(settingsOpen ? "settings:backToSession" : "skills:market.back")}
-            title={t(settingsOpen ? "settings:backToSession" : "skills:market.back")}
-            onClick={returnToSession}><X aria-hidden="true" /></Button>
         </> : sessionOpen ? (
           <>
             {!workspace.isWelcome && (
@@ -313,6 +360,7 @@ export function App() {
       <Route element={<SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider>}>
         <Route index element={<SessionPage />} />
         <Route path="alfi" element={<AlfiPage />} />
+        <Route path="schedules" element={<SchedulesRoute />} />
         <Route path="teams/channels/:roomId" element={<ChannelPage />} />
         <Route path="teams/employees/:employeeId" element={<EmployeeDmPage />} />
         <Route path="settings" element={<SettingsPage />} />

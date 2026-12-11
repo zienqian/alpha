@@ -1,6 +1,7 @@
 import type {
   CodingContext,
   CommandInput,
+  CommandInterceptor,
   FileAccess,
   FileWrite,
   HandsBackend,
@@ -19,6 +20,7 @@ export function createLocalHandsBackend(
   shell: Shell | null,
   fileAccess: FileAccess,
   commandTimeoutMs: number | null,
+  commandInterceptor?: CommandInterceptor,
 ): HandsBackend {
   return {
     shell,
@@ -32,8 +34,13 @@ export function createLocalHandsBackend(
       listFiles(cwd, input, signal, { fileAccess, commandTimeoutMs }),
     searchFiles: (input: SearchFilesInput, signal) =>
       searchFiles(cwd, input, signal, { fileAccess, commandTimeoutMs }),
-    runCommand: (input: CommandInput, options: HandsCommandOptions) =>
-      runCommand(cwd, shell, input, options, fileAccess),
+    runCommand: async (input: CommandInput, options: HandsCommandOptions) => {
+      if (commandInterceptor) {
+        const intercepted = await commandInterceptor(input, options);
+        if (intercepted) return intercepted;
+      }
+      return runCommand(cwd, shell, input, options, fileAccess);
+    },
   };
 }
 

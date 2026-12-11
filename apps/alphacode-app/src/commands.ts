@@ -12,6 +12,7 @@ export const DESKTOP_COMMANDS = [
   "open-settings",
   "open-skills",
   "open-alfi",
+  "open-schedules",
   "keyboard-shortcuts",
 ] as const;
 

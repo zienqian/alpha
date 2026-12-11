@@ -104,6 +104,10 @@ export function buildApplicationMenuTemplate({
         click: () => onCommand("open-alfi"),
       },
       {
+        label: label("定时任务", "Scheduled Tasks"),
+        click: () => onCommand("open-schedules"),
+      },
+      {
         label: label("技能市场", "Skills"),
         click: () => onCommand("open-skills"),
       },

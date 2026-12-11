@@ -130,6 +130,17 @@ export function createPersonalRoutes(options: {
       return fail(405, "METHOD_NOT_ALLOWED");
     }
 
+    if (path === "/api/personal/schedules/events") {
+      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+      return options.stream(
+        () => ({
+          schedules: options.service.scheduler.listViews(),
+          projects: options.service.listProjects(),
+        }),
+        request.signal,
+      );
+    }
+
     if (path === "/api/personal/schedules") {
       if (request.method === "GET") {
         return Response.json({
@@ -145,6 +156,8 @@ export function createPersonalRoutes(options: {
         const projectId = optionalString(body, "projectId", 120);
         const autoArchiveNoop = body.autoArchiveNoop === undefined ? undefined : Boolean(body.autoArchiveNoop);
         const enabled = body.enabled === undefined ? undefined : Boolean(body.enabled);
+        const sourceSessionId = optionalString(body, "sourceSessionId", 120);
+        const sourceSessionTitle = optionalString(body, "sourceSessionTitle", 200);
         const schedule = options.service.scheduler.create({
           name,
           prompt,
@@ -152,6 +165,8 @@ export function createPersonalRoutes(options: {
           projectId,
           autoArchiveNoop,
           enabled,
+          sourceSessionId,
+          sourceSessionTitle,
         });
         return Response.json({ schedule }, { status: 201 });
       }

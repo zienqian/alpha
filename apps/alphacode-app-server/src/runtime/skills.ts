@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadSkills, readSkill, type LoadSkillsResult, type SkillMetadata, type SkillRoot } from "@alpha/coding-agent";
 import type { AppConfig } from "../config";
 import { defaultSkillsSettings } from "../global-config";
@@ -46,30 +47,55 @@ export async function runtimeSkillRoots(config: Pick<AppConfig, "configDirectory
   return roots;
 }
 
+export async function builtinSkillRoot(): Promise<SkillRoot | undefined> {
+  try {
+    const dir = await realpath(fileURLToPath(new URL("../builtin-skills", import.meta.url)));
+    return { path: dir, source: "user", trusted: true };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function loadRuntimeSkills(
   config: AppConfig,
   cwd: string,
   extra?: {
     readonly extraRoots?: readonly SkillRoot[];
     readonly allowedNames?: readonly string[];
+    readonly includeBuiltins?: boolean;
+    readonly builtinNames?: readonly string[];
   },
 ): Promise<LoadSkillsResult> {
   const baseRoots = (await runtimeSkillRoots(config, cwd)).filter(root => root.enabled);
   const extraRoots = extra?.extraRoots ?? [];
+  const requestedBuiltins = extra?.builtinNames !== undefined
+    ? new Set(extra.builtinNames)
+    : extra?.includeBuiltins ? undefined : null;
+  const builtin = requestedBuiltins !== null ? await builtinSkillRoot() : undefined;
   const loaded = await loadSkills({
-    roots: [...extraRoots, ...baseRoots],
+    roots: [...extraRoots, ...baseRoots, ...(builtin ? [builtin] : [])],
     disabledNames: (config.skills ?? defaultSkillsSettings).disabledNames,
     reservedNames: [...RESERVED_SKILL_NAMES],
   });
-  if (!extra?.allowedNames) return loaded;
+  const builtinPrefix = builtin ? builtin.path.replace(/[\\/]+$/, "").toLowerCase() : undefined;
+  const isFromBuiltin = (baseDir: string) => {
+    if (!builtinPrefix) return false;
+    const normalized = baseDir.toLowerCase();
+    return normalized === builtinPrefix || normalized.startsWith(`${builtinPrefix}/`) || normalized.startsWith(`${builtinPrefix}\\`);
+  };
+  let skills = requestedBuiltins
+    ? loaded.skills.filter(skill => !isFromBuiltin(skill.baseDir) || requestedBuiltins.has(skill.name))
+    : loaded.skills;
+  if (!extra?.allowedNames) return { skills, diagnostics: loaded.diagnostics };
   const allow = new Set(extra.allowedNames);
   const extraBaseDirs = extraRoots.map(root => root.path.replace(/[\\/]+$/, "").toLowerCase());
   const isFromExtra = (baseDir: string) => {
     const normalized = baseDir.toLowerCase();
     return extraBaseDirs.some(prefix => normalized === prefix || normalized.startsWith(`${prefix}/`) || normalized.startsWith(`${prefix}\\`));
   };
+  skills = skills.filter(skill => allow.has(skill.name) || isFromExtra(skill.baseDir) || isFromBuiltin(skill.baseDir));
   return {
-    skills: loaded.skills.filter(skill => allow.has(skill.name) || isFromExtra(skill.baseDir)),
+    skills,
     diagnostics: loaded.diagnostics,
   };
 }

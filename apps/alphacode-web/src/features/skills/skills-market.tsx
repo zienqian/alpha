@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import * as m from "motion/react-m";
-import { Check, Folder, Plus, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Upload, X } from "lucide-react";
+import { Check, Folder, Plus, Search, Settings2, ShieldAlert, ShieldCheck, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -349,18 +349,6 @@ export function SkillsMarket({ initialProjectId, showHeader = true }: { initialP
                   </Button>
                 )}
               </div>
-
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
-                aria-label={t("skills:market.refresh")}
-                title={t("skills:market.refresh")}
-                disabled={catalogQuery.isFetching}
-                onClick={() => void catalogQuery.refetch()}
-              >
-                <RefreshCw className={cn(catalogQuery.isFetching && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
-              </Button>
 
               <Button
                 variant="ghost"

@@ -78,16 +78,27 @@ function buildInjectedMemoryBlock(
   writeMode: MemoryPluginOptions["writeMode"],
   hasHistorySearch: boolean,
   maxTotalBytes: number,
+  cliMode = false,
 ): string {
-  const modeRule = writeMode === "direct"
-    ? "Use memory_write to save durable user preferences, feedback corrections, non-derivable project decisions, or external references. Never save code facts derivable from files/git or secrets."
-    : writeMode === "propose_only"
-      ? "You have READ-ONLY access to active memory. Use memory_propose only if you uncover a durable project pitfall or convention for the user/Router to review."
-      : "You have READ-ONLY access to persistent memory.";
+  const modeRule = cliMode
+    ? writeMode === "direct"
+      ? "To read, search, save, or delete persistent memory, call readSkill(\"memory\") first and use `alphacode memory` via run_command. Never save code facts derivable from files/git or secrets."
+      : writeMode === "propose_only"
+        ? "You have READ-ONLY access to active memory. Call readSkill(\"memory\") and use `alphacode memory propose` only if you uncover a durable project pitfall or convention for review."
+        : "You have READ-ONLY access to persistent memory (call readSkill(\"memory\") for `alphacode memory read|search` commands)."
+    : writeMode === "direct"
+      ? "Use memory_write to save durable user preferences, feedback corrections, non-derivable project decisions, or external references. Never save code facts derivable from files/git or secrets."
+      : writeMode === "propose_only"
+        ? "You have READ-ONLY access to active memory. Use memory_propose only if you uncover a durable project pitfall or convention for the user/Router to review."
+        : "You have READ-ONLY access to persistent memory.";
 
-  const readHint = hasHistorySearch
-    ? "Call memory_read(scope, path), memory_search(query), or memory_history_search(query) to inspect linked topic files, rollout summaries, or archived past sessions on demand."
-    : "Call memory_read(scope, path) or memory_search(query) to inspect linked topic files or rollout summaries on demand.";
+  const readHint = cliMode
+    ? hasHistorySearch
+      ? "Use `alphacode memory read|search|history` (see `memory` skill) to inspect linked topic files, rollout summaries, or archived past sessions on demand."
+      : "Use `alphacode memory read|search` (see `memory` skill) to inspect linked topic files or rollout summaries on demand."
+    : hasHistorySearch
+      ? "Call memory_read(scope, path), memory_search(query), or memory_history_search(query) to inspect linked topic files, rollout summaries, or archived past sessions on demand."
+      : "Call memory_read(scope, path) or memory_search(query) to inspect linked topic files or rollout summaries on demand.";
 
   const headerLines = [
     "<auto_memory>",
@@ -112,7 +123,11 @@ function buildInjectedMemoryBlock(
     const remaining = maxTotalBytes - totalBytes - headBytes;
     if (remaining <= 64) break;
     const clipped = truncateIndexMarkdown(entry.content, defaultMaxIndexLines, remaining);
-    const suffix = clipped.truncated || entry.truncated ? "\n<!-- ... truncated to budget; use memory_search / memory_read for more -->" : "";
+    const suffix = clipped.truncated || entry.truncated
+      ? cliMode
+        ? "\n<!-- ... truncated to budget; use `alphacode memory search` / `alphacode memory read` for more -->"
+        : "\n<!-- ... truncated to budget; use memory_search / memory_read for more -->"
+      : "";
     const chunk = `${sectionHead}${clipped.content}${suffix}`;
     parts.push(chunk);
     totalBytes += encoder.encode(chunk).length;
@@ -152,7 +167,7 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
         entries.push({ scope, content: clipped.content, truncated: clipped.truncated });
       }
     }
-    frozenContent = buildInjectedMemoryBlock(entries, options.writeMode, Boolean(options.historySearcher), maxBytes);
+    frozenContent = buildInjectedMemoryBlock(entries, options.writeMode, Boolean(options.historySearcher), maxBytes, options.cliMode === true);
     return frozenContent;
   }
 
@@ -431,11 +446,13 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
     setup(api) {
       if (used) throw Object.assign(new Error("PLUGIN_ALREADY_USED"), { code: "PLUGIN_ALREADY_USED" });
       used = true;
-      api.addTool(readTool);
-      api.addTool(searchTool);
-      if (historySearchTool) api.addTool(historySearchTool);
-      if (writeTool) api.addTool(writeTool);
-      if (proposeTool) api.addTool(proposeTool);
+      if (options.registerTools !== false) {
+        api.addTool(readTool);
+        api.addTool(searchTool);
+        if (historySearchTool) api.addTool(historySearchTool);
+        if (writeTool) api.addTool(writeTool);
+        if (proposeTool) api.addTool(proposeTool);
+      }
       api.observe(event => {
         if (event.type === "run.start") wroteInRun = false;
       });
@@ -457,6 +474,7 @@ export function createMemoryPlugin<C = undefined>(options: MemoryPluginOptions):
   return {
     plugin,
     wroteInLastRun: () => wroteInRun,
+    markWritten: () => { wroteInRun = true; },
     resetRunFlag: () => { wroteInRun = false; },
   };
 }

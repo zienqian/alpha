@@ -29,6 +29,7 @@ test('update_plan creates, updates, warns on multiple in_progress, emits events,
     model,
     cwd: workspace.cwd,
     shell: false,
+    tools: [updatePlanTool],
     onEvent: event => events.push(event),
   });
   const res = await agent.prompt('Build the feature');

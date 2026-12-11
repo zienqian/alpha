@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Brain,
+  CalendarClock,
   Coins,
   Compass,
   Download,
@@ -49,7 +50,7 @@ export type SlashPaletteAction =
   | { kind: "cost" }
   | { kind: "permissions" }
   | { kind: "insert"; text: string }
-  | { kind: "navigate"; path: "/settings" | "/skills" };
+  | { kind: "navigate"; path: "/schedules" | "/settings" | "/skills" };
 
 export interface SlashPaletteItem {
   id: string;
@@ -225,6 +226,25 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         description: t("sessions:slash.commands.skills"),
         tabFill: "/skills",
         action: { kind: "navigate", path: "/skills" },
+      },
+      {
+        id: "cmd:schedule",
+        group: "command",
+        name: "schedule",
+        aliases: ["cron"],
+        description: t("sessions:slash.commands.schedule"),
+        argumentHint: t("sessions:slash.commands.scheduleHint"),
+        tabFill: "/schedule ",
+        action: { kind: "insert", text: "/schedule " },
+      },
+      {
+        id: "cmd:schedules",
+        group: "command",
+        name: "schedules",
+        aliases: ["automations"],
+        description: t("sessions:slash.commands.schedules"),
+        tabFill: "/schedules",
+        action: { kind: "navigate", path: "/schedules" },
       },
       {
         id: "cmd:hooks",
@@ -472,6 +492,8 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "remember": return <Brain className={iconClass} aria-hidden="true" />;
     case "models": return <SlidersHorizontal className={iconClass} aria-hidden="true" />;
     case "skills": return <Sparkles className={iconClass} aria-hidden="true" />;
+    case "schedule":
+    case "schedules": return <CalendarClock className={iconClass} aria-hidden="true" />;
     case "hooks":
     case "permissions": return <ShieldCheck className={iconClass} aria-hidden="true" />;
     case "settings": return <Settings className={iconClass} aria-hidden="true" />;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   PersonalScheduleRecord,
+  PersonalScheduleRunRecord,
   PersonalScheduleRunStatus,
   PersonalScheduleView,
   PersonalTaskRecord,
@@ -18,6 +19,8 @@ interface SchedulePayload {
   expression: string;
   lastRunStatus?: PersonalScheduleRunStatus;
   lastTaskId?: string;
+  sourceSessionId?: string;
+  sourceSessionTitle?: string;
 }
 
 export function parseSchedulePayload(scheduleJson: string): SchedulePayload {
@@ -30,7 +33,19 @@ export function parseSchedulePayload(scheduleJson: string): SchedulePayload {
         ? status
         : undefined;
     const lastTaskId = typeof parsed.lastTaskId === "string" && parsed.lastTaskId.trim() ? parsed.lastTaskId.trim() : undefined;
-    return { expression, ...(lastRunStatus ? { lastRunStatus } : {}), ...(lastTaskId ? { lastTaskId } : {}) };
+    const sourceSessionId = typeof parsed.sourceSessionId === "string" && parsed.sourceSessionId.trim()
+      ? parsed.sourceSessionId.trim().slice(0, 120)
+      : undefined;
+    const sourceSessionTitle = typeof parsed.sourceSessionTitle === "string" && parsed.sourceSessionTitle.trim()
+      ? parsed.sourceSessionTitle.trim().slice(0, 200)
+      : undefined;
+    return {
+      expression,
+      ...(lastRunStatus ? { lastRunStatus } : {}),
+      ...(lastTaskId ? { lastTaskId } : {}),
+      ...(sourceSessionId ? { sourceSessionId } : {}),
+      ...(sourceSessionTitle ? { sourceSessionTitle } : {}),
+    };
   } catch {
     return { expression: scheduleJson.trim() };
   }
@@ -41,6 +56,8 @@ export function serializeSchedulePayload(payload: SchedulePayload): string {
     expression: payload.expression,
     ...(payload.lastRunStatus ? { lastRunStatus: payload.lastRunStatus } : {}),
     ...(payload.lastTaskId ? { lastTaskId: payload.lastTaskId } : {}),
+    ...(payload.sourceSessionId ? { sourceSessionId: payload.sourceSessionId } : {}),
+    ...(payload.sourceSessionTitle ? { sourceSessionTitle: payload.sourceSessionTitle } : {}),
   });
 }
 
@@ -69,6 +86,8 @@ export interface CreateScheduleInput {
   readonly projectId?: string;
   readonly autoArchiveNoop?: boolean;
   readonly enabled?: boolean;
+  readonly sourceSessionId?: string;
+  readonly sourceSessionTitle?: string;
 }
 
 export interface UpdateScheduleInput {
@@ -124,10 +143,36 @@ export function createPersonalScheduler(options: {
   let ticking = false;
   const recoveringTaskIds = new Set(options.store.listMergeJournals().map(entry => entry.taskId));
 
+  function taskToRunStatus(task: PersonalTaskRecord, autoArchiveNoop: boolean): PersonalScheduleRunStatus {
+    if (task.status === "queued" || task.status === "running" || task.status === "waiting_confirm") return "running";
+    if (task.status === "completed") {
+      return autoArchiveNoop && isScheduleNoopResult(task.resultSummary) ? "noop" : "completed";
+    }
+    return "failed";
+  }
+
   function toView(record: PersonalScheduleRecord): PersonalScheduleView {
     const payload = parseSchedulePayload(record.scheduleJson);
     const parsed = parseScheduleExpression(payload.expression);
     const running = runningScheduleIds.has(record.id);
+    const lastTask = payload.lastTaskId ? options.store.getTask(payload.lastTaskId) : undefined;
+    const lastResultSummary = lastTask?.resultSummary?.trim().slice(0, 600) || undefined;
+    const links = options.store.listLinks(record.id)
+      .filter(link => link.relation === "scheduled_run")
+      .slice(0, 5);
+    const recentRuns: PersonalScheduleRunRecord[] = [];
+    for (const link of links) {
+      const task = options.store.getTask(link.toId);
+      if (!task) continue;
+      recentRuns.push({
+        taskId: task.id,
+        status: taskToRunStatus(task, record.autoArchiveNoop),
+        ...(task.resultSummary?.trim() ? { summary: task.resultSummary.trim().slice(0, 320) } : {}),
+        ...(task.outputRef ? { outputRef: task.outputRef } : {}),
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      });
+    }
     return {
       id: record.id,
       name: record.name,
@@ -142,6 +187,10 @@ export function createPersonalScheduler(options: {
       ...(record.nextRunAt ? { nextRunAt: record.nextRunAt } : {}),
       lastRunStatus: running ? "running" : (payload.lastRunStatus ?? "idle"),
       ...(payload.lastTaskId ? { lastTaskId: payload.lastTaskId } : {}),
+      ...(lastResultSummary ? { lastResultSummary } : {}),
+      ...(payload.sourceSessionId ? { sourceSessionId: payload.sourceSessionId } : {}),
+      ...(payload.sourceSessionTitle ? { sourceSessionTitle: payload.sourceSessionTitle } : {}),
+      ...(recentRuns.length > 0 ? { recentRuns } : {}),
       running,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -208,7 +257,7 @@ export function createPersonalScheduler(options: {
       options.store.updateSchedule(record.id, {
         lastRunAt: runIso,
         nextRunAt: manual ? (record.enabled ? (record.nextRunAt ?? nextRunAt ?? null) : null) : (nextRunAt ?? null),
-        scheduleJson: serializeSchedulePayload({ expression: payload.expression, lastRunStatus: "running", lastTaskId: taskId }),
+        scheduleJson: serializeSchedulePayload({ ...payload, lastRunStatus: "running", lastTaskId: taskId }),
         updatedAt: runIso,
       });
       options.onChanged();
@@ -315,12 +364,19 @@ export function createPersonalScheduler(options: {
       const nowIso = now.toISOString();
       const enabled = input.enabled ?? true;
       const nextRunAt = enabled ? computeNextRunAt(parsed.canonical, now) : undefined;
+      const sourceSessionId = input.sourceSessionId?.trim().slice(0, 120) || undefined;
+      const sourceSessionTitle = input.sourceSessionTitle?.trim().slice(0, 200) || undefined;
       const created = options.store.createSchedule({
         id: randomUUID(),
         name,
         prompt,
         ...(input.projectId?.trim() ? { projectId: input.projectId.trim() } : {}),
-        scheduleJson: serializeSchedulePayload({ expression: parsed.canonical, lastRunStatus: "idle" }),
+        scheduleJson: serializeSchedulePayload({
+          expression: parsed.canonical,
+          lastRunStatus: "idle",
+          ...(sourceSessionId ? { sourceSessionId } : {}),
+          ...(sourceSessionTitle ? { sourceSessionTitle } : {}),
+        }),
         autoArchiveNoop: input.autoArchiveNoop ?? true,
         enabled,
         ...(nextRunAt ? { nextRunAt } : {}),
@@ -371,9 +427,8 @@ export function createPersonalScheduler(options: {
         ...(patch.expression !== undefined
           ? {
               scheduleJson: serializeSchedulePayload({
+                ...existingPayload,
                 expression: nextExpression,
-                lastRunStatus: existingPayload.lastRunStatus,
-                lastTaskId: existingPayload.lastTaskId,
               }),
             }
           : {}),
@@ -451,7 +506,7 @@ export function createPersonalScheduler(options: {
 
       options.store.updateSchedule(record.id, {
         scheduleJson: serializeSchedulePayload({
-          expression: payload.expression,
+          ...payload,
           lastRunStatus: nextStatus,
           lastTaskId: notice.task.id,
         }),

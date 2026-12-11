@@ -47,7 +47,7 @@ test("only the application's scheme and host can reach the desktop bridge", () =
 test("local assets cannot escape the Web build directory", () => {
   const root = resolve("web");
   expect(assetPath(root, "/")).toBe(resolve(root, "index.html"));
-  for (const route of ["/alfi", "/alfi/", "/settings", "/settings/", "/skills", "/skills/", "/teams/channels/room-1", "/teams/channels/room-1/", "/teams/employees/emp-1"]) {
+  for (const route of ["/alfi", "/alfi/", "/schedules", "/schedules/", "/settings", "/settings/", "/skills", "/skills/", "/teams/channels/room-1", "/teams/channels/room-1/", "/teams/employees/emp-1"]) {
     expect(assetPath(root, route)).toBe(resolve(root, "index.html"));
     expect(isApplicationURL(`alphacode-app://app${route}`)).toBe(true);
   }

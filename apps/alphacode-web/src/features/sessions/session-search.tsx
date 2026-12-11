@@ -6,7 +6,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { commandSurfaceMotion, exitTransition, surfaceTransition } from "@/lib/motion";
 import {
-  Blocks, Download, FileDiff, FolderOpen, GitBranch, Keyboard, MessageCircle,
+  Blocks, CalendarClock, Download, FileDiff, FolderOpen, GitBranch, Keyboard, MessageCircle,
   PanelLeft, Search, Settings, Sparkles, SquarePen, SunMoon, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ interface SessionSearchProps {
   onOpenSettings?: () => void;
   onOpenSkills?: () => void;
   onOpenAlfi?: () => void;
+  onOpenSchedules?: () => void;
   onToggleSidebar?: () => void;
   onCycleTheme?: () => void;
   themeMode?: ThemeMode;
@@ -85,6 +86,7 @@ export function SessionSearch({
   onOpenSettings,
   onOpenSkills,
   onOpenAlfi,
+  onOpenSchedules,
   onToggleSidebar,
   onCycleTheme,
   themeMode,
@@ -132,6 +134,7 @@ export function SessionSearch({
           onOpenSettings={onOpenSettings ? () => runAfterClose(onOpenSettings) : undefined}
           onOpenSkills={onOpenSkills ? () => runAfterClose(onOpenSkills) : undefined}
           onOpenAlfi={onOpenAlfi ? () => runAfterClose(onOpenAlfi) : undefined}
+          onOpenSchedules={onOpenSchedules ? () => runAfterClose(onOpenSchedules) : undefined}
           onToggleSidebar={onToggleSidebar ? () => runAfterClose(onToggleSidebar) : undefined}
           onCycleTheme={onCycleTheme ? () => runAfterClose(onCycleTheme) : undefined}
           themeMode={themeMode}
@@ -176,6 +179,7 @@ function SearchContent({
   onOpenSettings,
   onOpenSkills,
   onOpenAlfi,
+  onOpenSchedules,
   onToggleSidebar,
   onCycleTheme,
   themeMode,
@@ -191,6 +195,7 @@ function SearchContent({
   onOpenSettings?: () => void;
   onOpenSkills?: () => void;
   onOpenAlfi?: () => void;
+  onOpenSchedules?: () => void;
   onToggleSidebar?: () => void;
   onCycleTheme?: () => void;
   themeMode?: ThemeMode;
@@ -274,6 +279,13 @@ function SearchContent({
       icon: Sparkles,
       keywords: t("sessions:paletteKeywords.openAlfi"),
       onSelect: onOpenAlfi,
+    }] : []),
+    ...(onOpenSchedules ? [{
+      id: "open-schedules",
+      label: t("sessions:paletteOpenSchedules"),
+      icon: CalendarClock,
+      keywords: t("sessions:paletteKeywords.openSchedules"),
+      onSelect: onOpenSchedules,
     }] : []),
     ...(onToggleSidebar ? [{
       id: "toggle-sidebar",

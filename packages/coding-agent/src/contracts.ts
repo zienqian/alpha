@@ -189,6 +189,8 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly shell?: string | false;
   /** Optional pluggable execution backend (defaults to local filesystem + shell). */
   readonly hands?: HandsBackend;
+  /** Optional host-controlled interceptor for built-in CLI commands run via `run_command`. */
+  readonly commandInterceptor?: CommandInterceptor;
   readonly maxResultBytes?: number;
   /** Optional restored session task plan for compaction-resilient tracking. */
   readonly initialPlan?: SessionPlan | null;
@@ -288,6 +290,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly shell?: string | false;
   /** Optional pluggable execution backend (e.g. remote HandsGateway client for cloud-brain). */
   readonly hands?: HandsBackend;
+  /** Optional host-controlled interceptor for built-in CLI commands run via `run_command`. */
+  readonly commandInterceptor?: CommandInterceptor;
   readonly model: LanguageModel;
   /** Appended to the coding preset's system instructions. */
   readonly instructions?: string;
@@ -370,6 +374,10 @@ export interface HandsCommandOptions {
   readonly onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
   readonly captureOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
 }
+export type CommandInterceptor = (
+  input: CommandInput,
+  options: HandsCommandOptions,
+) => Promise<CommandOutcome | undefined>;
 /** Pluggable execution layer separating the Agent Brain from local or remote Hands. */
 export interface HandsBackend {
   readonly shell?: Shell | null;

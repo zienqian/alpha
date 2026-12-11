@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { createAgent, type JsonObject, type Plugin, type Tool, type ToolInfo } from "@alpha/adk/core";
-import type { CodingAction, CodingContext, CodingDecision } from "@alpha/coding-agent";
+import { createAgent, type Tool } from "@alpha/adk/core";
+import type { CodingAction, CodingDecision, CommandInterceptor } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
 import type { ChatRuntime, ProviderAdapterKind } from "../chat/contracts";
@@ -10,6 +10,11 @@ import type { AppConfig } from "../config";
 import { defaultWorkspacePath, globalConfigDirectory, readGlobalDefaults } from "../global-config";
 import type { MemoryService } from "../memory/service";
 import { isRedLineCommand } from "../personal/orchestrator";
+import { executeHrCli } from "../hr-cli";
+import { parseMemoryCliCommand } from "../memory-cli";
+import { parsePlanCliCommand } from "../plan-cli";
+import { createTeamEmployeeCommandInterceptor, parseTeamCliCommand } from "../team-cli";
+import { createVirtualCliTools } from "../virtual-cli-agent";
 import {
   allocateTaskWorkspace,
   cleanupTaskWorktree,
@@ -114,15 +119,13 @@ export function summarizeToolDetail(tool: {
   return raw.length > 64 ? `${raw.slice(0, 61)}…` : raw;
 }
 
-const TEAM_COLLAB_TOOL_NAMES = new Set(["ask_colleague", "invite_colleague", "propose_channel"]);
-
 export function createTeamPolicyGuard(policy: TeamToolPolicy): (action: CodingAction) => CodingDecision | undefined {
   return (action: CodingAction) => {
-    if (action.kind === "custom" && TEAM_COLLAB_TOOL_NAMES.has(action.call.name)) {
-      return "allow";
-    }
     if (action.kind === "command" && action.preview.type === "command") {
       const cmd = action.preview.command;
+      if (parseTeamCliCommand(cmd) || parsePlanCliCommand(cmd) || parseMemoryCliCommand(cmd)) {
+        return "allow";
+      }
       if (isRedLineCommand(cmd) || FORBIDDEN_TEAM_COMMANDS.some(rx => rx.test(cmd))) {
         return "deny";
       }
@@ -148,30 +151,6 @@ export function createTeamPolicyGuard(policy: TeamToolPolicy): (action: CodingAc
       return "allow";
     }
     return "allow";
-  };
-}
-
-function defineTool(spec: {
-  name: string;
-  description: string;
-  effect: ToolInfo["effect"];
-  inputSchema: JsonObject;
-  execute: (args: JsonObject) => Promise<string> | string;
-}): Tool<undefined> {
-  const info: ToolInfo = Object.freeze({
-    name: spec.name,
-    description: spec.description,
-    effect: spec.effect,
-    inputSchema: spec.inputSchema,
-  });
-  return {
-    info,
-    prepare(raw) {
-      return {
-        arguments: raw,
-        execute: () => spec.execute(raw),
-      };
-    },
   };
 }
 
@@ -545,13 +524,13 @@ export function createTeamsService(options: {
       "",
       room.kind === "channel"
         ? emp.toolPolicy === "qa_verify"
-          ? `你正在需求频道「# ${room.title}」中担任独立验收。请用简短自然的中文人话汇报真实核验结果，绝不客套废话；如果发现真实 Bug 或证据不足必须打回修复，请在回复最开头加上 [REJECT]。需要其他同事加入时可调用 invite_colleague，私下核对细节可调用 ask_colleague。`
-          : `你正在需求频道「# ${room.title}」中协作。请用简短自然的中文人话汇报你的具体结论、代码证据或产出，绝不客套废话（不要在回复开头写 [REJECT]，该标记仅保留给 QA 验收）。需要其他同事加入时可调用 invite_colleague，私下核对细节可调用 ask_colleague。`
+          ? `你正在需求频道「# ${room.title}」中担任独立验收。请用简短自然的中文人话汇报真实核验结果，绝不客套废话；如果发现真实 Bug 或证据不足必须打回修复，请在回复最开头加上 [REJECT]。需要拉同事进群或私下对齐细节时，可先 readSkill("team") 或通过 run_command 执行 \`alphacode team invite <id>\` / \`alphacode team ask <id> "<问题>"\`。`
+          : `你正在需求频道「# ${room.title}」中协作。请用简短自然的中文人话汇报你的具体结论、代码证据或产出，绝不客套废话（不要在回复开头写 [REJECT]，该标记仅保留给 QA 验收）。需要拉同事进群或私下对齐细节时，可先 readSkill("team") 或通过 run_command 执行 \`alphacode team invite <id>\` / \`alphacode team ask <id> "<问题>"\`。`
         : room.kind === "side_chat"
           ? `你正在与同事私下小窗快速对齐 1 处具体技术/产品细节。如有需要可直接只读查代码核实路径，再用 1~3 句极简中文直接给确定结论。`
         : emp.isHr
-          ? `你正在与老板进行 1v1 私聊。回复简短、自然、专业；涉及招人、装备/培训/自沉淀技能、休眠归档或配置自驱巡检时直接调用工具执行。`
-          : `你正在与老板进行 1v1 私聊。你可以直接读取已注册项目代码来分析问题；一旦老板让你牵头立项、自主规划或拉同事一起干活，不要只口头答应——请直接调用 propose_channel 工具真正创建频道并拉上相关同事立刻开干！`,
+          ? `你正在与老板进行 1v1 私聊。回复简短、自然、专业；涉及招人、返聘、装备/共享/沉淀技能、归档员工、更新品味宪章或配置/触发自驱巡检时，使用 readSkill("hr") 查阅命令手册并通过 run_cli 执行 \`alphacode hr ...\`。`
+          : `你正在与老板进行 1v1 私聊。你可以直接读取已注册项目代码来分析问题；一旦老板让你牵头立项、自主规划或拉同事一起干活，不要只口头答应——请通过 run_command 执行 \`alphacode team propose --title "<标题>" --goal "<目标>"\`（详细参数可 readSkill("team")）真正创建频道并拉上相关同事立刻开干！`,
     ].join("\n");
   }
 
@@ -743,139 +722,85 @@ export function createTeamsService(options: {
     return matched;
   }
 
-  function createEmployeeCollabPlugin(
+  function createEmployeeCollabInterceptor(
     room: TeamRoomRecord,
     caller: TeamEmployeeRecord,
     callbacks: {
       readonly onSideChatCreated: (id: string) => void;
       readonly onChannelProposed: (created: { id: string; title: string; mode: TeamChannelMode }) => void;
     },
-  ): Plugin<CodingContext<undefined>> {
+  ): CommandInterceptor {
     let sideChatUsed = 0;
     let proposedUsed = 0;
-    const tools: Tool<undefined>[] = [];
 
-    if (room.kind === "channel") {
-      tools.push(defineTool({
-        name: "ask_colleague",
-        description: "私下小窗向另一位同事快速对齐一个细节（最多 2 次，不会在主群刷屏）。",
-        effect: "read",
-        inputSchema: {
-          type: "object",
-          properties: {
-            employeeId: { type: "string", description: "同事 ID，如 pm / coder / qa / hr 或新招专家 ID" },
-            question: { type: "string", description: "要私下对齐的具体问题" },
-          },
-          required: ["employeeId", "question"],
-        },
-        execute: async args => {
-          if (sideChatUsed >= 2) return "已达到本轮私下小窗次数上限，请直接基于现有信息决策推进。";
-          const targetId = asString(args.employeeId, 64);
-          const question = asString(args.question, 1000);
-          if (!targetId || !question) return "参数不完整。";
-          const target = store.getEmployee(targetId);
-          if (!target || target.id === caller.id) return `未找到同事 ${targetId}。`;
-          sideChatUsed++;
-          const { sideRoomId, answer } = await runSideChat(room, caller, target, question);
-          callbacks.onSideChatCreated(sideRoomId);
-          return `${target.name}（${target.role}）私下回复：${answer}`;
-        },
-      }));
-
-      tools.push(defineTool({
-        name: "invite_colleague",
-        description: "把团队花名册中的另一位同事（如专项专家）拉进当前频道共同协作。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            employeeId: { type: "string", description: "同事 ID" },
-          },
-          required: ["employeeId"],
-        },
-        execute: args => {
-          const targetId = asString(args.employeeId, 64);
-          if (!targetId) return "缺少 employeeId。";
-          const target = store.getEmployee(targetId);
-          if (!target) return `未找到同事 ${targetId}。`;
-          const latest = store.getRoom(room.id);
-          if (!latest) return "当前频道不存在。";
-          if (latest.memberIds.includes(target.id)) return `${target.name} 已在当前频道中。`;
-          store.updateRoom(room.id, { memberIds: [...latest.memberIds, target.id] });
-          store.appendMessage({
-            id: randomUUID(),
-            roomId: room.id,
-            authorKind: "system",
-            authorId: "system",
-            content: `${caller.name} 邀请了 ${target.name}（${target.role}）加入频道。`,
-            createdAt: new Date().toISOString(),
-          });
-          notify();
-          return `已将 ${target.name}（${target.role}）拉入当前频道。`;
-        },
-      }));
-    }
-
-    if (room.kind === "dm" && !caller.isHr) {
-      tools.push(defineTool({
-        name: "propose_channel",
-        description: "真正创建一个项目需求频道并拉上相关同事立刻进入隔离分支自动协作（适用于老板让你牵头立项、规划落地或自驱优化时）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            title: { type: "string", description: "简短清晰的频道标题（<= 40 字）" },
-            goal: { type: "string", description: "具体目标、问题证据、改动边界与验收标准" },
-            projectId: { type: "string", description: "目标项目 projectId（可省略，默认选主项目）" },
-            memberIds: { type: "array", items: { type: "string" }, description: "可选：需要拉入的同事 ID 列表" },
-            mode: { type: "string", enum: ["standard", "race"], description: "standard 普通闭环；race 双路径赛马盲评" },
-          },
-          required: ["title", "goal"],
-        },
-        execute: async args => {
-          if (proposedUsed >= 1) return "本轮已拉起 1 个频道，请先聚焦推进当前频道。";
-          const title = asString(args.title, 120);
-          const goal = asString(args.goal, 4000);
-          if (!title || !goal) return "缺少 title 或 goal。";
-          const requestedProject = asString(args.projectId, 160);
-          const defaultProjectId = listRegisteredProjects()[0]?.projectId;
-          const rawMembers = Array.isArray(args.memberIds)
-            ? args.memberIds.filter((id): id is string => typeof id === "string" && Boolean(store.getEmployee(id)))
-            : [];
-          const baseDefault = ["pm", "coder", "qa"].filter(id => Boolean(store.getEmployee(id)));
-          const memberSet = new Set<string>([...baseDefault, caller.id, ...rawMembers]);
-          const mode: TeamChannelMode = args.mode === "race" ? "race" : "standard";
-          proposedUsed++;
-          const created = await launchChannelInternal({
-            title,
-            goal,
-            projectId: requestedProject ?? defaultProjectId,
-            origin: "employee_proposal",
-            proposerId: caller.id,
-            memberIds: [...memberSet],
-            mode,
-          });
-          callbacks.onChannelProposed({ id: created.id, title: created.title, mode });
-          return JSON.stringify({
-            ok: true,
-            roomId: created.id,
-            title: created.title,
-            mode,
-            members: created.memberIds,
-          });
-        },
-      }));
-    }
-
-    return {
-      id: `alphacode/team-collab:${caller.id}`,
-      apiVersion: 1,
-      setup(api) {
-        for (const tool of tools) {
-          api.addTool(tool as unknown as Tool<CodingContext<undefined>>);
-        }
+    return createTeamEmployeeCommandInterceptor({
+      roomKind: room.kind === "dm" ? "dm" : "channel",
+      canPropose: room.kind === "dm" && !caller.isHr,
+      askColleague: async (rawTargetId, rawQuestion) => {
+        if (sideChatUsed >= 2) return "已达到本轮私下小窗次数上限，请直接基于现有信息决策推进。";
+        const targetId = asString(rawTargetId, 64);
+        const question = asString(rawQuestion, 1000);
+        if (!targetId || !question) return "参数不完整。";
+        const target = store.getEmployee(targetId);
+        if (!target || target.id === caller.id) return `未找到同事 ${targetId}。`;
+        sideChatUsed++;
+        const { sideRoomId, answer } = await runSideChat(room, caller, target, question);
+        callbacks.onSideChatCreated(sideRoomId);
+        return `${target.name}（${target.role}）私下回复：${answer}`;
       },
-    };
+      inviteColleague: rawTargetId => {
+        const targetId = asString(rawTargetId, 64);
+        if (!targetId) return "缺少 employeeId。";
+        const target = store.getEmployee(targetId);
+        if (!target) return `未找到同事 ${targetId}。`;
+        const latest = store.getRoom(room.id);
+        if (!latest) return "当前频道不存在。";
+        if (latest.memberIds.includes(target.id)) return `${target.name} 已在当前频道中。`;
+        store.updateRoom(room.id, { memberIds: [...latest.memberIds, target.id] });
+        store.appendMessage({
+          id: randomUUID(),
+          roomId: room.id,
+          authorKind: "system",
+          authorId: "system",
+          content: `${caller.name} 邀请了 ${target.name}（${target.role}）加入频道。`,
+          createdAt: new Date().toISOString(),
+        });
+        notify();
+        return `已将 ${target.name}（${target.role}）拉入当前频道。`;
+      },
+      proposeChannel: async input => {
+        if (proposedUsed >= 1) return "本轮已拉起 1 个频道，请先聚焦推进当前频道。";
+        const title = asString(input.title, 120);
+        const goal = asString(input.goal, 4000);
+        if (!title || !goal) return "缺少 title 或 goal。";
+        const requestedProject = asString(input.projectId, 160);
+        const defaultProjectId = listRegisteredProjects()[0]?.projectId;
+        const rawMembers = Array.isArray(input.memberIds)
+          ? input.memberIds.filter((id): id is string => typeof id === "string" && Boolean(store.getEmployee(id)))
+          : [];
+        const baseDefault = ["pm", "coder", "qa"].filter(id => Boolean(store.getEmployee(id)));
+        const memberSet = new Set<string>([...baseDefault, caller.id, ...rawMembers]);
+        const mode: TeamChannelMode = input.mode === "race" ? "race" : "standard";
+        proposedUsed++;
+        const created = await launchChannelInternal({
+          title,
+          goal,
+          projectId: requestedProject ?? defaultProjectId,
+          origin: "employee_proposal",
+          proposerId: caller.id,
+          memberIds: [...memberSet],
+          mode,
+        });
+        callbacks.onChannelProposed({ id: created.id, title: created.title, mode });
+        return JSON.stringify({
+          ok: true,
+          roomId: created.id,
+          title: created.title,
+          mode,
+          members: created.memberIds,
+        });
+      },
+    });
   }
 
   async function runEmployeeTurn(
@@ -934,10 +859,12 @@ export function createTeamsService(options: {
       };
 
       const projectScopeId = room.projectId ?? "general";
-      const collabPlugin = createEmployeeCollabPlugin(room, emp, {
-        onSideChatCreated: id => { capturedSideChatId = id; },
-        onChannelProposed: info => { capturedLaunchedChannel = info; },
-      });
+      const collabInterceptor = room.kind === "side_chat"
+        ? undefined
+        : createEmployeeCollabInterceptor(room, emp, {
+            onSideChatCreated: id => { capturedSideChatId = id; },
+            onChannelProposed: info => { capturedLaunchedChannel = info; },
+          });
       const runtime = await createRuntime(
         {
           ...config,
@@ -966,9 +893,9 @@ export function createTeamsService(options: {
           team: {
             extraSkillRoots: [employeeSkillRoot],
             allowedSkillNames: emp.mountedSkills,
+            ...(collabInterceptor ? { builtinSkillNames: ["team"], commandInterceptor: collabInterceptor } : {}),
             extraInstructions: formatEmployeeSystemPrompt(emp, room),
             policyGuard: createTeamPolicyGuard(effectivePolicy),
-            extraPlugins: room.kind === "side_chat" ? [] : [collabPlugin],
           },
         },
       );
@@ -1178,222 +1105,32 @@ export function createTeamsService(options: {
   });
 
   function buildHrTools(workspaceRoot?: string): readonly Tool<undefined>[] {
-    return [
-      defineTool({
-        name: "search_skills",
-        description: "按关键词检索可用技能（优先内部老员工沉淀技能，其次本地技能库）。",
-        effect: "read",
-        inputSchema: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-        },
-        execute: async args => {
-          const matches = await hr.searchSkills(asString(args.query, 200) ?? "", workspaceRoot);
-          return JSON.stringify(matches);
-        },
-      }),
-      defineTool({
-        name: "hire_or_recall_employee",
-        description: "招聘新员工（自动装备匹配技能）或 0 秒返聘休眠人才库老员工。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "员工中文名，如 阿染" },
-            role: { type: "string", description: "岗位角色，如 视觉配色 / 性能专家 / 调研员" },
-            bio: { type: "string", description: "一句话职责描述" },
-            skillQuery: { type: "string", description: "用来匹配技能包的关键词" },
-            toolPolicy: { type: "string", enum: ["readonly_doc", "coding_worktree", "qa_verify"] },
+    return createVirtualCliTools({
+      allowedSkills: ["hr"],
+      handlers: {
+        hr: args => executeHrCli(args, {
+          workspaceRoot,
+          searchSkills: (q, root) => hr.searchSkills(q, root),
+          hireOrRecallEmployee: (input, root) => hr.hireOrRecallEmployee(input, root),
+          equipSkill: (empId, input) => hr.equipSkill(empId, input),
+          shareSkill: (fromId, toId, skillName) => hr.shareSkill(fromId, toId, skillName),
+          distillSkill: (empId, input) => hr.distillSkill(empId, input),
+          archiveEmployee: query => {
+            const target = store.getEmployee(query)
+              ?? store.listEmployees().find(e => e.name === query || e.id === query);
+            if (!target) return { ok: false, error: `未找到在岗员工 ${query}。` };
+            if (target.isHr) return { ok: false, error: "0 号员工 HR 不可归档。" };
+            store.updateEmployee(target.id, { status: "dormant" });
+            notify();
+            return { ok: true, archived: { id: target.id, name: target.name, role: target.role } };
           },
-          required: ["name", "role"],
-        },
-        execute: async args => {
-          const res = await hr.hireOrRecallEmployee({
-            name: asString(args.name, 40) ?? "新专家",
-            role: asString(args.role, 40) ?? "专家",
-            bio: asString(args.bio, 400) ?? "",
-            skillQuery: asString(args.skillQuery, 200),
-            toolPolicy: (asString(args.toolPolicy, 32) as TeamToolPolicy | undefined) ?? "readonly_doc",
-          }, workspaceRoot);
-          return JSON.stringify({
-            employeeId: res.employee.id,
-            name: res.employee.name,
-            role: res.employee.role,
-            recalled: res.recalled,
-            equippedSkills: res.equippedSkills,
-          });
-        },
-      }),
-      defineTool({
-        name: "equip_skill",
-        description: "为指定员工装备本地技能、同事沉淀技能或 skills.sh / GitHub 技能链接。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            employeeId: { type: "string" },
-            name: { type: "string" },
-            url: { type: "string" },
-            fromEmployeeId: { type: "string" },
-          },
-          required: ["employeeId"],
-        },
-        execute: async args => {
-          const res = await hr.equipSkill(asString(args.employeeId, 64) ?? "", {
-            name: asString(args.name, 80),
-            url: asString(args.url, 500),
-            fromEmployeeId: asString(args.fromEmployeeId, 64),
-          });
-          return JSON.stringify(res);
-        },
-      }),
-      defineTool({
-        name: "share_skill",
-        description: "内部培训（L&D）：将一位老员工沉淀或拥有的技能共享/复制到另一位同事。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            fromEmployeeId: { type: "string" },
-            toEmployeeId: { type: "string" },
-            skillName: { type: "string" },
-          },
-          required: ["fromEmployeeId", "toEmployeeId", "skillName"],
-        },
-        execute: args => {
-          const res = hr.shareSkill(
-            asString(args.fromEmployeeId, 64) ?? "",
-            asString(args.toEmployeeId, 64) ?? "",
-            asString(args.skillName, 80) ?? "",
-          );
-          return JSON.stringify(res);
-        },
-      }),
-      defineTool({
-        name: "distill_skill",
-        description: "为指定员工编写并落盘一个专属定制的 SKILL.md（直接写入该员工技能目录并自动挂载）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            employeeId: { type: "string" },
-            name: { type: "string", description: "英文 kebab-case 技能名，如 alpha-session-debugging" },
-            description: { type: "string", description: "一句话触发场景描述" },
-            body: { type: "string", description: "Markdown 格式的详细实战步骤、清单与防坑指南" },
-          },
-          required: ["employeeId", "name", "description", "body"],
-        },
-        execute: args => {
-          const empId = asString(args.employeeId, 64);
-          const name = asString(args.name, 80);
-          const description = asString(args.description, 300);
-          const body = asString(args.body, 8000);
-          if (!empId || !name || !description || !body) return "参数不完整。";
-          const res = hr.distillSkill(empId, { name, description, body });
-          return JSON.stringify(res);
-        },
-      }),
-      defineTool({
-        name: "archive_employee",
-        description: "按老板明确指令将指定员工（除 HR 外）立即移入休眠人才库（侧栏隐身，保留所有记忆和技能，随时可 0 秒返聘）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            employeeId: { type: "string", description: "员工 ID（如 agent-165cf3、pm、coder、qa）或员工姓名" },
-          },
-          required: ["employeeId"],
-        },
-        execute: args => {
-          const query = asString(args.employeeId, 64);
-          if (!query) return "缺少 employeeId。";
-          const target = store.getEmployee(query)
-            ?? store.listEmployees().find(e => e.name === query || e.id === query);
-          if (!target) return `未找到在岗员工 ${query}。`;
-          if (target.isHr) return "0 号员工 HR 不可归档。";
-          store.updateEmployee(target.id, { status: "dormant" });
-          notify();
-          return JSON.stringify({ ok: true, archived: { id: target.id, name: target.name, role: target.role } });
-        },
-      }),
-      defineTool({
-        name: "archive_idle_employees",
-        description: "把长期闲置的非常驻专家转入休眠人才库（保留所有记忆和技能，侧栏隐身）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: { idleDays: { type: "number" } },
-        },
-        execute: args => {
-          const days = typeof args.idleDays === "number" ? args.idleDays : 14;
-          const archived = hr.archiveIdleEmployees(days);
-          return JSON.stringify({ archived: archived.map(e => ({ id: e.id, name: e.name, role: e.role })) });
-        },
-      }),
-      defineTool({
-        name: "update_culture",
-        description: "把一条老板明确表达的团队品味原则写入 culture.md。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: { note: { type: "string" } },
-          required: ["note"],
-        },
-        execute: args => {
-          const note = asString(args.note, 300);
-          if (!note) return "空原则未写入。";
-          hr.updateCulture(note);
-          return "已写入 culture.md。";
-        },
-      }),
-      defineTool({
-        name: "configure_autonomy",
-        description: "配置团队自驱巡检开关、每日最大自驱提案配额（0~5）、夜间静默时段，以及限定只巡检哪些项目（projectIds，传项目名或 projectId 数组，空数组表示全部项目）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            enabled: { type: "boolean" },
-            dailyMaxProposals: { type: "number" },
-            quietHoursOnly: { type: "boolean" },
-            projectIds: { type: "array", items: { type: "string" } },
-          },
-        },
-        execute: args => {
-          const projectIds = Array.isArray(args.projectIds)
-            ? args.projectIds.filter((item): item is string => typeof item === "string")
-            : undefined;
-          const updated = autonomy.updateConfig({
-            ...(typeof args.enabled === "boolean" ? { enabled: args.enabled } : {}),
-            ...(typeof args.dailyMaxProposals === "number" ? { dailyMaxProposals: args.dailyMaxProposals } : {}),
-            ...(typeof args.quietHoursOnly === "boolean" ? { quietHoursOnly: args.quietHoursOnly } : {}),
-            ...(projectIds !== undefined ? { projectIds } : {}),
-          });
-          return JSON.stringify(updated);
-        },
-      }),
-      defineTool({
-        name: "trigger_patrol",
-        description: "立即触发一次团队自驱巡检（preferIdea=true 时直接派员工阅读仓库主动发掘新 Idea 并拉起频道开干）。",
-        effect: "write",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: { type: "string" },
-            preferIdea: { type: "boolean" },
-          },
-        },
-        execute: async args => {
-          const result = await autonomy.runPatrol({
-            force: true,
-            projectId: asString(args.projectId, 160),
-            preferIdea: args.preferIdea === true,
-          });
-          return JSON.stringify(result);
-        },
-      }),
-    ];
+          archiveIdleEmployees: days => hr.archiveIdleEmployees(days),
+          updateCulture: note => hr.updateCulture(note),
+          updateAutonomy: patch => autonomy.updateConfig(patch),
+          runPatrol: input => autonomy.runPatrol({ force: true, ...input }),
+        }),
+      },
+    });
   }
 
   async function settleChannelPr(
@@ -3212,11 +2949,11 @@ export function createTeamsService(options: {
               reply = await runOneShotTextModel(
                 emp,
                 room,
-                `以下是近期私聊记录：\n${history}\n\n请直接回复老板最后一句，需要操作员工、技能、培训、自驱配置或巡检时调用对应工具。`,
+                `以下是近期私聊记录：\n${history}\n\n请直接回复老板最后一句，需要操作员工、技能、培训、自驱配置或巡检时使用 readSkill("hr") 查看手册并通过 run_cli 执行 \`alphacode hr ...\`。`,
                 buildHrTools(anyProject?.workspaceRoot),
               );
             } else {
-              const res = await runEmployeeTurn(room, emp, `以下是近期 1v1 私聊记录：\n${history}\n\n请自然简洁地回复老板；如老板让你牵头立项、规划落地或拉同事开干，请立即调用 propose_channel 工具创建频道。`);
+              const res = await runEmployeeTurn(room, emp, `以下是近期 1v1 私聊记录：\n${history}\n\n请自然简洁地回复老板；如老板让你牵头立项、规划落地或拉同事开干，请立即通过 run_command 执行 \`alphacode team propose --title "<标题>" --goal "<目标>"\` 创建频道。`);
               if (res.aborted) return;
               if (!res.ok) {
                 store.appendMessage({
@@ -3359,7 +3096,7 @@ export function createTeamsService(options: {
       const reply = await runOneShotTextModel(
         hrEmp,
         hrRoom,
-        `Alfi 转达了一项团队人事请求：\n${request}\n请按需调用工具处理，并用 1~2 句简短中文返回结果。`,
+        `Alfi 转达了一项团队人事请求：\n${request}\n请按需使用 readSkill("hr") 与 run_cli（\`alphacode hr ...\`）处理，并用 1~2 句简短中文返回结果。`,
         buildHrTools(anyProject?.workspaceRoot),
       );
       store.appendMessage({

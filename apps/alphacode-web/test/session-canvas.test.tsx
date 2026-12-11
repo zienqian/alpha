@@ -198,7 +198,7 @@ describe("experimental session canvas", () => {
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await screen.findByRole("searchbox", { name: "搜索设置" });
     expect(screen.queryByRole("switch", { name: "多会话画布" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
     await waitFor(() => expect(document.querySelectorAll(".session-canvas-panel")).toHaveLength(1));
   });
 
@@ -220,7 +220,7 @@ describe("experimental session canvas", () => {
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await screen.findByRole("searchbox", { name: "搜索设置" });
     await waitFor(() => expect(api.streams.get("/api/sessions/project-notes/events")?.size).toBe(0));
-    fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
     await waitFor(() => expect(editor("搭建前端工作区").textContent).toContain("保留第二条草稿"));
     expect(document.querySelectorAll(".session-canvas-panel")).toHaveLength(2);
     expect(api.view("project-notes").state.busy).toBe(true);
@@ -312,7 +312,7 @@ describe("experimental session canvas", () => {
     const requestId = JSON.parse(String(request?.[1].body)).requestId;
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await screen.findByRole("searchbox", { name: "搜索设置" });
-    fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
     const retry = await screen.findByRole("button", { name: "重试发送" });
     api.overrides.delete("/api/sessions/project-notes/requests");
     await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));

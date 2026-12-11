@@ -197,9 +197,9 @@ test("legacy sessions always load skills and include readSkill when resumed", as
     database.query("UPDATE sessions SET body = ? WHERE id = ?").run(JSON.stringify({ ...saved, agentKey: "alphacode-v1:test-model" }), legacy.sessionId);
   } finally { database.close(); }
   const resumed = await workspace.open({ sessionId: legacy.sessionId });
-  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review"]);
+  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "plan"]);
   await resumed.send("hi");
-  expect(workspace.requests[0]?.tools).toHaveLength(10);
+  expect(workspace.requests[0]?.tools).toHaveLength(6);
   expect(workspace.requests[0]?.tools.some(tool => tool.function.name === "readSkill")).toBe(true);
   await resumed.send("/review");
   expect(workspace.requests[1]?.messages.at(-1)?.content).toContain(skillInputPrefix);

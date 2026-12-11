@@ -25,7 +25,8 @@ describe("Workspace settings and navigation", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "深色" }));
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(localStorage.getItem("alphacode-theme")).toBe("dark");
-    fireEvent.click(button("返回对话"));
+    expect(screen.queryByRole("button", { name: "返回对话" })).toBeNull();
+    fireEvent.click(button("后退"));
     expect((await screen.findByRole("textbox", { name: "消息草稿" })).textContent).toBe("切换主题时保留草稿");
   });
 
@@ -146,7 +147,7 @@ describe("Workspace settings and navigation", () => {
     await screen.findByRole("heading", { name: "常规" });
     expect(window.location.pathname).toBe("/settings");
     expect(window.location.search).toBe("");
-    fireEvent.click(button("返回对话"));
+    fireEvent.click(button("项目说明与约定"));
     await screen.findByRole("heading", { name: "项目说明与约定" });
     fireEvent.click(button("后退"));
     await screen.findByRole("heading", { name: "常规" });

@@ -10,7 +10,7 @@ test('document writes save exact immutable versions and failed storage preserves
   const store = createMemoryArtifactStore();
   const first = '<!doctype html><h1>Original</h1>', second = '<!doctype html><h1>Revised</h1>';
   const agent = await createCodingAgent({ cwd: f.cwd, artifacts: { store, scope }, policy: { decide: () => 'allow' },
-    model: fakeModel(request(call('create_file', { path: 'report.html', content: first })),
+    model: fakeModel(request(call('edit_file', { path: 'report.html', content: first })),
       request(call('read_file', { path: 'report.html' }, 'read')), request(call('edit_file', { path: 'report.html', oldText: 'Original', newText: 'Revised' }, 'edit')), answer()) });
   try {
     expect((await agent.prompt('write and revise')).status).toBe('completed');
@@ -25,7 +25,7 @@ test('document writes save exact immutable versions and failed storage preserves
   } finally { await agent.close(); }
   const broken = { put() { throw Error('private disk failure'); } };
   const failure = await createCodingAgent({ cwd: f.cwd, artifacts: { store: broken, scope }, policy: { decide: () => 'allow' },
-    model: fakeModel(request(call('create_file', { path: 'saved.md', content: 'Written once' })), answer()) });
+    model: fakeModel(request(call('edit_file', { path: 'saved.md', content: 'Written once' })), answer()) });
   try {
     expect((await failure.prompt('write')).status).toBe('completed');
     expect(await f.read('saved.md')).toBe('Written once');
@@ -42,7 +42,7 @@ test('command preview retains references to omitted output; read_context recover
     expect(result.data.stdout).not.toContain('MIDDLE-EVIDENCE');
     expect(result.data.artifactStorage.status).toBe('saved');
     expect(result.data.artifacts.stdout.complete).toBe(true);
-    return request(call('read_context', { reference: result.data.artifacts.stdout.reference, offset: 60004, maxBytes: 64 }, 'read'));
+    return request(call('read_file', { path: result.data.artifacts.stdout.reference, offset: 60004, maxBytes: 64 }, 'read'));
   }, input => {
     expect(JSON.parse(input.messages.at(-1).content).data.content).toStartWith('MIDDLE-EVIDENCE');
     return answer();

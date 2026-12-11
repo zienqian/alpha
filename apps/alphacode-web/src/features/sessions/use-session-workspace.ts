@@ -150,8 +150,8 @@ export function useSessionWorkspace(paneId?: string) {
     setSelectedSessionId(id);
   }
 
-  function updateDraft(patch: Partial<SessionDraft>) {
-    const id = selectedSessionId;
+  function updateDraft(patch: Partial<SessionDraft>, targetSessionId?: string) {
+    const id = targetSessionId ?? selectedSessionId;
     if (patch.attachments !== undefined) {
       setUploadErrors(previous => previous[id] ? { ...previous, [id]: undefined } : previous);
     }

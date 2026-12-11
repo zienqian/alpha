@@ -267,11 +267,8 @@ test("Personal Schedules HTTP API and manage_schedule tool work end-to-end with 
     if (serialized.includes("每天早上9点帮我巡检一次")) {
       const hasToolResult = (body.messages ?? []).some(m => m.role === "tool");
       if (!hasToolResult) {
-        return toolResponse("manage_schedule", {
-          action: "create",
-          name: "晨间巡检",
-          prompt: "检查仓库状态",
-          schedule: "daily 09:00",
+        return toolResponse("run_cli", {
+          command: 'alphacode schedule create --name "晨间巡检" --prompt "检查仓库状态" --schedule "daily 09:00"',
         });
       }
       return textResponse("好，已经帮你设好每天早上 9 点的晨间巡检了。");

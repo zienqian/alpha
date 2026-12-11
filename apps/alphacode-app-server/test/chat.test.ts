@@ -16,11 +16,11 @@ test("partial file generation updates activity without exposing content or writi
     await waitFor(() => app.chat.state.modelActivity?.kind === "reasoning");
     expect(JSON.stringify(app.chat.state)).not.toContain("private reasoning");
     stream.text("Preparing a file.");
-    stream.toolDelta('{"path":"generated.txt","content":"', "create_file");
+    stream.toolDelta('{"path":"generated.txt","content":"', "edit_file");
     await waitFor(() => app.chat.state.modelActivity?.kind === "tool-input");
     const initial = app.chat.state.modelActivity;
     if (!initial) throw new Error("Missing model activity");
-    expect(initial.toolName).toBe("create_file");
+    expect(initial.toolName).toBe("edit_file");
     expect(app.chat.state.messages.some(message => message.tool)).toBe(false);
     expect(await Bun.file(join(app.config.workspaceRoot, "generated.txt")).exists()).toBe(false);
     await Bun.sleep(275);
@@ -43,7 +43,7 @@ for (const ending of ["cancel", "fail", "steer"] as const) test(`${ending} clear
   try {
     const run = app.chat.send("create a file");
     await waitFor(() => app.requests.length === 1);
-    stream.toolDelta('{"path":"never.txt","content":"', "create_file");
+    stream.toolDelta('{"path":"never.txt","content":"', "edit_file");
     await waitFor(() => app.chat.state.modelActivity?.kind === "tool-input");
     if (ending === "cancel") app.chat.cancel();
     else if (ending === "fail") stream.fail();
@@ -89,7 +89,7 @@ test("Provider → ADK → coding tools → streaming reply → SQLite; subseque
     const running = app.chat.send("读取 hello.txt，再用 Markdown 回答。");
     await waitFor(() => app.requests.length === 2);
     expect(app.requests[0]?.tools.map(tool => tool.function.name).sort()).toEqual([
-      "create_file", "delegate_task", "edit_file", "list_files", "readSkill", "read_context", "read_file", "run_command", "search", "update_plan",
+      "delegate_task", "edit_file", "readSkill", "read_file", "run_command", "search",
     ]);
     expect(JSON.stringify(app.requests[0])).toContain("Project fixture instruction");
     expect(JSON.stringify(app.requests[1])).toContain("hello-from-workspace");

@@ -52,11 +52,11 @@ test('artifacts and exact source references survive compaction/restart; idempote
     if (requests === 4) return textResponse('Verified the script.');
     if (requests === 5) {
       expect(body.messages.some(m => m.role === 'assistant' && m.content.includes(messageReference))).toBe(true);
-      return toolResponse('read_context', { reference: artifactReference, offset: 60005, maxBytes: 64 });
+      return toolResponse('read_file', { path: artifactReference, offset: 60005, maxBytes: 64 });
     }
     if (requests === 6) {
       expect(JSON.parse(body.messages.at(-1)?.content ?? '{}').data.content).toStartWith('MIDDLE-SAVED-EVIDENCE');
-      return toolResponse('read_context', { reference: messageReference, maxBytes: 128 });
+      return toolResponse('read_file', { path: messageReference, maxBytes: 128 });
     }
     expect(JSON.parse(body.messages.at(-1)?.content ?? '{}')).toMatchObject({ ok: true, data: {
       reference: messageReference, complete: true, hasMore: true,

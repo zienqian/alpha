@@ -196,12 +196,17 @@ export interface MemoryPluginOptions {
   readonly maxIndexBytes?: number;
   readonly proposedBy?: string;
   readonly historySearcher?: MemoryHistorySearcher;
+  /** When false, only injects the frozen `<auto_memory>` pointer index without registering memory_* custom tools. Default: true. */
+  readonly registerTools?: boolean;
+  /** When true, `<auto_memory>` hints instruct the agent to load the built-in `memory` skill and use `alphacode memory` CLI commands. */
+  readonly cliMode?: boolean;
   readonly onWrite?: (event: { readonly scope: MemoryScope; readonly path: string; readonly action: "upsert" | "delete" | "propose" }) => Awaitable<void>;
 }
 
 export interface MemoryPluginHandle<C = undefined> {
   readonly plugin: Plugin<C>;
   readonly wroteInLastRun: () => boolean;
+  readonly markWritten: () => void;
   readonly resetRunFlag: () => void;
 }
 
