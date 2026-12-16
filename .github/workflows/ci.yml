@@ -170,11 +170,17 @@ jobs:
         run: |
           bun run test:app
           bun -e 'import { join } from "node:path"; const rg = join(process.env.ALPHACODE_APP_TEST_RUNTIME, "bin", process.platform === "win32" ? "rg.exe" : "rg"); const result = Bun.spawnSync([rg, "--version"], { stdout: "inherit", stderr: "inherit" }); if (result.exitCode !== 0) throw new Error("Packaged ripgrep failed to start")'
+          if [[ "${TARGET}" == darwin-* ]]; then
+            codesign --verify --deep --strict --verbose=2 "apps/alphacode-app/dist/AlphaCode-${TARGET}/AlphaCode.app"
+          fi
         env:
           ALPHACODE_APP_TEST_RUNTIME: ${{ github.workspace }}/apps/alphacode-app/dist/AlphaCode-${{ matrix.target }}/${{ matrix.runtime }}
 
       # Keep executable permissions, symlinks and hidden runtime files intact.
+      # Disable macOS AppleDouble (._*) metadata files so tarballs stay clean.
       - name: Archive desktop App
+        env:
+          COPYFILE_DISABLE: "1"
         run: |
           tar -czf "dist/alphacode-app-${TARGET}.tar.gz" \
             -C apps/alphacode-app/dist "AlphaCode-${TARGET}"

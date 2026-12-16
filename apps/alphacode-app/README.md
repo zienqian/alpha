@@ -45,8 +45,7 @@ bun run package:app
 
 Electron 固定为 45.3.1，Electron Packager 固定为 20.3.0。
 包内 Bun、ripgrep 和 CLI 的 OpenTUI 原生依赖需要匹配目标操作系统和架构，因此必须在对应平台上打包。
-当前验证 Windows x64；macOS / Linux 尚未实机验证。产物为未签名的应用目录，
-暂未配置安装向导、签名、公证和自动更新发布。
+当前验证 Windows x64；macOS 产物在打包末尾自动执行本地 ad-hoc 重签（含内置 `bun`、`rg` 及原生依赖）并通过 `codesign --verify --deep --strict` 校验，供内部测试使用；暂未配置 Apple Developer ID 签名、公证、安装向导和自动更新发布。macOS 若通过浏览器下载解压，首次打开前需执行 `xattr -cr AlphaCode.app` 移除隔离属性，或直接用终端 `curl -fL <链接> | tar -xz` 下载解压。
 
 ## 随 App 提供的 CLI
 

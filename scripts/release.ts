@@ -141,7 +141,29 @@ export async function publishAssets(version: string, assets: string[], previous:
   if (existing && !existing.draft) return existing.html_url;
   if (!existing) {
     const notes = join(root, "dist", "release-notes.md");
-    await writeFile(notes, "App 压缩包包含完整运行环境和 CLI，解压后启动应用。CLI 压缩包为构建产物，需检出本 Release 的 tag 并安装 Bun 和项目依赖。校验文件见 SHA256SUMS。\n");
+    const downloadBase = `https://github.com/${repository}/releases/download/${tag}`;
+    await writeFile(notes, [
+      "App 压缩包包含完整运行环境和 CLI，解压后启动应用。CLI 压缩包为构建产物，需检出本 Release 的 tag 并安装 Bun 和项目依赖。校验文件见 SHA256SUMS。",
+      "",
+      "### macOS 内部测试版打开方式（ad-hoc 签名，未公证）",
+      "",
+      "**方式一（推荐，终端一键下载解压，不触发浏览器隔离，可直接双击打开）：**",
+      "```bash",
+      `# Apple Silicon (M 系列芯片)`,
+      `curl -fL "${downloadBase}/alphacode-app-darwin-arm64.tar.gz" | tar -xz`,
+      "open AlphaCode-darwin-arm64/AlphaCode.app",
+      "",
+      "# Intel Mac",
+      `curl -fL "${downloadBase}/alphacode-app-darwin-x64.tar.gz" | tar -xz`,
+      "open AlphaCode-darwin-x64/AlphaCode.app",
+      "```",
+      "",
+      "**方式二（如果已通过浏览器下载解压）：**",
+      "```bash",
+      "xattr -cr AlphaCode-darwin-arm64/AlphaCode.app && open AlphaCode-darwin-arm64/AlphaCode.app",
+      "```",
+      "",
+    ].join("\n"));
     run(["gh", "release", "create", tag, "--verify-tag", "--title", `AlphaCode ${tag}`, "--draft", "--generate-notes", "--notes-file", notes,
       ...(previous ? ["--notes-start-tag", previous] : [])], root);
   }
