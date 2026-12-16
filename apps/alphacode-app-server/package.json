@@ -110,8 +110,8 @@
     "test": "bun test ./test --timeout 30000"
   },
   "dependencies": {
-    "@alpha/adk-artifact": "workspace:*",
     "@alpha/adk": "workspace:*",
+    "@alpha/adk-artifact": "workspace:*",
     "@alpha/adk-context": "workspace:*",
     "@alpha/adk-memory": "workspace:*",
     "@alpha/adk-session": "workspace:*",
@@ -120,6 +120,7 @@
     "@alpha/provider": "workspace:*",
     "https-proxy-agent": "9.1.0",
     "proxy-from-env": "2.1.0",
+    "sherpa-onnx-node": "^2.0.4",
     "yaml": "2.9.0",
     "yauzl": "3.4.0"
   },

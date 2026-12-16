@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
-import type { GenerateInput, LanguageModel, Message as ProviderMessage, StreamEvent, UserContentPart } from "@alpha/provider";
+import type { GenerateInput, LanguageModel, Message as ProviderMessage, StreamEvent, ToolContentPart, UserContentPart } from "@alpha/provider";
 import { parseAttachmentInput } from "../input";
-import { isLikelyUtf8Text, isVisionImage, type UploadStore } from "../uploads";
+import { detectImageMagic, isLikelyUtf8Text, isVisionImage, type UploadStore } from "../uploads";
 
 const maxInlineTextBytes = 32 * 1024;
 const maxTotalInlineTextBytes = 64 * 1024;
@@ -34,6 +36,91 @@ export interface HydrateAttachmentsOptions {
   readonly imageFallbackNote?: boolean;
 }
 
+const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+interface ToolImageRef {
+  readonly kind: "alpha.tool-image";
+  readonly source: "path" | "upload";
+  readonly path?: string;
+  readonly uploadId?: string;
+  readonly mediaType?: string;
+  readonly size?: number;
+  readonly sha256?: string;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function extractToolImageRefs(content: string): ToolImageRef[] {
+  if (!content.includes("alpha.tool-image") || !content.trimStart().startsWith("{")) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return [];
+  }
+  if (!isObjectRecord(parsed) || parsed.ok !== true || !isObjectRecord(parsed.data)) return [];
+  const data = parsed.data;
+  const candidates: unknown[] = [];
+  if (isObjectRecord(data.image)) candidates.push(data.image);
+  if (Array.isArray(data.images)) candidates.push(...data.images);
+  const refs: ToolImageRef[] = [];
+  for (const item of candidates) {
+    if (!isObjectRecord(item) || item.kind !== "alpha.tool-image") continue;
+    if (item.source === "upload" && typeof item.uploadId === "string" && item.uploadId) {
+      refs.push({
+        kind: "alpha.tool-image",
+        source: "upload",
+        uploadId: item.uploadId,
+        ...(typeof item.path === "string" ? { path: item.path } : {}),
+        ...(typeof item.mediaType === "string" ? { mediaType: item.mediaType } : {}),
+        ...(typeof item.size === "number" ? { size: item.size } : {}),
+        ...(typeof item.sha256 === "string" ? { sha256: item.sha256 } : {}),
+      });
+    } else if (item.source === "path" && typeof item.path === "string" && item.path && typeof item.sha256 === "string" && item.sha256) {
+      refs.push({
+        kind: "alpha.tool-image",
+        source: "path",
+        path: item.path,
+        sha256: item.sha256,
+        ...(typeof item.mediaType === "string" ? { mediaType: item.mediaType } : {}),
+        ...(typeof item.size === "number" ? { size: item.size } : {}),
+      });
+    }
+  }
+  return refs;
+}
+
+async function readVerifiedLocalImage(path: string, expectedSha256: string): Promise<{ mediaType: string; bytes: Uint8Array } | undefined> {
+  let handle;
+  try {
+    handle = await open(path, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size <= 0 || info.size > maxInlineImageBytes) return undefined;
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    const bytes = buffer.subarray(0, offset);
+    const mediaType = detectImageMagic(bytes);
+    if (!mediaType) return undefined;
+    if (sha256Hex(bytes) !== expectedSha256) return undefined;
+    return { mediaType, bytes };
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function hydrateModelInput(
   input: GenerateInput,
   options: HydrateAttachmentsOptions,
@@ -46,8 +133,72 @@ export async function hydrateModelInput(
   const hydrated: ProviderMessage[] = new Array(input.messages.length);
   for (let i = input.messages.length - 1; i >= 0; i--) {
     const message = input.messages[i];
-    if (!message || message.role !== "user" || typeof message.content !== "string") {
+    if (!message || typeof message.content !== "string") {
       if (message) hydrated[i] = message;
+      continue;
+    }
+    if (message.role === "tool") {
+      const refs = extractToolImageRefs(message.content);
+      if (refs.length === 0) {
+        hydrated[i] = message;
+        continue;
+      }
+      const imageParts: ToolContentPart[] = [];
+      const fallbackNotes: string[] = [];
+      for (const ref of refs) {
+        if (!includeImages) {
+          fallbackNotes.push(options.imageFallbackNote
+            ? "Image omitted because the model endpoint rejected image input."
+            : "Image omitted because inline images are disabled.");
+          continue;
+        }
+        if (remainingImages <= 0) {
+          fallbackNotes.push("Image omitted due to per-request image limit; re-read if visual inspection is still needed.");
+          continue;
+        }
+        if (ref.source === "upload" && ref.uploadId && options.uploads) {
+          const stored = await options.uploads.readBytes(options.scopeId, ref.uploadId);
+          if (stored && stored.bytes.byteLength <= maxInlineImageBytes && isVisionImage(stored.upload.mediaType, stored.bytes)) {
+            remainingImages--;
+            hasImages = true;
+            imageParts.push({
+              type: "image",
+              mediaType: stored.upload.mediaType,
+              data: Buffer.from(stored.bytes).toString("base64"),
+            });
+          }
+        } else if (ref.source === "path" && ref.path && ref.sha256) {
+          const loaded = await readVerifiedLocalImage(ref.path, ref.sha256);
+          if (loaded) {
+            remainingImages--;
+            hasImages = true;
+            imageParts.push({
+              type: "image",
+              mediaType: loaded.mediaType,
+              data: Buffer.from(loaded.bytes).toString("base64"),
+            });
+          }
+        }
+      }
+      if (imageParts.length > 0) {
+        hydrated[i] = {
+          role: "tool",
+          toolCallId: message.toolCallId,
+          content: [{ type: "text", text: message.content }, ...imageParts],
+        };
+      } else if (fallbackNotes.length > 0 && options.imageFallbackNote) {
+        hydrated[i] = {
+          role: "tool",
+          toolCallId: message.toolCallId,
+          content: `${message.content}\n[${fallbackNotes[0]}]`,
+        };
+      } else {
+        hydrated[i] = message;
+      }
+      continue;
+    }
+    if (message.role !== "user") {
+      hydrated[i] = message;
       continue;
     }
     const envelope = parseAttachmentInput(message.content);

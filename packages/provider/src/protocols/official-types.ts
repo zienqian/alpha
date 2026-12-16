@@ -19,15 +19,18 @@ export type OpenAIResponseUserContentPart =
 export type OpenAIResponseInput =
   | { role: 'system' | 'developer' | 'assistant'; content: string }
   | { role: 'user'; content: string | OpenAIResponseUserContentPart[] }
-  | { type: 'function_call_output'; call_id: string; output: string }
+  | { type: 'function_call_output'; call_id: string; output: string | OpenAIResponseUserContentPart[] }
   | { type: 'function_call'; call_id: string; name: string; arguments: string };
 export type AnthropicCacheControl = { type: 'ephemeral'; ttl?: '5m' | '1h' };
 export type AnthropicSystemBlock = { type: 'text'; text: string; cache_control?: AnthropicCacheControl };
+export type AnthropicToolResultBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 export type AnthropicMessageBlock =
   | { type: 'text'; text: string; cache_control?: AnthropicCacheControl }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string }; cache_control?: AnthropicCacheControl }
   | { type: 'tool_use'; id: string; name: string; input: JsonObject; cache_control?: AnthropicCacheControl }
-  | { type: 'tool_result'; tool_use_id: string; content: string; cache_control?: AnthropicCacheControl };
+  | { type: 'tool_result'; tool_use_id: string; content: string | AnthropicToolResultBlock[]; cache_control?: AnthropicCacheControl };
 export interface OpenAIChatCompletionRequest {
   model: string;
   messages: OpenAIChatMessage[];

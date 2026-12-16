@@ -9,10 +9,10 @@ import type {
   ListFilesInput,
   SearchFilesInput,
 } from './contracts';
-import { readFile, resolvePath, writeFile } from './files';
+import { readFile, readImageFile, resolvePath, writeFile } from './files';
 import { relativePath } from './internal';
 import { runCommand } from './process/run-command';
-import type { Shell } from './process/shell';
+import { commandEnv, type Shell } from './process/shell';
 import { listFiles, searchFiles } from './search';
 
 export function createLocalHandsBackend(
@@ -21,13 +21,17 @@ export function createLocalHandsBackend(
   fileAccess: FileAccess,
   commandTimeoutMs: number | null,
   commandInterceptor?: CommandInterceptor,
+  extraCommandEnv?: Readonly<Record<string, string>>,
 ): HandsBackend {
+  const env = extraCommandEnv && Object.keys(extraCommandEnv).length > 0 ? commandEnv(extraCommandEnv) : undefined;
   return {
     shell,
     resolvePath: (path, missingLeaf = false, directory = false) =>
       resolvePath(cwd, path, missingLeaf, directory, fileAccess),
     readFile: (path, signal, maxBytes) =>
       readFile(cwd, path, signal, maxBytes, fileAccess),
+    readImage: (path, signal, maxBytes) =>
+      readImageFile(cwd, path, signal, maxBytes, fileAccess),
     writeFile: (write: FileWrite, signal) =>
       writeFile(cwd, write, signal, undefined, fileAccess),
     listFiles: (input: ListFilesInput, signal) =>
@@ -39,7 +43,7 @@ export function createLocalHandsBackend(
         const intercepted = await commandInterceptor(input, options);
         if (intercepted) return intercepted;
       }
-      return runCommand(cwd, shell, input, options, fileAccess);
+      return runCommand(cwd, shell, input, env ? { ...options, env } : options, fileAccess);
     },
   };
 }

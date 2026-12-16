@@ -1,26 +1,65 @@
 import type { GenerateInput, GenerateResult, Message, ToolCall } from '../types';
 import { bearerHeaders, parseArguments, responseError, responseFailed } from './shared';
 import type { Protocol } from './shared';
-import type { OpenAIChatCompletionRequest, OpenAIChatMessage } from './official-types';
+import type { OpenAIChatCompletionRequest, OpenAIChatMessage, OpenAIChatUserContentPart } from './official-types';
 
 function messagesForChat(messages: Message[]): OpenAIChatMessage[] {
-  return messages.map((message): OpenAIChatMessage => {
-    if (message.role === 'tool') return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
-    if (message.role === 'assistant' && message.toolCalls?.length) return {
-      role: 'assistant', content: message.content || null,
-      tool_calls: message.toolCalls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })),
-    };
-    if (message.role === 'user') {
-      if (typeof message.content === 'string') return { role: 'user', content: message.content };
-      return {
-        role: 'user',
-        content: message.content.map((part) => part.type === 'text'
-          ? { type: 'text', text: part.text }
-          : { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }),
-      };
+  const result: OpenAIChatMessage[] = [];
+  let deferredToolImages: OpenAIChatUserContentPart[] = [];
+  const flushDeferredToolImages = () => {
+    if (deferredToolImages.length === 0) return;
+    result.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: '[Tool image outputs attached below]' },
+        ...deferredToolImages,
+      ],
+    });
+    deferredToolImages = [];
+  };
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      if (typeof message.content === 'string') {
+        result.push({ role: 'tool', tool_call_id: message.toolCallId, content: message.content });
+      } else {
+        const textParts: string[] = [];
+        for (const part of message.content) {
+          if (part.type === 'text') textParts.push(part.text);
+          else deferredToolImages.push({ type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } });
+        }
+        result.push({
+          role: 'tool',
+          tool_call_id: message.toolCallId,
+          content: textParts.join('\n') || '[Image output attached in the following message]',
+        });
+      }
+      continue;
     }
-    return { role: message.role, content: message.content };
-  });
+    flushDeferredToolImages();
+    if (message.role === 'assistant' && message.toolCalls?.length) {
+      result.push({
+        role: 'assistant', content: message.content || null,
+        tool_calls: message.toolCalls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })),
+      });
+      continue;
+    }
+    if (message.role === 'user') {
+      if (typeof message.content === 'string') {
+        result.push({ role: 'user', content: message.content });
+      } else {
+        result.push({
+          role: 'user',
+          content: message.content.map((part) => part.type === 'text'
+            ? { type: 'text', text: part.text }
+            : { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }),
+        });
+      }
+      continue;
+    }
+    result.push({ role: message.role, content: message.content });
+  }
+  flushDeferredToolImages();
+  return result;
 }
 
 function encode(modelId: string, input: GenerateInput, defaultMaxOutputTokens?: number): Record<string, unknown> {

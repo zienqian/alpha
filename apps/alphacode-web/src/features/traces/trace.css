@@ -3,18 +3,6 @@
  * See public/third-party/multica/LICENSE and NOTICE. Adapted for Alpha; see SOURCE.json. */
 @import "./tokens.css";
 @import "./vendor/code.css";
-@font-face {
-  font-family: "Multica Inter";
-  font-weight: 100 900;
-  src: url("./assets/inter.woff2") format("woff2");
-  font-display: swap;
-}
-@font-face {
-  font-family: "Multica Geist Mono";
-  font-weight: 100 900;
-  src: url("./assets/geist-mono.woff2") format("woff2");
-  font-display: swap;
-}
 @media (max-width: 767px) {
   .trace-ui .has-inspector > .list {
     display: none;
@@ -591,9 +579,7 @@
   flex-shrink: 0;
   padding-top: 2px;
   text-align: right;
-  font:
-    11px/15px "Multica Geist Mono",
-    monospace;
+  font: 11px/15px var(--app-font-mono);
   color: var(--faint-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -646,9 +632,7 @@
   flex-shrink: 0;
   padding-top: 2px;
   text-align: right;
-  font:
-    11px/15px "Multica Geist Mono",
-    monospace;
+  font: 11px/15px var(--app-font-mono);
   color: var(--faint-foreground);
 }
 .trace-ui .duration.pending {
@@ -876,18 +860,14 @@
 }
 .trace-ui .diff-path {
   padding: 8px 12px 0;
-  font:
-    11px/15px "Multica Geist Mono",
-    monospace;
+  font: 11px/15px var(--app-font-mono);
   color: var(--muted-foreground);
 }
 .trace-ui .diff-count {
   padding: 8px 12px 0;
   display: flex;
   gap: 8px;
-  font:
-    11px/15px "Multica Geist Mono",
-    monospace;
+  font: 11px/15px var(--app-font-mono);
 }
 .trace-ui .diff pre {
   padding-top: 4px;

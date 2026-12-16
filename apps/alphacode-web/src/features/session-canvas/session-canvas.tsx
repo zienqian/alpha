@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SessionPane } from "@/features/sessions/session-pane";
 import { WorkspaceGitSummaryControls } from "@/features/sessions/workspace-diff-sheet";
+import { WorkspaceBrowserControl } from "@/features/sessions/workspace-browser-sidebar";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
 import { SessionApiError } from "@/features/sessions/api";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
@@ -241,6 +242,7 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
     if (!isCollapsed(node)) {
       const selectedTab = node.getSelectedNode();
       const tabSessionId = selectedTab instanceof TabNode ? sessionIdOf(selectedTab) : undefined;
+      values.buttons.push(<WorkspaceBrowserControl key="browser-live" sessionId={tabSessionId} />);
       values.buttons.push(<WorkspaceGitSummaryControls key="git-summary" sessionId={tabSessionId} />);
       values.buttons.push(<CollapseButton key="collapse" node={node} />);
     }

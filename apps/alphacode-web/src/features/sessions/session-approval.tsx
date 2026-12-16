@@ -1,5 +1,6 @@
 import { useTranslation } from "@/i18n/react";
-import { ShieldAlert, ShieldCheck, Terminal } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { AnimatedToolIcon, resolveToolIconKey } from "@/components/ui/animated-tool-icon";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
@@ -30,7 +31,10 @@ export function SessionApproval({ approval, disabled, onAnswer, onAllowAuto }: {
       <Item variant="outline" size="sm" className="flex-col items-stretch gap-2.5 bg-card">
         <div className="flex flex-wrap items-start gap-3">
           <ItemMedia variant="icon" className="text-foreground">
-            {commandPreview ? <Terminal aria-hidden="true" /> : <ShieldAlert aria-hidden="true" />}
+            <AnimatedToolIcon
+              kind={resolveToolIconKey(approval.name, undefined, commandPreview?.command)}
+              active={!disabled}
+            />
           </ItemMedia>
           <ItemContent>
             <ItemTitle>{t("tools:allow", { toolName: approval.name })}</ItemTitle>

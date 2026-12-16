@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { CheckCircle2, ChevronDown, Circle, CircleDot, CircleSlash, ListTodo, LoaderCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, Circle, CircleDot, CircleSlash, LoaderCircle } from "lucide-react";
+import { AnimatedIconSwap, AnimatedToolIcon } from "@/components/ui/animated-tool-icon";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { PlanItem, SessionPlan } from "./api";
@@ -65,9 +66,13 @@ export function SessionPlanBar({ plan, busy = false }: {
         className="flex min-h-10 w-full items-center gap-2 px-3 py-2 text-start text-xs outline-none transition-colors duration-100 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
         <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
-          {summary.allCompleted
-            ? <CheckCircle2 className="size-icon text-status-success" aria-hidden="true" />
-            : <ListTodo className="size-icon text-muted-foreground" aria-hidden="true" />}
+          <AnimatedIconSwap
+            activeKey={summary.allCompleted ? "completed" : "active"}
+            items={[
+              { key: "completed", node: <CheckCircle2 className="size-icon text-status-success" /> },
+              { key: "active", node: <AnimatedToolIcon kind="plan" active={busy && summary.hasActiveSteps} className="text-muted-foreground" /> },
+            ]}
+          />
           <span>{t("sessions:taskPlan.title")}</span>
         </span>
         <Badge
@@ -129,22 +134,26 @@ export function SessionPlanBar({ plan, busy = false }: {
                   )}
                 >
                   <span className="mt-0.5 flex shrink-0 items-center" aria-hidden="true">
-                    {item.status === "completed" ? (
-                      <CheckCircle2 className="size-3.5 text-status-success" />
-                    ) : item.status === "in_progress" ? (
-                      busy
-                        ? <LoaderCircle className="size-3.5 text-primary motion-safe:animate-spin" />
-                        : <CircleDot className="size-3.5 text-primary" />
-                    ) : item.status === "cancelled" ? (
-                      <CircleSlash className="size-3.5 text-muted-foreground/70" />
-                    ) : (
-                      <Circle className="size-3.5 text-muted-foreground/70" />
-                    )}
+                    <AnimatedIconSwap
+                      activeKey={
+                        item.status === "in_progress"
+                          ? busy ? "in_progress_busy" : "in_progress_idle"
+                          : item.status
+                      }
+                      items={[
+                        { key: "completed", node: <CheckCircle2 className="size-3.5 text-status-success" /> },
+                        { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 text-primary motion-safe:animate-spin" /> },
+                        { key: "in_progress_idle", node: <CircleDot className="size-3.5 text-primary" /> },
+                        { key: "cancelled", node: <CircleSlash className="size-3.5 text-muted-foreground/70" /> },
+                        { key: "pending", node: <Circle className="size-3.5 text-muted-foreground/70" /> },
+                      ]}
+                    />
                   </span>
                   <span className="sr-only">{statusLabel}: </span>
                   <span
                     className={cn(
-                      "min-w-0 flex-1 break-words",
+                      "min-w-0 flex-1 break-words motion-reduce:shimmer-none",
+                      item.status === "in_progress" && busy && "shimmer",
                       (item.status === "completed" || item.status === "cancelled") && "line-through decoration-muted-foreground/50",
                     )}
                   >

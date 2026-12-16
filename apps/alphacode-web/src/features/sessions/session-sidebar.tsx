@@ -2,6 +2,7 @@ import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { CalendarClock, Folder, Hash, Keyboard, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import type { TeamsStateView } from "@/features/teams/api";
@@ -319,7 +320,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                             <span className="truncate">{ch.title}</span>
                           </span>
                           {ch.status === "running" ? (
-                            <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-(--sidebar-muted) group-hover/channel:opacity-0" />
+                            <LoaderCircle aria-hidden="true" className="size-3 shrink-0 text-(--sidebar-muted) motion-safe:animate-spin group-hover/channel:opacity-0" />
                           ) : ch.ghPrNumber ? (
                             <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-emerald-600 group-hover/channel:opacity-0 dark:text-emerald-400">
                               #{ch.ghPrNumber}
@@ -426,8 +427,13 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                                 aria-label={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
                                 title={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
                                 className="pointer-events-none absolute start-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center">
-                                {session.status === "running" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin text-(--sidebar-muted) motion-reduce:animate-none" />
-                                  : <span aria-hidden="true" className="size-1.5 rounded-full bg-status-success" />}
+                                <AnimatedIconSwap
+                                  activeKey={session.status === "running" ? "running" : "completed"}
+                                  items={[
+                                    { key: "running", node: <LoaderCircle className="size-3.5 text-(--sidebar-muted) motion-safe:animate-spin" /> },
+                                    { key: "completed", node: <span className="size-1.5 rounded-full bg-status-success" /> },
+                                  ]}
+                                />
                               </span>}
                             </SidebarMenuSubItem>
                           ))}

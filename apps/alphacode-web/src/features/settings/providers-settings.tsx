@@ -51,6 +51,7 @@ import {
   type ProviderAuthKind,
   type ProviderModelSummary,
 } from "./providers-api";
+import { MagpiePanel } from "./magpie-panel";
 
 const PROVIDER_TEMPLATES = [
   {
@@ -82,6 +83,16 @@ const PROVIDER_TEMPLATES = [
     authKind: "none",
     apiKeyEnv: "",
     defaultModelId: "qwen2.5-coder:14b",
+  },
+  {
+    id: "magpie",
+    labelKey: "settings:providers.templates.magpie",
+    name: "Magpie",
+    adapter: "openai-completions",
+    baseURL: "http://127.0.0.1:3425/v1",
+    authKind: "none",
+    apiKeyEnv: "",
+    defaultModelId: "",
   },
   {
     id: "anthropic",
@@ -440,6 +451,10 @@ export function ProvidersSettingsSection() {
             {t("settings:providers.addProvider")}
           </Button>
         )}
+      </div>
+
+      <div className="mb-3">
+        <MagpiePanel mode="settings" />
       </div>
 
       <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">

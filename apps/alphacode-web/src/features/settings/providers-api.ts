@@ -28,6 +28,9 @@ export interface ProviderCatalog {
   readonly defaultProviderId?: string;
   readonly presetModels: readonly ProviderModelSummary[];
   readonly providers: readonly CustomProviderSummary[];
+  readonly hasConfiguredProvider?: boolean;
+  readonly onboardingDismissed?: boolean;
+  readonly needsOnboarding?: boolean;
 }
 
 export interface SaveCustomProviderInput {

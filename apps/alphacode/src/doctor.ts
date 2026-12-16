@@ -87,9 +87,10 @@ export async function runDoctor(options: {
     detail: `Bun ${Bun.version} (${process.platform}/${process.arch})`,
   });
 
-  const [gitVersion, rgVersion] = await Promise.all([
+  const [gitVersion, rgVersion, browserVersion] = await Promise.all([
     probeBinary(["git", "--version"]),
     probeBinary(["rg", "--version"]),
+    probeBinary(["agent-browser", "--version"]),
   ]);
   checks.push({
     id: "git",
@@ -102,6 +103,12 @@ export async function runDoctor(options: {
     label: t("cli:doctor.rgLabel"),
     status: rgVersion ? "ok" : "warn",
     detail: rgVersion ?? t("cli:doctor.rgMissing"),
+  });
+  checks.push({
+    id: "browser",
+    label: t("cli:doctor.browserLabel"),
+    status: browserVersion ? "ok" : "warn",
+    detail: browserVersion ?? t("cli:doctor.browserMissing"),
   });
 
   const configDir = resolve(cwd, expandHome(env.ALPHACODE_HOME?.trim() || join(homedir(), ".alphacode")));

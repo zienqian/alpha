@@ -849,3 +849,64 @@ test('streamIdleTimeoutMs aborts stalled SSE streams cleanly and resets on incom
   const events = await collect(liveProvider.use('local', 'chat').stream({ messages: [{ role: 'user', content: 'hi' }] }));
   assert.equal(events.at(-1).result.text, 'alive');
 });
+
+test('multimodal tool results encode natively for Anthropic and OpenAI Responses and defer images for Chat Completions', async () => {
+  const bodies = {};
+  const provider = createProvider(config(), {
+    getEnv: () => 'key',
+    fetch: async (url, init) => {
+      const target = String(url);
+      const body = JSON.parse(init.body);
+      if (target.endsWith('/messages')) {
+        bodies.anthropic = body;
+        return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+      }
+      if (target.endsWith('/responses')) {
+        bodies.responses = body;
+        return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] });
+      }
+      bodies.completions = body;
+      return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+    },
+  });
+
+  const messages = [
+    { role: 'user', content: 'Inspect screenshot' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'read_file', arguments: { path: 'shot.png' } }, { id: 'c2', name: 'read_file', arguments: { path: 'notes.txt' } }] },
+    { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: '{"ok":true}' }, { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }] },
+    { role: 'tool', toolCallId: 'c2', content: '{"ok":true,"data":{"content":"hello"}}' },
+  ];
+
+  await provider.use('anthropic', 'chat').generate({ messages });
+  const anthropicToolTurn = bodies.anthropic.messages.at(-1);
+  assert.equal(anthropicToolTurn.role, 'user');
+  assert.equal(anthropicToolTurn.content[0].type, 'tool_result');
+  assert.deepEqual(anthropicToolTurn.content[0].content, [
+    { type: 'text', text: '{"ok":true}' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+  ]);
+
+  await provider.use('openai', 'chat').generate({ messages });
+  const responseToolOutput = bodies.responses.input.find(item => item.type === 'function_call_output' && item.call_id === 'c1');
+  assert.deepEqual(responseToolOutput.output, [
+    { type: 'input_text', text: '{"ok":true}' },
+    { type: 'input_image', image_url: 'data:image/png;base64,iVBORw0KGgo=' },
+  ]);
+
+  await provider.use('local', 'chat').generate({ messages });
+  assert.deepEqual(bodies.completions.messages.map(m => m.role), ['user', 'assistant', 'tool', 'tool', 'user']);
+  assert.equal(bodies.completions.messages[2].tool_call_id, 'c1');
+  assert.equal(bodies.completions.messages[2].content, '{"ok":true}');
+  assert.equal(bodies.completions.messages[3].tool_call_id, 'c2');
+  assert.equal(bodies.completions.messages[4].content[1].type, 'image_url');
+  assert.equal(bodies.completions.messages[4].content[1].image_url.url, 'data:image/png;base64,iVBORw0KGgo=');
+
+  await assert.rejects(
+    () => provider.use('anthropic', 'chat').generate({ messages: [{ role: 'tool', toolCallId: 'c1', content: [] }] }),
+    { code: 'INVALID_INPUT' },
+  );
+  await assert.rejects(
+    () => provider.use('anthropic', 'chat').generate({ messages: [{ role: 'tool', toolCallId: 'c1', content: [{ type: 'image', mediaType: 'text/plain', data: 'abc' }] }] }),
+    { code: 'INVALID_INPUT' },
+  );
+});

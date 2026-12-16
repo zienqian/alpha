@@ -14,6 +14,8 @@ type SessionRepository interface {
 	Create(ctx context.Context, session *model.Session) error
 	GetByID(ctx context.Context, ownerID, id string) (*model.Session, error)
 	ListByOwner(ctx context.Context, ownerID string, limit, offset int) ([]model.Session, int64, error)
+	Update(ctx context.Context, session *model.Session) error
+	Search(ctx context.Context, ownerID, query string, limit int) ([]model.Session, error)
 	Delete(ctx context.Context, ownerID, id string) error
 }
 
@@ -56,6 +58,51 @@ func (r *gormSessionRepository) ListByOwner(ctx context.Context, ownerID string,
 	return list, total, nil
 }
 
+func (r *gormSessionRepository) Update(ctx context.Context, session *model.Session) error {
+	session.UpdatedAt = time.Now().UTC()
+	res := r.db.WithContext(ctx).
+		Model(&model.Session{}).
+		Where("id = ? AND owner_id = ?", session.ID, session.OwnerID).
+		Updates(map[string]any{
+			"title":              session.Title,
+			"title_status":       session.TitleStatus,
+			"status":             session.Status,
+			"workspace_id":       session.WorkspaceID,
+			"permission_mode":    session.PermissionMode,
+			"interaction_mode":   session.InteractionMode,
+			"reasoning_effort":   session.ReasoningEffort,
+			"provider_id":        session.ProviderID,
+			"model_id":           session.ModelID,
+			"plan_json":          session.PlanJSON,
+			"worktree_json":      session.WorktreeJSON,
+			"context_usage_json": session.ContextUsageJSON,
+			"session_usage_json": session.SessionUsageJSON,
+			"updated_at":         session.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *gormSessionRepository) Search(ctx context.Context, ownerID, query string, limit int) ([]model.Session, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	pattern := "%" + query + "%"
+	var list []model.Session
+	err := r.db.WithContext(ctx).
+		Where("owner_id = ? AND (title ILIKE ? OR id IN (SELECT DISTINCT session_id FROM messages WHERE content_json ILIKE ?))",
+			ownerID, pattern, pattern).
+		Order("updated_at DESC").
+		Limit(limit).
+		Find(&list).Error
+	return list, err
+}
+
 func (r *gormSessionRepository) Delete(ctx context.Context, ownerID, id string) error {
 	res := r.db.WithContext(ctx).Delete(&model.Session{}, "id = ? AND owner_id = ?", id, ownerID)
 	if res.Error != nil {
@@ -76,7 +123,9 @@ type RunRepository interface {
 	Create(ctx context.Context, run *model.Run) error
 	GetByID(ctx context.Context, ownerID, id string) (*model.Run, error)
 	GetByRequestID(ctx context.Context, sessionID, requestID string) (*model.Run, error)
+	ListBySession(ctx context.Context, sessionID string, limit int) ([]model.Run, error)
 	HasActiveRun(ctx context.Context, sessionID string) (bool, error)
+	GetActiveRun(ctx context.Context, sessionID string) (*model.Run, error)
 	UpdateStatus(ctx context.Context, runID string, status model.RunStatus) error
 	FinishRun(ctx context.Context, runID string, status model.RunStatus, inputTokens, outputTokens int, errCode, errMsg string) error
 	SumUserTokensSince(ctx context.Context, ownerID string, since time.Time) (TokenTotals, error)
@@ -124,6 +173,19 @@ func (r *gormRunRepository) GetByRequestID(ctx context.Context, sessionID, reque
 	return &run, nil
 }
 
+func (r *gormRunRepository) ListBySession(ctx context.Context, sessionID string, limit int) ([]model.Run, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	var list []model.Run
+	err := r.db.WithContext(ctx).
+		Where("session_id = ?", sessionID).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&list).Error
+	return list, err
+}
+
 func (r *gormRunRepository) HasActiveRun(ctx context.Context, sessionID string) (bool, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
@@ -136,6 +198,26 @@ func (r *gormRunRepository) HasActiveRun(ctx context.Context, sessionID string) 
 		}).
 		Count(&count).Error
 	return count > 0, err
+}
+
+func (r *gormRunRepository) GetActiveRun(ctx context.Context, sessionID string) (*model.Run, error) {
+	var run model.Run
+	err := r.db.WithContext(ctx).
+		Where("session_id = ? AND status IN ?", sessionID, []model.RunStatus{
+			model.RunStatusQueued,
+			model.RunStatusRunning,
+			model.RunStatusAwaitingApproval,
+			model.RunStatusWaitingNode,
+		}).
+		Order("created_at DESC").
+		First(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
 }
 
 func (r *gormRunRepository) UpdateStatus(ctx context.Context, runID string, status model.RunStatus) error {
@@ -180,6 +262,7 @@ func (r *gormRunRepository) SumUserTokensSince(ctx context.Context, ownerID stri
 type MessageRepository interface {
 	ListBySession(ctx context.Context, sessionID string) ([]model.Message, error)
 	AppendBatch(ctx context.Context, sessionID, runID string, msgs []model.Message) error
+	TruncateAfterSeq(ctx context.Context, sessionID string, maxSeq int) error
 }
 
 type gormMessageRepository struct {
@@ -213,10 +296,14 @@ func (r *gormMessageRepository) AppendBatch(ctx context.Context, sessionID, runI
 			Scan(&maxSeq).Error
 
 		now := time.Now().UTC()
+		var runPtr *string
+		if runID != "" {
+			runPtr = &runID
+		}
 		for i := range msgs {
 			maxSeq++
 			msgs[i].SessionID = sessionID
-			msgs[i].RunID = &runID
+			msgs[i].RunID = runPtr
 			msgs[i].Seq = maxSeq
 			if msgs[i].CreatedAt.IsZero() {
 				msgs[i].CreatedAt = now
@@ -226,6 +313,15 @@ func (r *gormMessageRepository) AppendBatch(ctx context.Context, sessionID, runI
 			}
 		}
 		return tx.Model(&model.Session{}).Where("id = ?", sessionID).Update("updated_at", now).Error
+	})
+}
+
+func (r *gormMessageRepository) TruncateAfterSeq(ctx context.Context, sessionID string, maxSeq int) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("session_id = ? AND seq > ?", sessionID, maxSeq).Delete(&model.Message{}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Session{}).Where("id = ?", sessionID).Update("updated_at", time.Now().UTC()).Error
 	})
 }
 

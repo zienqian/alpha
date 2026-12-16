@@ -55,8 +55,12 @@ import { createTraceRoutes } from "./traces";
 import { createMemoryRoutes } from "./memory";
 import { createGovernanceRoutes } from "./governance";
 import { createProviderRoutes } from "./providers";
+import { createMagpieRoutes, createMagpieService, type MagpieService } from "./magpie";
+import { BrowserStreamManager, parseBrowserAction, parseBrowserInput } from "./browser-stream";
 import { createPersonalRoutes } from "./personal";
 import { createPersonalService } from "../personal/router";
+import { createVoiceRoutes } from "./voice";
+import { createVoiceService, type VoiceService } from "../voice/service";
 import { createTeamRoutes } from "./teams";
 import { createTeamsService, type TeamsService } from "../teams/coordinator";
 import type { GhBridge } from "../teams/gh-bridge";
@@ -110,6 +114,11 @@ export interface ServerOptions {
   personalConnectorFetch?: typeof fetch;
   /** Optional gh CLI bridge override for Agent Teams offline testing. */
   teamsGhBridge?: GhBridge;
+  /** Optional Magpie service override for offline testing. */
+  magpieService?: MagpieService;
+  /** Optional Voice service override for offline testing. */
+  voiceService?: VoiceService;
+  browserStreams?: BrowserStreamManager;
 }
 
 export async function startServer(options: ServerOptions) {
@@ -155,6 +164,8 @@ export async function startServer(options: ServerOptions) {
     configDirectory: options.configDirectory,
   });
   const uploads = createUploadStore(join(options.directory, "uploads"));
+  const browserStreams = options.browserStreams ?? new BrowserStreamManager();
+  const ownsBrowserStreams = !options.browserStreams;
   const detachTrace = traces.subscribe(() => changed("traces"));
   const memoryRoutes = createMemoryRoutes({
     service: memoryService,
@@ -193,6 +204,7 @@ export async function startServer(options: ServerOptions) {
     restore, trace: config.traceEnabled === false ? undefined : trace,
     memory: { service: memoryService },
     uploads,
+    browser: browserStreams,
     schedules: {
       scheduler: personalService.scheduler,
       projectId: config.sessionNamespace ?? resolveScheduleProject(config.projectRoot ?? config.workspaceRoot),
@@ -236,9 +248,32 @@ export async function startServer(options: ServerOptions) {
       personalService.invalidateModel();
     },
   });
+  const ownsMagpieService = !options.magpieService;
+  const magpieService = options.magpieService ?? createMagpieService({
+    configDirectory: options.configDirectory,
+    onChanged: changed,
+    onDefaultModelChanged: async (...args) => {
+      await registry.updateDefaultModel(...args);
+      personalService.invalidateModel();
+    },
+  });
+  const magpieRoutes = createMagpieRoutes({
+    service: magpieService,
+    configDirectory: options.configDirectory,
+    onChanged: changed,
+  });
   const personalRoutes = createPersonalRoutes({
     service: personalService,
     stream: (read, signal) => stream(read, signal, undefined, "personal"),
+  });
+  const ownsVoiceService = !options.voiceService;
+  const voiceService = options.voiceService ?? createVoiceService({
+    configDirectory: options.configDirectory ?? globalConfigDirectory(),
+    onChanged: () => changed("voice"),
+  });
+  const voiceRoutes = createVoiceRoutes({
+    service: voiceService,
+    stream: (read, signal) => stream(read, signal, undefined, "voice"),
   });
   const traceRoutes = createTraceRoutes({ service: traces,
     async session(id) {
@@ -504,6 +539,38 @@ export async function startServer(options: ServerOptions) {
     if (path.startsWith("/api/")) {
       security.checkAccess(request, path === "/api/connect" || path === "/api/web");
       if (path === "/api/projects") return projectRoutes(request);
+      const browserMatch = /^\/api\/sessions\/([^/]+)\/browser(?:\/(stream|input|action))?$/.exec(path);
+      if (browserMatch?.[1]) {
+        const id = decodeURIComponent(browserMatch[1]);
+        const sub = browserMatch[2];
+        const entry = entries.get(id), saved = entry ? undefined : await registry.find(id);
+        const projectId = entry?.projectId ?? saved?.projectId;
+        if (!projectId) return fail(404, "SESSION_NOT_FOUND");
+        if (!sub) {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          return Response.json(await browserStreams.getStatus(id));
+        }
+        if (sub === "stream") {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          server.timeout(request, 0);
+          return browserStreams.subscribe(id, request.signal);
+        }
+        if (sub === "input") {
+          if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+          const payload = parseBrowserInput(await jsonBody(request));
+          if (!payload) return fail(400, "INVALID_BROWSER_INPUT");
+          const result = browserStreams.sendInput(id, payload);
+          if (!result.ok) return fail(409, result.code);
+          return Response.json({ ok: true });
+        }
+        if (sub === "action") {
+          if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+          const payload = parseBrowserAction(await jsonBody(request));
+          if (!payload) return fail(400, "INVALID_BROWSER_ACTION");
+          const workspaceRoot = entry?.chat.workspaceRoot ?? registry.configs.get(projectId)?.workspaceRoot;
+          return Response.json(await browserStreams.runAction(id, payload, workspaceRoot));
+        }
+      }
       const uploadMatch = /^\/api\/sessions\/([^/]+)\/uploads(?:\/([^/]+))?$/.exec(path);
       if (uploadMatch?.[1]) {
         const id = decodeURIComponent(uploadMatch[1]);
@@ -683,9 +750,16 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {
         return providerRoutes(request, url);
       }
+      if (path.startsWith("/api/settings/magpie/") || path === "/api/settings/onboarding/dismiss") {
+        return magpieRoutes(request, url);
+      }
       if (path.startsWith("/api/personal/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
         return personalRoutes(request, url);
+      }
+      if (path.startsWith("/api/voice/")) {
+        if (path.endsWith("/events")) server.timeout(request, 0);
+        return voiceRoutes(request, url);
       }
       if (path.startsWith("/api/teams/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
@@ -1657,6 +1731,7 @@ export async function startServer(options: ServerOptions) {
     for (const entry of entries.values()) { entry.unsubscribe(); await entry.chat.close(); }
     await teamsService.close();
     await personalService.close();
+    if (ownsVoiceService) await voiceService.close();
     await memoryService.close();
     searchIndex.clear();
     await registry.close();
@@ -1683,7 +1758,7 @@ export async function startServer(options: ServerOptions) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
-  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
+  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
@@ -1705,7 +1780,10 @@ export async function startServer(options: ServerOptions) {
       await Promise.all([...running]);
       await teamsService.close();
       await personalService.close();
+      if (ownsVoiceService) await voiceService.close();
       await memoryService.close();
+      if (ownsMagpieService) await magpieService.close();
+      if (ownsBrowserStreams) browserStreams.closeAll();
       for (const entry of entries.values()) entry.unsubscribe();
       detachTrace();
       if (!options.traces) await traces.close();

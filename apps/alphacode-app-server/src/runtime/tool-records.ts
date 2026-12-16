@@ -259,6 +259,14 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     }
     return [stdout, stderr].filter(Boolean).join("\n");
   }
+  if (name === "read_file" && data.kind === "image") {
+    const mediaType = typeof data.mediaType === "string" ? data.mediaType : "image/*";
+    const size = typeof data.size === "number" && Number.isFinite(data.size)
+      ? (data.size < 1024 ? `${data.size} B` : data.size < 1024 * 1024 ? `${(data.size / 1024).toFixed(1)} KB` : `${(data.size / (1024 * 1024)).toFixed(1)} MB`)
+      : "";
+    const path = typeof data.path === "string" ? data.path : "";
+    return `Image (${[mediaType, size].filter(Boolean).join(", ")})${path ? `: ${path}` : ""}`;
+  }
   if ((name === "read_file" || name === "read_context") && typeof data.content === "string") return data.content;
   if (name === "edit_file") {
     if (data.created === true) return "File created.";

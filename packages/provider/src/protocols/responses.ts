@@ -5,7 +5,16 @@ import type { OpenAIResponseRequest, OpenAIResponseInput } from './official-type
 
 function messagesForResponses(messages: Message[]): OpenAIResponseInput[] {
   return messages.flatMap((message): OpenAIResponseInput[] => {
-    if (message.role === 'tool') return [{ type: 'function_call_output', call_id: message.toolCallId, output: message.content }];
+    if (message.role === 'tool') {
+      if (typeof message.content === 'string') return [{ type: 'function_call_output', call_id: message.toolCallId, output: message.content }];
+      return [{
+        type: 'function_call_output',
+        call_id: message.toolCallId,
+        output: message.content.map((part) => part.type === 'text'
+          ? { type: 'input_text', text: part.text }
+          : { type: 'input_image', image_url: `data:${part.mediaType};base64,${part.data}` }),
+      }];
+    }
     if (message.role === 'assistant' && message.toolCalls?.length) return [
       ...(message.content ? [{ role: 'assistant' as const, content: message.content }] : []),
       ...message.toolCalls.map((call) => ({ type: 'function_call' as const, call_id: call.id, name: call.name, arguments: JSON.stringify(call.arguments) })),

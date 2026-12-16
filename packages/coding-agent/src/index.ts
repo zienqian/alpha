@@ -22,7 +22,7 @@ export type {
   McpTransport, McpServerScope, McpServerStatusState, McpServerBaseConfig,
   McpStdioServerConfig, McpHttpServerConfig, McpServerConfig, McpDiagnostic,
   McpSourceStatus, McpConfigLoadResult, LoadMcpConfigOptions, McpToolAnnotations,
-  McpToolDefinition, McpServerRuntimeStatus, McpToolCallResult, McpConnectOptions,
+  McpToolDefinition, McpServerRuntimeStatus, McpToolImage, StoredMcpToolImage, McpToolCallResult, McpConnectOptions,
   McpClientHandle, McpSessionManager, ParseMcpConfigOptions, ParseMcpConfigResult,
 } from './mcp/index';
 export type { Shell } from './process/shell';
@@ -34,7 +34,7 @@ export type {
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
   ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,
-  FileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
+  VisionImageMediaType, FileSnapshot, ImageFileSnapshot, FileWrite, FileWriteOutcome, CommandInput, CommandOutcome, CodingToolResult,
   EditMatchStrategy, AggregateEditMatchStrategy, EditOperation, EditNearestMatch, ApplyEditsResult,
   ListFilesInput, ListFilesOutcome, SearchFilesInput, SearchFilesMatch, SearchFilesOutcome,
   HandsCommandOptions, CommandInterceptor, HandsBackend,

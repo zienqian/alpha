@@ -45,13 +45,16 @@ describe("reply activity", () => {
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 
-  it("keeps arbitrary tool names as text and uses generic progress without exposing arguments", () => {
+  it("uses generic tool-input progress without exposing raw tool names or arguments", () => {
     render(<SessionContent session={session(user)} busy phase="thinking" modelActivity={{
       id: "model", kind: "tool-input", toolName: "<custom>".repeat(20), bytes: 1024,
       startedAt: Date.now(), updatedAt: Date.now(),
     }} />, { wrapper: TooltipProvider });
-    expect(progress().getByRole("status").textContent).toBe("正在生成工具输入");
-    expect(screen.getByText(/<custom>/).querySelector("custom")).toBeNull();
+    const status = progress().getByRole("status");
+    expect(status.textContent).toBe("正在生成工具输入");
+    expect(status.querySelector('[data-swap-key="generatingTool"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
+    expect(screen.getByText(/已接收 1 KB/)).toBeTruthy();
+    expect(screen.queryByText(/<custom>/)).toBeNull();
   });
 
   it("only offers copying on the last non-empty assistant block of each completed turn", () => {
@@ -101,7 +104,7 @@ describe("reply activity", () => {
       expect(status.closest("article")).toBeNull();
     };
     expectTrailingStatus("正在思考");
-    expect(status.querySelector('[data-slot="morphing-spinner"]')?.getAttribute("data-active")).toBe("true");
+    expect(status.querySelector('[data-swap-key="thinking"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
     expect(screen.queryByRole("button", { name: "复制回复" })).toBeNull();
 
     const reply: SessionMessage = { id: "reply", role: "assistant", content: "构建结果", streaming: true };
@@ -111,6 +114,7 @@ describe("reply activity", () => {
 
     view.rerender(<SessionContent session={session(user, reply)} busy phase="thinking" />);
     expectTrailingStatus("正在回复");
+    expect(status.querySelector('[data-swap-key="replying"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
     const article = screen.getByRole("article", { name: "AlphaCode 的回复" });
     expect(article.textContent).toBe("构建结果");
     expect(within(article).queryByRole("button", { name: "复制回复" })).toBeNull();
@@ -195,9 +199,74 @@ describe("reply activity", () => {
     const status = progress().getByRole("status");
     expect(status.textContent).toBe("等待重新连接");
     expect(status.querySelector('[data-status="running"]')).toBeNull();
-    expect(status.querySelector('[data-slot="morphing-spinner"]')?.getAttribute("data-active")).toBe("false");
+    expect(status.querySelector('[data-swap-key="paused"][data-visible="true"] [data-slot="morphing-spinner"]')?.getAttribute("data-active")).toBe("false");
     view.rerender(<SessionContent session={session(user)} busy phase="thinking" />);
     expect(progress().getByRole("status").textContent).toBe("正在思考");
+  });
+
+  it("follows the running tool semantic icon on ToolActivity and settles to the completed or error summary icon", () => {
+    const view = render(<SessionContent session={session(user, tool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
+    const trigger = screen.getByRole("button", { name: /执行过程 · 1 步/ });
+    expect(trigger.querySelector('[data-swap-key="tool:run_command"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("true");
+
+    fireEvent.click(trigger);
+    const toolRow = screen.getByText("构建项目").closest("summary");
+    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("true");
+
+    view.rerender(<SessionContent session={session(user, tool("succeeded"))} busy={false} phase="idle" />);
+    expect(trigger.querySelector('[data-swap-key="completed"][data-visible="true"] [data-variant="completed"]')).toBeTruthy();
+    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("false");
+
+    view.rerender(<SessionContent session={session(user, tool("failed"))} busy={false} phase="idle" />);
+    expect(trigger.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
+    expect(toolRow?.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
+  });
+
+  it("maps agent-browser commands to the animated browser Globe icon on ToolActivity and ToolMessage", () => {
+    const browserTool = (status: string): SessionMessage => ({
+      id: "browse",
+      role: "tool",
+      content: "run_command",
+      tool: {
+        name: "run_command",
+        description: "打开页面",
+        status,
+        command: "agent-browser open http://localhost:3000",
+        output: "Opened",
+      },
+    });
+    const view = render(<SessionContent session={session(user, browserTool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
+    const trigger = screen.getByRole("button", { name: /执行过程 · 1 步/ });
+    expect(trigger.querySelector('[data-swap-key="tool:browser"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("true");
+
+    fireEvent.click(trigger);
+    const toolRow = screen.getByText("打开页面").closest("summary");
+    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("true");
+
+    view.rerender(<SessionContent session={session(user, browserTool("succeeded"))} busy={false} phase="idle" />);
+    expect(trigger.querySelector('[data-swap-key="completed"][data-visible="true"] [data-variant="completed"]')).toBeTruthy();
+    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("false");
+  });
+
+  it("shows approval shield for awaiting_approval tools and maps MCP/read_context tools semantically", () => {
+    const mcpTool: SessionMessage = {
+      id: "mcp-1",
+      role: "tool",
+      content: "mcp__github__list_issues",
+      tool: {
+        name: "mcp__github__list_issues",
+        description: "MCP (github): list_issues",
+        status: "running",
+      },
+    };
+    const view = render(<SessionContent session={session(user, mcpTool)} busy phase="running" />, { wrapper: TooltipProvider });
+    const trigger = screen.getByRole("button", { name: /执行过程 · 1 步/ });
+    expect(trigger.querySelector('[data-swap-key="tool:mcp"][data-visible="true"] [data-tool-icon="mcp"]')?.getAttribute("data-active")).toBe("true");
+
+    view.rerender(<SessionContent session={session(user, tool("awaiting_approval"))} busy phase="running" />);
+    const approvalTrigger = screen.getByRole("button", { name: /执行过程 · 1 步/ });
+    expect(approvalTrigger.querySelector('[data-swap-key="approval"][data-visible="true"] [data-variant="approval"]')).toBeTruthy();
+    expect(approvalTrigger.querySelector('[data-status="running"]')).toBeNull();
   });
 
   it("keeps previous tool steps in their original place when the next reply streams", () => {

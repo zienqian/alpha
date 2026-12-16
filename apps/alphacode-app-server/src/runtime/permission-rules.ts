@@ -472,6 +472,7 @@ const SUBCOMMAND_BINARIES: Readonly<Record<string, ReadonlySet<string>>> = {
   pip: new Set(["uninstall"]),
   pip3: new Set(["uninstall"]),
   nx: new Set(["release"]),
+  "agent-browser": new Set(["eval", "connect", "install", "upgrade"]),
 };
 
 const SAFE_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._/@-]*$/;

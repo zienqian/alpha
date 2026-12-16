@@ -106,6 +106,9 @@ export function mockSessionApi() {
       maskedKey?: string;
       models: Array<{ id: string; label?: string; reasoningEffort?: string }>;
     }>;
+    hasConfiguredProvider?: boolean;
+    onboardingDismissed?: boolean;
+    needsOnboarding?: boolean;
   } = {
     defaultModelId: "offline-model",
     presetModels: [{ id: "offline-model", label: "Default" }],
@@ -213,6 +216,36 @@ export function mockSessionApi() {
     if (override) return override(init);
     const parsedUrl = new URL(path, "http://localhost");
     const pathname = parsedUrl.pathname;
+    if (pathname === "/api/settings/magpie/status") {
+      return Response.json({
+        state: "not_installed",
+        managedByApp: false,
+        alreadyConnected: providerCatalog.providers.some(item => item.id === "magpie"),
+        installCommand: "curl -fsSL https://usemagpie.ai/install.sh | sh",
+      });
+    }
+    if (pathname === "/api/settings/magpie/overview") {
+      return Response.json({
+        status: {
+          state: "running",
+          baseURL: "http://127.0.0.1:3425/v1",
+          managedByApp: false,
+          alreadyConnected: providerCatalog.providers.some(item => item.id === "magpie"),
+          installCommand: "curl -fsSL https://usemagpie.ai/install.sh | sh",
+        },
+        providers: [],
+        models: [],
+        fetchedAt: new Date().toISOString(),
+      });
+    }
+    if (pathname === "/api/settings/onboarding/dismiss" && init.method === "POST") {
+      providerCatalog = {
+        ...providerCatalog,
+        onboardingDismissed: true,
+        needsOnboarding: false,
+      };
+      return Response.json(providerCatalog);
+    }
     if (pathname === "/api/settings/default-model" && init.method === "POST") {
       const body = JSON.parse(String(init.body)) as { modelId: string; providerId?: string };
       providerCatalog = {

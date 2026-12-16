@@ -145,7 +145,7 @@ export function McpSettingsSection() {
             onClick={() => void handleRefresh()}
             className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            <RefreshCw className={cn("size-3.5", query.isFetching && "animate-spin")} aria-hidden="true" />
+            <RefreshCw className={cn("size-3.5", query.isFetching && "motion-safe:animate-spin")} aria-hidden="true" />
             {t("settings:mcp.refresh")}
           </Button>
         </div>
@@ -346,7 +346,7 @@ export function McpSettingsSection() {
                                 className="h-7 shrink-0 rounded-lg px-2.5 text-xs"
                               >
                                 {isTesting
-                                  ? <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
+                                  ? <RefreshCw className="size-3 motion-safe:animate-spin" aria-hidden="true" />
                                   : <Play className="size-3" aria-hidden="true" />}
                                 {isTesting ? t("settings:mcp.testing") : t("settings:mcp.testConnection")}
                               </Button>

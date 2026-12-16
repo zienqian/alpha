@@ -166,10 +166,18 @@ export function fetchAlfiState(): Promise<AlfiStateView> {
   return requestJson<AlfiStateView>("/api/personal/alfi");
 }
 
-export function sendAlfiMessage(input: string, requestId: string): Promise<{ requestId: string; status: "accepted" }> {
+export function sendAlfiMessage(
+  input: string,
+  requestId: string,
+  options?: { readonly voiceMode?: boolean },
+): Promise<{ requestId: string; status: "accepted" }> {
   return requestJson<{ requestId: string; status: "accepted" }>("/api/personal/alfi/messages", {
     method: "POST",
-    body: JSON.stringify({ input, requestId }),
+    body: JSON.stringify({
+      input,
+      requestId,
+      ...(options?.voiceMode ? { voiceMode: true } : {}),
+    }),
   });
 }
 

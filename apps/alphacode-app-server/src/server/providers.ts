@@ -102,11 +102,31 @@ export async function buildProviderCatalog(configDirectory: string): Promise<Pro
       models: provider.models,
     };
   });
+  const hasCustomConfigured = providers.some(provider => provider.authConfigured);
+  const effectiveModelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
+  const effectiveAuth = process.env.ADK_AUTH;
+  const effectiveApiKeyEnv = process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY";
+  const effectiveNoAuth = effectiveAuth
+    ? effectiveAuth === "none"
+    : process.env.ADK_API_KEY_ENV !== undefined
+      ? false
+      : defaults.noAuth ?? false;
+  const hasLegacyConfigured = Boolean(
+    effectiveModelId
+    && (effectiveNoAuth || Boolean(process.env[effectiveApiKeyEnv]?.trim())),
+  );
+  const hasConfiguredProvider = hasCustomConfigured || hasLegacyConfigured;
+  const onboardingDismissed = defaults.onboardingDismissed === true;
+  const needsOnboarding = !hasConfiguredProvider && !onboardingDismissed;
+
   return {
     ...(defaults.modelId ? { defaultModelId: defaults.modelId } : {}),
     ...(defaults.defaultProviderId ? { defaultProviderId: defaults.defaultProviderId } : {}),
     presetModels: defaults.models ?? [],
     providers,
+    hasConfiguredProvider,
+    onboardingDismissed,
+    needsOnboarding,
   };
 }
 

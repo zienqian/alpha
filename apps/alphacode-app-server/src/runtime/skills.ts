@@ -48,12 +48,15 @@ export async function runtimeSkillRoots(config: Pick<AppConfig, "configDirectory
 }
 
 export async function builtinSkillRoot(): Promise<SkillRoot | undefined> {
-  try {
-    const dir = await realpath(fileURLToPath(new URL("../builtin-skills", import.meta.url)));
-    return { path: dir, source: "user", trusted: true };
-  } catch {
-    return undefined;
+  for (const relativePath of ["../builtin-skills", "../../src/builtin-skills"]) {
+    try {
+      const dir = await realpath(fileURLToPath(new URL(relativePath, import.meta.url)));
+      return { path: dir, source: "user", trusted: true };
+    } catch {
+      continue;
+    }
   }
+  return undefined;
 }
 
 export async function loadRuntimeSkills(

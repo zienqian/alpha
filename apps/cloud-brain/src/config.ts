@@ -8,6 +8,7 @@ const VALID_ADAPTERS: ReadonlySet<string> = new Set([
   'openai-completions',
   'openai-responses',
   'anthropic',
+  'anthropic-messages',
 ]);
 
 export interface BrainConfig {

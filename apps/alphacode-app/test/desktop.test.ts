@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { forwardRequest, parseDescriptor } from "../src/backend";
 import { buildApplicationMenuTemplate } from "../src/menu";
-import { applicationContentSecurityPolicy, assetPath, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
+import { applicationContentSecurityPolicy, assetPath, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
 
 test('document links map from the trusted desktop origin to a browser route without exposing credentials', () => {
   const path = '/api/sessions/s/files?path=C%3A%2Fdoc.html&mode=open&replyId=reply#section';
@@ -118,6 +118,16 @@ test("desktop renderer CSP restricts connections, scripts, and fonts to local or
   expect(directives.find(value => value.startsWith("connect-src"))).toBe("connect-src 'self'");
   expect(directives.find(value => value.startsWith("script-src"))).toBe("script-src 'self' 'wasm-unsafe-eval'");
   expect(directives.find(value => value.startsWith("font-src"))).toBe("font-src 'self' data:");
+  expect(directives.find(value => value.startsWith("media-src"))).toBe("media-src 'self' blob:");
+});
+
+test("desktop permissions allow clipboard writes and audio-only microphone access only", () => {
+  expect(isAllowedRendererPermission("clipboard-sanitized-write")).toBe(true);
+  expect(isAllowedRendererPermission("media", ["audio"])).toBe(true);
+  expect(isAllowedRendererPermission("media")).toBe(true);
+  expect(isAllowedRendererPermission("media", ["video"])).toBe(false);
+  expect(isAllowedRendererPermission("media", ["audio", "video"])).toBe(false);
+  expect(isAllowedRendererPermission("geolocation")).toBe(false);
 });
 
 test("native glass support enables macOS vibrancy and Windows 11 22H2+ Acrylic only", () => {

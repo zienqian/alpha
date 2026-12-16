@@ -6,6 +6,13 @@ import { InputGroupButton } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ReasoningEffort } from "@/features/sessions/api";
+import {
+  formatResetTimeRemaining,
+  getMagpieOverview,
+  magpieOverviewQueryKey,
+  matchQuotaProviderForModel,
+  pickPrimaryQuotaWindow,
+} from "@/features/settings/magpie-api";
 import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
@@ -54,6 +61,16 @@ export function SessionModelPicker({
     staleTime: 30_000,
   });
   const catalog = catalogQuery.data;
+  const hasMagpieProvider = Boolean(catalog?.providers.some(item => item.id === "magpie"));
+
+  const magpieOverviewQuery = useQuery({
+    queryKey: magpieOverviewQueryKey,
+    queryFn: ({ signal }) => getMagpieOverview(signal),
+    enabled: open && hasMagpieProvider,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const magpieQuotaProviders = magpieOverviewQuery.data?.providers ?? [];
 
   const effectiveModelId = modelId ?? catalog?.defaultModelId;
   const effectiveProviderId = modelId !== undefined ? providerId : catalog?.defaultProviderId;
@@ -167,6 +184,16 @@ export function SessionModelPicker({
               <div className="space-y-0.5">
                 {items.map(item => {
                   const active = item.id === effectiveModelId && (item.providerId ?? "") === (effectiveProviderId ?? "");
+                  const quotaProvider = item.providerId === "magpie"
+                    ? matchQuotaProviderForModel(item.id, magpieQuotaProviders)
+                    : undefined;
+                  const primaryWindow = quotaProvider ? pickPrimaryQuotaWindow(quotaProvider) : undefined;
+                  const resetIn = primaryWindow ? formatResetTimeRemaining(primaryWindow.resetsAt ?? primaryWindow.runsOutAt) : undefined;
+                  const quotaBadgeText = quotaProvider?.status === "limited"
+                    ? t("settings:magpie.quotaStatusLimited")
+                    : primaryWindow?.remainingPercent !== undefined
+                      ? `${primaryWindow.remainingPercent}%`
+                      : undefined;
                   return (
                     <button
                       key={item.key}
@@ -176,6 +203,7 @@ export function SessionModelPicker({
                         onSelectModel(item.id, item.providerId ?? "", item.reasoningEffort);
                         setOpen(false);
                       }}
+                      title={quotaBadgeText && resetIn ? `${quotaBadgeText} · ${t("settings:magpie.resetsIn", { time: resetIn })}` : undefined}
                       className={cn(
                         "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-start text-[13px] leading-snug transition-colors hover:bg-accent",
                         active ? "bg-accent/70 font-medium text-foreground" : "text-foreground/90",
@@ -186,7 +214,23 @@ export function SessionModelPicker({
                         {item.isDefault && <Star className="size-3 shrink-0 fill-current text-muted-foreground/80" aria-hidden="true" />}
                         {item.label && <span className="truncate text-xs font-normal text-muted-foreground">{item.label}</span>}
                       </span>
-                      {active && <Check className="size-4 shrink-0 text-foreground" aria-hidden="true" />}
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {quotaBadgeText && (
+                          <span
+                            className={cn(
+                              "rounded-full border px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                              quotaProvider?.status === "limited" || (primaryWindow?.remainingPercent !== undefined && primaryWindow.remainingPercent <= 10)
+                                ? "border-destructive/30 text-destructive"
+                                : primaryWindow?.remainingPercent !== undefined && primaryWindow.remainingPercent <= 25
+                                  ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                                  : "border-border/80 text-muted-foreground",
+                            )}
+                          >
+                            {quotaBadgeText}
+                          </span>
+                        )}
+                        {active && <Check className="size-4 shrink-0 text-foreground" aria-hidden="true" />}
+                      </span>
                     </button>
                   );
                 })}

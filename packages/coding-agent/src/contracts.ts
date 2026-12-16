@@ -15,6 +15,8 @@ export interface CodingExecutionOptions {
   readonly fileAccess?: FileAccess;
   /** Default 60 seconds. null disables command deadlines, including model-requested timeouts. */
   readonly commandTimeoutMs?: number | null;
+  /** Optional host-owned environment variables merged into `run_command` processes. */
+  readonly commandEnv?: Readonly<Record<string, string>>;
 }
 export type CodingActionKind = 'read' | 'search' | 'edit' | 'create' | 'command' | 'custom';
 export type CodingCallContext = Pick<ToolContext<unknown>, 'agentId' | 'runId' | 'assistantId' | 'callId' | 'signal'>;
@@ -308,10 +310,19 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   /** Additional custom tools (such as MCP tools) appended alongside the built-in coding tools. */
   readonly extraTools?: readonly Tool<CodingContext<C>>[];
 };
+export type VisionImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 export interface FileSnapshot {
   readonly path: string;
   readonly content: string;
   /** Digest of the exact file bytes, not a Session revision. */
+  readonly revision: string;
+}
+export interface ImageFileSnapshot {
+  readonly path: string;
+  readonly absolutePath: string;
+  readonly mediaType: VisionImageMediaType;
+  readonly size: number;
+  /** Digest of the exact file bytes. */
   readonly revision: string;
 }
 export interface FileWrite {
@@ -383,6 +394,7 @@ export interface HandsBackend {
   readonly shell?: Shell | null;
   resolvePath?(path: string, missingLeaf?: boolean, directory?: boolean): Promise<string>;
   readFile(path: string, signal?: AbortSignal, maxBytes?: number): Promise<FileSnapshot | undefined>;
+  readImage?(path: string, signal?: AbortSignal, maxBytes?: number): Promise<ImageFileSnapshot | undefined>;
   writeFile(write: FileWrite, signal?: AbortSignal): Promise<FileWriteOutcome>;
   listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<ListFilesOutcome>;
   searchFiles(input: SearchFilesInput, signal?: AbortSignal): Promise<SearchFilesOutcome>;

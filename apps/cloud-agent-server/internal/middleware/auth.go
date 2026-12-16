@@ -89,15 +89,19 @@ func extractCredential(c *gin.Context) (token string, isExplicitAPIKey bool) {
 	if key := strings.TrimSpace(c.GetHeader(APIKeyHeader)); key != "" {
 		return key, true
 	}
-	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
-	if authHeader == "" {
-		return "", false
+	if authHeader := strings.TrimSpace(c.GetHeader("Authorization")); authHeader != "" {
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			return strings.TrimSpace(parts[1]), false
+		}
 	}
-	parts := strings.SplitN(authHeader, " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return "", false
+	if cookie, err := c.Cookie("alpha_cloud_token"); err == nil && strings.TrimSpace(cookie) != "" {
+		return strings.TrimSpace(cookie), false
 	}
-	return strings.TrimSpace(parts[1]), false
+	if q := strings.TrimSpace(c.Query("token")); q != "" {
+		return q, false
+	}
+	return "", false
 }
 
 func abortUnauthorized(c *gin.Context, message string) {

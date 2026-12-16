@@ -13,6 +13,7 @@ import type {
   McpToolAnnotations,
   McpToolCallResult,
   McpToolDefinition,
+  McpToolImage,
 } from './contracts';
 import { formatMcpQualifiedToolName } from './config';
 
@@ -21,7 +22,10 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const MAX_TOOL_PAGES = 10;
 const MAX_TOOLS_PER_SERVER = 200;
 const MAX_TOOL_OUTPUT_BYTES = 64 * 1024;
+const MAX_MCP_IMAGES_PER_CALL = 6;
+const MAX_MCP_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_STDERR_BYTES = 4096;
+const VISION_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 interface JsonRpcResponse {
   readonly jsonrpc?: string;
@@ -107,6 +111,7 @@ export function formatMcpCallResult(raw: unknown): McpToolCallResult {
   }
   const isError = raw.isError === true;
   const parts: string[] = [];
+  const images: McpToolImage[] = [];
   if (Array.isArray(raw.content)) {
     for (const block of raw.content) {
       if (!isRecord(block)) continue;
@@ -114,9 +119,14 @@ export function formatMcpCallResult(raw: unknown): McpToolCallResult {
       if (type === 'text' && typeof block.text === 'string') {
         parts.push(block.text);
       } else if (type === 'image') {
-        const mime = typeof block.mimeType === 'string' ? block.mimeType : 'image/*';
-        const size = typeof block.data === 'string' ? `${Math.round((block.data.length * 3) / 4)} bytes` : 'binary';
+        const mime = typeof block.mimeType === 'string' ? block.mimeType.trim().toLowerCase() : 'image/*';
+        const data = typeof block.data === 'string' ? block.data.trim() : '';
+        const approxBytes = data ? Math.round((data.length * 3) / 4) : 0;
+        const size = data ? `${approxBytes} bytes` : 'binary';
         parts.push(`[Image content: ${mime}, ${size}]`);
+        if (data && VISION_IMAGE_TYPES.has(mime) && approxBytes > 0 && approxBytes <= MAX_MCP_IMAGE_BYTES && images.length < MAX_MCP_IMAGES_PER_CALL) {
+          images.push(Object.freeze({ mediaType: mime, data, bytes: approxBytes }));
+        }
       } else if (type === 'audio') {
         const mime = typeof block.mimeType === 'string' ? block.mimeType : 'audio/*';
         parts.push(`[Audio content: ${mime}]`);
@@ -145,7 +155,11 @@ export function formatMcpCallResult(raw: unknown): McpToolCallResult {
     }
   }
   const joined = parts.length > 0 ? parts.join('\n\n') : '';
-  return { content: clipTextBytes(joined, MAX_TOOL_OUTPUT_BYTES), isError };
+  return {
+    content: clipTextBytes(joined, MAX_TOOL_OUTPUT_BYTES),
+    isError,
+    ...(images.length > 0 ? { images: Object.freeze(images) } : {}),
+  };
 }
 
 function createStdioTransport(server: McpStdioServerConfig, defaultCwd?: string): RpcTransport {
@@ -596,6 +610,7 @@ export async function testMcpServer(
 function createMcpAdkTool<C>(
   def: McpToolDefinition,
   handle: McpClientHandle,
+  onImage?: McpConnectOptions['onImage'],
 ): Tool<CodingContext<C>> {
   const effect = def.annotations?.readOnlyHint === true ? 'read' : 'unknown';
   const description = `[MCP: ${def.serverName}] ${def.description}`;
@@ -627,9 +642,43 @@ function createMcpAdkTool<C>(
                 detail: { server: def.serverName, tool: def.name, output: callResult.content },
               });
             }
+            const storedImages: Array<{
+              kind: 'alpha.tool-image';
+              source: 'upload';
+              uploadId: string;
+              path?: string;
+              mediaType: string;
+              size: number;
+              sha256?: string;
+            }> = [];
+            if (onImage && callResult.images?.length) {
+              for (const image of callResult.images) {
+                try {
+                  const stored = await onImage(image, { serverName: def.serverName, toolName: def.name });
+                  if (stored) {
+                    storedImages.push({
+                      kind: 'alpha.tool-image',
+                      source: 'upload',
+                      uploadId: stored.uploadId,
+                      ...(stored.path ? { path: stored.path } : {}),
+                      mediaType: stored.mediaType,
+                      size: stored.size,
+                      ...(stored.sha256 ? { sha256: stored.sha256 } : {}),
+                    });
+                  }
+                } catch {
+                  // Never fail a completed MCP tool call if optional image persistence fails.
+                }
+              }
+            }
             return JSON.stringify({
               ok: true,
-              data: { server: def.serverName, tool: def.name, output: callResult.content },
+              data: {
+                server: def.serverName,
+                tool: def.name,
+                output: callResult.content,
+                ...(storedImages.length > 0 ? { images: storedImages } : {}),
+              },
             });
           } catch (error) {
             return JSON.stringify({
@@ -722,7 +771,7 @@ export async function connectMcpServers<C = unknown>(
         }
         seenToolNames.add(def.qualifiedName);
         toolDefinitions.push(def);
-        tools.push(createMcpAdkTool<C>(def, item.handle));
+        tools.push(createMcpAdkTool<C>(def, item.handle, options.onImage));
       }
     } else {
       statuses.push(Object.freeze({

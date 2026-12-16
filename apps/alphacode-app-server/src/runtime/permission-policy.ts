@@ -17,10 +17,12 @@ import {
 // shell expansion, redirection, a script, or arbitrary arguments. Unknowns ask.
 const routineCommands = [
   /^(?:pwd|Get-Location)$/,
-  /^(?:bun|node|git|rg) --version$/,
+  /^(?:bun|node|git|rg|agent-browser) --version$/,
   /^git status(?: --short| --porcelain(?:=v1|=v2)?)?(?: --branch)?$/,
   /^git diff --no-ext-diff --no-textconv(?: --stat| --name-only| --name-status)?$/,
   /^git log --no-ext-diff --no-textconv --oneline(?: -[1-9][0-9]?)?$/,
+  /^agent-browser skills get [a-z0-9-]+$/,
+  /^agent-browser(?: --session [A-Za-z0-9._-]+)? (?:snapshot(?: (?:-i|-c|-d [1-9][0-9]?)){0,3}|get (?:url|title|(?:text|value) @e[0-9]+)|is (?:visible|enabled|checked) @e[0-9]+|console|errors|tab list|session list)$/,
 ];
 
 function isSafeRoutineCommand(command: string): boolean {

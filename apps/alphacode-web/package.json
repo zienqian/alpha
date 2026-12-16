@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --cwd ../alphacode-app dev:web",
+    "dev:cloud": "vite --host 127.0.0.1 --port 5173",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "ui:add": "bun --bun run shadcn add",

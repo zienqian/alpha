@@ -1,5 +1,6 @@
 import { Check, Hand, LoaderCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { DropdownMenu as MenuPrimitive } from "radix-ui";
+import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { InputGroupButton } from "@/components/ui/input-group";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel,
@@ -35,7 +36,13 @@ export function SessionPermissions({ mode, onChange, disabled, saving, busy }: {
           "h-7.5 min-w-0 max-w-full shrink gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground",
           mode === "full" && "border border-border bg-muted/75 font-medium text-foreground hover:bg-muted",
         )}>
-        {saving ? <LoaderCircle className="size-icon motion-safe:animate-spin" aria-hidden="true" /> : <Icon className={cn("size-icon", mode === "full" && "text-status-warning")} aria-hidden="true" />}
+        <AnimatedIconSwap
+          activeKey={saving ? "saving" : "mode"}
+          items={[
+            { key: "saving", node: <LoaderCircle className="size-icon motion-safe:animate-spin" /> },
+            { key: "mode", node: <Icon className={cn("size-icon", mode === "full" && "text-status-warning")} /> },
+          ]}
+        />
         <span className="truncate">{saving ? t("settings:permissions.saving") : label}</span>
       </InputGroupButton>
     </DropdownMenuTrigger>

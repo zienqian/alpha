@@ -1,6 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useId, useRef, useState, type ChangeEvent, type DragEvent, type MutableRefObject, type ReactNode } from "react";
 import { ArrowUp, AtSign, Compass, Folder, LaptopMinimal, LoaderCircle, Paperclip, Square, Upload, X } from "lucide-react";
+import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SessionDraft } from "@/features/sessions/use-session-workspace";
@@ -240,7 +241,13 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
                     className="size-8 shrink-0 rounded-full disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                     disabled={!canSend}
                     aria-label={t(busy ? "sessions:enqueue" : "sessions:send")} onClick={onSend}>
-                    {submitting || uploading ? <LoaderCircle className="size-icon motion-safe:animate-spin" aria-hidden="true" /> : <ArrowUp className="size-icon" aria-hidden="true" />}
+                    <AnimatedIconSwap
+                      activeKey={submitting || uploading ? "busy" : "send"}
+                      items={[
+                        { key: "busy", node: <LoaderCircle className="size-icon motion-safe:animate-spin" /> },
+                        { key: "send", node: <ArrowUp className="size-icon" /> },
+                      ]}
+                    />
                   </InputGroupButton>
                 </TooltipTrigger>
                 <TooltipContent>{t(busy ? "sessions:enqueue" : "sessions:send")}</TooltipContent>

@@ -393,6 +393,8 @@ export default interface Resources {
       "authSet": "{{url}} ({{env}} is set)",
       "authStored": "{{url}} (stored key {{masked}} in auth.json)",
       "authStoredMissing": "{{url}} (stored key for \"{{provider}}\" is missing in auth.json)",
+      "browserLabel": "Browser Use",
+      "browserMissing": "agent-browser not found in PATH (optional; install with `npm i -g agent-browser && agent-browser install`)",
       "configInvalid": "Invalid YAML at {{file}}",
       "configLabel": "Config file",
       "configMissing": "{{file}} (will be created on first launch)",

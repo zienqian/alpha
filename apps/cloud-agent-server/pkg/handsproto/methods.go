@@ -4,12 +4,16 @@ import "errors"
 
 // Supported atomic Hands methods.
 const (
-	MethodFSRead   = "fs.read"
-	MethodFSWrite  = "fs.write"
-	MethodFSEdit   = "fs.edit"
-	MethodFSList   = "fs.list"
-	MethodFSSearch = "fs.search"
-	MethodExecRun  = "exec.run"
+	MethodFSRead      = "fs.read"
+	MethodFSWrite     = "fs.write"
+	MethodFSEdit      = "fs.edit"
+	MethodFSDelete    = "fs.delete"
+	MethodFSList      = "fs.list"
+	MethodFSSearch    = "fs.search"
+	MethodExecRun     = "exec.run"
+	MethodGitSnapshot = "git.snapshot"
+	MethodGitAction   = "git.action"
+	MethodGitWorktree = "git.worktree"
 )
 
 const (
@@ -23,10 +27,11 @@ const (
 	MaxExecStreamBytes   = 2 << 20        // 2 MiB per channel
 )
 
-// IsValidMethod reports whether method is one of the 6 supported atomic Hands methods.
+// IsValidMethod reports whether method is one of the supported atomic Hands methods.
 func IsValidMethod(method string) bool {
 	switch method {
-	case MethodFSRead, MethodFSWrite, MethodFSEdit, MethodFSList, MethodFSSearch, MethodExecRun:
+	case MethodFSRead, MethodFSWrite, MethodFSEdit, MethodFSDelete, MethodFSList, MethodFSSearch,
+		MethodExecRun, MethodGitSnapshot, MethodGitAction, MethodGitWorktree:
 		return true
 	default:
 		return false
@@ -199,4 +204,103 @@ type ExecRunResponse struct {
 	Truncated        bool   `json:"truncated,omitempty"`
 	OutputIncomplete bool   `json:"output_incomplete,omitempty"`
 	DurationMs       int64  `json:"duration_ms"`
+}
+
+// FSDeleteRequest removes a workspace-relative file (used by checkpoint rewind).
+type FSDeleteRequest struct {
+	Path string `json:"path"`
+}
+
+func (r FSDeleteRequest) Validate() error {
+	if r.Path == "" {
+		return errors.New("path is required")
+	}
+	return nil
+}
+
+type FSDeleteResponse struct {
+	Deleted bool `json:"deleted"`
+}
+
+// GitSnapshotRequest inspects git status and diffs for the workspace (or an optional relative worktree subpath).
+type GitSnapshotRequest struct {
+	Subpath string `json:"subpath,omitempty"`
+}
+
+type GitChangedFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"` // modified | added | deleted | renamed | untracked
+	Staged    bool   `json:"staged"`
+	Unstaged  bool   `json:"unstaged"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Diff      string `json:"diff,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+type GitSnapshotResponse struct {
+	IsGitRepo bool             `json:"isGitRepo"`
+	Branch    string           `json:"branch"`
+	HeadSha   string           `json:"headSha,omitempty"`
+	Clean     bool             `json:"clean"`
+	Files     []GitChangedFile `json:"files"`
+	Truncated bool             `json:"truncated,omitempty"`
+}
+
+// GitActionRequest runs stage, unstage, or discard on a workspace-relative file path.
+type GitActionRequest struct {
+	Action  string `json:"action"` // stage | unstage | discard
+	Path    string `json:"path"`
+	Subpath string `json:"subpath,omitempty"`
+}
+
+func (r GitActionRequest) Validate() error {
+	switch r.Action {
+	case "stage", "unstage", "discard":
+	default:
+		return errors.New("action must be stage, unstage, or discard")
+	}
+	if r.Path == "" {
+		return errors.New("path is required")
+	}
+	return nil
+}
+
+// GitWorktreeRequest manages isolated git worktrees inside the workspace.
+type GitWorktreeRequest struct {
+	Op            string `json:"op"` // create | status | merge | cleanup
+	Name          string `json:"name,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	Path          string `json:"path,omitempty"`
+	BaseBranch    string `json:"base_branch,omitempty"`
+	CommitMessage string `json:"commit_message,omitempty"`
+	Cleanup       bool   `json:"cleanup,omitempty"`
+	DeleteBranch  bool   `json:"delete_branch,omitempty"`
+}
+
+func (r GitWorktreeRequest) Validate() error {
+	switch r.Op {
+	case "create", "status", "merge", "cleanup":
+		return nil
+	default:
+		return errors.New("op must be create, status, merge, or cleanup")
+	}
+}
+
+type GitWorktreeResponse struct {
+	Path            string `json:"path,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	BaseBranch      string `json:"baseBranch,omitempty"`
+	BaseCommit      string `json:"baseCommit,omitempty"`
+	RepoRoot        string `json:"repoRoot,omitempty"`
+	Exists          bool   `json:"exists"`
+	DirtyFiles      int    `json:"dirtyFiles"`
+	AheadCount      int    `json:"aheadCount"`
+	Merged          bool   `json:"merged"`
+	AlreadyUpToDate bool   `json:"alreadyUpToDate,omitempty"`
+	AutoCommitted   bool   `json:"autoCommitted,omitempty"`
+	CleanedUp       bool   `json:"cleanedUp"`
+	TargetBranch    string `json:"targetBranch,omitempty"`
+	MergeCommit     string `json:"mergeCommit,omitempty"`
 }

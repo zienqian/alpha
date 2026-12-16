@@ -1,6 +1,6 @@
 ---
 name: AlphaCode Web
-description: 统一的 shadcn/ui Neutral + AI Elements 开发工作台：纯中性 OKLCH 色阶、克制发丝边框与色阶分层、AI Elements 原生组合（Message / Bubble / PromptInput / Attachment / Trace / CodeBlock / Item / Context / Empty）、Inter + Geist Mono 字体排版与物理微动效。
+description: 统一的 shadcn/ui Neutral + AI Elements 开发工作台：纯中性 OKLCH 色阶、克制发丝边框与色阶分层、AI Elements 原生组合（Message / Bubble / PromptInput / Attachment / Trace / CodeBlock / Item / Context / Empty）、系统默认字体排版与物理微动效。
 colors:
   shell: "oklch(1 0 0)"
   background: "oklch(1 0 0)"
@@ -38,8 +38,9 @@ colors:
   border-dark: "oklch(1 0 0 / 10%)"
   destructive-dark: "oklch(0.577 0.21 24)"
 typography:
-  sans: '"Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
-  mono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+  sans: 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif'
+  mono: 'ui-monospace, monospace'
+  serif: 'ui-serif, serif'
   display: { fontSize: "1.625rem", lineHeight: 1.2, fontWeight: 600, letterSpacing: "-0.025em" }
   title: { fontSize: "1.375rem", lineHeight: 1.28, fontWeight: 600, letterSpacing: "-0.022em" }
   heading: { fontSize: "1rem", lineHeight: 1.35, fontWeight: 600, letterSpacing: "-0.015em" }
@@ -76,6 +77,6 @@ typography:
 
 ## Typography, Motion & Accessibility
 
-- **字体与排版**：内置可变字体 `Inter` + `Geist Mono`，全 `rem` 尺度、无单位行高、动态数字 `tabular-nums`、移动端输入框 `16px` 下限，Markdown 链接使用克制单色下划线（`decoration-foreground/35`）。
+- **字体与排版**：全站默认使用用户系统字体（不加载额外 Web Font，零字体网络请求），全 `rem` 尺度、无单位行高、动态数字 `tabular-nums`、移动端输入框 `16px` 下限，Markdown 链接使用克制单色下划线（`decoration-foreground/35`）。
 - **克制动效**：`Button` 统一 `0.96` 按压缩放；`ThemeProvider` 切换主题时瞬时禁用过渡以消除拖影；`bounce: 0` 弹簧与不对称进退场；复制按钮采用 `300ms` 缩放+模糊交叉淡入；全面尊重 `prefers-reduced-motion`。
 - **无障碍与交互安全**：同步动态 `document.title`、常驻 `aria-live="polite"` 播报区、全弹层 `overscroll-behavior: contain`、纯 CSS `:hover` 统一受 `@media (hover: hover)` 保护。

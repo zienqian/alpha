@@ -24,18 +24,30 @@ func NewSessionHandler(svc service.SessionService) *SessionHandler {
 }
 
 type createSessionRequest struct {
-	AgentID     string  `json:"agent_id" binding:"required,min=1,max=36"`
-	WorkspaceID *string `json:"workspace_id" binding:"omitempty,min=1,max=36"`
-	Title       string  `json:"title" binding:"max=255"`
+	AgentID         string  `json:"agent_id" binding:"omitempty,max=36"`
+	WorkspaceID     *string `json:"workspace_id" binding:"omitempty,min=1,max=36"`
+	Title           string  `json:"title" binding:"max=255"`
+	PermissionMode  string  `json:"permission_mode"`
+	InteractionMode string  `json:"interaction_mode"`
+	ReasoningEffort string  `json:"reasoning_effort"`
+	ModelID         string  `json:"model_id"`
+	ProviderID      string  `json:"provider_id"`
+	CreateWorktree  bool    `json:"create_worktree"`
+	WorktreeName    string  `json:"worktree_name"`
 }
 
 type startRunRequest struct {
-	RequestID string `json:"request_id" binding:"max=128"`
-	Input     string `json:"input" binding:"required,min=1"`
+	RequestID     string   `json:"request_id" binding:"max=128"`
+	Input         string   `json:"input" binding:"required,min=1"`
+	AttachmentIDs []string `json:"attachment_ids"`
+	MaxBudgetUSD  float64  `json:"max_budget_usd"`
+	QueueIfBusy   bool     `json:"queue_if_busy"`
 }
 
 type decideApprovalRequest struct {
-	Allow *bool `json:"allow" binding:"required"`
+	Allow *bool  `json:"allow" binding:"required"`
+	Scope string `json:"scope"`
+	Rule  string `json:"rule"`
 }
 
 func (h *SessionHandler) CreateSession(c *gin.Context) {
@@ -52,9 +64,16 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	}
 
 	session, err := h.svc.CreateSession(c.Request.Context(), principal.UserID, service.CreateSessionInput{
-		AgentID:     req.AgentID,
-		WorkspaceID: req.WorkspaceID,
-		Title:       req.Title,
+		AgentID:         req.AgentID,
+		WorkspaceID:     req.WorkspaceID,
+		Title:           req.Title,
+		PermissionMode:  req.PermissionMode,
+		InteractionMode: req.InteractionMode,
+		ReasoningEffort: req.ReasoningEffort,
+		ModelID:         req.ModelID,
+		ProviderID:      req.ProviderID,
+		CreateWorktree:  req.CreateWorktree,
+		WorktreeName:    req.WorktreeName,
 	})
 	if errors.Is(err, repository.ErrNotFound) {
 		respondError(c, http.StatusNotFound, CodeNotFound, "agent or workspace not found")
@@ -119,8 +138,11 @@ func (h *SessionHandler) StartRun(c *gin.Context) {
 	}
 
 	run, deduplicated, err := h.svc.StartRun(c.Request.Context(), principal.UserID, c.Param("id"), service.StartRunInput{
-		RequestID: req.RequestID,
-		Input:     req.Input,
+		RequestID:     req.RequestID,
+		Input:         req.Input,
+		AttachmentIDs: req.AttachmentIDs,
+		MaxBudgetUSD:  req.MaxBudgetUSD,
+		QueueIfBusy:   req.QueueIfBusy,
 	})
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
@@ -234,7 +256,7 @@ func (h *SessionHandler) DecideApproval(c *gin.Context) {
 		return
 	}
 
-	err := h.svc.DecideApproval(c.Request.Context(), principal.UserID, c.Param("id"), c.Param("call_id"), *req.Allow)
+	err := h.svc.DecideApprovalWithScope(c.Request.Context(), principal.UserID, c.Param("id"), c.Param("call_id"), *req.Allow, req.Scope, req.Rule)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		respondError(c, http.StatusNotFound, CodeNotFound, "run not found")

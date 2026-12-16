@@ -3,7 +3,17 @@ export { DESKTOP_COMMANDS, isDesktopCommand, type DesktopCommand } from "./comma
 
 export const applicationURL = "alphacode-app://app/";
 
-export const applicationContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'";
+export const applicationContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'";
+
+/** Only clipboard writes and audio-only microphone capture are granted to the trusted renderer. */
+export function isAllowedRendererPermission(permission: string, mediaTypes?: readonly string[]): boolean {
+  if (permission === "clipboard-sanitized-write") return true;
+  if (permission === "media") {
+    if (!mediaTypes || mediaTypes.length === 0) return true;
+    return mediaTypes.every(type => type === "audio");
+  }
+  return false;
+}
 
 export function developmentURL(value: string | undefined, packaged: boolean) {
   if (!value || packaged) return undefined;

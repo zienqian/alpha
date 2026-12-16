@@ -24,7 +24,7 @@ export const prepareRead: Prepare = async (context, args) => {
 };
 export const readFileTool = createTool({
   name: 'read_file', effect: 'read',
-  description: 'Read exact UTF-8 lines from a file (1-based startLine/lineCount, required before edit_file), or read a saved context:// artifact/message reference using byte offset/maxBytes. Automatically bounds slices to budget.',
+  description: 'Read exact UTF-8 lines from a file (1-based startLine/lineCount, required before edit_file), inspect a local PNG/JPEG/GIF/WebP image file (e.g. screenshots), or read a saved context:// artifact/message reference using byte offset/maxBytes. Automatically bounds slices to budget.',
   input: z.strictObject({
     path: z.string().min(1).max(4096),
     startLine: z.int().positive().optional(),
@@ -50,7 +50,33 @@ export const readFileTool = createTool({
       }
     }
     return readResult(ctx, async () => {
-      const snapshot = await ctx.app.hands.readFile(args.path, ctx.signal);
+      let snapshot;
+      try {
+        snapshot = await ctx.app.hands.readFile(args.path, ctx.signal);
+      } catch (cause) {
+        const code = (cause as { code?: unknown })?.code;
+        if ((code === 'BINARY_FILE' || code === 'FILE_TOO_LARGE') && ctx.app.hands.readImage) {
+          const image = await ctx.app.hands.readImage(args.path, ctx.signal);
+          if (image) {
+            return {
+              kind: 'image',
+              path: image.path,
+              mediaType: image.mediaType,
+              size: image.size,
+              revision: image.revision,
+              image: {
+                kind: 'alpha.tool-image',
+                source: 'path',
+                path: image.absolutePath,
+                mediaType: image.mediaType,
+                size: image.size,
+                sha256: image.revision,
+              },
+            };
+          }
+        }
+        throw cause;
+      }
       if (!snapshot) throw failure('FILE_NOT_FOUND');
       const lines = snapshot.content.split('\n'), start = args.startLine ?? 1, count = args.lineCount ?? 200;
       const maxEnd = Math.min(lines.length, start - 1 + count);

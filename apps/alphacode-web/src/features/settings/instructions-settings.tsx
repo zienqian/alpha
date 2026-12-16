@@ -110,7 +110,7 @@ export function InstructionsSettingsSection() {
             onClick={() => void handleRefresh()}
             className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            <RefreshCw className={cn("size-3.5", query.isFetching && "animate-spin")} aria-hidden="true" />
+            <RefreshCw className={cn("size-3.5", query.isFetching && "motion-safe:animate-spin")} aria-hidden="true" />
             {t("settings:instructions.refresh")}
           </Button>
         </div>

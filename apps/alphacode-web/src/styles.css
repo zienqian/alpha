@@ -5,22 +5,6 @@
 @source "../index.html";
 @custom-variant dark (&:is(.dark *));
 
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("./features/traces/assets/inter.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Geist Mono";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("./features/traces/assets/geist-mono.woff2") format("woff2");
-}
-
 /* Extend Tailwind's vertical scrolling utilities, including variants and @apply.
  * Keep native scrollbar space when content grows/shrinks; clipping wrappers and
  * horizontal-only scrollers must not acquire an extra vertical gutter.
@@ -167,9 +151,9 @@
   --success-950: oklch(0.245 0.038 154);
 
   /* Typography */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --font-serif: Georgia, "Noto Serif SC", serif;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --font-serif: ui-serif, serif;
   --app-font-sans: var(--font-sans);
   --app-font-mono: var(--font-mono);
   --app-font-serif: var(--font-serif);
@@ -521,6 +505,185 @@
     scale: 0.25;
     filter: blur(4px);
     pointer-events: none;
+  }
+
+  /* Semantic animated tool & trace icons (matched to Lucide 1.75 stroke weight) */
+  .animated-tool-svg {
+    stroke-width: var(--icon-stroke-width);
+  }
+
+  .anim-trace-layers .anim-layer-top,
+  .anim-trace-layers .anim-layer-bot {
+    transition-property: transform;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  [data-slot="trace-collapsible-trigger"][aria-expanded="true"] .anim-trace-layers .anim-layer-top {
+    transform: translateY(-0.75px);
+  }
+
+  [data-slot="trace-collapsible-trigger"][aria-expanded="true"] .anim-trace-layers .anim-layer-bot {
+    transform: translateY(0.75px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* Smooth expand/collapse for native <details> tool cards (Chromium / Electron) */
+    details.tool-details {
+      interpolate-size: allow-keywords;
+    }
+
+    details.tool-details::details-content {
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition-property: block-size, opacity, content-visibility;
+      transition-duration: 120ms, 100ms, 120ms;
+      transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1), ease-out, linear;
+      transition-behavior: allow-discrete;
+    }
+
+    details.tool-details[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+      transition-duration: 160ms, 140ms, 160ms;
+    }
+
+    /* Running-state semantic SVG sub-path animations */
+    .anim-tool-browser[data-active="true"] .anim-globe-meridian {
+      transform-origin: 12px 12px;
+      animation: tool-globe-meridian 1.7s ease-in-out infinite;
+    }
+    .anim-tool-browser[data-active="true"] .anim-globe-equator {
+      animation: tool-soft-pulse 1.7s ease-in-out infinite;
+    }
+
+    .anim-tool-mcp[data-active="true"] .anim-mcp-plug {
+      transform-origin: 12px 12px;
+      animation: tool-mcp-connect 1.4s ease-in-out infinite;
+    }
+
+    .anim-trace-approval .anim-approval-mark {
+      animation: tool-soft-pulse 1.8s ease-in-out infinite;
+    }
+
+    .anim-tool-terminal[data-active="true"] .anim-term-cursor {
+      animation: tool-cursor-blink 0.95s steps(2, jump-none) infinite;
+    }
+    .anim-tool-terminal[data-active="true"] .anim-term-prompt {
+      animation: tool-prompt-nudge 1.3s ease-in-out infinite;
+    }
+
+    .anim-tool-search[data-active="true"] .anim-search-lens {
+      transform-origin: 12px 12px;
+      animation: tool-search-scan 1.65s ease-in-out infinite;
+    }
+
+    .anim-tool-file-text[data-active="true"] .anim-scan-l1,
+    .anim-tool-todo[data-active="true"] .anim-scan-l1 {
+      animation: tool-line-scan 1.35s ease-in-out infinite;
+    }
+    .anim-tool-file-text[data-active="true"] .anim-scan-l2,
+    .anim-tool-todo[data-active="true"] .anim-scan-l2 {
+      animation: tool-line-scan 1.35s ease-in-out 0.22s infinite;
+    }
+    .anim-tool-file-text[data-active="true"] .anim-scan-l3,
+    .anim-tool-todo[data-active="true"] .anim-scan-l3 {
+      animation: tool-line-scan 1.35s ease-in-out 0.44s infinite;
+    }
+
+    .anim-tool-file-pen[data-active="true"] .anim-pen-nib {
+      transform-origin: 14px 18px;
+      animation: tool-pen-write 1.2s ease-in-out infinite;
+    }
+
+    .anim-tool-file-plus[data-active="true"] .anim-file-plus {
+      transform-origin: 6px 15px;
+      animation: tool-plus-pop 1.5s cubic-bezier(0.2, 0, 0, 1) infinite;
+    }
+
+    .anim-tool-folder[data-active="true"] .anim-folder-flap {
+      transform-origin: 4px 20px;
+      animation: tool-folder-tilt 1.5s ease-in-out infinite;
+    }
+
+    .anim-tool-compass[data-active="true"] .anim-compass-needle {
+      transform-origin: 12px 12px;
+      animation: tool-compass-seek 1.8s ease-in-out infinite;
+    }
+
+    .anim-tool-bot[data-active="true"] .anim-bot-antenna {
+      transform-origin: 12px 8px;
+      animation: tool-bot-antenna 1.3s ease-in-out infinite;
+    }
+    .anim-tool-bot[data-active="true"] .anim-bot-eyes {
+      transform-origin: 12px 14px;
+      animation: tool-bot-blink 2.2s ease-in-out infinite;
+    }
+
+    .anim-tool-book[data-active="true"] .anim-book-left {
+      transform-origin: 12px 18px;
+      animation: tool-book-left 1.6s ease-in-out infinite;
+    }
+    .anim-tool-book[data-active="true"] .anim-book-right {
+      transform-origin: 12px 18px;
+      animation: tool-book-right 1.6s ease-in-out infinite;
+    }
+
+    .anim-tool-brain[data-active="true"] .anim-brain-left {
+      animation: tool-soft-pulse 1.5s ease-in-out infinite;
+    }
+    .anim-tool-brain[data-active="true"] .anim-brain-right {
+      animation: tool-soft-pulse 1.5s ease-in-out 0.5s infinite;
+    }
+
+    .anim-tool-clock[data-active="true"] .anim-clock-hand {
+      transform-origin: 16px 16px;
+      animation: tool-clock-sweep 2.4s linear infinite;
+    }
+
+    .anim-tool-users[data-active="true"] .anim-users-main {
+      animation: tool-users-float 1.6s ease-in-out infinite;
+    }
+    .anim-tool-users[data-active="true"] .anim-users-side {
+      animation: tool-users-float 1.6s ease-in-out 0.35s infinite;
+    }
+
+    .anim-tool-wrench[data-active="true"] .anim-wrench-body {
+      transform-origin: 16px 8px;
+      animation: tool-wrench-turn 1.3s ease-in-out infinite;
+    }
+
+    .anim-tool-sparkle[data-active="true"] .anim-sparkle-star {
+      transform-origin: 12px 11.5px;
+      animation: tool-sparkle-breathe 1.6s ease-in-out infinite;
+    }
+
+    @media (hover: hover) {
+      .tool-summary:hover .anim-tool-browser .anim-globe-meridian { transform-origin: 12px 12px; animation: tool-globe-meridian 0.85s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-mcp .anim-mcp-plug { transform-origin: 12px 12px; animation: tool-mcp-connect 0.7s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-terminal .anim-term-cursor { animation: tool-cursor-blink 0.95s steps(2, jump-none) 1; }
+      .tool-summary:hover .anim-tool-terminal .anim-term-prompt { animation: tool-prompt-nudge 0.65s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-search .anim-search-lens { transform-origin: 12px 12px; animation: tool-search-scan 0.9s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-file-text .anim-scan-l1,
+      .tool-summary:hover .anim-tool-todo .anim-scan-l1 { animation: tool-line-scan 0.7s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-file-text .anim-scan-l2,
+      .tool-summary:hover .anim-tool-todo .anim-scan-l2 { animation: tool-line-scan 0.7s ease-in-out 0.12s 1; }
+      .tool-summary:hover .anim-tool-file-text .anim-scan-l3,
+      .tool-summary:hover .anim-tool-todo .anim-scan-l3 { animation: tool-line-scan 0.7s ease-in-out 0.24s 1; }
+      .tool-summary:hover .anim-tool-file-pen .anim-pen-nib { transform-origin: 14px 18px; animation: tool-pen-write 0.7s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-file-plus .anim-file-plus { transform-origin: 6px 15px; animation: tool-plus-pop 0.75s cubic-bezier(0.2, 0, 0, 1) 1; }
+      .tool-summary:hover .anim-tool-folder .anim-folder-flap { transform-origin: 4px 20px; animation: tool-folder-tilt 0.75s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-compass .anim-compass-needle { transform-origin: 12px 12px; animation: tool-compass-seek 0.9s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-bot .anim-bot-antenna { transform-origin: 12px 8px; animation: tool-bot-antenna 0.7s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-book .anim-book-left { transform-origin: 12px 18px; animation: tool-book-left 0.75s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-book .anim-book-right { transform-origin: 12px 18px; animation: tool-book-right 0.75s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-brain .anim-brain-left { animation: tool-soft-pulse 0.75s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-brain .anim-brain-right { animation: tool-soft-pulse 0.75s ease-in-out 0.2s 1; }
+      .tool-summary:hover .anim-tool-clock .anim-clock-hand { transform-origin: 16px 16px; animation: tool-clock-sweep 0.9s cubic-bezier(0.2, 0, 0, 1) 1; }
+      .tool-summary:hover .anim-tool-users .anim-users-main { animation: tool-users-float 0.75s ease-in-out 1; }
+      .tool-summary:hover .anim-tool-wrench .anim-wrench-body { transform-origin: 16px 8px; animation: tool-wrench-turn 0.7s ease-in-out 1; }
+    }
   }
 
   /* Staged infrequent entrance (welcome view; better-motion/enter-exit.md) */
@@ -969,8 +1132,111 @@
   }
 }
 
+@keyframes tool-globe-meridian {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.35); }
+}
+
+@keyframes tool-mcp-connect {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(-1.2px); }
+}
+
+@keyframes tool-cursor-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+
+@keyframes tool-prompt-nudge {
+  0%, 100% { transform: translateX(0); }
+  45% { transform: translateX(1.4px); }
+}
+
+@keyframes tool-search-scan {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(1.4px, -1.1px) rotate(-6deg); }
+  55% { transform: translate(-1.2px, -0.8px) rotate(5deg); }
+  80% { transform: translate(-0.8px, 1.1px) rotate(-2deg); }
+}
+
+@keyframes tool-line-scan {
+  0%, 100% { opacity: 0.32; transform: translateX(0); }
+  45% { opacity: 1; transform: translateX(0.7px); }
+}
+
+@keyframes tool-pen-write {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  30% { transform: translate(-1.3px, 0.7px) rotate(-9deg); }
+  65% { transform: translate(0.9px, -0.5px) rotate(6deg); }
+}
+
+@keyframes tool-plus-pop {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  45% { transform: scale(1.16) rotate(90deg); }
+  85% { transform: scale(1) rotate(90deg); }
+}
+
+@keyframes tool-folder-tilt {
+  0%, 100% { transform: skewX(0deg) scaleY(1); }
+  50% { transform: skewX(-7deg) scaleY(0.93); }
+}
+
+@keyframes tool-compass-seek {
+  0%, 100% { transform: rotate(0deg); }
+  28% { transform: rotate(36deg); }
+  62% { transform: rotate(-28deg); }
+  82% { transform: rotate(10deg); }
+}
+
+@keyframes tool-bot-antenna {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(-10deg); }
+  70% { transform: rotate(10deg); }
+}
+
+@keyframes tool-bot-blink {
+  0%, 42%, 52%, 100% { transform: scaleY(1); }
+  47% { transform: scaleY(0.15); }
+}
+
+@keyframes tool-book-left {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-5deg); }
+}
+
+@keyframes tool-book-right {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(5deg); }
+}
+
+@keyframes tool-soft-pulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 1; }
+}
+
+@keyframes tool-clock-sweep {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes tool-users-float {
+  0%, 100% { transform: translateY(0); opacity: 0.72; }
+  50% { transform: translateY(-1px); opacity: 1; }
+}
+
+@keyframes tool-wrench-turn {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(-14deg); }
+  75% { transform: rotate(10deg); }
+}
+
+@keyframes tool-sparkle-breathe {
+  0%, 100% { transform: scale(0.88); opacity: 0.65; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .morphing-spinner[data-active="true"] > path {
+  .morphing-spinner[data-active="true"] > path,
+  .animated-tool-svg[data-active="true"] * {
     animation: none;
   }
 

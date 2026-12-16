@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -15,12 +16,17 @@ import { SessionExportDialog } from "@/features/sessions/session-export-dialog";
 import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
 import { type GitScope } from "@/features/sessions/git-api";
 import { WorkspaceDiffSidebar } from "@/features/sessions/workspace-diff-sheet";
+import { WorkspaceBrowserSidebar } from "@/features/sessions/workspace-browser-sidebar";
+import { detectSessionBrowserActivity } from "@/features/sessions/browser-api";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
 import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
+import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { fetchAlfiSchedules, subscribeSchedules, type PersonalScheduleView } from "@/features/personal/api";
 import { deleteTeamChannel, fetchTeamsState, subscribeTeamsState, type TeamsStateView } from "@/features/teams/api";
+
+const OnboardingLanding = lazy(() => import("@/features/onboarding/onboarding-landing").then(module => ({ default: module.OnboardingLanding })));
 
 const AlfiPage = lazy(() => import("@/features/personal/alfi-page").then(module => ({ default: module.AlfiPage })));
 const SchedulesPage = lazy(() => import("@/features/personal/schedules-page").then(module => ({ default: module.SchedulesPage })));
@@ -117,6 +123,12 @@ function WorkspaceLayout() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
+  const providerCatalogQuery = useQuery({
+    queryKey: providerCatalogQueryKey,
+    queryFn: ({ signal }) => getProviderCatalog(signal),
+    retry: false,
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
     if (schedulesOpen || alfiOpen) setSchedulesSubscribed(true);
@@ -188,8 +200,21 @@ function WorkspaceLayout() {
   const toggleDiff = useCallback(() => {
     if (!gitScope) return;
     if (!sessionOpen) returnToSession();
-    workspace.setDiffSheetOpen(open => !open);
+    workspace.setDiffSheetOpen(open => {
+      const next = !open;
+      if (next) workspace.setBrowserSheetOpen(false);
+      return next;
+    });
   }, [gitScope, sessionOpen, returnToSession, workspace]);
+
+  // Auto-open the live browser sidebar the first time a session runs an agent-browser command.
+  const activeBrowserCommand = detectSessionBrowserActivity(workspace.history.data?.state.messages).runningCommand;
+  useEffect(() => {
+    if (!sessionOpen || workspace.isLocal || !selectedSessionId || !activeBrowserCommand) return;
+    if (workspace.browserSheetOpen || workspace.isBrowserAutoOpenDismissed(selectedSessionId)) return;
+    workspace.setDiffSheetOpen(false);
+    workspace.setBrowserSheetOpen(true);
+  }, [sessionOpen, workspace, selectedSessionId, activeBrowserCommand]);
 
   const cycleTheme = useCallback(() => {
     const next = NEXT_THEME[theme];
@@ -257,6 +282,14 @@ function WorkspaceLayout() {
         break;
     }
   }, [workspace, selectedFolder?.id, toggleDiff, openPage]);
+
+  if (providerCatalogQuery.data?.needsOnboarding === true && !settingsOpen) {
+    return (
+      <Suspense fallback={<div role="status" aria-label={t("common:loading")} className="flex min-h-dvh items-center justify-center p-6"><Skeleton className="h-8 w-40 rounded-md" /></div>}>
+        <OnboardingLanding />
+      </Suspense>
+    );
+  }
 
   return <SidebarProvider mobileMode="inline" className="workspace-shell h-dvh min-h-0 overflow-hidden"
     style={{ "--sidebar-width": "var(--workspace-sidebar-width, 16.5rem)", "--sidebar-width-icon": "3.5rem" } as CSSProperties}>
@@ -347,6 +380,15 @@ function WorkspaceLayout() {
           scope={gitScope}
           selectedPath={workspace.diffSelectedPath}
           onSelectPath={workspace.setDiffSelectedPath}
+        />
+        <WorkspaceBrowserSidebar
+          open={sessionOpen && workspace.browserSheetOpen && !workspace.isLocal && Boolean(selectedSessionId)}
+          onClose={() => {
+            if (selectedSessionId) workspace.dismissBrowserAutoOpen(selectedSessionId);
+            workspace.setBrowserSheetOpen(false);
+          }}
+          sessionId={workspace.isLocal ? undefined : selectedSessionId}
+          messages={workspace.history.data?.state.messages}
         />
       </div>
     </SidebarInset>

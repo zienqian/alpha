@@ -277,7 +277,7 @@ export interface PersonalService {
   listProjects(): readonly { readonly id: string; readonly name: string }[];
   getState(): Promise<AlfiStateView>;
   peekState(): AlfiStateView;
-  sendMessage(input: string, requestId?: string): Promise<{ requestId: string; status: "accepted" }>;
+  sendMessage(input: string, requestId?: string, opts?: { readonly voiceMode?: boolean }): Promise<{ requestId: string; status: "accepted" }>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
   reconcileMerge(taskId: string): Promise<{ outcome: "completed" | "retry" | "unresolved" | "unchanged"; state: AlfiStateView }>;
   pushNotice(text: string, contextSummary?: string): void;
@@ -335,11 +335,11 @@ export function createPersonalService(options: {
   let activeRun: Promise<void> | undefined;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let runAbort: AbortController | undefined;
-  let currentBatch: { id: string; text: string }[] = [];
+  let currentBatch: { id: string; text: string; voiceMode?: boolean }[] = [];
   let turnHasOutput = false;
   let supersededByBurst = false;
   const admittedRequests = new Set<string>();
-  const inboundQueue: { id: string; text: string }[] = [];
+  const inboundQueue: { id: string; text: string; voiceMode?: boolean }[] = [];
 
   function persistConnectorActions() {
     store.setMeta(pendingConnectorConfirmsMetaKey, JSON.stringify(pendingConnectorActions));
@@ -1138,12 +1138,31 @@ export function createPersonalService(options: {
           clearStreamingState(false);
           bump();
 
+          const isVoiceBatch = batch.some(item => item.voiceMode);
           const userBlock = batch.length === 1
             ? first.text
             : `[用户连续发了 ${batch.length} 条消息，请合并理解后自然回复]\n${batch.map((item, idx) => `${idx + 1}. ${item.text}`).join("\n")}`;
           const bgNotes = consumePendingContext();
           const openConfirms = collectPendingConfirms();
           const sections: string[] = [];
+          if (isVoiceBatch) {
+            const projects = [...options.registry.configs.entries()]
+              .map(([id, cfg]) => `${cfg.projectName || basename(cfg.workspaceRoot)} (projectId=${id})`)
+              .slice(0, 12);
+            const activeBgTasks = store.listTasks({ limit: 10 })
+              .filter(task => task.status === "queued" || task.status === "running" || task.status === "waiting_confirm")
+              .map(task => `${task.title} [status=${task.status}, id=${task.id}]`);
+            const voiceLines = [
+              "[实时语音通话模式：你正在和用户通电话。请用极自然、简短、口语化的中文回复（1-3 句为主），第一句话尽量控制在 6-14 字以便最快出声；不要输出 Markdown、表格、代码块、列表或 URL；需要改代码/深入排查/写文档时，直接用下方已给的 projectId 一步调用 `alphacode task dispatch` 放到后台隔离 Worker，无需先查项目列表，派完立刻用一句轻松口语告知用户已开始，继续和用户聊天。]",
+            ];
+            if (projects.length > 0) {
+              voiceLines.push(`[当前可用项目（派单可直接引用 projectId，省去查项目工具调用）] ${projects.join("；")}`);
+            }
+            if (activeBgTasks.length > 0) {
+              voiceLines.push(`[当前后台进行中任务] ${activeBgTasks.join("；")}`);
+            }
+            sections.push(voiceLines.join("\n"));
+          }
           if (bgNotes.length > 0) {
             sections.push(`[系统同步：你刚才不在时发生的后台进展]\n${bgNotes.join("\n")}`);
           }
@@ -1242,7 +1261,7 @@ export function createPersonalService(options: {
       return snapshot();
     },
 
-    async sendMessage(input, requestId) {
+    async sendMessage(input, requestId, sendOpts) {
       const trimmed = input.trim();
       if (!trimmed) throw Object.assign(new Error("INVALID_INPUT"), { status: 400, code: "INVALID_INPUT" });
       await ensureReady();
@@ -1252,26 +1271,27 @@ export function createPersonalService(options: {
 
       lastError = undefined;
       messages = [...messages, { id: `user:${id}`, role: "user", text: trimmed, createdAt: new Date().toISOString() }];
+      const voiceMode = Boolean(sendOpts?.voiceMode);
 
       // True pre-TTFT steering: if Alfi hasn't emitted any text or tool call yet for
       // the in-flight message, re-coalesce the previous batch + this new follow-up into
       // one unified turn instead of producing a stale reply.
       if (busy && !turnHasOutput && currentBatch.length > 0 && runAbort) {
         inboundQueue.unshift(...currentBatch);
-        inboundQueue.push({ id, text: trimmed });
+        inboundQueue.push({ id, text: trimmed, ...(voiceMode ? { voiceMode: true } : {}) });
         currentBatch = [];
         supersededByBurst = true;
         runAbort.abort();
       } else {
-        inboundQueue.push({ id, text: trimmed });
+        inboundQueue.push({ id, text: trimmed, ...(voiceMode ? { voiceMode: true } : {}) });
       }
 
       persistTimeline();
       bump();
 
-      // Brief 90ms idle burst window so ultra-fast consecutive messages coalesce before
-      // firing an API call, while feeling instantaneous for single messages.
-      scheduleDrain(activeRun ? 0 : 90);
+      // Voice turns dispatch with zero debounce so speech-to-reply feels immediate;
+      // typed chat keeps a brief 90ms burst window to coalesce rapid consecutive bubbles.
+      scheduleDrain(activeRun || voiceMode ? 0 : 90);
       return { requestId: id, status: "accepted" };
     },
 

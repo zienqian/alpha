@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { CornerDownRight, GripVertical, ListEnd, LoaderCircle, MoreHorizontal, Paperclip, Pencil, Trash2 } from "lucide-react";
+import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -139,7 +140,13 @@ export function SessionQueue({ requests = [], disabled, canSteer, onRemove, onEd
               <Button variant="ghost" size="sm" className="gap-1 px-1.5 font-normal" disabled={locked || !canSteer}
                 title={t("sessions:steerHint")} aria-label={t("sessions:steerQueued", { position: index + 1 })}
                 onClick={() => void onSteer(request.requestId)}>
-                {request.steering ? <LoaderCircle className="size-icon motion-safe:animate-spin" aria-hidden="true" /> : <CornerDownRight className="size-icon" aria-hidden="true" />}
+                <AnimatedIconSwap
+                  activeKey={request.steering ? "steering" : "idle"}
+                  items={[
+                    { key: "steering", node: <LoaderCircle className="size-icon motion-safe:animate-spin" /> },
+                    { key: "idle", node: <CornerDownRight className="size-icon" /> },
+                  ]}
+                />
                 {t(request.steering ? "sessions:steering" : "sessions:steer")}
               </Button>
               <Button variant="ghost" size="icon-sm" className="rounded-full" disabled={locked}

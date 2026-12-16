@@ -33,6 +33,8 @@
     "gitMissing": "未在 PATH 中找到（/diff 与分支显示受限）",
     "rgLabel": "ripgrep",
     "rgMissing": "未在 PATH 中找到（搜索与 @ 文件补全将使用回退遍历）",
+    "browserLabel": "Browser Use",
+    "browserMissing": "未在 PATH 中找到 agent-browser（可选；执行 `npm i -g agent-browser && agent-browser install` 安装）",
     "configLabel": "配置文件",
     "configMissing": "{{file}}（首次启动时自动创建）",
     "configInvalid": "{{file}} YAML 无效",

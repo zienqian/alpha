@@ -42,7 +42,8 @@ export function createPersonalRoutes(options: {
       const body = await jsonBody(request);
       const input = requiredString(body, "input", 65536);
       const requestId = body.requestId === undefined ? undefined : requiredString(body, "requestId", 100);
-      const accepted = await options.service.sendMessage(input, requestId);
+      const voiceMode = body.voiceMode === undefined ? undefined : Boolean(body.voiceMode);
+      const accepted = await options.service.sendMessage(input, requestId, voiceMode ? { voiceMode: true } : undefined);
       return Response.json(accepted, { status: 202 });
     }
 

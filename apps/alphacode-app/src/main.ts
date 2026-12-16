@@ -10,7 +10,7 @@ import { withBundledCommands } from "./cli-command";
 import type { DesktopCommand } from "./commands";
 import { installCliCommand } from "./install-cli";
 import { buildApplicationMenuTemplate } from "./menu";
-import { applicationContentSecurityPolicy, applicationURL, assetPath, databaseArgument, developmentURL, documentPath, externalURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
+import { applicationContentSecurityPolicy, applicationURL, assetPath, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -223,11 +223,14 @@ async function start() {
       return new Response(response.body, { status: response.status, headers });
     } catch { return new Response("Not found", { status: 404 }); }
   });
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    callback(trustedRenderer(contents.getURL()) && permission === "clipboard-sanitized-write");
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const mediaTypes = "mediaTypes" in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : undefined;
+    callback(trustedRenderer(contents.getURL()) && isAllowedRendererPermission(permission, mediaTypes));
   });
-  session.defaultSession.setPermissionCheckHandler((contents, permission) =>
-    Boolean(contents && trustedRenderer(contents.getURL()) && permission === "clipboard-sanitized-write"));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+    const mediaType = details && "mediaType" in details && typeof details.mediaType === "string" ? [details.mediaType] : undefined;
+    return Boolean(contents && trustedRenderer(contents.getURL()) && isAllowedRendererPermission(permission, mediaType));
+  });
   installMenu();
   if (process.platform === "darwin") app.dock?.setIcon(applicationIcon);
   for (;;) {

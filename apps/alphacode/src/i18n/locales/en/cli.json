@@ -33,6 +33,8 @@
     "gitMissing": "Not found in PATH (/diff and branch status limited)",
     "rgLabel": "ripgrep",
     "rgMissing": "Not found in PATH (search and @ mention will use fallback walker)",
+    "browserLabel": "Browser Use",
+    "browserMissing": "agent-browser not found in PATH (optional; install with `npm i -g agent-browser && agent-browser install`)",
     "configLabel": "Config file",
     "configMissing": "{{file}} (will be created on first launch)",
     "configInvalid": "Invalid YAML at {{file}}",

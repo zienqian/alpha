@@ -1,7 +1,7 @@
 import type { AnthropicPromptCacheTtl, GenerateInput, GenerateResult, Json, Message, ToolCall } from '../types';
 import { inputError, parseArguments, responseError, responseFailed } from './shared';
 import type { Protocol } from './shared';
-import type { AnthropicMessageRequest, AnthropicMessageBlock } from './official-types';
+import type { AnthropicMessageRequest, AnthropicMessageBlock, AnthropicToolResultBlock } from './official-types';
 
 function messagesForAnthropic(messages: Message[]): AnthropicMessageRequest['messages'] {
   const result: AnthropicMessageRequest['messages'] = [];
@@ -10,7 +10,15 @@ function messagesForAnthropic(messages: Message[]): AnthropicMessageRequest['mes
     if (message.role === 'developer') return inputError();
     const role = message.role === 'tool' ? 'user' : message.role;
     const blocks: AnthropicMessageBlock[] = message.role === 'tool'
-      ? [{ type: 'tool_result', tool_use_id: message.toolCallId, content: message.content }]
+      ? [{
+        type: 'tool_result',
+        tool_use_id: message.toolCallId,
+        content: typeof message.content === 'string'
+          ? message.content
+          : message.content.map((part): AnthropicToolResultBlock => part.type === 'text'
+            ? { type: 'text', text: part.text }
+            : { type: 'image', source: { type: 'base64', media_type: part.mediaType, data: part.data } }),
+      }]
       : message.role === 'assistant' && message.continuation
         ? message.continuation.content as unknown as AnthropicMessageBlock[]
       : message.role === 'assistant'

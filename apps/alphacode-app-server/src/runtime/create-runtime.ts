@@ -46,7 +46,7 @@ import { generateSessionTitle, titleTimeoutMs } from "./session-title";
 import { modelContext, restoreContext } from "./context-usage";
 import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
-import { createUploadStore, defaultUploadsDirectory, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
+import { createUploadStore, defaultUploadsDirectory, detectImageMagic, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
 import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
@@ -118,6 +118,11 @@ export interface RuntimeTeamOptions {
   readonly extraPlugins?: readonly Plugin<CodingContext<undefined>>[];
 }
 
+export interface RuntimeBrowserOptions {
+  readonly ensureSessionEnv: (sessionId: string) => Promise<Readonly<Record<string, string>>>;
+  readonly notifyCommand: (sessionId: string, command: string) => Promise<void> | void;
+}
+
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 function isOfficialOpenAiBaseUrl(baseURL: string): boolean {
@@ -137,6 +142,7 @@ export async function createRuntime(config: AppConfig, options: {
   uploads?: UploadStore;
   team?: RuntimeTeamOptions;
   schedules?: RuntimeScheduleOptions;
+  browser?: RuntimeBrowserOptions;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -379,6 +385,7 @@ export async function createRuntime(config: AppConfig, options: {
     );
     const builtinSkillNames = Array.from(new Set([
       "plan",
+      "browser-use",
       ...(options.schedules ? ["schedule"] : []),
       ...(memoryEnabledAtStartup ? ["memory"] : []),
       ...(options.team?.builtinSkillNames ?? []),
@@ -498,6 +505,27 @@ export async function createRuntime(config: AppConfig, options: {
         mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
           cwd,
           untrustedServers: loadedMcpConfig.untrustedServers,
+          onImage: async (image, context) => {
+            const bytes = Buffer.from(image.data, "base64");
+            const mediaType = detectImageMagic(bytes);
+            if (!mediaType) return undefined;
+            const ext = mediaType === "image/jpeg" ? "jpg"
+              : mediaType === "image/gif" ? "gif"
+              : mediaType === "image/webp" ? "webp"
+              : "png";
+            const stored = await uploads.save(uploadScope, {
+              name: `${context.serverName}-${context.toolName}.${ext}`,
+              mediaType,
+              bytes,
+            });
+            return {
+              uploadId: stored.id,
+              path: stored.path,
+              mediaType: stored.mediaType,
+              size: stored.size,
+              sha256: stored.sha256,
+            };
+          },
         });
       }
       const interceptors: CommandInterceptor[] = [
@@ -521,11 +549,17 @@ export async function createRuntime(config: AppConfig, options: {
           : []),
         ...(options.team?.commandInterceptor ? [options.team.commandInterceptor] : []),
       ];
-      const commandInterceptor: CommandInterceptor | undefined = interceptors.length > 0
+      const browserCommandEnv = options.browser
+        ? await options.browser.ensureSessionEnv(sessionId).catch(() => undefined)
+        : undefined;
+      const commandInterceptor: CommandInterceptor | undefined = interceptors.length > 0 || options.browser
         ? async (cmdInput, cmdOptions) => {
           for (const intercept of interceptors) {
             const outcome = await intercept(cmdInput, cmdOptions);
             if (outcome) return outcome;
+          }
+          if (options.browser) {
+            void Promise.resolve(options.browser.notifyCommand(sessionId, cmdInput.command)).catch(() => undefined);
           }
           return undefined;
         }
@@ -541,6 +575,7 @@ export async function createRuntime(config: AppConfig, options: {
         skills: loadedSkills.skills,
         ...(mcpSession && mcpSession.tools.length > 0 ? { extraTools: mcpSession.tools } : {}),
         ...(commandInterceptor ? { commandInterceptor } : {}),
+        ...(browserCommandEnv ? { commandEnv: browserCommandEnv } : {}),
         projectInstructions: {
           onSnapshot: snapshot => {
             instructionsSnapshot = snapshot;

@@ -55,7 +55,7 @@ export function validateInput(input: GenerateInput): void {
   }
   for (const message of input.messages) {
     if (!message || !['system', 'developer', 'user', 'assistant', 'tool'].includes(message.role)) inputError();
-    if (message.role === 'user' && Array.isArray(message.content)) {
+    if ((message.role === 'user' || message.role === 'tool') && Array.isArray(message.content)) {
       if (message.content.length === 0) inputError();
       for (const part of message.content) {
         if (!part || typeof part !== 'object') inputError();

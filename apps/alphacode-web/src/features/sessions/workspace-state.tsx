@@ -53,6 +53,10 @@ function useWorkspaceState() {
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [diffSheetOpen, setDiffSheetOpen] = useState(false);
   const [diffSelectedPath, setDiffSelectedPath] = useState<string | null>(null);
+  const [browserSheetOpen, setBrowserSheetOpen] = useState(false);
+  const dismissedBrowserSessions = useRef(new Set<string>());
+  const dismissBrowserAutoOpen = (sessionId: string) => { dismissedBrowserSessions.current.add(sessionId); };
+  const isBrowserAutoOpenDismissed = (sessionId: string) => dismissedBrowserSessions.current.has(sessionId);
   const [exportSessionId, setExportSessionId] = useState<string | undefined>(undefined);
   const [replacements, setReplacements] = useState<Record<string, string>>({});
   const [focusTarget, setFocusTarget] = useState<{ sessionId?: string; count: number }>({ count: 0 });
@@ -81,7 +85,7 @@ function useWorkspaceState() {
   return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating, worktreeCreations,
     creatingIds, setCreatingIds, creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
-    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, exportSessionId, setExportSessionId, replacements, setReplacements,
+    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements,
     focusTarget, setFocusTarget, draftStore, commands };
 }
 
@@ -94,6 +98,9 @@ export function useSharedWorkspace() {
   const state = useContext(WorkspaceStateContext);
   if (!state) throw new Error("WORKSPACE_STATE_REQUIRED");
   return state;
+}
+export function useOptionalSharedWorkspace() {
+  return useContext(WorkspaceStateContext);
 }
 export function useWorkspaceDrafts(id?: string) {
   const { draftStore } = useSharedWorkspace();

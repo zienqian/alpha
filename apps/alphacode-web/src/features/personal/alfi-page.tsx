@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useNavigate } from "react-router";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import * as m from "motion/react-m";
-import { ArrowDown, ArrowUp, CalendarClock, Check, Copy, Plug } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, Check, Copy, Phone, Plug } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { Markdown } from "@/components/markdown";
@@ -13,6 +13,9 @@ import { AlfiAvatar } from "./alfi-avatar";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import { AlfiSchedulesDialog } from "./schedules-dialog";
 import { AlfiMergeRecovery } from "./merge-recovery";
+import { AlfiCallDockedBar, AlfiCallExpandedOverlay } from "./voice/alfi-call-panel";
+import { useAlfiCall } from "./voice/use-alfi-call";
+import { AlfiVoiceSetupDialog } from "./voice/voice-setup-dialog";
 import {
   alfiDocumentURL,
   fetchAlfiState,
@@ -225,13 +228,13 @@ export function AlfiPage() {
     }
   }, [reducedMotion]);
 
-  const submitDraft = useCallback(() => {
-    const text = draft.trim();
+  const dispatchAlfiText = useCallback((rawText: string, options?: { readonly voiceMode?: boolean; readonly clearDraft?: boolean }) => {
+    const text = rawText.trim();
     if (!text || fatalErrorCode) return;
     const requestId = crypto.randomUUID();
     const optimisticId = `user:${requestId}`;
     setActionError(null);
-    setDraft("");
+    if (options?.clearDraft) setDraft("");
     stickToBottomRef.current = true;
     setScrolledUp(false);
     setHasUnreadBelow(false);
@@ -239,15 +242,17 @@ export function AlfiPage() {
       ...prev,
       { id: optimisticId, role: "user", text, createdAt: new Date().toISOString() },
     ]);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    if (options?.clearDraft) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
 
     // Serialize rapid burst POSTs in strict FIFO order so messages never reorder on the server.
     sendChainRef.current = sendChainRef.current.then(async () => {
       try {
-        await sendAlfiMessage(text, requestId);
+        await sendAlfiMessage(text, requestId, options?.voiceMode ? { voiceMode: true } : undefined);
       } catch (error) {
         setOptimisticMessages(prev => prev.filter(item => item.id !== optimisticId));
-        setDraft(prev => prev || text);
+        if (options?.clearDraft) setDraft(prev => prev || text);
         if (error instanceof SessionApiError && error.code === "MODEL_REQUIRED") {
           setFatalErrorCode("MODEL_REQUIRED");
         } else {
@@ -255,12 +260,26 @@ export function AlfiPage() {
         }
       }
     });
-  }, [draft, fatalErrorCode, t]);
+  }, [fatalErrorCode, t]);
+
+  const submitDraft = useCallback(() => {
+    dispatchAlfiText(draft, { clearDraft: true });
+  }, [dispatchAlfiText, draft]);
+
+  const handleVoiceUtterance = useCallback((transcript: string) => {
+    dispatchAlfiText(transcript, { voiceMode: true });
+  }, [dispatchAlfiText]);
+
+  const call = useAlfiCall({
+    view,
+    disabled: Boolean(fatalErrorCode),
+    onSendVoiceText: handleVoiceUtterance,
+  });
 
   // Global "just start typing" focus so users can type immediately without clicking the pill.
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (connectorsOpen || schedulesOpen || fatalErrorCode) return;
+      if (connectorsOpen || schedulesOpen || call.setupOpen || (call.callActive && call.expanded) || fatalErrorCode) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const inEditable = target && (
@@ -276,7 +295,7 @@ export function AlfiPage() {
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [connectorsOpen, schedulesOpen, fatalErrorCode]);
+  }, [connectorsOpen, schedulesOpen, call.setupOpen, call.callActive, call.expanded, fatalErrorCode]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -496,6 +515,8 @@ export function AlfiPage() {
 
       {/* Bottom centered full-pill composer */}
       <div className="relative shrink-0 bg-background px-3.5 pt-1.5 pb-4 sm:px-7 sm:pb-5">
+        <AlfiCallDockedBar call={call} />
+
         {/* Floating jump-to-bottom button anchored dynamically above composer */}
         <AnimatePresence initial={false}>
           {scrolledUp && (
@@ -576,6 +597,34 @@ export function AlfiPage() {
           />
 
           <button
+            type="button"
+            disabled={Boolean(fatalErrorCode)}
+            onClick={() => {
+              if (call.callActive) {
+                call.setExpanded(true);
+              } else {
+                void call.startCall();
+              }
+            }}
+            aria-label={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
+            title={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
+            className={cn(
+              "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96] disabled:opacity-40",
+              call.callActive
+                ? "bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/22 dark:text-emerald-400"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Phone className="size-4" aria-hidden="true" />
+            {call.callActive && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background"
+              />
+            )}
+          </button>
+
+          <button
             type="submit"
             disabled={!canSubmit}
             aria-label={t("workspace:alfiSend")}
@@ -588,6 +637,10 @@ export function AlfiPage() {
           </button>
         </form>
       </div>
+
+      <AlfiCallExpandedOverlay call={call} activeTasks={view?.activeTasks ?? []} />
+
+      <AlfiVoiceSetupDialog call={call} />
 
       <AlfiConnectorsDialog
         open={connectorsOpen}

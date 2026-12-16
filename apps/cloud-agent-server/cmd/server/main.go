@@ -82,6 +82,19 @@ func main() {
 	msgRepo := repository.NewMessageRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
 	eventRepo := repository.NewRunEventRepository(db)
+	queueRepo := repository.NewSessionQueueRepository(db)
+	uploadRepo := repository.NewSessionUploadRepository(db)
+	checkpointRepo := repository.NewFileCheckpointRepository(db)
+	contextCPRepo := repository.NewContextCheckpointRepository(db)
+	artifactRepo := repository.NewSessionArtifactRepository(db)
+	traceRepo := repository.NewTraceRepository(db)
+	userSettingsRepo := repository.NewUserSettingsRepository(db)
+	providerRepo := repository.NewUserProviderRepository(db)
+	governanceRepo := repository.NewGovernanceRepository(db)
+	skillRepo := repository.NewSkillRepository(db)
+	memoryRepo := repository.NewMemoryRepository(db)
+	personalRepo := repository.NewPersonalRepository(db)
+	teamsRepo := repository.NewTeamsRepository(db)
 
 	hub := nodehub.New(log)
 	hub.AttachMetrics(reg)
@@ -93,7 +106,15 @@ func main() {
 	nodeSvc := service.NewNodeService(nodeRepo, pairingRepo, workspaceRepo, hub)
 	hub.AttachService(nodeSvc)
 
+	settingsSvc := service.NewSettingsService(userSettingsRepo, providerRepo, governanceRepo, skillRepo, memoryRepo, brain)
+	personalSvc := service.NewPersonalService(log, personalRepo, workspaceRepo, settingsSvc, brain)
+
 	handsGatewayURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
+	if envGW := os.Getenv("HANDS_GATEWAY_URL"); envGW != "" {
+		handsGatewayURL = envGW
+	}
+	teamsSvc := service.NewTeamsService(log, teamsRepo, workspaceRepo, nodeRepo, hub, settingsSvc, personalSvc, brain, handsGatewayURL)
+
 	sessionSvc := service.NewSessionService(service.SessionServiceDeps{
 		Log:              log,
 		Sessions:         sessionRepo,
@@ -104,13 +125,30 @@ func main() {
 		Agents:           agentRepo,
 		Workspaces:       workspaceRepo,
 		Nodes:            nodeRepo,
+		Queue:            queueRepo,
+		Uploads:          uploadRepo,
+		Checkpoints:      checkpointRepo,
+		ContextCP:        contextCPRepo,
+		Artifacts:        artifactRepo,
+		Traces:           traceRepo,
+		Settings:         settingsSvc,
+		UserSettings:     userSettingsRepo,
 		NodeChecker:      hub,
+		HandsRPC:         hub,
 		Bus:              bus,
 		Brain:            brain,
 		Metrics:          reg,
 		HandsGatewayURL:  handsGatewayURL,
 		DailyTokenBudget: cfg.Limits.DailyTokenBudget,
 	})
+
+	schedCtx, schedCancel := context.WithCancel(context.Background())
+	defer schedCancel()
+	personalSvc.StartScheduler(schedCtx)
+
+	sessionHandler := handler.NewSessionHandler(sessionSvc)
+	parityHandler := handler.NewParityHandler(settingsSvc, personalSvc, teamsSvc)
+	webCompatHandler := handler.NewWebCompatHandler(sessionSvc, nodeSvc, settingsSvc, personalSvc, teamsSvc, eventRepo)
 
 	engine := router.New(
 		cfg,
@@ -123,11 +161,13 @@ func main() {
 			RateLimiter: limiter,
 		},
 		router.Handlers{
-			Health:  handler.NewHealthHandler(db, cfg.App.Name),
-			Auth:    handler.NewAuthHandler(authSvc),
-			Agent:   handler.NewAgentHandler(agentSvc),
-			Node:    handler.NewNodeHandler(nodeSvc),
-			Session: handler.NewSessionHandler(sessionSvc),
+			Health:    handler.NewHealthHandler(db, cfg.App.Name),
+			Auth:      handler.NewAuthHandler(authSvc),
+			Agent:     handler.NewAgentHandler(agentSvc),
+			Node:      handler.NewNodeHandler(nodeSvc),
+			Session:   sessionHandler,
+			Parity:    parityHandler,
+			WebCompat: webCompatHandler,
 		},
 	)
 
@@ -159,6 +199,7 @@ func main() {
 		log.Info("shutdown signal received", slog.String("signal", sig.String()))
 	}
 
+	schedCancel()
 	sessionSvc.Close()
 	hub.CloseAll()
 

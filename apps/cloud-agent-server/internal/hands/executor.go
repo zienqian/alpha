@@ -97,6 +97,11 @@ func (e *Executor) Dispatch(
 		if err = decodeParams(rawParams, &req); err == nil {
 			res, err = e.handleFSEdit(ctx, ws, req)
 		}
+	case handsproto.MethodFSDelete:
+		var req handsproto.FSDeleteRequest
+		if err = decodeParams(rawParams, &req); err == nil {
+			res, err = e.handleFSDelete(ctx, ws, req)
+		}
 	case handsproto.MethodFSList:
 		var req handsproto.FSListRequest
 		if len(rawParams) > 0 {
@@ -114,6 +119,24 @@ func (e *Executor) Dispatch(
 		var req handsproto.ExecRunRequest
 		if err = decodeParams(rawParams, &req); err == nil {
 			res, err = e.handleExecRun(ctx, ws, req, emit)
+		}
+	case handsproto.MethodGitSnapshot:
+		var req handsproto.GitSnapshotRequest
+		if len(rawParams) > 0 {
+			err = decodeParams(rawParams, &req)
+		}
+		if err == nil {
+			res, err = e.handleGitSnapshot(ctx, ws, req)
+		}
+	case handsproto.MethodGitAction:
+		var req handsproto.GitActionRequest
+		if err = decodeParams(rawParams, &req); err == nil {
+			res, err = e.handleGitAction(ctx, ws, req)
+		}
+	case handsproto.MethodGitWorktree:
+		var req handsproto.GitWorktreeRequest
+		if err = decodeParams(rawParams, &req); err == nil {
+			res, err = e.handleGitWorktree(ctx, ws, req)
 		}
 	default:
 		err = &handsproto.RPCError{

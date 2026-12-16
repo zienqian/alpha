@@ -2,15 +2,17 @@ import { Link, useInRouterContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
 import { presentNote, presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "@/i18n/presentation";
-import { AlertTriangle, BookOpen, Bot, Brain, CalendarClock, ChevronRight, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, Search, Terminal, Users, Wrench } from "lucide-react";
+import { AlertTriangle, CalendarClock, ChevronRight, Globe } from "lucide-react";
 import { ChainOfThought } from "@/components/ai-elements/chain-of-thought";
+import { AnimatedIconSwap, AnimatedToolIcon, resolveToolIconKey, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
-import { MorphingSpinner } from "@/components/ui/morphing-spinner";
 import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { SessionMessage } from "@/features/sessions/types";
 import type { ToolEditMatchStrategy, ToolSubagentSummary } from "@/features/sessions/api";
+import { isInteractiveBrowserCommand } from "@/features/sessions/browser-api";
 import { hasActiveTools } from "@/features/sessions/domain/history";
+import { useOptionalSharedWorkspace } from "@/features/sessions/workspace-state";
 
 const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">, "tools:diff.strategy.crlf" | "tools:diff.strategy.line-trimmed" | "tools:diff.strategy.indent-flexible" | "tools:diff.strategy.mixed">> = {
   crlf: "tools:diff.strategy.crlf",
@@ -21,47 +23,6 @@ const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">
 
 function isScheduleCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
   return tool?.name === "run_command" && /^\s*alphacode\s+schedule(?:\s|$)/.test(tool.command ?? "");
-}
-
-function isMemoryCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
-  return tool?.name === "run_command" && /^\s*alphacode\s+memory(?:\s|$)/.test(tool.command ?? "");
-}
-
-function isPlanCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
-  return tool?.name === "run_command" && /^\s*alphacode\s+plan(?:\s|$)/.test(tool.command ?? "");
-}
-
-function isTeamCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
-  return tool?.name === "run_command" && /^\s*alphacode\s+team(?:\s|$)/.test(tool.command ?? "");
-}
-
-function toolIcon(name?: string, subagent?: ToolSubagentSummary, command?: string) {
-  if (name === "delegate_task" || subagent) {
-    return subagent?.profile === "general" ? Bot : Compass;
-  }
-  if (isScheduleCommand({ name, command })) {
-    return CalendarClock;
-  }
-  if (isMemoryCommand({ name, command })) {
-    return Brain;
-  }
-  if (isPlanCommand({ name, command })) {
-    return ListTodo;
-  }
-  if (isTeamCommand({ name, command })) {
-    return Users;
-  }
-  switch (name) {
-    case "read_file": return FileText;
-    case "create_file": return FilePlus2;
-    case "edit_file": return FilePenLine;
-    case "list_files": return FolderOpen;
-    case "search": return Search;
-    case "readSkill": return BookOpen;
-    case "update_plan": return ListTodo;
-    case "run_command": return Terminal;
-    default: return Wrench;
-  }
 }
 
 function formatSubagentDuration(ms: number): string {
@@ -117,11 +78,50 @@ function activityStatus(t: Translate, messages: SessionMessage[]) {
 export function ToolActivity({ messages, active = false }: { messages: SessionMessage[]; active?: boolean }) {
   const { t } = useTranslation();
   const running = active && hasActiveTools(messages);
-  const executing = active && messages.some((message) => message.tool?.status === "running");
+  const awaitingApproval = active && messages.some((message) => message.tool?.status === "awaiting_approval");
+  const activeToolMessage = active
+    ? ([...messages].reverse().find((message) => message.tool?.status === "running")
+      ?? messages.find((message) => message.tool?.status === "queued"))
+    : undefined;
   const failed = messages.some((message) => message.tool?.status === "failed" || message.tool?.status === "outcome_unknown");
+  const allSucceeded = messages.length > 0 && messages.every((message) => message.tool?.status === "succeeded");
+  const toolKinds = Array.from(new Set(messages.map((message) =>
+    resolveToolIconKey(message.tool?.name, message.tool?.subagent, message.tool?.command),
+  )));
+  const activeToolKey = activeToolMessage
+    ? resolveToolIconKey(activeToolMessage.tool?.name, activeToolMessage.tool?.subagent, activeToolMessage.tool?.command)
+    : undefined;
+  const indicatorKey = awaitingApproval
+    ? "approval"
+    : activeToolKey
+      ? `tool:${activeToolKey}`
+      : failed
+        ? "error"
+        : allSucceeded
+          ? "completed"
+          : "steps";
+  const indicatorItems = [
+    ...toolKinds.map((kind) => ({
+      key: `tool:${kind}`,
+      node: <AnimatedToolIcon kind={kind} active={!awaitingApproval && activeToolKey === kind} />,
+    })),
+    { key: "approval", node: <TraceSummaryIcon variant="approval" /> },
+    { key: "completed", node: <TraceSummaryIcon variant="completed" /> },
+    { key: "steps", node: <TraceSummaryIcon variant="steps" /> },
+    { key: "error", node: <TraceSummaryIcon variant="error" /> },
+  ];
   return (
-    <ChainOfThought label={t("tools:steps", { count: messages.length })} description={activityStatus(t, messages)} running={running}
-      status={running ? "running" : failed ? "error" : undefined} indicator={executing ? <MorphingSpinner /> : undefined}>
+    <ChainOfThought
+      label={t("tools:steps", { count: messages.length })}
+      description={activityStatus(t, messages)}
+      running={running && !awaitingApproval}
+      status={running && !awaitingApproval ? "running" : failed ? "error" : undefined}
+      indicator={
+        <TraceIcon>
+          <AnimatedIconSwap activeKey={indicatorKey} items={indicatorItems} />
+        </TraceIcon>
+      }
+    >
       <ul aria-label={t("tools:records")} className="space-y-1">
         {messages.map((message) => <li key={message.id}><ToolMessage message={message} active={active} /></li>)}
       </ul>
@@ -134,12 +134,14 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
   const tool = message.tool;
   const { t } = useTranslation();
   const inRouter = useInRouterContext();
+  const sharedWorkspace = useOptionalSharedWorkspace();
   const running = active && tool?.status === "running";
+  const awaitingApproval = active && tool?.status === "awaiting_approval";
   const failed = tool?.status === "failed" || tool?.status === "outcome_unknown";
   const subagent = tool?.subagent;
   const diff = tool?.diff;
   const hasDiffLines = Boolean(diff && diff.lines.length > 0);
-  const Icon = toolIcon(tool?.name, subagent, tool?.command);
+  const iconKey = resolveToolIconKey(tool?.name, subagent, tool?.command);
   const label = (tool ? presentToolDescription(t, tool) : message.content) || t("tools:call");
   const outputText = tool ? presentToolOutput(t, tool) || message.content : message.content;
   const hasExtraOutput = Boolean(tool?.output && tool.output.includes("\n"));
@@ -155,10 +157,19 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
     ? (subagent ? presentSubagentHeaderStatus(t, subagent, tool.status, running) : presentStatus(t, tool.status))
     : undefined;
   return (
-    <details className="group/tool min-w-0 text-xs">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
+    <details className="tool-details group/tool min-w-0 text-xs">
+      <summary className="tool-summary flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
         <TraceLine className="w-full" status={failed ? "error" : running ? "running" : tool?.status === "queued" ? "pending" : undefined}>
-          <TraceIcon className="h-4 w-5">{running ? <MorphingSpinner className="size-full" /> : <Icon />}</TraceIcon>
+          <TraceIcon>
+            <AnimatedIconSwap
+              activeKey={failed ? "error" : awaitingApproval ? "approval" : "tool"}
+              items={[
+                { key: "tool", node: <AnimatedToolIcon kind={iconKey} active={running} /> },
+                { key: "approval", node: <TraceSummaryIcon variant="approval" /> },
+                { key: "error", node: <TraceSummaryIcon variant="error" /> },
+              ]}
+            />
+          </TraceIcon>
           {profileLabel && (
             <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[0.625rem] font-medium">
               {profileLabel}
@@ -231,6 +242,19 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
                 <CalendarClock className="size-3 text-muted-foreground" aria-hidden="true" />
                 {t("workspace:schedulesOpenModule")}
               </Link>
+            )}
+            {tool.name === "run_command" && isInteractiveBrowserCommand(tool.command) && sharedWorkspace && (
+              <button
+                type="button"
+                onClick={() => {
+                  sharedWorkspace.setDiffSheetOpen(false);
+                  sharedWorkspace.setBrowserSheetOpen(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Globe className="size-3 text-muted-foreground" aria-hidden="true" />
+                {t("sessions:browser.title")}
+              </button>
             )}
           </div>
         )}

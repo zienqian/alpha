@@ -93,9 +93,24 @@ export interface McpServerRuntimeStatus {
   readonly error?: string;
 }
 
+export interface McpToolImage {
+  readonly mediaType: string;
+  readonly data: string;
+  readonly bytes: number;
+}
+
+export interface StoredMcpToolImage {
+  readonly uploadId: string;
+  readonly path?: string;
+  readonly mediaType: string;
+  readonly size: number;
+  readonly sha256?: string;
+}
+
 export interface McpToolCallResult {
   readonly content: string;
   readonly isError: boolean;
+  readonly images?: readonly McpToolImage[];
 }
 
 export interface McpConnectOptions {
@@ -103,6 +118,10 @@ export interface McpConnectOptions {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
+  readonly onImage?: (
+    image: McpToolImage,
+    context: { readonly serverName: string; readonly toolName: string },
+  ) => Promise<StoredMcpToolImage | undefined>;
 }
 
 export interface McpClientHandle {

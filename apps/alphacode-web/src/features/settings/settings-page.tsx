@@ -19,6 +19,7 @@ import { McpSettingsSection } from "./mcp-settings";
 import { PermissionsSettingsSection } from "./permissions-settings";
 import { ProvidersSettingsSection } from "./providers-settings";
 import { SessionCreationRecoverySection } from "./session-creation-recovery";
+import { CloudSettingsSection } from "@/features/cloud/cloud-settings-section";
 
 const selectClass = "h-8 w-full shrink-0 rounded-lg text-base font-medium text-foreground sm:w-40 md:text-xs";
 
@@ -124,6 +125,9 @@ export function SettingsPage() {
         t("settings:providers.defaultModelLabel", { lng }),
         t("settings:providers.addProvider", { lng }),
         t("settings:providers.syncHint", { lng }),
+        t("settings:magpie.title", { lng }),
+        t("settings:magpie.description", { lng }),
+        "Magpie", "quota",
       ] : field === "governance" ? [
         t("settings:governance.sectionTitle", { lng }),
         t("settings:governance.sectionSubtitle", { lng }),
@@ -329,6 +333,8 @@ export function SettingsPage() {
           </div>}
         </div>
       </section>}
+
+      <CloudSettingsSection />
 
       {showProviders && <ProvidersSettingsSection />}
 

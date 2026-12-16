@@ -80,6 +80,7 @@ export const defaultMemorySettings: MemoryGlobalDefaults = Object.freeze({
 
 export interface GlobalDefaults {
   language?: LanguagePreference;
+  onboardingDismissed?: boolean;
   skills?: SkillsSettings;
   permissions?: PermissionsSettings;
   memory?: MemoryGlobalDefaults;
@@ -422,8 +423,12 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory"]);
+  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory", "onboardingDismissed"]);
   const defaults: GlobalDefaults = {};
+  if (root.onboardingDismissed !== undefined) {
+    if (typeof root.onboardingDismissed !== "boolean") invalid(file, "onboardingDismissed");
+    defaults.onboardingDismissed = root.onboardingDismissed;
+  }
   if (root.context !== undefined) {
     const context = object(root.context, file, "context", ["autoCompact"]);
     if (context.autoCompact !== undefined) {
@@ -797,6 +802,16 @@ export async function setDefaultModelConfig(
       doc.setIn(["model", "provider"], providerId);
     } else {
       doc.deleteIn(["model", "provider"]);
+    }
+  });
+}
+
+export async function setOnboardingDismissed(directory: string, dismissed: boolean): Promise<GlobalDefaults> {
+  return mutateGlobalConfig(directory, doc => {
+    if (dismissed) {
+      doc.setIn(["onboardingDismissed"], true);
+    } else {
+      doc.deleteIn(["onboardingDismissed"]);
     }
   });
 }

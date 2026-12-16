@@ -13,6 +13,8 @@ RUN bun install --frozen-lockfile --ignore-scripts
 RUN bun run --cwd packages/provider build \
  && bun run --cwd packages/adk build \
  && bun run --cwd packages/adk-artifact build \
+ && bun run --cwd packages/adk-context build \
+ && bun run --cwd packages/adk-trace build \
  && bun run --cwd packages/coding-agent build \
  && bun run --cwd apps/cloud-brain build
 

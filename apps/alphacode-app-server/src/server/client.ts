@@ -303,6 +303,30 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
       const result = await client.request<{ models: readonly string[] }>("/api/settings/providers/discover", input, AbortSignal.timeout(15000));
       return result.models;
     },
+    async getMagpieStatus() {
+      return client.request("/api/settings/magpie/status", undefined, AbortSignal.timeout(10000));
+    },
+    async startMagpieInstall() {
+      return client.request("/api/settings/magpie/install", {}, AbortSignal.timeout(10000));
+    },
+    async getMagpieInstallStatus() {
+      return client.request("/api/settings/magpie/install/status", undefined, AbortSignal.timeout(10000));
+    },
+    async cancelMagpieInstall() {
+      return client.request("/api/settings/magpie/install/cancel", {}, AbortSignal.timeout(10000));
+    },
+    async startMagpieGateway() {
+      return client.request("/api/settings/magpie/start", {}, AbortSignal.timeout(15000));
+    },
+    async getMagpieOverview() {
+      return client.request("/api/settings/magpie/overview", undefined, AbortSignal.timeout(15000));
+    },
+    async connectMagpie(input = {}) {
+      return client.request("/api/settings/magpie/connect", input, AbortSignal.timeout(15000));
+    },
+    async dismissOnboarding() {
+      return client.request("/api/settings/onboarding/dismiss", {}, AbortSignal.timeout(10000));
+    },
   };
 }
 

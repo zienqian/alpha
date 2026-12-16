@@ -26,7 +26,7 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
   const shell = options.hands
     ? (options.hands.shell ?? null)
     : selectShell({ configured: options.shell });
-  const hands = options.hands ?? createLocalHandsBackend(options.cwd, shell, fileAccess, commandTimeoutMs, options.commandInterceptor);
+  const hands = options.hands ?? createLocalHandsBackend(options.cwd, shell, fileAccess, commandTimeoutMs, options.commandInterceptor, options.commandEnv);
   return Object.freeze({
     artifacts, readContext: options.readContext ?? (artifacts ? request => artifacts.store.read(artifacts.scope, request) : undefined),
     skills,

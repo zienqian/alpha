@@ -19,5 +19,5 @@
     "packages/ui/styles/tokens.css",
     "docs/assets/logo-light.svg"
   ],
-  "changes": "Production React port for AlphaCode. Scoped original tokens, icon glyphs, embedded fonts, dialog/row/detail geometry; original pure presenter and timeline helpers. Alpha telemetry DTOs, Radix primitives, React Virtuoso, session-authorized lazy details, redaction, bounded search/copy and persistence status replace Multica stores/API. No synthesized thinking, cost or git data. See docs/trace-implementation.md for parity and limits."
+  "changes": "Production React port for AlphaCode. Scoped original tokens, icon glyphs, dialog/row/detail geometry; original pure presenter and timeline helpers. Uses native system fonts instead of bundled web fonts. Alpha telemetry DTOs, Radix primitives, React Virtuoso, session-authorized lazy details, redaction, bounded search/copy and persistence status replace Multica stores/API. No synthesized thinking, cost or git data. See docs/trace-implementation.md for parity and limits."
 }

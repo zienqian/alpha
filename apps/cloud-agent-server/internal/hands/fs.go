@@ -213,6 +213,37 @@ func (e *Executor) handleFSEdit(ctx context.Context, ws WorkspaceConfig, req han
 	}, nil
 }
 
+func (e *Executor) handleFSDelete(ctx context.Context, ws WorkspaceConfig, req handsproto.FSDeleteRequest) (*handsproto.FSDeleteResponse, error) {
+	if ws.ReadOnly {
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeReadOnly, Message: "workspace is read-only"}
+	}
+	if err := req.Validate(); err != nil {
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeInvalidArgument, Message: err.Error()}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeCancelled, Message: err.Error()}
+	}
+
+	target, err := ResolvePath(ws.Root, req.Path, true, false)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := os.Lstat(target)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return &handsproto.FSDeleteResponse{Deleted: false}, nil
+		}
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeInternal, Message: statErr.Error()}
+	}
+	if info.IsDir() {
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeInvalidArgument, Message: "refusing to delete directory"}
+	}
+	if err := os.Remove(target); err != nil {
+		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeInternal, Message: err.Error()}
+	}
+	return &handsproto.FSDeleteResponse{Deleted: true}, nil
+}
+
 func (e *Executor) handleFSList(ctx context.Context, ws WorkspaceConfig, req handsproto.FSListRequest) (*handsproto.FSListResponse, error) {
 	if err := req.Validate(); err != nil {
 		return nil, &handsproto.RPCError{Code: handsproto.ErrCodeInvalidArgument, Message: err.Error()}

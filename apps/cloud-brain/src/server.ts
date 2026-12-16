@@ -1,7 +1,21 @@
 import { timingSafeEqual } from 'node:crypto';
+import {
+  consolidateMemoryDream,
+  discoverModels,
+  generateTitle,
+  runAlfiTurn,
+  runTeamEmployeeTurn,
+  runTestMcpServer,
+  type AlfiTurnRequest,
+  type DiscoverModelsRequest,
+  type MemoryDreamRequest,
+  type TeamTurnRequest,
+  type TestMCPRequest,
+  type TitleRequest,
+} from './auxiliary';
 import type { BrainEvent, BrainRunRequest } from './contracts';
 import type { ModelFactory } from './model-factory';
-import { RunExecutor } from './run-executor';
+import { RunExecutor, type ApprovalDecision } from './run-executor';
 
 export interface BrainServerOptions {
   readonly hostname?: string;
@@ -105,14 +119,14 @@ export function startBrainServer(options: BrainServerOptions): BrainServerHandle
 
       const approvalMatch = /^\/internal\/runs\/([^/]+)\/approvals\/([^/]+)$/.exec(path);
       if (req.method === 'POST' && approvalMatch) {
-        const body = (await req.json().catch(() => ({}))) as { allow?: boolean };
+        const body = (await req.json().catch(() => ({}))) as Partial<ApprovalDecision>;
         if (typeof body.allow !== 'boolean') {
           return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'allow boolean is required' } }, 400);
         }
         const resolved = executor.resolveApproval(
           decodeURIComponent(approvalMatch[1]),
           decodeURIComponent(approvalMatch[2]),
-          body.allow,
+          { allow: body.allow, scope: body.scope, rule: body.rule },
         );
         return jsonResponse({ ok: true, resolved }, resolved ? 200 : 404);
       }
@@ -125,6 +139,92 @@ export function startBrainServer(options: BrainServerOptions): BrainServerHandle
         }
         const accepted = await executor.steer(decodeURIComponent(steerMatch[1]), body.input);
         return jsonResponse({ ok: true, accepted });
+      }
+
+      if (req.method === 'POST' && path === '/internal/title') {
+        const body = (await req.json().catch(() => ({}))) as TitleRequest;
+        if (!body.model || !body.input) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'model and input are required' } }, 400);
+        }
+        const title = await generateTitle(options.modelFactory, body);
+        return jsonResponse({ title });
+      }
+
+      if (req.method === 'POST' && path === '/internal/providers/discover') {
+        const body = (await req.json().catch(() => ({}))) as DiscoverModelsRequest;
+        if (!body.baseURL) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'baseURL is required' } }, 400);
+        }
+        const models = await discoverModels(body, options.fetch);
+        return jsonResponse({ models });
+      }
+
+      if (req.method === 'POST' && path === '/internal/mcp/test') {
+        const body = (await req.json().catch(() => ({}))) as TestMCPRequest;
+        if (!body.name || !body.url) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'name and url are required' } }, 400);
+        }
+        try {
+          const status = await runTestMcpServer(body);
+          return jsonResponse({ status });
+        } catch (err) {
+          return jsonResponse({
+            status: {
+              name: body.name,
+              transport: 'http',
+              state: 'error',
+              error: err instanceof Error ? err.message : String(err),
+              tools: [],
+            },
+          });
+        }
+      }
+
+      if (req.method === 'POST' && path === '/internal/alfi/run') {
+        const body = (await req.json().catch(() => ({}))) as AlfiTurnRequest;
+        if (!body.model || !body.input) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'model and input are required' } }, 400);
+        }
+        try {
+          const res = await runAlfiTurn(options.modelFactory, body);
+          return jsonResponse(res);
+        } catch (err) {
+          return jsonResponse({ error: { code: 'ALFI_ERROR', message: err instanceof Error ? err.message : String(err) } }, 500);
+        }
+      }
+
+      if (req.method === 'POST' && path === '/internal/teams/turn') {
+        const body = (await req.json().catch(() => ({}))) as Omit<TeamTurnRequest, 'internalToken'>;
+        if (!body.model || !body.employee || !body.directive) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'model, employee, and directive are required' } }, 400);
+        }
+        try {
+          const res = await runTeamEmployeeTurn(
+            options.modelFactory,
+            {
+              ...body,
+              handsGatewayUrl: body.handsGatewayUrl ?? options.handsGatewayUrl,
+              internalToken: options.internalToken,
+            },
+            options.fetch,
+          );
+          return jsonResponse(res);
+        } catch (err) {
+          return jsonResponse({ error: { code: 'TEAMS_ERROR', message: err instanceof Error ? err.message : String(err) } }, 500);
+        }
+      }
+
+      if (req.method === 'POST' && path === '/internal/memory/dream') {
+        const body = (await req.json().catch(() => ({}))) as MemoryDreamRequest;
+        if (!body.model) {
+          return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'model is required' } }, 400);
+        }
+        try {
+          const topics = await consolidateMemoryDream(options.modelFactory, body);
+          return jsonResponse({ topics });
+        } catch (err) {
+          return jsonResponse({ error: { code: 'DREAM_ERROR', message: err instanceof Error ? err.message : String(err) } }, 500);
+        }
       }
 
       return jsonResponse({ error: { code: 'NOT_FOUND', message: 'route not found' } }, 404);

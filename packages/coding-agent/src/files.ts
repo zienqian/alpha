@@ -1,10 +1,33 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, realpath, open, rename, link, unlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
-import type { FileAccess, FileSnapshot, FileWrite, FileWriteOutcome } from './contracts';
+import type { FileAccess, FileSnapshot, FileWrite, FileWriteOutcome, ImageFileSnapshot, VisionImageMediaType } from './contracts';
 import { checkSignal, codeOf, failure, relativePath } from './internal';
 
+const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+export function detectImageMagic(bytes: Uint8Array): VisionImageMediaType | undefined {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (bytes.length >= 6
+    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+    return 'image/gif';
+  }
+  if (bytes.length >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return 'image/webp';
+  }
+  return undefined;
+}
 const errorCode = (cause: unknown) => (cause as { code?: string })?.code;
 const canonical = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
 const inside = (root: string, path: string) => { const rel = relative(root, path); return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel); };
@@ -73,6 +96,32 @@ export async function readFile(root: string, path: string, signal?: AbortSignal,
     try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw failure('INVALID_UTF8'); }
     const filePath = access === 'host' ? target : relative(root, target);
     return { path: process.platform === 'win32' ? filePath.replaceAll('\\', '/') : filePath, content, revision: hash(bytes) };
+  } finally { await file.close(); }
+}
+
+export async function readImageFile(root: string, path: string, signal?: AbortSignal, maxFile = MAX_IMAGE_FILE_BYTES, access: FileAccess = 'workspace'): Promise<ImageFileSnapshot | undefined> {
+  checkSignal(signal);
+  let target: string;
+  try { target = await resolvePath(root, path, false, false, access); }
+  catch (cause) { if (errorCode(cause) === 'FILE_NOT_FOUND') return undefined; throw cause; }
+  let file;
+  try { file = await open(target, 'r'); } catch (cause) { if (errorCode(cause) === 'ENOENT') return undefined; throw cause; }
+  try {
+    if (!(await file.stat()).isFile()) throw failure('NOT_A_FILE');
+    const data = Buffer.alloc(maxFile + 1); let length = 0;
+    while (length < data.length) { checkSignal(signal); const { bytesRead } = await file.read(data, length, data.length - length, null); if (!bytesRead) break; length += bytesRead; }
+    if (length > maxFile) throw failure('FILE_TOO_LARGE');
+    const bytes = data.subarray(0, length);
+    const mediaType = detectImageMagic(bytes);
+    if (!mediaType) return undefined;
+    const filePath = access === 'host' ? target : relative(root, target);
+    return {
+      path: process.platform === 'win32' ? filePath.replaceAll('\\', '/') : filePath,
+      absolutePath: target,
+      mediaType,
+      size: length,
+      revision: hash(bytes),
+    };
   } finally { await file.close(); }
 }
 

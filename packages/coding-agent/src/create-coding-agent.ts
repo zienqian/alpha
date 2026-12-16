@@ -13,7 +13,7 @@ import { createSkillsPlugin } from './skills/plugin';
 import { buildCodingInstructions } from './instructions';
 
 export async function createCodingAgent<C = undefined>(options: CodingAgentOptions<C>): Promise<Agent<CodingContext<C>>> {
-  const { cwd: directory, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, extraTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
+  const { cwd: directory, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, commandEnv, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, extraTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
   const subagentsEnabled = Boolean(subagents);
   const baseTools = selectedTools ?? [
     ...codingTools,
@@ -49,6 +49,7 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
         hands,
         fileAccess,
         commandTimeoutMs,
+        commandEnv,
         skills,
         projectInstructions: projectInstructions && typeof projectInstructions === 'object'
           ? { ...projectInstructions, onSnapshot: undefined }
@@ -71,7 +72,7 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
       }),
     })
     : undefined;
-  const context = createCodingContext<C>({ cwd, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, artifacts, readContext, policy, approve, onEvent, appContext, skills, initialPlan, subagentRunner, maxResultBytes: core.limits?.maxToolResultBytes } as CodingContextOptions<C>);
+  const context = createCodingContext<C>({ cwd, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, commandEnv, artifacts, readContext, policy, approve, onEvent, appContext, skills, initialPlan, subagentRunner, maxResultBytes: core.limits?.maxToolResultBytes } as CodingContextOptions<C>);
   contextRef.current = context;
   return createAgent<CodingContext<C>>({
     ...core,

@@ -5,12 +5,13 @@ export type JsonObject = { [key: string]: Json };
 export type UserContentPart =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly mediaType: string; readonly data: string };
+export type ToolContentPart = UserContentPart;
 
 export type Message =
   | { role: 'system' | 'developer'; content: string }
   | { role: 'user'; content: string | readonly UserContentPart[] }
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; continuation?: AnthropicContinuation }
-  | { role: 'tool'; toolCallId: string; content: string };
+  | { role: 'tool'; toolCallId: string; content: string | readonly ToolContentPart[] };
 /** Opaque protocol blocks needed to continue an Anthropic tool-use turn. */
 export interface AnthropicContinuation { readonly protocol: 'anthropic-messages'; readonly content: readonly Json[] }
 export interface ToolCall { id: string; name: string; arguments: JsonObject }

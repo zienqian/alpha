@@ -117,6 +117,11 @@ func (h *Hub) AttachMetrics(m *metrics.Registry) {
 	h.metrics = m
 }
 
+// Invoke calls a non-streaming atomic Hands RPC method on a connected node.
+func (h *Hub) Invoke(ctx context.Context, nodeID, workspaceID, method string, params any) (*handsproto.RPCResponsePayload, error) {
+	return h.CallRPC(ctx, nodeID, workspaceID, method, params, nil)
+}
+
 // SetHeartbeatTimeout overrides the liveness timeout (primarily for tests).
 func (h *Hub) SetHeartbeatTimeout(d time.Duration) {
 	if d > 0 {

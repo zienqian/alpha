@@ -13,6 +13,8 @@ export type {
   McpToolAnnotations,
   McpToolDefinition,
   McpServerRuntimeStatus,
+  McpToolImage,
+  StoredMcpToolImage,
   McpToolCallResult,
   McpConnectOptions,
   McpClientHandle,

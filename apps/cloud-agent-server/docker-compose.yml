@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -19,6 +21,8 @@ services:
       context: ../..
       dockerfile: apps/cloud-brain/Dockerfile
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       BRAIN_HOST: 0.0.0.0
       BRAIN_PORT: 8081
@@ -27,6 +31,7 @@ services:
       ADK_PROVIDER_ADAPTER: ${ADK_PROVIDER_ADAPTER:-openai-completions}
       ADK_BASE_URL: ${ADK_BASE_URL:-https://api.openai.com/v1}
       ADK_API_KEY_ENV: ${ADK_API_KEY_ENV:-OPENAI_API_KEY}
+      ADK_AUTH: ${ADK_AUTH:-api_key}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
@@ -53,6 +58,7 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev-insecure-jwt-secret-change-me}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-insecure-internal-token-change-me}
       BRAIN_URL: http://cloud-brain:8081
+      HANDS_GATEWAY_URL: http://cloud-agent-server:8080
       RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-20}
       RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-40}
       DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-0}
