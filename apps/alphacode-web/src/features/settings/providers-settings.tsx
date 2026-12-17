@@ -854,7 +854,7 @@ export function ProvidersSettingsSection() {
               />
               {discoverError && <p role="alert" className="text-xs text-status-danger">{discoverError}</p>}
               {discoveredModels.length > 0 && (
-                <div className="max-h-28 overflow-y-auto rounded-lg border border-border bg-background p-2">
+                <div className="max-h-28 overflow-y-auto overscroll-contain rounded-lg border border-border bg-background p-2">
                   <div className="flex flex-wrap gap-1.5">
                     {discoveredModels.map(id => {
                       const picked = form.defaultModelId === id;
@@ -919,7 +919,7 @@ export function ProvidersSettingsSection() {
           ) : discoverDialogError ? (
             <p role="alert" className="py-4 text-xs text-status-danger">{discoverDialogError}</p>
           ) : (
-            <div className="max-h-64 divide-y divide-separator overflow-y-auto rounded-xl border border-border bg-background">
+            <div className="max-h-64 divide-y divide-separator overflow-y-auto overscroll-contain rounded-xl border border-border bg-background">
               {filteredDiscoverList.map(id => {
                 const alreadyAdded = Boolean(discoverDialogProvider?.models.some(item => item.id === id));
                 return (

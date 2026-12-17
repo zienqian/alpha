@@ -178,9 +178,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Button variant="ghost" size="icon" className="rail-action relative hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:schedulesTitle")} aria-current={schedulesActive ? "page" : undefined} onClick={onOpenSchedules}>
               <CalendarClock aria-hidden="true" />
               {runningScheduleCount > 0 ? (
-                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-sky-500 motion-safe:animate-pulse" />
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-foreground motion-safe:animate-pulse" />
               ) : activeScheduleCount > 0 ? (
-                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500" />
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-status-success" />
               ) : null}
             </Button>
           </TooltipTrigger><TooltipContent side="right">{t("workspace:schedulesTitle")}</TooltipContent></Tooltip>}
@@ -238,7 +238,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <CalendarClock className="size-icon text-(--sidebar-muted)" aria-hidden="true" />
             <span className="truncate">{t("workspace:schedulesTitle")}</span>
             {runningScheduleCount > 0 ? (
-              <LoaderCircle aria-hidden="true" className="ms-auto size-3.5 shrink-0 animate-spin text-sky-600 motion-reduce:animate-none dark:text-sky-400" />
+              <LoaderCircle aria-hidden="true" className="ms-auto size-3.5 shrink-0 text-sidebar-foreground motion-safe:animate-spin" />
             ) : activeScheduleCount > 0 ? (
               <span className="ms-auto rounded-full bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] leading-none font-medium tabular-nums text-(--sidebar-muted) dark:bg-white/[0.08]">
                 {activeScheduleCount}
@@ -290,7 +290,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
               >
                 <span>{t("workspace:teamsTabChannels")}</span>
                 {(teamsState?.openPrCount ?? 0) > 0 && (
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-status-success" />
                 )}
               </button>
             </div>
@@ -322,7 +322,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                           {ch.status === "running" ? (
                             <LoaderCircle aria-hidden="true" className="size-3 shrink-0 text-(--sidebar-muted) motion-safe:animate-spin group-hover/channel:opacity-0" />
                           ) : ch.ghPrNumber ? (
-                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-emerald-600 group-hover/channel:opacity-0 dark:text-emerald-400">
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-status-success group-hover/channel:opacity-0">
                               #{ch.ghPrNumber}
                             </span>
                           ) : null}

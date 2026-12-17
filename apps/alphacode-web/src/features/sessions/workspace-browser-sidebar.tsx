@@ -168,9 +168,9 @@ async function createViewportScreenshotFile(
         const ry = rect.y * scaleY;
         const rw = rect.width * scaleX;
         const rh = rect.height * scaleY;
-        ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+        ctx.fillStyle = "rgba(23, 23, 23, 0.12)";
         ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = "#2563eb";
+        ctx.strokeStyle = "#171717";
         ctx.lineWidth = Math.max(2, Math.round(2 * scaleX));
         ctx.strokeRect(rx, ry, rw, rh);
       }
@@ -179,7 +179,7 @@ async function createViewportScreenshotFile(
       const radius = Math.max(11, Math.round(12 * scaleX));
       ctx.beginPath();
       ctx.arc(badgeX, badgeY, radius, 0, Math.PI * 2);
-      ctx.fillStyle = "#2563eb";
+      ctx.fillStyle = "#171717";
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = "#ffffff";
@@ -908,12 +908,12 @@ export function WorkspaceBrowserSidebar({
                       }}
                       className={cn(
                         "relative size-7 text-muted-foreground hover:text-foreground",
-                        commentMode && "bg-blue-500/12 text-blue-600 hover:bg-blue-500/18 hover:text-blue-600 dark:bg-blue-400/15 dark:text-blue-400",
+                        commentMode && "bg-accent text-foreground hover:bg-accent/80",
                       )}
                     >
                       <MessageSquarePlus className="size-3.5" aria-hidden="true" />
                       {pins.length > 0 && (
-                        <span className="absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-blue-600 px-1 text-[9px] font-semibold leading-none text-white">
+                        <span className="absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none text-primary-foreground">
                           {pins.length}
                         </span>
                       )}
@@ -1109,7 +1109,7 @@ export function WorkspaceBrowserSidebar({
           onKeyUp={handleKeyUp}
           className={cn(
             "relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden overscroll-contain outline-none",
-            frame && preset === "fit" && "bg-white dark:bg-zinc-950",
+            frame && preset === "fit" && "bg-background",
             (!frame || preset !== "fit") && "bg-muted/25",
             frame && preset !== "fit" && "p-5",
           )}
@@ -1117,14 +1117,14 @@ export function WorkspaceBrowserSidebar({
           {/* Slim 2px top progress shimmer while navigating/connecting */}
           {showLoadingBar && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 overflow-hidden bg-muted">
-              <div className="h-full w-1/2 motion-safe:animate-pulse bg-blue-500/80" />
+              <div className="h-full w-1/2 bg-foreground/75 motion-safe:animate-pulse" />
             </div>
           )}
 
           {/* Top-center frosted hint banner when Comment Mode is active */}
           {commentMode && !activePin && (
-            <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border/80 bg-background/92 px-3 py-1 text-xs shadow-sm backdrop-blur-md">
-              <MessageSquarePlus className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border/80 bg-popover/95 px-3 py-1 text-xs shadow-(--shadow-border) backdrop-blur-md">
+              <MessageSquarePlus className="size-3.5 text-foreground" aria-hidden="true" />
               <span className="whitespace-nowrap font-medium text-foreground">
                 {t("sessions:browser.commentActiveBanner")}
               </span>
@@ -1188,8 +1188,8 @@ export function WorkspaceBrowserSidebar({
                         className={cn(
                           "absolute rounded-[4px] border-2 transition-colors",
                           isSelected
-                            ? "border-blue-600 bg-blue-500/12 shadow-[0_0_0_1px_rgba(255,255,255,0.45)]"
-                            : "border-blue-500/75 bg-blue-500/8",
+                            ? "border-foreground bg-foreground/10 ring-1 ring-white/45"
+                            : "border-foreground/70 bg-foreground/5",
                         )}
                       />
                     )}
@@ -1202,8 +1202,8 @@ export function WorkspaceBrowserSidebar({
                       }}
                       style={{ left: `${leftPct}%`, top: `${topPct}%` }}
                       className={cn(
-                        "pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 flex size-6 items-center justify-center rounded-full bg-blue-600 text-[11px] font-semibold text-white shadow-md ring-2 ring-white transition-transform hover:scale-105 dark:ring-zinc-900",
-                        isSelected && "scale-110 bg-blue-700",
+                        "pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 flex size-6 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground shadow-md ring-2 ring-background transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                        isSelected && "scale-110",
                       )}
                     >
                       {index + 1}
@@ -1258,7 +1258,7 @@ export function WorkspaceBrowserSidebar({
                       }
                     }}
                     placeholder={t("sessions:browser.commentPlaceholder")}
-                    className="w-full resize-none rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/65 focus:border-blue-500/60 focus:outline-none"
+                    className="w-full resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/65 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:outline-none"
                   />
 
                   <div className="mt-2 flex items-center justify-between gap-2">

@@ -8,12 +8,20 @@ import { pcm16BytesToFloat32 } from "./wav";
 interface WorkerResponse {
   readonly id?: string;
   readonly ok: boolean;
+  readonly event?: "chunk" | "done";
+  readonly chunkIndex?: number;
   readonly error?: string;
   readonly device?: string;
   readonly sampleRate?: number;
   readonly pcm16Base64?: string;
   readonly inferenceMs?: number;
+  readonly ttfaMs?: number;
   readonly speakers?: readonly string[];
+}
+
+export interface Qwen3AudioChunk {
+  readonly samples: Float32Array;
+  readonly sampleRate: number;
 }
 
 export interface Qwen3CustomTtsHandle {
@@ -25,7 +33,14 @@ export interface Qwen3CustomTtsHandle {
     readonly instruct?: string;
     readonly language?: string;
     readonly signal?: AbortSignal;
-  }): Promise<{ samples: Float32Array; sampleRate: number }>;
+  }): Promise<Qwen3AudioChunk>;
+  synthesizeStream?(options: {
+    readonly text: string;
+    readonly speaker: string;
+    readonly instruct?: string;
+    readonly language?: string;
+    readonly signal?: AbortSignal;
+  }): AsyncIterable<Qwen3AudioChunk>;
   close(): Promise<void>;
 }
 
@@ -54,6 +69,22 @@ function detectQwenLanguage(text: string): string {
   if (/[\u4e00-\u9fff]/.test(text)) return "Chinese";
   if (/[a-zA-Z]/.test(text)) return "English";
   return "Auto";
+}
+
+function makeWorkerError(code: string): Error {
+  const status = code === "QWEN3_INSUFFICIENT_VRAM" || code === "QWEN3_WORKER_CLOSED"
+    ? 503
+    : code === "QWEN3_TTS_TIMEOUT"
+      ? 504
+      : 500;
+  return Object.assign(new Error(code), { status, code });
+}
+
+interface StreamConsumer {
+  push(frame: WorkerResponse): void;
+  fail(error: Error): void;
+  done(): void;
+  resetTimer(): void;
 }
 
 export async function createQwen3CustomTtsHandle(options: {
@@ -92,6 +123,7 @@ export async function createQwen3CustomTtsHandle(options: {
     reject: (reason: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  const streams = new Map<string, StreamConsumer>();
   let stdoutBuffer = "";
   let stderrTail = "";
   let closed = false;
@@ -101,6 +133,27 @@ export async function createQwen3CustomTtsHandle(options: {
       clearTimeout(waiter.timer);
       waiter.reject(reason);
       pending.delete(id);
+    }
+    for (const [id, consumer] of streams.entries()) {
+      consumer.fail(reason);
+      streams.delete(id);
+    }
+  };
+
+  const killHungWorker = (reason: Error) => {
+    closed = true;
+    if (!child.killed) {
+      try { child.kill(); } catch { /* ignore */ }
+    }
+    failAllPending(reason);
+  };
+
+  const writeFrame = (payload: Record<string, unknown>) => {
+    if (closed || child.stdin.destroyed) return;
+    try {
+      child.stdin.write(`${JSON.stringify(payload)}\n`, "utf8");
+    } catch {
+      // Ignore broken pipe; exit handler will fail pending callers.
     }
   };
 
@@ -114,16 +167,32 @@ export async function createQwen3CustomTtsHandle(options: {
       if (!line) continue;
       try {
         const parsed = JSON.parse(line) as WorkerResponse;
-        if (parsed.id) {
-          const waiter = pending.get(parsed.id);
-          if (!waiter) continue;
-          clearTimeout(waiter.timer);
-          pending.delete(parsed.id);
-          if (parsed.ok) {
-            waiter.resolve(parsed);
-          } else {
-            waiter.reject(new Error(parsed.error ?? "QWEN3_TTS_ERROR"));
+        const id = parsed.id;
+        if (!id) continue;
+
+        const streamConsumer = streams.get(id);
+        if (streamConsumer) {
+          streamConsumer.resetTimer();
+          if (!parsed.ok) {
+            streams.delete(id);
+            streamConsumer.fail(makeWorkerError(parsed.error ?? "QWEN3_TTS_ERROR"));
+          } else if (parsed.event === "chunk") {
+            streamConsumer.push(parsed);
+          } else if (parsed.event === "done") {
+            streams.delete(id);
+            streamConsumer.done();
           }
+          continue;
+        }
+
+        const waiter = pending.get(id);
+        if (!waiter) continue;
+        clearTimeout(waiter.timer);
+        pending.delete(id);
+        if (parsed.ok) {
+          waiter.resolve(parsed);
+        } else {
+          waiter.reject(makeWorkerError(parsed.error ?? "QWEN3_TTS_ERROR"));
         }
       } catch {
         // Ignore non-JSON noise on stdout.
@@ -143,11 +212,16 @@ export async function createQwen3CustomTtsHandle(options: {
 
   child.on("exit", code => {
     closed = true;
-    failAllPending(new Error(`QWEN3_WORKER_EXITED_${code ?? "unknown"}${stderrTail ? `: ${stderrTail.slice(-240)}` : ""}`));
+    failAllPending(makeWorkerError(`QWEN3_WORKER_EXITED_${code ?? "unknown"}${stderrTail ? `: ${stderrTail.slice(-240)}` : ""}`));
   });
 
+  function sendCancel(targetId: string) {
+    if (closed) return;
+    writeFrame({ cmd: "cancel", id: `cancel-${randomUUID()}`, targetId });
+  }
+
   function sendRpc(payload: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<WorkerResponse> {
-    if (closed) return Promise.reject(new Error("QWEN3_WORKER_CLOSED"));
+    if (closed) return Promise.reject(makeWorkerError("QWEN3_WORKER_CLOSED"));
     if (signal?.aborted) {
       return Promise.reject(Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" }));
     }
@@ -155,7 +229,9 @@ export async function createQwen3CustomTtsHandle(options: {
     return new Promise<WorkerResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error("QWEN3_TTS_TIMEOUT"));
+        const timeoutErr = makeWorkerError("QWEN3_TTS_TIMEOUT");
+        killHungWorker(timeoutErr);
+        reject(timeoutErr);
       }, timeoutMs);
       timer.unref?.();
 
@@ -163,6 +239,7 @@ export async function createQwen3CustomTtsHandle(options: {
         if (pending.has(id)) {
           clearTimeout(timer);
           pending.delete(id);
+          sendCancel(id);
           reject(Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" }));
         }
       };
@@ -180,7 +257,7 @@ export async function createQwen3CustomTtsHandle(options: {
         },
       });
 
-      child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`, "utf8");
+      writeFrame({ ...payload, id });
     });
   }
 
@@ -188,11 +265,13 @@ export async function createQwen3CustomTtsHandle(options: {
   try {
     initRes = await sendRpc({ cmd: "init", modelDir: options.modelDir }, 120_000);
   } catch (error) {
-    child.kill();
+    if (!child.killed) {
+      try { child.kill(); } catch { /* ignore */ }
+    }
     throw error;
   }
 
-  const device = initRes.device ?? "cpu";
+  const device = initRes.device ?? "cuda:0";
   let sampleRate = initRes.sampleRate ?? 24000;
 
   return {
@@ -210,7 +289,7 @@ export async function createQwen3CustomTtsHandle(options: {
           instruct: req.instruct ?? "",
           language: req.language ?? detectQwenLanguage(req.text),
         },
-        60_000,
+        25_000,
         req.signal,
       );
       sampleRate = res.sampleRate ?? sampleRate;
@@ -224,6 +303,100 @@ export async function createQwen3CustomTtsHandle(options: {
       };
     },
 
+    async *synthesizeStream(req): AsyncIterable<Qwen3AudioChunk> {
+      if (closed) throw makeWorkerError("QWEN3_WORKER_CLOSED");
+      if (req.signal?.aborted) {
+        throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+      }
+
+      const id = randomUUID();
+      const buffer: WorkerResponse[] = [];
+      let finished = false;
+      let streamError: Error | null = null;
+      let notify: (() => void) | null = null;
+
+      const wake = () => {
+        const fn = notify;
+        notify = null;
+        fn?.();
+      };
+
+      const chunkTimeoutMs = 20_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const resetTimer = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          streams.delete(id);
+          const timeoutErr = makeWorkerError("QWEN3_TTS_TIMEOUT");
+          killHungWorker(timeoutErr);
+        }, chunkTimeoutMs);
+        timer.unref?.();
+      };
+      resetTimer();
+
+      const onAbort = () => {
+        if (streams.delete(id)) {
+          sendCancel(id);
+        }
+        streamError = Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+        finished = true;
+        wake();
+      };
+      req.signal?.addEventListener("abort", onAbort, { once: true });
+
+      streams.set(id, {
+        resetTimer,
+        push(frame) {
+          buffer.push(frame);
+          wake();
+        },
+        fail(error) {
+          streamError = error;
+          finished = true;
+          wake();
+        },
+        done() {
+          finished = true;
+          wake();
+        },
+      });
+
+      writeFrame({
+        cmd: "synthesize_stream",
+        id,
+        text: req.text,
+        speaker: req.speaker,
+        instruct: req.instruct ?? "",
+        language: req.language ?? detectQwenLanguage(req.text),
+      });
+
+      try {
+        for (;;) {
+          while (buffer.length > 0) {
+            const frame = buffer.shift();
+            if (!frame?.pcm16Base64) continue;
+            sampleRate = frame.sampleRate ?? sampleRate;
+            const bytes = new Uint8Array(Buffer.from(frame.pcm16Base64, "base64"));
+            const samples = pcm16BytesToFloat32(bytes);
+            if (samples.length > 0) {
+              yield { samples, sampleRate };
+            }
+          }
+          if (streamError) throw streamError;
+          if (finished) break;
+          await new Promise<void>(resolve => {
+            notify = resolve;
+          });
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+        req.signal?.removeEventListener("abort", onAbort);
+        if (streams.delete(id)) {
+          sendCancel(id);
+        }
+      }
+    },
+
     async close() {
       if (closed) return;
       try {
@@ -233,8 +406,10 @@ export async function createQwen3CustomTtsHandle(options: {
         ]);
       } finally {
         closed = true;
-        if (!child.killed) child.kill();
-        failAllPending(new Error("QWEN3_WORKER_CLOSED"));
+        if (!child.killed) {
+          try { child.kill(); } catch { /* ignore */ }
+        }
+        failAllPending(makeWorkerError("QWEN3_WORKER_CLOSED"));
       }
     },
   };

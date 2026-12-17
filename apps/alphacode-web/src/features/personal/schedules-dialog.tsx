@@ -83,15 +83,15 @@ export function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
 
   if (item.running) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
-        <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[0.6875rem] font-medium text-foreground">
+        <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
         {t("workspace:alfiScheduleStatusRunning")}
       </span>
     );
   }
   if (!item.valid) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-[11px] font-medium text-destructive">
+      <span className="inline-flex items-center gap-1 rounded-full border border-status-danger-border bg-status-danger-bg px-2 py-0.5 text-[0.6875rem] font-medium text-status-danger">
         <AlertCircle className="size-3" aria-hidden="true" />
         {t("workspace:alfiScheduleStatusInvalid")}
       </span>
@@ -99,7 +99,7 @@ export function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
   }
   if (!item.enabled) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
         <PauseCircle className="size-3" aria-hidden="true" />
         {t("workspace:alfiScheduleStatusPaused")}
       </span>
@@ -107,7 +107,7 @@ export function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
   }
   if (item.lastRunStatus === "failed") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-[11px] font-medium text-destructive">
+      <span className="inline-flex items-center gap-1 rounded-full border border-status-danger-border bg-status-danger-bg px-2 py-0.5 text-[0.6875rem] font-medium text-status-danger">
         <AlertCircle className="size-3" aria-hidden="true" />
         {t("workspace:alfiScheduleStatusFailed")}
       </span>
@@ -115,14 +115,14 @@ export function ScheduleStatusBadge({ item }: { item: PersonalScheduleView }) {
   }
   if (item.lastRunStatus === "noop") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-status-success-border bg-status-success-bg px-2 py-0.5 text-[0.6875rem] font-medium text-status-success">
         <CheckCircle2 className="size-3" aria-hidden="true" />
         {t("workspace:alfiScheduleStatusNoop")}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+    <span className="inline-flex items-center gap-1 rounded-full border border-status-success-border bg-status-success-bg px-2 py-0.5 text-[0.6875rem] font-medium text-status-success">
       <CheckCircle2 className="size-3" aria-hidden="true" />
       {t("workspace:alfiScheduleStatusActive")}
     </span>

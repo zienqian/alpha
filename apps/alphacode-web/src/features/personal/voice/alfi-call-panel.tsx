@@ -43,9 +43,14 @@ function CallTimer({ active, className }: { readonly active: boolean; readonly c
   return <span className={className}>{formatDuration(elapsedSeconds)}</span>;
 }
 
-function usePhaseLabel(phase: AlfiCallPhase, muted: boolean): string {
+function usePhaseLabel(
+  phase: AlfiCallPhase,
+  muted: boolean,
+  activityHint?: string,
+  hasStreamingText?: boolean,
+): string {
   const { t } = useTranslation();
-  if (muted && phase !== "speaking" && phase !== "thinking") {
+  if (muted && phase !== "speaking" && phase !== "responding" && phase !== "thinking") {
     return t("workspace:alfiVoiceStatusMuted");
   }
   switch (phase) {
@@ -53,7 +58,8 @@ function usePhaseLabel(phase: AlfiCallPhase, muted: boolean): string {
     case "calibrating": return t("workspace:alfiVoiceStatusCalibrating");
     case "user_speaking": return t("workspace:alfiVoiceStatusUserSpeaking");
     case "transcribing": return t("workspace:alfiVoiceStatusTranscribing");
-    case "thinking": return t("workspace:alfiVoiceStatusThinking");
+    case "responding": return hasStreamingText ? t("workspace:alfiVoiceStatusSpeaking") : t("workspace:alfiVoiceStatusResponding");
+    case "thinking": return activityHint || t("workspace:alfiVoiceStatusThinking");
     case "speaking": return t("workspace:alfiVoiceStatusSpeaking");
     default: return t("workspace:alfiVoiceStatusListening");
   }
@@ -68,12 +74,14 @@ export function AlfiCallExpandedOverlay({
 }) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
-  const phaseLabel = usePhaseLabel(call.phase, call.muted);
+  const hasStreamingText = Boolean(call.streamingSubtitle);
+  const phaseLabel = usePhaseLabel(call.phase, call.muted, call.activityHint, hasStreamingText);
   const activeTtsModel = call.voiceState?.models?.find(m => m.id === call.voiceState?.settings?.ttsModelId);
   const runningTasks = activeTasks.filter(task => task.status === "running" || task.status === "queued");
   const isSpeaking = call.phase === "speaking";
+  const isResponding = call.phase === "responding";
   const isUserSpeaking = call.phase === "user_speaking";
-  const canInterrupt = call.phase === "speaking" || call.phase === "thinking";
+  const canInterrupt = isSpeaking || isResponding || call.phase === "thinking";
 
   const innerRingRef = useRef<HTMLSpanElement>(null);
   const outerRingRef = useRef<HTMLSpanElement>(null);
@@ -107,105 +115,125 @@ export function AlfiCallExpandedOverlay({
           transition={{ duration: 0.16, ease: "easeOut" }}
           className="absolute inset-0 z-30 flex flex-col justify-between bg-background px-5 py-4 sm:px-8 sm:py-6"
         >
-          {/* Top call bar */}
-          <div className="mx-auto flex w-full max-w-[680px] items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex size-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
-                <span className="relative inline-flex size-2.5 rounded-full bg-emerald-500" />
+          {/* Top call bar — clean & unobtrusive */}
+          <div className="mx-auto flex w-full max-w-[720px] items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5 text-xs">
+              <span className="relative flex size-2 shrink-0">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-status-success opacity-60 motion-safe:animate-ping" />
+                <span className="relative inline-flex size-2 rounded-full bg-status-success" />
               </span>
-              <CallTimer active={call.callActive} className="text-xs font-medium text-foreground tabular-nums" />
-              {activeTtsModel && (
-                <span className="hidden rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground sm:inline-flex">
-                  {activeTtsModel.name} · {t("workspace:alfiVoiceLocalTag")}
+              <CallTimer active={call.callActive} className="font-medium text-foreground tabular-nums" />
+              {call.warmingUp ? (
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span aria-hidden="true">·</span>
+                  <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
+                  <span>{t("workspace:alfiVoiceWarmingUp")}</span>
                 </span>
-              )}
+              ) : activeTtsModel ? (
+                <span className="hidden truncate text-muted-foreground sm:inline">
+                  · {t("workspace:alfiVoiceLocalTag")}
+                </span>
+              ) : null}
             </div>
 
             <button
               type="button"
               onClick={() => call.setExpanded(false)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Minimize2 className="size-3.5" aria-hidden="true" />
-              {t("workspace:alfiVoiceCollapseToChat")}
+              <span>{t("workspace:alfiVoiceCollapseToChat")}</span>
             </button>
           </div>
 
-          {/* Center voice orb + live captions */}
-          <div className="mx-auto flex w-full max-w-[560px] flex-1 flex-col items-center justify-center gap-6 py-4 text-center">
-            <div className="relative flex size-44 items-center justify-center">
+          {/* Center voice orb + clean open typography */}
+          <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col items-center justify-center gap-7 py-6 text-center">
+            <div className="relative flex size-48 items-center justify-center">
               <span
                 ref={outerRingRef}
                 aria-hidden="true"
                 className={cn(
-                  "pointer-events-none absolute inset-4 rounded-full transition-[transform,background-color] duration-100 ease-out will-change-transform",
+                  "pointer-events-none absolute inset-2 rounded-full blur-xl transition-[transform,background-color] duration-120 ease-out will-change-transform",
                   isSpeaking
-                    ? "bg-[#0099f7]/12"
-                    : isUserSpeaking
-                      ? "bg-emerald-500/14"
-                      : "bg-muted/70",
+                    ? "bg-foreground/12"
+                    : isResponding
+                      ? "bg-foreground/9 motion-safe:animate-pulse"
+                      : isUserSpeaking
+                        ? "bg-status-success/18"
+                        : "bg-foreground/[0.045]",
                 )}
               />
               <span
                 ref={innerRingRef}
                 aria-hidden="true"
                 className={cn(
-                  "pointer-events-none absolute inset-8 rounded-full transition-[transform,background-color] duration-75 ease-out will-change-transform",
+                  "pointer-events-none absolute inset-7 rounded-full border transition-[transform,background-color,border-color] duration-75 ease-out will-change-transform",
                   isSpeaking
-                    ? "bg-[#0099f7]/20"
-                    : isUserSpeaking
-                      ? "bg-emerald-500/22"
-                      : "bg-muted",
+                    ? "border-foreground/15 bg-foreground/[0.08]"
+                    : isResponding
+                      ? "border-foreground/12 bg-foreground/[0.06] motion-safe:animate-pulse"
+                      : isUserSpeaking
+                        ? "border-status-success/30 bg-status-success/12"
+                        : "border-border/80 bg-muted/45",
                 )}
               />
-              <div className="relative flex size-24 items-center justify-center rounded-full border border-border/60 bg-background shadow-sm">
+              <div className="relative flex size-24 items-center justify-center rounded-full border border-border bg-card shadow-[0_8px_28px_-8px_oklch(0_0_0/0.18)] dark:shadow-[0_8px_32px_-8px_oklch(0_0_0/0.55)]">
                 <AlfiAvatar
-                  active={isSpeaking || call.phase === "thinking" || call.phase === "transcribing"}
+                  active={isSpeaking || isResponding || call.phase === "thinking" || call.phase === "transcribing"}
                   className="h-[52px] w-[58px]"
                 />
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 rounded-full bg-muted/75 px-3.5 py-1 text-xs font-medium text-foreground">
-                {(call.phase === "thinking" || call.phase === "transcribing" || call.phase === "connecting" || call.phase === "calibrating") && (
-                  <LoaderCircle className="size-3.5 animate-spin text-[#0099f7]" aria-hidden="true" />
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center justify-center gap-2 text-[0.9375rem] font-medium tracking-[-0.015em] text-foreground">
+                {(call.phase === "transcribing" || call.phase === "connecting" || call.phase === "calibrating") && (
+                  <LoaderCircle className="size-4 text-muted-foreground motion-safe:animate-spin" aria-hidden="true" />
                 )}
                 <span>{phaseLabel}</span>
               </div>
 
-              <div className="min-h-[48px] max-w-[460px] px-2">
+              <div className="min-h-[44px] max-w-[420px] px-2">
                 {call.liveSubtitle ? (
-                  <p className="text-[15px] leading-relaxed font-medium text-foreground">
+                  <p className="text-[15px] leading-relaxed font-normal text-foreground">
                     {call.liveSubtitle}
+                  </p>
+                ) : call.streamingSubtitle ? (
+                  <p className="text-[15px] leading-relaxed font-normal text-foreground/85">
+                    {call.streamingSubtitle}
                   </p>
                 ) : call.lastUserTranscript ? (
                   <p className="text-sm leading-relaxed text-muted-foreground">
                     “{call.lastUserTranscript}”
                   </p>
                 ) : (
-                  <p className="text-xs leading-relaxed text-muted-foreground">
+                  <p className="text-xs leading-[1.6] text-muted-foreground">
                     {t("workspace:alfiVoiceCallHint")}
                   </p>
                 )}
               </div>
 
               {call.callError && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-status-danger">
                   {call.callError}
                 </p>
               )}
             </div>
 
-            {runningTasks.length > 0 && (
+            {(call.slowBrainGoal || runningTasks.length > 0) && (
               <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {call.slowBrainGoal && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/55 px-3 py-1 text-xs text-foreground/85">
+                    <span className="size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" aria-hidden="true" />
+                    <span className="max-w-[240px] truncate">{call.activityHint || call.slowBrainGoal}</span>
+                  </span>
+                )}
                 {runningTasks.slice(0, 3).map(task => (
                   <span
                     key={task.id}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-3 py-1 text-[11.5px] text-muted-foreground"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs text-muted-foreground"
                   >
-                    <Sparkles className="size-3 text-[#0099f7]" aria-hidden="true" />
+                    <Sparkles className="size-3 text-foreground/75" aria-hidden="true" />
                     <span className="max-w-[200px] truncate">{task.title}</span>
                   </span>
                 ))}
@@ -213,55 +241,69 @@ export function AlfiCallExpandedOverlay({
             )}
           </div>
 
-          {/* Bottom circular call controls */}
-          <div className="mx-auto flex w-full max-w-[420px] items-center justify-center gap-4 pb-1">
-            <button
-              type="button"
-              onClick={call.toggleMute}
-              aria-label={call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
-              title={call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
-              className={cn(
-                "inline-flex size-12 items-center justify-center rounded-full border transition-[background-color,color,transform] duration-150 enabled:active:scale-[0.95]",
-                call.muted
-                  ? "border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                  : "border-border/80 bg-background text-foreground hover:bg-muted",
-              )}
-            >
-              {call.muted ? <MicOff className="size-5" aria-hidden="true" /> : <Mic className="size-5" aria-hidden="true" />}
-            </button>
+          {/* Bottom labeled circular call controls */}
+          <div className="mx-auto flex w-full max-w-[420px] items-start justify-center gap-6 pb-2">
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={call.toggleMute}
+                aria-label={call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
+                className={cn(
+                  "inline-flex size-12 items-center justify-center rounded-full border transition-[background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.95]",
+                  call.muted
+                    ? "border-status-warning-border bg-status-warning-bg text-status-warning"
+                    : "border-border bg-card text-foreground hover:bg-accent",
+                )}
+              >
+                {call.muted ? <MicOff className="size-5" aria-hidden="true" /> : <Mic className="size-5" aria-hidden="true" />}
+              </button>
+              <span className="text-[0.6875rem] text-muted-foreground">
+                {call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
+              </span>
+            </div>
 
-            <button
-              type="button"
-              onClick={call.interruptAlfi}
-              disabled={!canInterrupt}
-              aria-label={t("workspace:alfiVoiceInterrupt")}
-              title={t("workspace:alfiVoiceInterrupt")}
-              className={cn(
-                "inline-flex size-12 items-center justify-center rounded-full border border-border/80 bg-background text-foreground transition-[background-color,color,opacity,transform] duration-150 enabled:hover:bg-muted enabled:active:scale-[0.95] disabled:opacity-35",
-              )}
-            >
-              <Hand className="size-5" aria-hidden="true" />
-            </button>
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={call.interruptAlfi}
+                disabled={!canInterrupt}
+                aria-label={t("workspace:alfiVoiceInterrupt")}
+                className="inline-flex size-12 items-center justify-center rounded-full border border-border bg-card text-foreground transition-[background-color,color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:hover:bg-accent enabled:active:scale-[0.95] disabled:opacity-35"
+              >
+                <Hand className="size-5" aria-hidden="true" />
+              </button>
+              <span className={cn("text-[0.6875rem] text-muted-foreground", !canInterrupt && "opacity-45")}>
+                {t("workspace:alfiVoiceActionInterrupt")}
+              </span>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => call.setSetupOpen(true)}
-              aria-label={t("workspace:alfiVoiceSettings")}
-              title={t("workspace:alfiVoiceSettings")}
-              className="inline-flex size-12 items-center justify-center rounded-full border border-border/80 bg-background text-foreground transition-[background-color,transform] duration-150 hover:bg-muted active:scale-[0.95]"
-            >
-              <SlidersHorizontal className="size-5" aria-hidden="true" />
-            </button>
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={() => call.setSetupOpen(true)}
+                aria-label={t("workspace:alfiVoiceSettings")}
+                className="inline-flex size-12 items-center justify-center rounded-full border border-border bg-card text-foreground transition-[background-color,transform] duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.95]"
+              >
+                <SlidersHorizontal className="size-5" aria-hidden="true" />
+              </button>
+              <span className="text-[0.6875rem] text-muted-foreground">
+                {t("workspace:alfiVoiceActionSettings")}
+              </span>
+            </div>
 
-            <button
-              type="button"
-              onClick={call.endCall}
-              aria-label={t("workspace:alfiVoiceHangUp")}
-              title={t("workspace:alfiVoiceHangUp")}
-              className="inline-flex size-12 items-center justify-center rounded-full bg-rose-500 text-white shadow-sm transition-[background-color,transform] duration-150 hover:bg-rose-600 active:scale-[0.95]"
-            >
-              <PhoneOff className="size-5" aria-hidden="true" />
-            </button>
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={call.endCall}
+                aria-label={t("workspace:alfiVoiceHangUp")}
+                className="inline-flex size-12 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-xs transition-[background-color,transform] duration-150 hover:bg-destructive/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.95]"
+              >
+                <PhoneOff className="size-5" aria-hidden="true" />
+              </button>
+              <span className="text-[0.6875rem] text-muted-foreground">
+                {t("workspace:alfiVoiceActionHangUp")}
+              </span>
+            </div>
           </div>
         </m.div>
       )}
@@ -273,8 +315,8 @@ const MINI_BAR_MULTIPLIERS = [0.55, 1, 0.7] as const;
 
 export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController }) {
   const { t } = useTranslation();
-  const phaseLabel = usePhaseLabel(call.phase, call.muted);
-  const canInterrupt = call.phase === "speaking" || call.phase === "thinking";
+  const phaseLabel = usePhaseLabel(call.phase, call.muted, call.activityHint, Boolean(call.streamingSubtitle));
+  const canInterrupt = call.phase === "speaking" || call.phase === "responding" || call.phase === "thinking";
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const phaseRef = useRef(call.phase);
   phaseRef.current = call.phase;
@@ -301,16 +343,16 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 6, scale: 0.98, transition: exitTransition }}
           transition={{ duration: 0.16, ease: "easeOut" }}
-          className="mx-auto mb-2.5 flex w-full max-w-[620px] items-center justify-between gap-2.5 rounded-full border border-[#0099f7]/30 bg-background ps-3.5 pe-2 py-1.5 shadow-sm"
+          className="mx-auto mb-2.5 flex w-full max-w-[620px] items-center justify-between gap-2.5 rounded-full border border-border bg-popover ps-3.5 pe-2 py-1.5 shadow-(--shadow-border)"
         >
           <button
             type="button"
             onClick={() => call.setExpanded(true)}
-            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <span className="relative flex size-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+              <span className="absolute inline-flex h-full w-full rounded-full bg-status-success opacity-65 motion-safe:animate-ping" />
+              <span className="relative inline-flex size-2 rounded-full bg-status-success" />
             </span>
 
             {/* Live mini voice level bars */}
@@ -321,14 +363,14 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
                   ref={node => { barRefs.current[idx] = node; }}
                   className={cn(
                     "h-1 w-[2.5px] rounded-full transition-[height] duration-75",
-                    call.phase === "speaking" ? "bg-[#0099f7]" : "bg-emerald-500",
+                    call.phase === "speaking" || call.phase === "responding" ? "bg-foreground" : "bg-status-success",
                   )}
                 />
               ))}
             </span>
 
             <span className="truncate text-xs font-medium text-foreground">{phaseLabel}</span>
-            <CallTimer active={call.callActive} className="shrink-0 text-[11px] text-muted-foreground tabular-nums" />
+            <CallTimer active={call.callActive} className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums" />
           </button>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -338,10 +380,10 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
               aria-label={call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
               title={call.muted ? t("workspace:alfiVoiceUnmute") : t("workspace:alfiVoiceMute")}
               className={cn(
-                "inline-flex size-7 items-center justify-center rounded-full transition-colors",
+                "inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
                 call.muted
-                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  ? "bg-status-warning-bg text-status-warning"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               {call.muted ? <MicOff className="size-3.5" aria-hidden="true" /> : <Mic className="size-3.5" aria-hidden="true" />}
@@ -353,7 +395,7 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
                 onClick={call.interruptAlfi}
                 aria-label={t("workspace:alfiVoiceInterrupt")}
                 title={t("workspace:alfiVoiceInterrupt")}
-                className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
               >
                 <Hand className="size-3.5" aria-hidden="true" />
               </button>
@@ -364,7 +406,7 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
               onClick={() => call.setExpanded(true)}
               aria-label={t("workspace:alfiVoiceExpand")}
               title={t("workspace:alfiVoiceExpand")}
-              className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
             >
               <Maximize2 className="size-3.5" aria-hidden="true" />
             </button>
@@ -374,7 +416,7 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
               onClick={call.endCall}
               aria-label={t("workspace:alfiVoiceHangUp")}
               title={t("workspace:alfiVoiceHangUp")}
-              className="inline-flex size-7 items-center justify-center rounded-full bg-rose-500 text-white transition-colors hover:bg-rose-600"
+              className="inline-flex size-7 items-center justify-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
             >
               <PhoneOff className="size-3.5" aria-hidden="true" />
             </button>

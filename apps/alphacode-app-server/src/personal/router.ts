@@ -31,6 +31,7 @@ import { executeScheduleCli } from "../schedule-cli";
 import { createVirtualCliTools, formatBuiltinSkillCatalog } from "../virtual-cli-agent";
 import type { AlfiMessage, AlfiStateView, PersonalConnectorView, PersonalPendingConfirm } from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
+import { streamFastBrainTurn } from "./fast-brain";
 import { createPersonalOrchestrator, type PersonalOrchestrator } from "./orchestrator";
 import { createPersonalScheduler, type PersonalScheduler } from "./scheduler";
 import { createPersonalStore, type PersonalStore } from "./store";
@@ -226,7 +227,7 @@ async function buildModel(
   credential: string | undefined,
   configDir: string,
   override?: CreateProviderOptions,
-): Promise<{ model: LanguageModel; fingerprint: string }> {
+): Promise<{ model: LanguageModel; adapter: ProviderAdapterKind; fingerprint: string }> {
   const providerOptions: CreateProviderOptions = override ?? {
     getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name],
   };
@@ -256,6 +257,7 @@ async function buildModel(
       );
       return {
         model,
+        adapter: custom.adapter,
         fingerprint: `${custom.adapter}|${custom.baseURL}|${config.modelId}|${config.providerId}|${"value" in apiKey ? "stored" : custom.authKind}`,
       };
     }
@@ -266,9 +268,15 @@ async function buildModel(
   const model = buildModelWithAdapter(config.modelId, adapter, config.baseURL, apiKey, config.maxOutputTokens, providerOptions);
   return {
     model,
+    adapter,
     fingerprint: `${adapter}|${config.baseURL}|${config.modelId}|${config.noAuth ? "none" : config.apiKeyEnv}`,
   };
 }
+
+export type FastVoiceTurnEvent =
+  | { readonly type: "text-delta"; readonly text: string }
+  | { readonly type: "handoff"; readonly goal: string }
+  | { readonly type: "done"; readonly messageId: string; readonly text: string; readonly handedOff: boolean };
 
 export interface PersonalService {
   readonly store: PersonalStore;
@@ -278,6 +286,10 @@ export interface PersonalService {
   getState(): Promise<AlfiStateView>;
   peekState(): AlfiStateView;
   sendMessage(input: string, requestId?: string, opts?: { readonly voiceMode?: boolean }): Promise<{ requestId: string; status: "accepted" }>;
+  streamFastVoiceTurn(
+    input: string,
+    opts?: { readonly requestId?: string; readonly signal?: AbortSignal },
+  ): AsyncIterable<FastVoiceTurnEvent>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
   reconcileMerge(taskId: string): Promise<{ outcome: "completed" | "retry" | "unresolved" | "unchanged"; state: AlfiStateView }>;
   pushNotice(text: string, contextSummary?: string): void;
@@ -316,6 +328,7 @@ export function createPersonalService(options: {
   let currentModelFingerprint = "";
   let personalWorkspaceRoot = "";
   let modelDirty = false;
+  let fastModelDirty = false;
   let sequence = 0;
   let busy = false;
   let thinking = false;
@@ -335,11 +348,41 @@ export function createPersonalService(options: {
   let activeRun: Promise<void> | undefined;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let runAbort: AbortController | undefined;
-  let currentBatch: { id: string; text: string; voiceMode?: boolean }[] = [];
+  let currentBatch: {
+    id: string;
+    text: string;
+    voiceMode?: boolean;
+    slowBrainHandoff?: { readonly goal: string; readonly spokenAck: string };
+  }[] = [];
   let turnHasOutput = false;
   let supersededByBurst = false;
+  let fastVoiceRuns = 0;
+  let fastBrainCache: { readonly model: LanguageModel; readonly adapter: ProviderAdapterKind; readonly fingerprint: string } | undefined;
+  let cachedTasksSnapshot: ReturnType<PersonalStore["listTasks"]> | undefined;
+  let cachedTasksAt = 0;
+  let deltaBumpTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastDeltaBumpAt = 0;
   const admittedRequests = new Set<string>();
-  const inboundQueue: { id: string; text: string; voiceMode?: boolean }[] = [];
+  const inboundQueue: {
+    id: string;
+    text: string;
+    voiceMode?: boolean;
+    slowBrainHandoff?: { readonly goal: string; readonly spokenAck: string };
+  }[] = [];
+
+  function readCachedTasks(): ReturnType<PersonalStore["listTasks"]> {
+    const now = Date.now();
+    if (!cachedTasksSnapshot || now - cachedTasksAt > 1500) {
+      cachedTasksSnapshot = store.listTasks({ limit: 20 });
+      cachedTasksAt = now;
+    }
+    return cachedTasksSnapshot;
+  }
+
+  function invalidateTasksCache() {
+    cachedTasksSnapshot = undefined;
+    cachedTasksAt = 0;
+  }
 
   function persistConnectorActions() {
     store.setMeta(pendingConnectorConfirmsMetaKey, JSON.stringify(pendingConnectorActions));
@@ -376,9 +419,32 @@ export function createPersonalService(options: {
     messages = [...before, ...nextBubbles, ...after];
   }
 
-  const bump = () => {
+  const bump = (optionsForBump?: { readonly invalidateTasks?: boolean }) => {
+    if (optionsForBump?.invalidateTasks !== false) {
+      invalidateTasksCache();
+    }
+    if (deltaBumpTimer) {
+      clearTimeout(deltaBumpTimer);
+      deltaBumpTimer = undefined;
+    }
+    lastDeltaBumpAt = Date.now();
     sequence++;
     options.onChanged();
+  };
+
+  /** Coalesce rapid token-delta broadcasts so SSE doesn't re-serialize full history 50x/sec. */
+  const bumpDelta = () => {
+    const now = Date.now();
+    if (now - lastDeltaBumpAt >= 60) {
+      bump({ invalidateTasks: false });
+      return;
+    }
+    if (deltaBumpTimer) return;
+    deltaBumpTimer = setTimeout(() => {
+      deltaBumpTimer = undefined;
+      bump({ invalidateTasks: false });
+    }, 60);
+    deltaBumpTimer.unref?.();
   };
 
   const resolveConfigDir = () => options.configDirectory ?? globalConfigDirectory();
@@ -786,6 +852,29 @@ export function createPersonalService(options: {
     contextStore = undefined;
     initPromise = undefined;
     currentModelFingerprint = "";
+    fastBrainCache = undefined;
+  }
+
+  async function ensureFastBrainModel(): Promise<{
+    readonly model: LanguageModel;
+    readonly adapter: ProviderAdapterKind;
+  }> {
+    if (fastBrainCache && !fastModelDirty) {
+      return { model: fastBrainCache.model, adapter: fastBrainCache.adapter };
+    }
+    const resolved = await resolveBaseConfig();
+    currentProjectId = resolved.projectId;
+    currentModelId = resolved.config.modelId;
+    const configDir = options.configDirectory ?? resolved.config.configDirectory ?? globalConfigDirectory();
+    const built = await buildModel(
+      resolved.config,
+      resolved.credential,
+      configDir,
+      options.providerOverride?.(resolved.config, resolved.credential),
+    );
+    fastBrainCache = built;
+    fastModelDirty = false;
+    return { model: built.model, adapter: built.adapter };
   }
 
   async function ensureReady() {
@@ -902,6 +991,7 @@ export function createPersonalService(options: {
         options.providerOverride?.(resolved.config, resolved.credential),
       );
       const connectedSummary = connectors.getConnectedSummary();
+      fastBrainCache = built;
       currentModelFingerprint = `${built.fingerprint}#${connectedSummary.join("|")}`;
       const skillCatalog = await formatBuiltinSkillCatalog([
         "task",
@@ -940,6 +1030,12 @@ export function createPersonalService(options: {
           thinking = false;
           activityHint = undefined;
           streamingRawText += event.text;
+          // Suppress Slow Brain silent acknowledgements (`[[SILENT]]`) token-by-token from the very first `[`
+          // so partial prefixes like `[[SIL` never flash in UI or get spoken aloud by TTS.
+          const trimmedUpper = streamingRawText.trimStart().toUpperCase();
+          if (trimmedUpper.length > 0 && ("[[SILENT]]".startsWith(trimmedUpper) || /^\[\[SILENT\]\]\s*$/.test(trimmedUpper))) {
+            return;
+          }
           const parts = splitAssistantBubbles(streamingRawText, true);
           if (parts.length === 0) return;
           if (!streamingBaseId) {
@@ -961,12 +1057,18 @@ export function createPersonalService(options: {
           });
           spliceStreamingBubbles(nextBubbles);
           streamingBubbleIds = nextBubbles.map(b => b.id);
-          bump();
+          bumpDelta();
         } else if (event.type === "assistant.commit") {
           turnHasOutput = true;
           thinking = false;
           activityHint = undefined;
-          const parts = splitAssistantBubbles(event.text, false);
+          const strippedSilent = event.text.replace(/\[\[SILENT\]\]/gi, "").trim();
+          if (!strippedSilent) {
+            clearStreamingState(true);
+            bump();
+            return;
+          }
+          const parts = splitAssistantBubbles(strippedSilent, false);
           const now = new Date().toISOString();
           if (streamingBubbleIds.length > 0 && streamingBaseId) {
             const baseId = streamingBaseId;
@@ -1047,7 +1149,7 @@ export function createPersonalService(options: {
   }
 
   function snapshot(): AlfiStateView {
-    const tasks = store.listTasks({ limit: 20 });
+    const tasks = readCachedTasks();
     const pendingConfirms = [
       ...tasks.flatMap(task => task.status === "waiting_confirm" && task.pendingConfirm ? [task.pendingConfirm] : []),
       ...pendingConnectorActions.map(item => item.confirm),
@@ -1139,21 +1241,49 @@ export function createPersonalService(options: {
           bump();
 
           const isVoiceBatch = batch.some(item => item.voiceMode);
+          const handoffItems = batch.filter(item => item.slowBrainHandoff);
           const userBlock = batch.length === 1
             ? first.text
             : `[用户连续发了 ${batch.length} 条消息，请合并理解后自然回复]\n${batch.map((item, idx) => `${idx + 1}. ${item.text}`).join("\n")}`;
           const bgNotes = consumePendingContext();
           const openConfirms = collectPendingConfirms();
           const sections: string[] = [];
-          if (isVoiceBatch) {
+          if (handoffItems.length > 0) {
             const projects = [...options.registry.configs.entries()]
               .map(([id, cfg]) => `${cfg.projectName || basename(cfg.workspaceRoot)} (projectId=${id})`)
               .slice(0, 12);
-            const activeBgTasks = store.listTasks({ limit: 10 })
+            const activeBgTasks = readCachedTasks()
               .filter(task => task.status === "queued" || task.status === "running" || task.status === "waiting_confirm")
+              .slice(0, 10)
+              .map(task => `${task.title} [status=${task.status}, id=${task.id}]`);
+            const handoffLines = handoffItems.map(item =>
+              `- 执行目标：${item.slowBrainHandoff?.goal ?? item.text}（快脑已口头回复用户：「${item.slowBrainHandoff?.spokenAck ?? ""}」）`,
+            );
+            const slowVoiceLines = [
+              "[慢脑后台协作模式（System 2）：实时语音快脑已经第一时间用口语安抚并接住了用户，现在请你静默执行实际操作（派后台 Worker、查连接器、查项目、处理确认、管定时任务/团队频道/记忆等）。]",
+              ...handoffLines,
+              "输出规则：",
+              "1. 需要工具执行的立刻一步到位调用 `run_cli`（可用下方已给的 projectId 直接派单，省去多余查询）。",
+              "2. 如果本次只是顺利派出了后台任务且快脑已经告诉用户已开始、没有新的实质结果要补充，请只输出 `[[SILENT]]`，避免重复开口打扰用户。",
+              "3. 如果拿到了具体查询结果、需要用户确认、或执行遇到问题，请直接用 1-2 句极简口语中文汇报新结果（无 Markdown/代码/术语），开头前 3-10 字尽快断句。",
+            ];
+            if (projects.length > 0) {
+              slowVoiceLines.push(`[当前可用项目] ${projects.join("；")}`);
+            }
+            if (activeBgTasks.length > 0) {
+              slowVoiceLines.push(`[当前后台进行中任务] ${activeBgTasks.join("；")}`);
+            }
+            sections.push(slowVoiceLines.join("\n"));
+          } else if (isVoiceBatch) {
+            const projects = [...options.registry.configs.entries()]
+              .map(([id, cfg]) => `${cfg.projectName || basename(cfg.workspaceRoot)} (projectId=${id})`)
+              .slice(0, 12);
+            const activeBgTasks = readCachedTasks()
+              .filter(task => task.status === "queued" || task.status === "running" || task.status === "waiting_confirm")
+              .slice(0, 10)
               .map(task => `${task.title} [status=${task.status}, id=${task.id}]`);
             const voiceLines = [
-              "[实时语音通话模式：你正在和用户通电话。请用极自然、简短、口语化的中文回复（1-3 句为主），第一句话尽量控制在 6-14 字以便最快出声；不要输出 Markdown、表格、代码块、列表或 URL；需要改代码/深入排查/写文档时，直接用下方已给的 projectId 一步调用 `alphacode task dispatch` 放到后台隔离 Worker，无需先查项目列表，派完立刻用一句轻松口语告知用户已开始，继续和用户聊天。]",
+              "[实时语音通话模式：你正在和用户通电话。请直接脱口而出、极自然简短地用口语中文回复（1-3 句为主），开头第一个短句尽量控制在 3-10 字并尽快用逗号或句号断句（如“好呀，…”“我在呢，…”“明白，…”），以便语音第一时间出声；不要输出 Markdown、表格、代码块、列表或 URL；需要改代码/深入排查/写文档时，直接用下方已给的 projectId 一步调用 `alphacode task dispatch` 放到后台隔离 Worker，无需先查项目列表，派完立刻用一句轻松口语告知用户已开始，继续和用户聊天。]",
             ];
             if (projects.length > 0) {
               voiceLines.push(`[当前可用项目（派单可直接引用 projectId，省去查项目工具调用）] ${projects.join("；")}`);
@@ -1295,6 +1425,110 @@ export function createPersonalService(options: {
       return { requestId: id, status: "accepted" };
     },
 
+    async *streamFastVoiceTurn(input, turnOpts = {}) {
+      const trimmed = input.trim();
+      if (!trimmed) throw Object.assign(new Error("INVALID_INPUT"), { status: 400, code: "INVALID_INPUT" });
+      if (closed) throw Object.assign(new Error("PERSONAL_SERVICE_CLOSED"), { status: 503, code: "PERSONAL_SERVICE_CLOSED" });
+
+      const requestId = turnOpts.requestId?.trim() || randomUUID();
+      const assistantMessageId = `fast-voice:${requestId}`;
+      const signal = turnOpts.signal;
+
+      // Capture compact live context snapshot BEFORE appending the new user bubble so history stays clean.
+      const priorMessages = messages.slice(-10);
+      const liveTasks = readCachedTasks()
+        .filter(task => task.status === "queued" || task.status === "running" || task.status === "waiting_confirm")
+        .slice(0, 6)
+        .map(task => ({ id: task.id, title: task.title, status: task.status }));
+      const openConfirms = collectPendingConfirms();
+      const projects = [...options.registry.configs.entries()].map(([id, cfg]) => ({
+        id,
+        name: cfg.projectName || basename(cfg.workspaceRoot),
+      }));
+      const connectedConnectors = connectors.getConnectedSummary();
+
+      const { model, adapter } = await ensureFastBrainModel();
+      if (signal?.aborted) {
+        throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+      }
+
+      lastError = undefined;
+      admittedRequests.add(requestId);
+      const userCreatedAt = new Date().toISOString();
+      messages = [...messages, { id: `user:${requestId}`, role: "user", text: trimmed, createdAt: userCreatedAt }];
+      // Lightweight state bump for chat log without stalling the fast brain stream.
+      bump({ invalidateTasks: false });
+
+      fastVoiceRuns++;
+      let spokenText = "";
+      let handoffGoal: string | undefined;
+      try {
+        for await (const event of streamFastBrainTurn({
+          model,
+          adapter,
+          userText: trimmed,
+          context: {
+            recentMessages: priorMessages,
+            projects,
+            activeTasks: liveTasks,
+            pendingConfirms: openConfirms,
+            connectedConnectors,
+          },
+          signal,
+        })) {
+          if (event.type === "text-delta") {
+            spokenText += event.text;
+            yield event;
+          } else if (event.type === "done") {
+            spokenText = event.spokenText || spokenText.trim();
+            handoffGoal = event.handoffGoal;
+          }
+        }
+      } finally {
+        fastVoiceRuns = Math.max(0, fastVoiceRuns - 1);
+      }
+
+      const finalSpoken = spokenText.trim();
+      if (finalSpoken) {
+        messages = [
+          ...messages,
+          {
+            id: assistantMessageId,
+            role: "assistant",
+            text: finalSpoken,
+            streaming: false,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      }
+
+      if (handoffGoal) {
+        yield { type: "handoff", goal: handoffGoal };
+        // Hand off actual tool/agent execution asynchronously to System 2 (Slow Brain)
+        // without blocking the live voice call or forcing the user to wait in silence.
+        inboundQueue.push({
+          id: `handoff:${requestId}`,
+          text: trimmed,
+          voiceMode: true,
+          slowBrainHandoff: { goal: handoffGoal, spokenAck: finalSpoken },
+        });
+        scheduleDrain(0);
+      } else if (finalSpoken) {
+        // Keep Slow Brain aware of pure Fast Brain voice exchanges for seamless continuity.
+        pushPendingContext(`[语音快脑对话] 用户说：「${trimmed.slice(0, 160)}」；你已口头回复：「${finalSpoken.slice(0, 160)}」`);
+      }
+
+      persistTimeline();
+      bump({ invalidateTasks: false });
+
+      yield {
+        type: "done",
+        messageId: assistantMessageId,
+        text: finalSpoken,
+        handedOff: Boolean(handoffGoal),
+      };
+    },
+
     confirm(taskId, confirmId, choice) {
       if (closed) return Promise.reject(new Error("PERSONAL_SERVICE_CLOSED"));
       const key = JSON.stringify([taskId, confirmId, choice]);
@@ -1356,11 +1590,13 @@ export function createPersonalService(options: {
 
     invalidateModel() {
       modelDirty = true;
+      fastModelDirty = true;
+      fastBrainCache = undefined;
       bump();
     },
 
     hasActiveWork() {
-      return busy || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
+      return busy || fastVoiceRuns > 0 || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1382,6 +1618,10 @@ export function createPersonalService(options: {
       if (drainTimer) {
         clearTimeout(drainTimer);
         drainTimer = undefined;
+      }
+      if (deltaBumpTimer) {
+        clearTimeout(deltaBumpTimer);
+        deltaBumpTimer = undefined;
       }
       runAbort?.abort();
       closing = (async () => {

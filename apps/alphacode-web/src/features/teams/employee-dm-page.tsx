@@ -121,7 +121,7 @@ export function EmployeeDmPage() {
                 {msg.content}
               </div>
             ) : msg.authorKind === "user" ? (
-              <div key={msg.id} className="max-w-[78%] self-end rounded-[18px] rounded-br-[6px] bg-[#0099f7] px-3.5 py-2 text-[13px] leading-[1.52] text-white whitespace-pre-wrap break-words">
+              <div key={msg.id} className="max-w-[78%] self-end rounded-[18px] rounded-br-[6px] bg-primary px-3.5 py-2 text-[13px] leading-[1.52] text-primary-foreground whitespace-pre-wrap break-words">
                 {msg.content}
               </div>
             ) : (
@@ -134,14 +134,14 @@ export function EmployeeDmPage() {
                       const targetId = msg.deliverMeta?.channelId;
                       if (targetId) void navigate(`/teams/channels/${encodeURIComponent(targetId)}`);
                     }}
-                    className="mt-2 flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-border/80 bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:border-border"
+                    className="mt-2 flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-border/80 bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:border-input"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                      <span className="size-1.5 shrink-0 rounded-full bg-status-success" />
                       <span className="truncate font-medium text-foreground">{msg.deliverMeta.title}</span>
                       <span className="truncate text-[11px] text-muted-foreground">{msg.deliverMeta.meta}</span>
                     </span>
-                    <span className="shrink-0 rounded-md bg-sky-500/12 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+                    <span className="shrink-0 rounded-md border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
                       {msg.deliverMeta.tag}
                     </span>
                   </button>
@@ -150,7 +150,7 @@ export function EmployeeDmPage() {
             ))}
             {view.busy && (
               <div role="status" className="flex items-center gap-2 self-start rounded-[18px] rounded-bl-[6px] bg-muted/60 px-3.5 py-2 text-xs text-muted-foreground">
-                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden="true" />
+                <span className="size-1.5 rounded-full bg-foreground/70 motion-safe:animate-pulse" aria-hidden="true" />
                 <span>{t("workspace:teamsDmThinking", { name: employee.name })}</span>
               </div>
             )}
@@ -159,11 +159,11 @@ export function EmployeeDmPage() {
 
         <div className="shrink-0 bg-background px-5 pb-4 pt-1.5">
           {sendError && (
-            <p role="alert" className="mx-auto mb-1.5 w-full max-w-[580px] px-3 text-xs text-destructive">{sendError}</p>
+            <p role="alert" className="mx-auto mb-1.5 w-full max-w-[580px] px-3 text-xs text-status-danger">{sendError}</p>
           )}
           <form
             onSubmit={e => void handleSubmit(e)}
-            className="mx-auto flex h-10 w-full max-w-[580px] items-center gap-1.5 rounded-full border border-border/90 bg-background pl-3.5 pr-1.5 transition-shadow focus-within:border-[#0099f7]/60 focus-within:ring-2 focus-within:ring-[#0099f7]/15"
+            className="mx-auto flex h-10 w-full max-w-[580px] items-center gap-1.5 rounded-full border border-border bg-background ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
           >
             <input
               type="text"
@@ -181,7 +181,12 @@ export function EmployeeDmPage() {
               type="submit"
               disabled={!draft.trim() || sending}
               aria-label={t("workspace:alfiSend")}
-              className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-full bg-[#0099f7] text-white transition-opacity hover:bg-[#0088de] disabled:opacity-45"
+              className={cn(
+                "inline-flex size-7.5 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96]",
+                draft.trim() && !sending
+                  ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+                  : "bg-muted text-muted-foreground",
+              )}
             >
               <ArrowUp className="size-3.5" aria-hidden="true" />
             </button>
@@ -209,12 +214,12 @@ export function EmployeeDmPage() {
                     key={sk.name}
                     title={sk.description}
                     className={cn(
-                      "rounded-md px-2 py-0.5 font-mono text-[11px]",
+                      "rounded-md border px-2 py-0.5 font-mono text-[11px]",
                       sk.source === "learned"
-                        ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                        ? "border-status-success-border bg-status-success-bg text-status-success"
                         : sk.source === "find_skills"
-                          ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
-                          : "border border-border bg-background text-foreground/80",
+                          ? "border-border bg-muted text-foreground"
+                          : "border-border bg-background text-foreground/80",
                     )}
                   >
                     {sk.name}

@@ -23,7 +23,7 @@ async function execute(command: Command) {
     case "start":
       server = await startServer({ databasePath: command.databasePath, directory: command.directory,
         ...web, token: command.token, port: command.port, revision, restore: command.restore,
-        paused: true,
+        paused: true, autoWarmupVoice: true,
         updateStatus: () => status, onUpdateRequest: () => process.send?.({ event: "retry" }),
         onIdle: () => { server = undefined; process.send?.({ event: "idle" }); },
       });

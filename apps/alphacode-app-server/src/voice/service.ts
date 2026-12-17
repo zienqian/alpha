@@ -7,6 +7,7 @@ import {
   DEFAULT_ASR_MODEL_ID,
   DEFAULT_TTS_MODEL_ID,
   DEFAULT_VOICE_SETTINGS,
+  KOKORO_TTS_MODEL_ID,
   findVoiceModelSpec,
 } from "./catalog";
 import type {
@@ -86,9 +87,22 @@ export interface VoiceService {
       readonly speed?: number;
       readonly instruct?: string;
       readonly raw?: boolean;
+      readonly allowFallback?: boolean;
       readonly signal?: AbortSignal;
     },
   ): Promise<VoiceSynthesisResult>;
+  synthesizeStream(
+    text: string,
+    options?: {
+      readonly modelId?: string;
+      readonly speakerId?: number;
+      readonly speed?: number;
+      readonly instruct?: string;
+      readonly raw?: boolean;
+      readonly allowFallback?: boolean;
+      readonly signal?: AbortSignal;
+    },
+  ): AsyncIterable<{ readonly samples: Float32Array; readonly sampleRate: number; readonly modelId: string }>;
   transcribe(
     audioBytes: Uint8Array,
     options?: {
@@ -98,12 +112,12 @@ export interface VoiceService {
       readonly signal?: AbortSignal;
     },
   ): Promise<VoiceTranscriptionResult>;
-  warmup(options?: { readonly tts?: boolean; readonly asr?: boolean }): Promise<VoiceStateView>;
+  warmup(options?: { readonly tts?: boolean; readonly asr?: boolean; readonly backgroundGpu?: boolean }): Promise<VoiceStateView>;
   hasActiveWork(): boolean;
   close(): Promise<void>;
 }
 
-const IDLE_UNLOAD_MS = 3 * 60 * 1000;
+const IDLE_UNLOAD_MS = 30 * 60 * 1000;
 const MIN_ASR_RMS = 0.008;
 
 function computeRms(samples: Float32Array): number {
@@ -116,15 +130,25 @@ function computeRms(samples: Float32Array): number {
   return Math.sqrt(sumSq / samples.length);
 }
 
+const SENSEVOICE_EN_NOISE_FILLERS = new Set(["the", "a", "uh", "um", "er", "ah", "oh", "hmm", "hm"]);
+const SENSEVOICE_LOW_ENERGY_EN_ARTIFACTS = new Set(["yeah", "you", "i", "it", "is"]);
+
 /**
- * Filter known SenseVoice CTC silence/noise hallucinations (e.g. `<|ko|>` `"그."` or `<|nospeech|>`).
+ * Filter known SenseVoice CTC silence/noise hallucinations (e.g. `<|ko|>` `"그."`, `<|nospeech|>`,
+ * or short ambient English filler hallucinations like `"The."` / low-energy `"Yeah."`).
  * Preserves short valid Chinese/English utterances such as "好", "可以", "OK", "yes".
  */
-export function filterSenseVoiceTranscript(decoded: {
-  readonly text?: string;
-  readonly lang?: string;
-  readonly event?: string;
-}): string {
+export function filterSenseVoiceTranscript(
+  decoded: {
+    readonly text?: string;
+    readonly lang?: string;
+    readonly event?: string;
+  },
+  audioStats?: {
+    readonly durationMs?: number;
+    readonly rms?: number;
+  },
+): string {
   const raw = (decoded.text ?? "").trim();
   if (!raw) return "";
   if (decoded.lang === "<|nospeech|>") return "";
@@ -139,14 +163,37 @@ export function filterSenseVoiceTranscript(decoded: {
   if ((decoded.lang === "<|ko|>" || decoded.lang === "<|ja|>") && meaningful.length <= 2) {
     return "";
   }
+
+  // SenseVoice auto-language frequently decodes laptop fan/breath/click bursts as single English filler words.
+  const lower = meaningful.toLowerCase();
+  if (decoded.lang === "<|en|>" || /^[a-z]+$/i.test(meaningful)) {
+    if (SENSEVOICE_EN_NOISE_FILLERS.has(lower)) {
+      return "";
+    }
+    if (
+      SENSEVOICE_LOW_ENERGY_EN_ARTIFACTS.has(lower)
+      && audioStats?.rms !== undefined
+      && audioStats.rms < 0.028
+      && (audioStats.durationMs ?? 0) < 1400
+    ) {
+      return "";
+    }
+  }
   return raw;
 }
 
 function defaultNumThreads(): number {
-  // Benchmarked on 8-core/16-thread laptop CPUs: 2 threads reaches RTF ~0.07 on Matcha
-  // and ~330ms on SenseVoice (faster than 8 threads due to lower ONNX sync overhead)
-  // while keeping total system CPU under ~15% so the desktop stays completely responsive.
-  return Math.max(1, Math.min(2, Math.floor((cpus().length || 4) / 2)));
+  // Benchmarked on 8-core/16-thread laptop CPUs: 6 threads pushes Kokoro to ~0.50 RTF
+  // (2x faster than real-time) and SenseVoice ASR to ~120ms while keeping desktop UI silky.
+  return Math.max(2, Math.min(6, Math.floor((cpus().length || 4) / 2)));
+}
+
+function normalizeOnnxSpeechText(text: string): string {
+  // Avoid sherpa-onnx lexicon OOV skips for "Alfi" inside Chinese utterances.
+  if (/[\u4e00-\u9fff]/.test(text)) {
+    return text.replace(/\bAlfi\b/gi, "阿尔菲");
+  }
+  return text;
 }
 
 function existingPaths(dir: string, files: readonly string[]): string {
@@ -319,10 +366,12 @@ export function createVoiceService(options: {
   let settings: VoiceSettings = loadSettingsFromDisk(settingsPath);
   let loadedTts: { modelId: string; instance: SherpaOfflineTtsInstance } | undefined;
   let loadedQwen3Tts: { modelId: string; handle: Qwen3CustomTtsHandle } | undefined;
+  let qwen3Loading: { modelId: string; promise: Promise<Qwen3CustomTtsHandle> } | undefined;
   let loadedAsr: { modelId: string; instance: SherpaOfflineRecognizerInstance } | undefined;
-  // Separate queues for GPU TTS (Qwen3 sidecar) vs CPU ONNX (SenseVoice ASR & Matcha/Kokoro TTS)
-  // so local CPU ASR (~200ms) is NEVER blocked behind GPU TTS synthesis or GPU warmup!
-  let cpuChain: Promise<unknown> = Promise.resolve();
+  // Independent queues for ASR, CPU TTS, and GPU TTS so user barge-in ASR (~140ms)
+  // NEVER waits behind ongoing CPU Matcha/Kokoro TTS synthesis or GPU warmup!
+  let asrChain: Promise<unknown> = Promise.resolve();
+  let cpuTtsChain: Promise<unknown> = Promise.resolve();
   let gpuTtsChain: Promise<unknown> = Promise.resolve();
   let idleUnloadTimer: ReturnType<typeof setTimeout> | undefined;
   let activeOps = 0;
@@ -353,7 +402,10 @@ export function createVoiceService(options: {
     await writeFile(settingsPath, JSON.stringify(next, null, 2), "utf8");
   }
 
-  async function ensureTtsInstance(modelId: string): Promise<SherpaOfflineTtsInstance> {
+  async function ensureTtsInstance(
+    modelId: string,
+    opts?: { readonly keepQwen3?: boolean },
+  ): Promise<SherpaOfflineTtsInstance> {
     const spec = findVoiceModelSpec(modelId);
     if (!spec || spec.kind !== "tts") {
       throw Object.assign(new Error("VOICE_MODEL_NOT_FOUND"), { status: 404, code: "VOICE_MODEL_NOT_FOUND" });
@@ -364,7 +416,9 @@ export function createVoiceService(options: {
     if (loadedTts && loadedTts.modelId === spec.id) {
       return loadedTts.instance;
     }
-    await unloadQwen3Tts();
+    if (!opts?.keepQwen3) {
+      await unloadQwen3Tts();
+    }
     loadedTts = undefined;
     const instance = await runtime.createTts(spec, manager.modelDir(spec.id));
     loadedTts = { modelId: spec.id, instance };
@@ -383,14 +437,61 @@ export function createVoiceService(options: {
     if (loadedQwen3Tts && loadedQwen3Tts.modelId === spec.id) {
       return loadedQwen3Tts.handle;
     }
-    loadedTts = undefined;
+    if (qwen3Loading && qwen3Loading.modelId === spec.id) {
+      return qwen3Loading.promise;
+    }
     await unloadQwen3Tts();
     const createQwen3 = runtime.createQwen3Tts
       ?? ((_s: VoiceModelSpec, dir: string) => createQwen3CustomTtsHandle({ configDirectory: options.configDirectory, modelDir: dir }));
-    const handle = await createQwen3(spec, manager.modelDir(spec.id));
-    loadedQwen3Tts = { modelId: spec.id, handle };
-    options.onChanged();
-    return handle;
+    let loadingPromise: Promise<Qwen3CustomTtsHandle> | undefined;
+    loadingPromise = (async () => {
+      activeOps++;
+      try {
+        const handle = await createQwen3(spec, manager.modelDir(spec.id));
+        loadedQwen3Tts = { modelId: spec.id, handle };
+        options.onChanged();
+        return handle;
+      } finally {
+        activeOps = Math.max(0, activeOps - 1);
+        scheduleIdleUnload();
+        if (qwen3Loading?.promise === loadingPromise) {
+          qwen3Loading = undefined;
+        }
+      }
+    })();
+    qwen3Loading = { modelId: spec.id, promise: loadingPromise };
+    return loadingPromise;
+  }
+
+  function kickOffQwen3Warmup(modelId: string) {
+    if (loadedQwen3Tts?.modelId === modelId || qwen3Loading?.modelId === modelId) return;
+    if (!manager.isInstalled(modelId)) return;
+    void ensureQwen3TtsHandle(modelId).catch(() => undefined);
+  }
+
+  function findCpuFallbackModelId(): string | undefined {
+    // Prefer natural multi-voice Kokoro v1.1-zh over robotic Matcha whenever installed
+    // so even 0-second fallback turns during Qwen3 cold boot sound warm and human-like.
+    if (manager.isInstalled(KOKORO_TTS_MODEL_ID)) return KOKORO_TTS_MODEL_ID;
+    if (manager.isInstalled(DEFAULT_TTS_MODEL_ID)) return DEFAULT_TTS_MODEL_ID;
+    return undefined;
+  }
+
+  function resolveFallbackSpeakerId(
+    fallbackId: string,
+    targetSpec: VoiceModelSpec | undefined,
+    targetSpeakerId: number,
+  ): number {
+    const fallbackSpec = findVoiceModelSpec(fallbackId);
+    if (!fallbackSpec) return 0;
+    const requestedSpeaker = targetSpec?.speakers.find(item => item.id === targetSpeakerId);
+    if (requestedSpeaker?.gender) {
+      const matchedGender = fallbackSpec.speakers.find(
+        item => item.gender === requestedSpeaker.gender && item.lang.includes("zh"),
+      );
+      if (matchedGender) return matchedGender.id;
+    }
+    return fallbackSpec.defaultSpeakerId;
   }
 
   async function ensureAsrInstance(modelId: string): Promise<SherpaOfflineRecognizerInstance> {
@@ -411,9 +512,15 @@ export function createVoiceService(options: {
     return instance;
   }
 
-  function enqueueCpu<T>(work: () => Promise<T>): Promise<T> {
-    const next = cpuChain.then(work, work);
-    cpuChain = next.catch(() => undefined);
+  function enqueueAsr<T>(work: () => Promise<T>): Promise<T> {
+    const next = asrChain.then(work, work);
+    asrChain = next.catch(() => undefined);
+    return next;
+  }
+
+  function enqueueCpuTts<T>(work: () => Promise<T>): Promise<T> {
+    const next = cpuTtsChain.then(work, work);
+    cpuTtsChain = next.catch(() => undefined);
     return next;
   }
 
@@ -525,8 +632,75 @@ export function createVoiceService(options: {
       const targetSpeed = clampSpeed(synthOptions.speed ?? settings.speed);
       const targetInstruct = synthOptions.instruct !== undefined ? synthOptions.instruct : settings.instruct;
       const signal = synthOptions.signal;
+      const allowFallback = Boolean(synthOptions.allowFallback);
       const targetSpec = findVoiceModelSpec(targetModelId);
-      const enqueue = targetSpec?.engine === "qwen3-custom" ? enqueueGpuTts : enqueueCpu;
+
+      const synthesizeWithCpuTts = async (
+        cpuModelId: string,
+        speakerId: number,
+        started: number,
+        keepQwen3 = false,
+      ): Promise<VoiceSynthesisResult> => {
+        const tts = await ensureTtsInstance(cpuModelId, { keepQwen3 });
+        if (signal?.aborted) {
+          throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+        }
+        const safeSid = tts.numSpeakers > 0
+          ? Math.min(Math.max(0, speakerId), tts.numSpeakers - 1)
+          : 0;
+        const onnxText = normalizeOnnxSpeechText(cleaned);
+        const generated = await tts.generateAsync({
+          text: onnxText,
+          sid: safeSid,
+          speed: targetSpeed,
+          onProgress: () => (signal?.aborted ? 0 : 1),
+        });
+        if (signal?.aborted) {
+          throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+        }
+        const sampleRate = generated.sampleRate || tts.sampleRate || 16000;
+        const samples = generated.samples instanceof Float32Array
+          ? generated.samples
+          : new Float32Array(generated.samples);
+        const durationMs = Math.round((samples.length / sampleRate) * 1000);
+        return {
+          samples,
+          sampleRate,
+          durationMs,
+          inferenceMs: Math.round(performance.now() - started),
+          modelId: cpuModelId,
+        };
+      };
+
+      // Zero-wait instant fallback during Qwen3 GPU cold start: if Qwen3 is not loaded yet and
+      // caller permits fallback (live voice call), kick off Qwen3 in background and speak immediately
+      // with fast CPU TTS (~150ms) so the very first turn never stalls waiting for GPU warmup!
+      if (
+        targetSpec?.engine === "qwen3-custom"
+        && allowFallback
+        && !(loadedQwen3Tts && loadedQwen3Tts.modelId === targetModelId)
+      ) {
+        const fallbackId = findCpuFallbackModelId();
+        if (fallbackId) {
+          kickOffQwen3Warmup(targetModelId);
+          const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
+          return enqueueCpuTts(async () => {
+            if (signal?.aborted) {
+              throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+            }
+            activeOps++;
+            const started = performance.now();
+            try {
+              return await synthesizeWithCpuTts(fallbackId, fallbackSid, started, true);
+            } finally {
+              activeOps = Math.max(0, activeOps - 1);
+              scheduleIdleUnload();
+            }
+          });
+        }
+      }
+
+      const enqueue = targetSpec?.engine === "qwen3-custom" ? enqueueGpuTts : enqueueCpuTts;
 
       return enqueue(async () => {
         if (signal?.aborted) {
@@ -536,57 +710,49 @@ export function createVoiceService(options: {
         const started = performance.now();
         try {
           if (targetSpec?.engine === "qwen3-custom") {
-            const handle = await ensureQwen3TtsHandle(targetModelId);
-            if (signal?.aborted) {
-              throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+            try {
+              const handle = await ensureQwen3TtsHandle(targetModelId);
+              if (signal?.aborted) {
+                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+              }
+              const speakerOption = targetSpec.speakers.find(item => item.id === targetSpeakerId)
+                ?? targetSpec.speakers[0];
+              const speakerKey = speakerOption?.voiceKey ?? "Serena";
+              const generated = await handle.synthesize({
+                text: cleaned,
+                speaker: speakerKey,
+                instruct: targetInstruct,
+                signal,
+              });
+              const durationMs = Math.round((generated.samples.length / generated.sampleRate) * 1000);
+              return {
+                samples: generated.samples,
+                sampleRate: generated.sampleRate,
+                durationMs,
+                inferenceMs: Math.round(performance.now() - started),
+                modelId: targetModelId,
+              };
+            } catch (error) {
+              const code = (error as { code?: string } | undefined)?.code
+                ?? (error instanceof Error ? error.message : "");
+              if (code === "VOICE_ABORTED" || signal?.aborted) throw error;
+              // Tear down failed/hung Qwen3 sidecar immediately so future calls never wedge behind it.
+              await unloadQwen3Tts();
+              options.onChanged();
+              if (allowFallback) {
+                const fallbackId = findCpuFallbackModelId();
+                if (fallbackId) {
+                  const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
+                  return await enqueueCpuTts(() =>
+                    synthesizeWithCpuTts(fallbackId, fallbackSid, started),
+                  );
+                }
+              }
+              throw error;
             }
-            const speakerOption = targetSpec.speakers.find(item => item.id === targetSpeakerId)
-              ?? targetSpec.speakers[0];
-            const speakerKey = speakerOption?.voiceKey ?? "Serena";
-            const generated = await handle.synthesize({
-              text: cleaned,
-              speaker: speakerKey,
-              instruct: targetInstruct,
-              signal,
-            });
-            const durationMs = Math.round((generated.samples.length / generated.sampleRate) * 1000);
-            return {
-              samples: generated.samples,
-              sampleRate: generated.sampleRate,
-              durationMs,
-              inferenceMs: Math.round(performance.now() - started),
-              modelId: targetModelId,
-            };
           }
 
-          const tts = await ensureTtsInstance(targetModelId);
-          if (signal?.aborted) {
-            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-          }
-          const safeSid = tts.numSpeakers > 0
-            ? Math.min(Math.max(0, targetSpeakerId), tts.numSpeakers - 1)
-            : 0;
-          const generated = await tts.generateAsync({
-            text: cleaned,
-            sid: safeSid,
-            speed: targetSpeed,
-            onProgress: () => (signal?.aborted ? 0 : 1),
-          });
-          if (signal?.aborted) {
-            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-          }
-          const sampleRate = generated.sampleRate || tts.sampleRate || 16000;
-          const samples = generated.samples instanceof Float32Array
-            ? generated.samples
-            : new Float32Array(generated.samples);
-          const durationMs = Math.round((samples.length / sampleRate) * 1000);
-          return {
-            samples,
-            sampleRate,
-            durationMs,
-            inferenceMs: Math.round(performance.now() - started),
-            modelId: targetModelId,
-          };
+          return await synthesizeWithCpuTts(targetModelId, targetSpeakerId, started);
         } finally {
           activeOps = Math.max(0, activeOps - 1);
           scheduleIdleUnload();
@@ -594,11 +760,166 @@ export function createVoiceService(options: {
       });
     },
 
+    async *synthesizeStream(text, synthOptions = {}) {
+      const cleaned = synthOptions.raw ? text.trim() : sanitizeForSpeech(text);
+      if (!cleaned) return;
+
+      const targetModelId = synthOptions.modelId ?? settings.ttsModelId;
+      const targetSpeakerId = synthOptions.speakerId ?? settings.speakerId;
+      const targetSpeed = clampSpeed(synthOptions.speed ?? settings.speed);
+      const targetInstruct = synthOptions.instruct !== undefined ? synthOptions.instruct : settings.instruct;
+      const signal = synthOptions.signal;
+      const allowFallback = Boolean(synthOptions.allowFallback);
+      const targetSpec = findVoiceModelSpec(targetModelId);
+
+      // For CPU ONNX models (Matcha / Kokoro), synthesize is already single-shot fast; emit one chunk.
+      if (targetSpec?.engine !== "qwen3-custom") {
+        const res = await this.synthesize(cleaned, { ...synthOptions, raw: true });
+        if (res.samples.length > 0) {
+          yield { samples: res.samples, sampleRate: res.sampleRate, modelId: res.modelId };
+        }
+        return;
+      }
+
+      // Zero-wait instant fallback during Qwen3 GPU warmup: never block live voice turns
+      // for 15-30s waiting on GPU initialization when fast CPU TTS is installed.
+      if (allowFallback && !(loadedQwen3Tts && loadedQwen3Tts.modelId === targetModelId)) {
+        const fallbackId = findCpuFallbackModelId();
+        if (fallbackId) {
+          kickOffQwen3Warmup(targetModelId);
+          const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
+          const res = await enqueueCpuTts(async () => {
+            if (signal?.aborted) {
+              throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+            }
+            activeOps++;
+            const started = performance.now();
+            try {
+              const tts = await ensureTtsInstance(fallbackId, { keepQwen3: true });
+              if (signal?.aborted) {
+                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+              }
+              const safeSid = tts.numSpeakers > 0
+                ? Math.min(Math.max(0, fallbackSid), tts.numSpeakers - 1)
+                : 0;
+              const generated = await tts.generateAsync({
+                text: normalizeOnnxSpeechText(cleaned),
+                sid: safeSid,
+                speed: targetSpeed,
+                onProgress: () => (signal?.aborted ? 0 : 1),
+              });
+              const sampleRate = generated.sampleRate || tts.sampleRate || 16000;
+              const samples = generated.samples instanceof Float32Array
+                ? generated.samples
+                : new Float32Array(generated.samples);
+              return {
+                samples,
+                sampleRate,
+                durationMs: Math.round((samples.length / sampleRate) * 1000),
+                inferenceMs: Math.round(performance.now() - started),
+                modelId: fallbackId,
+              };
+            } finally {
+              activeOps = Math.max(0, activeOps - 1);
+              scheduleIdleUnload();
+            }
+          });
+          if (res.samples.length > 0) {
+            yield { samples: res.samples, sampleRate: res.sampleRate, modelId: res.modelId };
+          }
+          return;
+        }
+      }
+
+      // Serialize GPU streaming work on gpuTtsChain while yielding live chunks back to the HTTP stream.
+      const prevGpu = gpuTtsChain;
+      let releaseGpu!: () => void;
+      gpuTtsChain = new Promise<void>(resolve => {
+        releaseGpu = resolve;
+      });
+
+      await prevGpu;
+      if (signal?.aborted) {
+        releaseGpu();
+        throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+      }
+
+      activeOps++;
+      let yieldedAny = false;
+      try {
+        try {
+          const handle = await ensureQwen3TtsHandle(targetModelId);
+          if (signal?.aborted) {
+            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+          }
+          const speakerOption = targetSpec.speakers.find(item => item.id === targetSpeakerId)
+            ?? targetSpec.speakers[0];
+          const speakerKey = speakerOption?.voiceKey ?? "Serena";
+
+          if (handle.synthesizeStream) {
+            for await (const chunk of handle.synthesizeStream({
+              text: cleaned,
+              speaker: speakerKey,
+              instruct: targetInstruct,
+              signal,
+            })) {
+              if (signal?.aborted) {
+                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+              }
+              if (chunk.samples.length > 0) {
+                yieldedAny = true;
+                yield { samples: chunk.samples, sampleRate: chunk.sampleRate, modelId: targetModelId };
+              }
+            }
+          } else {
+            const generated = await handle.synthesize({
+              text: cleaned,
+              speaker: speakerKey,
+              instruct: targetInstruct,
+              signal,
+            });
+            if (generated.samples.length > 0) {
+              yieldedAny = true;
+              yield { samples: generated.samples, sampleRate: generated.sampleRate, modelId: targetModelId };
+            }
+          }
+        } catch (error) {
+          const code = (error as { code?: string } | undefined)?.code
+            ?? (error instanceof Error ? error.message : "");
+          if (code === "VOICE_ABORTED" || signal?.aborted) throw error;
+          await unloadQwen3Tts();
+          options.onChanged();
+          if (allowFallback && !yieldedAny) {
+            const fallbackId = findCpuFallbackModelId();
+            if (fallbackId) {
+              const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
+              const fallback = await this.synthesize(cleaned, {
+                modelId: fallbackId,
+                speakerId: fallbackSid,
+                speed: targetSpeed,
+                raw: true,
+                signal,
+              });
+              if (fallback.samples.length > 0) {
+                yield { samples: fallback.samples, sampleRate: fallback.sampleRate, modelId: fallback.modelId };
+              }
+              return;
+            }
+          }
+          throw error;
+        }
+      } finally {
+        activeOps = Math.max(0, activeOps - 1);
+        scheduleIdleUnload();
+        releaseGpu();
+      }
+    },
+
     transcribe(audioBytes, asrOptions = {}) {
       const targetModelId = asrOptions.modelId ?? settings.asrModelId;
       const signal = asrOptions.signal;
 
-      return enqueueCpu(async () => {
+      return enqueueAsr(async () => {
         if (signal?.aborted) {
           throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
         }
@@ -637,8 +958,9 @@ export function createVoiceService(options: {
 
           const pcm16k = sampleRate === 16000 ? samples : resampleLinear(samples, sampleRate, 16000);
           const durationMs = Math.round((pcm16k.length / 16000) * 1000);
+          const rms = computeRms(pcm16k);
           // Skip ONNX decode completely on near-silence to save CPU and prevent CTC hallucinations.
-          if (computeRms(pcm16k) < MIN_ASR_RMS) {
+          if (rms < MIN_ASR_RMS) {
             return {
               text: "",
               durationMs,
@@ -655,7 +977,7 @@ export function createVoiceService(options: {
           const stream = recognizer.createStream();
           stream.acceptWaveform({ samples: pcm16k, sampleRate: 16000 });
           const decoded = await recognizer.decodeAsync(stream);
-          const text = filterSenseVoiceTranscript(decoded);
+          const text = filterSenseVoiceTranscript(decoded, { durationMs, rms });
           return {
             text,
             ...(decoded.lang ? { language: decoded.lang } : {}),
@@ -673,12 +995,13 @@ export function createVoiceService(options: {
     async warmup(warmupOptions = {}) {
       const wantTts = warmupOptions.tts !== false;
       const wantAsr = warmupOptions.asr !== false;
+      const backgroundGpu = Boolean(warmupOptions.backgroundGpu);
       const tasks: Promise<unknown>[] = [];
 
       if (wantAsr && manager.isInstalled(settings.asrModelId)) {
         const asrId = settings.asrModelId;
         tasks.push(
-          enqueueCpu(async () => {
+          enqueueAsr(async () => {
             activeOps++;
             try {
               await ensureAsrInstance(asrId);
@@ -693,22 +1016,41 @@ export function createVoiceService(options: {
       if (wantTts && manager.isInstalled(settings.ttsModelId)) {
         const ttsId = settings.ttsModelId;
         const ttsSpec = findVoiceModelSpec(ttsId);
-        const enqueue = ttsSpec?.engine === "qwen3-custom" ? enqueueGpuTts : enqueueCpu;
-        tasks.push(
-          enqueue(async () => {
-            activeOps++;
-            try {
-              if (ttsSpec?.engine === "qwen3-custom") {
-                await ensureQwen3TtsHandle(ttsId);
-              } else {
-                await ensureTtsInstance(ttsId);
-              }
-            } finally {
-              activeOps = Math.max(0, activeOps - 1);
-              scheduleIdleUnload();
+        if (ttsSpec?.engine === "qwen3-custom") {
+          if (backgroundGpu) {
+            // Warm fast CPU fallback TTS in parallel with ASR (~0.4s) so the user can speak
+            // immediately with zero delay while Qwen3 GPU finishes loading in the background.
+            const fallbackId = findCpuFallbackModelId();
+            if (fallbackId) {
+              tasks.push(
+                enqueueCpuTts(async () => {
+                  activeOps++;
+                  try {
+                    await ensureTtsInstance(fallbackId, { keepQwen3: true });
+                  } finally {
+                    activeOps = Math.max(0, activeOps - 1);
+                    scheduleIdleUnload();
+                  }
+                }).catch(() => undefined),
+              );
             }
-          }).catch(() => undefined),
-        );
+            kickOffQwen3Warmup(ttsId);
+          } else {
+            tasks.push(ensureQwen3TtsHandle(ttsId).catch(() => undefined));
+          }
+        } else {
+          tasks.push(
+            enqueueCpuTts(async () => {
+              activeOps++;
+              try {
+                await ensureTtsInstance(ttsId);
+              } finally {
+                activeOps = Math.max(0, activeOps - 1);
+                scheduleIdleUnload();
+              }
+            }).catch(() => undefined),
+          );
+        }
       }
 
       await Promise.allSettled(tasks);
@@ -725,7 +1067,12 @@ export function createVoiceService(options: {
         idleUnloadTimer = undefined;
       }
       manager.close();
-      await Promise.allSettled([cpuChain, gpuTtsChain]);
+      await Promise.allSettled([
+        asrChain,
+        cpuTtsChain,
+        gpuTtsChain,
+        ...(qwen3Loading ? [qwen3Loading.promise.catch(() => undefined)] : []),
+      ]);
       await unloadQwen3Tts();
       loadedTts = undefined;
       loadedAsr = undefined;

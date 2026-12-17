@@ -70,8 +70,8 @@ export interface ClauseSplitResult {
 
 /**
  * Splits spoken text into TTS-ready clauses.
- * - First clause splits aggressively (>= 8 chars on any punctuation) for minimum TTFA.
- * - Subsequent clauses batch 18-55 chars on hard sentence boundaries for natural prosody.
+ * - First clause splits aggressively (>= 2 chars on earliest punctuation) for minimum TTFA.
+ * - Subsequent clauses batch 14-48 chars on hard sentence boundaries for natural prosody.
  */
 export function splitSpeechClauses(
   buffer: string,
@@ -82,8 +82,8 @@ export function splitSpeechClauses(
   let isFirst = Boolean(options.isFirst);
 
   while (rest.length > 0) {
-    const minLen = isFirst ? 8 : 18;
-    const maxLen = isFirst ? 36 : 64;
+    const minLen = isFirst ? 2 : 14;
+    const maxLen = isFirst ? 14 : 48;
 
     if (rest.length < minLen && !options.flush) {
       break;
@@ -92,30 +92,44 @@ export function splitSpeechClauses(
     let splitAt = -1;
     const scanLimit = Math.min(rest.length, maxLen);
 
-    // Prefer a hard sentence boundary first once minimum length is reached.
-    for (let i = minLen - 1; i < scanLimit; i++) {
-      const ch = rest[i] ?? "";
-      if (HARD_BOUNDARY_RE.test(ch)) {
-        splitAt = i + 1;
-        break;
-      }
-    }
-
-    // For first clause or long sentences, allow soft punctuation boundaries.
-    if (splitAt < 0 && (isFirst || rest.length >= maxLen)) {
+    if (isFirst) {
       for (let i = minLen - 1; i < scanLimit; i++) {
         const ch = rest[i] ?? "";
-        if (SOFT_BOUNDARY_RE.test(ch)) {
+        if (HARD_BOUNDARY_RE.test(ch) || SOFT_BOUNDARY_RE.test(ch)) {
           splitAt = i + 1;
           break;
         }
       }
-    }
+      if (splitAt < 0 && rest.length >= maxLen + 2) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      }
+    } else {
+      // Prefer a hard sentence boundary first once minimum length is reached.
+      for (let i = minLen - 1; i < scanLimit; i++) {
+        const ch = rest[i] ?? "";
+        if (HARD_BOUNDARY_RE.test(ch)) {
+          splitAt = i + 1;
+          break;
+        }
+      }
 
-    // Hard cap fallback so very long unpunctuated streams still speak smoothly.
-    if (splitAt < 0 && rest.length >= maxLen + 16) {
-      const spaceIdx = rest.lastIndexOf(" ", maxLen);
-      splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      // For long sentences, allow soft punctuation boundaries.
+      if (splitAt < 0 && rest.length >= maxLen) {
+        for (let i = minLen - 1; i < scanLimit; i++) {
+          const ch = rest[i] ?? "";
+          if (SOFT_BOUNDARY_RE.test(ch)) {
+            splitAt = i + 1;
+            break;
+          }
+        }
+      }
+
+      // Hard cap fallback so very long unpunctuated streams still speak smoothly.
+      if (splitAt < 0 && rest.length >= maxLen + 12) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      }
     }
 
     if (splitAt < 0) {

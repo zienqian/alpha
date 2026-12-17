@@ -61,12 +61,12 @@ function StatusPill({ item }: { item: PersonalConnectorView }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium",
         item.status === "connected"
-          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+          ? "border-status-success-border bg-status-success-bg text-status-success"
           : item.status === "error"
-            ? "bg-destructive/12 text-destructive"
-            : "bg-muted text-muted-foreground",
+            ? "border-status-danger-border bg-status-danger-bg text-status-danger"
+            : "border-transparent bg-muted text-muted-foreground",
       )}
     >
       {item.status === "connected"
@@ -425,10 +425,10 @@ export function AlfiConnectorsDialog({
             <div
               role="status"
               className={cn(
-                "mt-1 flex items-center gap-2 rounded-xl px-3 py-2 text-xs",
+                "mt-1 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs",
                 feedback.ok
-                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "bg-destructive/10 text-destructive",
+                  ? "border-status-success-border bg-status-success-bg text-status-success"
+                  : "border-status-danger-border bg-status-danger-bg text-status-danger",
               )}
             >
               {feedback.ok
@@ -580,9 +580,9 @@ function ConnectorEditorPanel({
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-7 rounded-full bg-[#0099f7] px-3.5 text-xs text-white hover:bg-[#0088de]"
+            className="h-7 rounded-full px-3.5 text-xs"
           >
-            {saving ? <LoaderCircle className="me-1 size-3 animate-spin" aria-hidden="true" /> : null}
+            {saving ? <LoaderCircle className="me-1 size-3 motion-safe:animate-spin" aria-hidden="true" /> : null}
             {saving ? t("workspace:alfiConnectorTesting") : t("workspace:alfiConnectorSaveAndTest")}
           </Button>
         </div>

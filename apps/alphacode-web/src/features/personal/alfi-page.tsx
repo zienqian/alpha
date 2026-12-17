@@ -84,10 +84,10 @@ function AssistantCopyButton({ text }: { text: string }) {
       onClick={() => void handleCopy()}
       aria-label={copied ? t("workspace:alfiCopied") : t("workspace:alfiCopyMessage")}
       title={copied ? t("workspace:alfiCopied") : t("workspace:alfiCopyMessage")}
-      className="mb-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 opacity-0 transition-[opacity,color,background-color,transform] duration-150 ease-out group-hover/bubble:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none enabled:active:scale-[0.96]"
+      className="mb-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 opacity-0 transition-[opacity,color,background-color,transform] duration-150 ease-out group-hover/bubble:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96]"
     >
       {copied
-        ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        ? <Check className="size-3 text-status-success" aria-hidden="true" />
         : <Copy className="size-3" aria-hidden="true" />}
     </button>
   );
@@ -366,20 +366,20 @@ export function AlfiPage() {
       >
         <div className="mx-auto flex w-full max-w-[620px] flex-col">
           {loading && (
-            <div role="status" className="self-start rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] text-muted-foreground dark:bg-muted">
+            <div role="status" className="self-start rounded-[19px] bg-muted px-4 py-2.5 text-[13.5px] text-muted-foreground">
               {t("workspace:alfiLoading")}
             </div>
           )}
 
           {!loading && fatalErrorCode === "MODEL_REQUIRED" && (
             <div role="alert" className="flex max-w-[86%] flex-col items-start gap-2.5 sm:max-w-[80%]">
-              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted">
+              <div className="rounded-[19px] bg-muted px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground">
                 {t("workspace:alfiModelRequired")}
               </div>
               <button
                 type="button"
                 onClick={() => void navigate("/settings")}
-                className="inline-flex h-[30px] items-center rounded-full bg-[#e8f5ff] px-4 text-xs font-medium text-[#0284d4] transition-[background-color,transform] duration-150 ease-out hover:bg-[#d8eeff] enabled:active:scale-[0.96] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
+                className="inline-flex h-[30px] items-center rounded-full border border-border bg-background px-4 text-xs font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96]"
               >
                 {t("workspace:alfiOpenSettings")}
               </button>
@@ -388,13 +388,13 @@ export function AlfiPage() {
 
           {!loading && fatalErrorCode && fatalErrorCode !== "MODEL_REQUIRED" && (
             <div role="alert" className="flex max-w-[86%] flex-col items-start gap-2.5 sm:max-w-[80%]">
-              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] text-foreground dark:bg-muted">
+              <div className="rounded-[19px] bg-muted px-4 py-2.5 text-[13.5px] text-foreground">
                 {t("workspace:alfiUnavailable")}
               </div>
               <button
                 type="button"
                 onClick={() => setRetryToken(prev => prev + 1)}
-                className="inline-flex h-[30px] items-center rounded-full bg-[#e8f5ff] px-4 text-xs font-medium text-[#0284d4] transition-[background-color,transform] duration-150 ease-out hover:bg-[#d8eeff] enabled:active:scale-[0.96] dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/70"
+                className="inline-flex h-[30px] items-center rounded-full border border-border bg-background px-4 text-xs font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96]"
               >
                 {t("workspace:alfiRetry")}
               </button>
@@ -403,7 +403,7 @@ export function AlfiPage() {
 
           {!loading && !fatalErrorCode && view && displayedMessages.length === 0 && (
             <div className="flex max-w-[86%] flex-col items-start gap-1.5 sm:max-w-[78%]">
-              <div className="rounded-[19px] bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted">
+              <div className="rounded-[19px] bg-muted px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground">
                 {t("workspace:alfiGreeting")}
               </div>
             </div>
@@ -437,7 +437,7 @@ export function AlfiPage() {
                       >
                         <div
                           className={cn(
-                            "max-w-full bg-[#0099f7] px-4 py-2.5 text-[13.5px] leading-[1.52] break-words whitespace-pre-wrap text-white [overflow-wrap:anywhere]",
+                            "max-w-full bg-primary px-4 py-2.5 text-[13.5px] leading-[1.52] break-words whitespace-pre-wrap text-primary-foreground [overflow-wrap:anywhere]",
                             bubbleRadius("user", sameAsPrev, sameAsNext),
                           )}
                         >
@@ -464,11 +464,11 @@ export function AlfiPage() {
                       >
                         <div
                           className={cn(
-                            "min-w-0 bg-[#f1f2f4] px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground dark:bg-muted",
+                            "min-w-0 bg-muted px-4 py-2.5 text-[13.5px] leading-[1.56] text-foreground",
                             bubbleRadius("assistant", sameAsPrev, sameAsNext),
                           )}
                         >
-                          <Markdown className="text-[13.5px] leading-[1.56] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>p]:my-0 [&>p+p]:mt-2 [&_a]:font-medium [&_a]:text-[#0088e0] [&_a]:underline-offset-2 hover:[&_a]:underline dark:[&_a]:text-sky-400">
+                          <Markdown className="text-[13.5px] leading-[1.56] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>p]:my-0 [&>p+p]:mt-2 [&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:decoration-foreground/35 [&_a]:underline-offset-3 hover:[&_a]:decoration-foreground">
                             {message.text}
                           </Markdown>
                         </div>
@@ -492,7 +492,7 @@ export function AlfiPage() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96, transition: exitTransition }}
                 transition={bubbleEnterTransition}
-                className="mt-3 flex origin-bottom-left items-center gap-1.5 self-start rounded-[19px] bg-[#f1f2f4] px-3.5 py-3 dark:bg-muted"
+                className="mt-3 flex origin-bottom-left items-center gap-1.5 self-start rounded-[19px] bg-muted px-3.5 py-3"
               >
                 <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse" />
                 <span className="size-1.5 rounded-full bg-muted-foreground/55 motion-safe:animate-pulse [animation-delay:150ms]" />
@@ -536,7 +536,7 @@ export function AlfiPage() {
               {hasUnreadBelow && (
                 <span
                   aria-hidden="true"
-                  className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-[#0099f7] ring-2 ring-background"
+                  className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-foreground ring-2 ring-background"
                 />
               )}
             </m.button>
@@ -545,7 +545,7 @@ export function AlfiPage() {
         <form
           onSubmit={handleSubmit}
           className={cn(
-            "mx-auto flex w-full max-w-[620px] items-end gap-1.5 border border-border/80 bg-background ps-1.5 pe-1.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[border-color,box-shadow,border-radius] duration-150 ease-out focus-within:border-foreground/20 focus-within:ring-2 focus-within:ring-[#0099f7]/14",
+            "mx-auto flex w-full max-w-[620px] items-end gap-1.5 border border-border bg-background ps-1.5 pe-1.5 py-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow,border-radius] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)",
             isMultiline ? "rounded-[22px]" : "rounded-full",
           )}
         >
@@ -560,7 +560,7 @@ export function AlfiPage() {
             {connectedCount > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-status-success ring-2 ring-background"
               />
             )}
           </button>
@@ -576,7 +576,7 @@ export function AlfiPage() {
             {activeScheduleCount > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-[#0099f7] ring-2 ring-background"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-foreground/75 ring-2 ring-background"
               />
             )}
           </button>
@@ -611,7 +611,7 @@ export function AlfiPage() {
             className={cn(
               "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96] disabled:opacity-40",
               call.callActive
-                ? "bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/22 dark:text-emerald-400"
+                ? "bg-status-success-bg text-status-success hover:bg-status-success-bg/80"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
@@ -619,7 +619,7 @@ export function AlfiPage() {
             {call.callActive && (
               <span
                 aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background"
+                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-status-success ring-2 ring-background"
               />
             )}
           </button>
@@ -629,8 +629,10 @@ export function AlfiPage() {
             disabled={!canSubmit}
             aria-label={t("workspace:alfiSend")}
             className={cn(
-              "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-white transition-[background-color,transform] duration-150 ease-out enabled:active:scale-[0.96]",
-              canSubmit ? "bg-[#0099f7] hover:bg-[#0088de]" : "bg-[#82ccf9]",
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96]",
+              canSubmit
+                ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+                : "bg-muted text-muted-foreground",
             )}
           >
             <ArrowUp className="size-4" strokeWidth={2.2} aria-hidden="true" />

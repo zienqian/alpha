@@ -64,10 +64,10 @@ export interface SchedulesPageProps {
 
 function runStatusDotClass(status: PersonalScheduleRunRecord["status"]): string {
   switch (status) {
-    case "running": return "bg-sky-500 animate-pulse motion-reduce:animate-none";
-    case "completed": return "bg-emerald-500";
-    case "noop": return "bg-emerald-500/60";
-    case "failed": return "bg-destructive";
+    case "running": return "bg-foreground motion-safe:animate-pulse";
+    case "completed": return "bg-status-success";
+    case "noop": return "bg-status-success/65";
+    case "failed": return "bg-status-danger";
     default: return "bg-muted-foreground/50";
   }
 }
@@ -378,13 +378,13 @@ export function SchedulesPage({
                   {t("workspace:schedulesTitle")}
                 </h1>
                 {!loading && counts.active > 0 && (
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex items-center rounded-full border border-status-success-border bg-status-success-bg px-2 py-0.5 text-[0.6875rem] font-medium tabular-nums text-status-success">
                     {t("workspace:schedulesActiveCount", { count: counts.active })}
                   </span>
                 )}
                 {!loading && counts.running > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-2 py-0.5 text-[11px] font-medium tabular-nums text-sky-700 dark:text-sky-300">
-                    <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[0.6875rem] font-medium tabular-nums text-foreground">
+                    <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
                     {t("workspace:schedulesRunningCount", { count: counts.running })}
                   </span>
                 )}

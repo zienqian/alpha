@@ -1,4 +1,4 @@
-import { synthesizeVoiceClause } from "./api";
+import { synthesizeVoiceStream } from "./api";
 import { downsampleTo16k, encodePcm16Wav } from "./speech-chunker";
 
 export interface AudioCallEngineCallbacks {
@@ -8,26 +8,32 @@ export interface AudioCallEngineCallbacks {
   readonly onUtterance: (wavBytes: Uint8Array) => void;
   readonly onBargeIn: () => void;
   readonly onPlaybackChange: (speaking: boolean, activeClause?: string) => void;
+  readonly onPendingSpeechChange?: (pending: boolean) => void;
   readonly onLevels: (inputLevel: number, outputLevel: number) => void;
   readonly onError: (code: string) => void;
 }
 
 interface PendingAudioItem {
   readonly text: string;
-  readonly promise: Promise<ArrayBuffer | null>;
+  readonly modelId?: string;
+  readonly speakerId?: number;
+  readonly speed?: number;
+  readonly instruct?: string;
 }
 
 const TARGET_SAMPLE_RATE = 16000;
-const PRE_ROLL_MAX_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.35);
+const PRE_ROLL_MAX_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.28);
 const MAX_UTTERANCE_SAMPLES = TARGET_SAMPLE_RATE * 18;
-const MIN_UTTERANCE_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.28);
-const FAST_ADAPT_MS = 350;
-const SILENCE_HANGOVER_MS = 600;
-const SPEECH_START_MIN_MS = 100;
-const BARGE_IN_MIN_MS = 220;
-const POST_UTTERANCE_COOLDOWN_MS = 140;
-const POST_PLAYBACK_ECHO_GUARD_MS = 260;
-const STEADY_NOISE_CHECK_MS = 2400;
+const MIN_UTTERANCE_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.22);
+const MIN_VOICED_MS = 160;
+const FAST_ADAPT_MS = 260;
+const SILENCE_HANGOVER_MS = 240;
+const SPEECH_START_MIN_MS = 70;
+const BARGE_IN_MIN_MS = 110;
+const POST_UTTERANCE_COOLDOWN_MS = 60;
+const POST_PLAYBACK_ECHO_GUARD_MS = 110;
+const STEADY_NOISE_CHECK_MS = 2200;
+const WORKLET_MODULE_URL = "/voice-capture-worklet.js";
 
 function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0;
@@ -56,6 +62,7 @@ export class AudioCallEngine {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
   private processor: ScriptProcessorNode | null = null;
   private silentSink: GainNode | null = null;
   private outputGain: GainNode | null = null;
@@ -71,8 +78,10 @@ export class AudioCallEngine {
   private activeFetches = new Set<AbortController>();
   private pendingQueue: PendingAudioItem[] = [];
   private drainingQueue = false;
+  private externalStreamCount = 0;
   private nextStartTime = 0;
   private isSpeaking = false;
+  private pendingSpeechNotified = false;
   private activeClauseText: string | undefined;
 
   // VAD state (silent non-blocking ambient adaptation from millisecond 0)
@@ -87,72 +96,121 @@ export class AudioCallEngine {
   private utteranceRmsSum = 0;
   private utteranceFrameCount = 0;
   private utteranceElapsedMs = 0;
+  private utteranceVoicedMs = 0;
   private preRollChunks: Float32Array[] = [];
   private preRollSampleCount = 0;
   private utteranceChunks: Float32Array[] = [];
   private utteranceSampleCount = 0;
   private smoothedInputLevel = 0;
+  private sourceSafetyTimers = new Map<AudioBufferSourceNode, number>();
 
   constructor(callbacks: AudioCallEngineCallbacks) {
     this.callbacks = callbacks;
   }
 
-  async start(): Promise<void> {
+  async start(preUnlockedCtx?: AudioContext | null): Promise<void> {
     if (this.closed) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("MIC_UNSUPPORTED");
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1,
-      },
-      video: false,
-    });
-    if (this.closed) {
-      stream.getTracks().forEach(track => track.stop());
-      return;
-    }
-
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) {
-      stream.getTracks().forEach(track => track.stop());
       throw new Error("AUDIO_CONTEXT_UNSUPPORTED");
     }
 
-    const ctx = new AudioCtx();
+    // Reuse or create AudioContext before awaiting getUserMedia so user-gesture unlock is preserved.
+    const ctx = preUnlockedCtx && preUnlockedCtx.state !== "closed" ? preUnlockedCtx : new AudioCtx();
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => undefined);
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+        video: false,
+      });
+    } catch (error) {
+      if (!preUnlockedCtx) void ctx.close().catch(() => undefined);
+      throw error;
+    }
+
+    if (this.closed) {
+      stream.getTracks().forEach(track => track.stop());
+      if (!preUnlockedCtx) void ctx.close().catch(() => undefined);
+      return;
+    }
+
     if (ctx.state === "suspended") {
       await ctx.resume().catch(() => undefined);
     }
 
     const outputGain = ctx.createGain();
+    outputGain.gain.value = 1;
     const outputAnalyser = ctx.createAnalyser();
     outputAnalyser.fftSize = 256;
     outputGain.connect(outputAnalyser);
     outputAnalyser.connect(ctx.destination);
 
     const micSource = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
     const silentSink = ctx.createGain();
     silentSink.gain.value = 0;
 
-    processor.onaudioprocess = event => {
-      if (this.closed) return;
-      const input = event.inputBuffer.getChannelData(0);
-      const pcm16k = downsampleTo16k(input, ctx.sampleRate);
-      this.handleMicFrame(pcm16k);
-    };
+    // Prefer dedicated off-main-thread AudioWorklet for zero-jitter capture;
+    // gracefully fall back to ScriptProcessorNode in environments without AudioWorklet.
+    let workletNode: AudioWorkletNode | null = null;
+    let processor: ScriptProcessorNode | null = null;
+    if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+      try {
+        await ctx.audioWorklet.addModule(WORKLET_MODULE_URL);
+        if (this.closed) {
+          stream.getTracks().forEach(track => track.stop());
+          if (!preUnlockedCtx) void ctx.close().catch(() => undefined);
+          return;
+        }
+        workletNode = new AudioWorkletNode(ctx, "voice-capture-processor", {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 1,
+        });
+        workletNode.port.onmessage = event => {
+          if (this.closed) return;
+          const pcm16k = event.data;
+          if (pcm16k instanceof Float32Array) {
+            this.handleMicFrame(pcm16k);
+          }
+        };
+        micSource.connect(workletNode);
+        workletNode.connect(silentSink);
+        silentSink.connect(ctx.destination);
+      } catch {
+        workletNode = null;
+      }
+    }
 
-    micSource.connect(processor);
-    processor.connect(silentSink);
-    silentSink.connect(ctx.destination);
+    if (!workletNode) {
+      processor = ctx.createScriptProcessor(1024, 1, 1);
+      processor.onaudioprocess = event => {
+        if (this.closed) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const pcm16k = downsampleTo16k(input, ctx.sampleRate);
+        this.handleMicFrame(pcm16k);
+      };
+      micSource.connect(processor);
+      processor.connect(silentSink);
+      silentSink.connect(ctx.destination);
+    }
 
     this.stream = stream;
     this.ctx = ctx;
     this.micSource = micSource;
+    this.workletNode = workletNode;
     this.processor = processor;
     this.silentSink = silentSink;
     this.outputGain = outputGain;
@@ -192,22 +250,64 @@ export class AudioCallEngine {
     const trimmed = text.trim();
     if (!trimmed) return;
 
-    const controller = new AbortController();
-    this.activeFetches.add(controller);
-    const promise = synthesizeVoiceClause({
+    this.pendingQueue.push({
       text: trimmed,
       modelId: options.modelId,
       speakerId: options.speakerId,
       speed: options.speed,
       instruct: options.instruct,
-      signal: controller.signal,
-    }).finally(() => {
-      this.activeFetches.delete(controller);
     });
-
-    this.pendingQueue.push({ text: trimmed, promise });
+    this.notifyPendingSpeech();
     if (!this.drainingQueue) {
       void this.drainPlaybackQueue(this.playbackGeneration);
+    }
+  }
+
+  hasPendingSpeech(): boolean {
+    return this.isSpeaking || this.pendingQueue.length > 0 || this.activeSources.size > 0 || this.drainingQueue || this.externalStreamCount > 0;
+  }
+
+  getPlaybackGeneration(): number {
+    return this.playbackGeneration;
+  }
+
+  /** Mark an active `/api/voice/turn` audio stream so playback doesn't prematurely end between chunks. */
+  beginExternalStream(): number {
+    this.externalStreamCount += 1;
+    this.notifyPendingSpeech();
+    return this.playbackGeneration;
+  }
+
+  endExternalStream(generation: number) {
+    if (generation !== this.playbackGeneration) return;
+    this.externalStreamCount = Math.max(0, this.externalStreamCount - 1);
+    this.notifyPendingSpeech();
+    if (
+      this.activeSources.size === 0
+      && this.pendingQueue.length === 0
+      && !this.drainingQueue
+      && this.externalStreamCount === 0
+      && this.isSpeaking
+    ) {
+      this.finishPlayback();
+    }
+  }
+
+  /** Directly schedule a PCM chunk pushed by the single-roundtrip `/api/voice/turn` stream. */
+  async playStreamedPcmChunk(
+    samples: Float32Array,
+    sampleRate: number,
+    clauseText: string,
+    generation: number,
+  ): Promise<void> {
+    await this.schedulePcmChunk(samples, sampleRate, clauseText, generation);
+  }
+
+  private notifyPendingSpeech() {
+    const next = this.pendingQueue.length > 0 || this.drainingQueue || this.externalStreamCount > 0;
+    if (next !== this.pendingSpeechNotified) {
+      this.pendingSpeechNotified = next;
+      this.callbacks.onPendingSpeechChange?.(next);
     }
   }
 
@@ -268,11 +368,16 @@ export class AudioCallEngine {
 
   stopPlayback() {
     this.playbackGeneration++;
+    this.externalStreamCount = 0;
     for (const controller of this.activeFetches) {
       controller.abort();
     }
     this.activeFetches.clear();
     this.pendingQueue = [];
+    for (const timer of this.sourceSafetyTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.sourceSafetyTimers.clear();
     for (const source of this.activeSources) {
       try {
         source.onended = null;
@@ -285,6 +390,10 @@ export class AudioCallEngine {
     this.activeSources.clear();
     this.nextStartTime = 0;
     this.activeClauseText = undefined;
+    if (this.pendingSpeechNotified) {
+      this.pendingSpeechNotified = false;
+      this.callbacks.onPendingSpeechChange?.(false);
+    }
     if (this.isSpeaking) {
       this.isSpeaking = false;
       this.callbacks.onPlaybackChange(false);
@@ -306,6 +415,10 @@ export class AudioCallEngine {
       this.levelTimer = null;
     }
     try {
+      if (this.workletNode) {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      }
       if (this.processor) {
         this.processor.onaudioprocess = null;
         this.processor.disconnect();
@@ -319,6 +432,7 @@ export class AudioCallEngine {
     }
     this.stream?.getTracks().forEach(track => track.stop());
     void this.ctx?.close().catch(() => undefined);
+    this.workletNode = null;
     this.processor = null;
     this.micSource = null;
     this.silentSink = null;
@@ -340,78 +454,167 @@ export class AudioCallEngine {
     return Math.min(1, rms * 3.8);
   }
 
+  private async schedulePcmChunk(
+    samples: Float32Array,
+    sampleRate: number,
+    clauseText: string,
+    generation: number,
+  ): Promise<void> {
+    if (generation !== this.playbackGeneration || this.closed || samples.length === 0) return;
+    const ctx = this.ctx;
+    const outputGain = this.outputGain;
+    if (!ctx || !outputGain) return;
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => undefined);
+    }
+    if (generation !== this.playbackGeneration || this.closed) return;
+
+    const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
+    audioBuffer.getChannelData(0).set(samples);
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(outputGain);
+
+    const now = ctx.currentTime;
+    const startAt = Math.max(now + 0.012, this.nextStartTime);
+    this.nextStartTime = startAt + audioBuffer.duration;
+    this.activeSources.add(source);
+    this.activeClauseText = clauseText;
+    if (!this.isSpeaking) {
+      this.isSpeaking = true;
+    }
+    this.callbacks.onPlaybackChange(true, this.activeClauseText);
+
+    const finishSource = () => {
+      const safetyTimer = this.sourceSafetyTimers.get(source);
+      if (safetyTimer !== undefined) {
+        window.clearTimeout(safetyTimer);
+        this.sourceSafetyTimers.delete(source);
+      }
+      if (!this.activeSources.delete(source)) return;
+      if (
+        generation === this.playbackGeneration
+        && this.activeSources.size === 0
+        && this.pendingQueue.length === 0
+        && !this.drainingQueue
+        && this.externalStreamCount === 0
+      ) {
+        this.finishPlayback();
+      }
+    };
+    source.onended = finishSource;
+    const expectedEndMs = Math.max(500, Math.ceil((startAt - now + audioBuffer.duration) * 1000) + 1500);
+    this.sourceSafetyTimers.set(source, window.setTimeout(finishSource, expectedEndMs));
+
+    source.start(startAt);
+  }
+
+  private prefetchClauseStream(item: PendingAudioItem) {
+    const controller = new AbortController();
+    this.activeFetches.add(controller);
+    const chunks: Array<{ readonly samples: Float32Array; readonly sampleRate: number }> = [];
+    let finished = false;
+    let streamError: unknown;
+    let wake: (() => void) | null = null;
+    const notify = () => {
+      const fn = wake;
+      wake = null;
+      fn?.();
+    };
+
+    void synthesizeVoiceStream(
+      {
+        text: item.text,
+        modelId: item.modelId,
+        speakerId: item.speakerId,
+        speed: item.speed,
+        instruct: item.instruct,
+        allowFallback: true,
+        signal: controller.signal,
+      },
+      chunk => {
+        chunks.push(chunk);
+        notify();
+      },
+    )
+      .catch(error => {
+        streamError = error;
+      })
+      .finally(() => {
+        this.activeFetches.delete(controller);
+        finished = true;
+        notify();
+      });
+
+    return {
+      text: item.text,
+      async *iterate(): AsyncIterable<{ readonly samples: Float32Array; readonly sampleRate: number }> {
+        for (;;) {
+          while (chunks.length > 0) {
+            const next = chunks.shift();
+            if (next) yield next;
+          }
+          if (streamError) throw streamError;
+          if (finished) break;
+          await new Promise<void>(resolve => {
+            wake = resolve;
+          });
+        }
+      },
+    };
+  }
+
   private async drainPlaybackQueue(generation: number): Promise<void> {
     if (this.drainingQueue) return;
     this.drainingQueue = true;
     try {
-      while (!this.closed && generation === this.playbackGeneration && this.pendingQueue.length > 0) {
-        const nextItem = this.pendingQueue.shift();
-        if (!nextItem) break;
-        let wavBuffer: ArrayBuffer | null = null;
+      // 2-deep lookahead prefetch: synthesize clause N+1 concurrently while clause N streams & plays
+      // so there is zero network/synthesis gap between consecutive clauses.
+      let prefetched: ReturnType<AudioCallEngine["prefetchClauseStream"]> | null = null;
+
+      while (!this.closed && generation === this.playbackGeneration && (prefetched || this.pendingQueue.length > 0)) {
+        const current = prefetched ?? (() => {
+          const item = this.pendingQueue.shift();
+          return item ? this.prefetchClauseStream(item) : null;
+        })();
+        prefetched = null;
+        if (!current) break;
+
+        if (!prefetched && this.pendingQueue.length > 0) {
+          const lookaheadItem = this.pendingQueue.shift();
+          if (lookaheadItem) {
+            prefetched = this.prefetchClauseStream(lookaheadItem);
+          }
+        }
+
         try {
-          wavBuffer = await nextItem.promise;
+          for await (const chunk of current.iterate()) {
+            if (generation !== this.playbackGeneration || this.closed) break;
+            if (!prefetched && this.pendingQueue.length > 0) {
+              const lookaheadItem = this.pendingQueue.shift();
+              if (lookaheadItem) {
+                prefetched = this.prefetchClauseStream(lookaheadItem);
+              }
+            }
+            await this.schedulePcmChunk(chunk.samples, chunk.sampleRate, current.text, generation);
+          }
         } catch (error) {
           if (generation !== this.playbackGeneration || this.closed) break;
           const message = error instanceof Error ? error.message : String(error);
           if (!message.includes("Abort")) {
             this.callbacks.onError(message);
           }
-          continue;
         }
-
-        if (generation !== this.playbackGeneration || this.closed || !wavBuffer || wavBuffer.byteLength === 0) {
-          continue;
-        }
-
-        const ctx = this.ctx;
-        const outputGain = this.outputGain;
-        if (!ctx || !outputGain) break;
-        if (ctx.state === "suspended") {
-          await ctx.resume().catch(() => undefined);
-        }
-
-        let audioBuffer: AudioBuffer;
-        try {
-          audioBuffer = await ctx.decodeAudioData(wavBuffer.slice(0));
-        } catch {
-          continue;
-        }
-        if (generation !== this.playbackGeneration || this.closed) break;
-
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.connect(outputGain);
-
-        const now = ctx.currentTime;
-        const startAt = Math.max(now + 0.015, this.nextStartTime);
-        this.nextStartTime = startAt + audioBuffer.duration;
-        this.activeSources.add(source);
-        this.activeClauseText = nextItem.text;
-        if (!this.isSpeaking) {
-          this.isSpeaking = true;
-        }
-        this.callbacks.onPlaybackChange(true, this.activeClauseText);
-
-        source.onended = () => {
-          this.activeSources.delete(source);
-          if (
-            generation === this.playbackGeneration
-            && this.activeSources.size === 0
-            && this.pendingQueue.length === 0
-            && !this.drainingQueue
-          ) {
-            this.finishPlayback();
-          }
-        };
-
-        source.start(startAt);
       }
     } finally {
       this.drainingQueue = false;
+      this.notifyPendingSpeech();
       if (
         generation === this.playbackGeneration
         && this.activeSources.size === 0
         && this.pendingQueue.length === 0
+        && this.externalStreamCount === 0
         && this.isSpeaking
       ) {
         this.finishPlayback();
@@ -516,6 +719,7 @@ export class AudioCallEngine {
 
     if (rms >= continueThreshold) {
       this.silenceAccumMs = 0;
+      this.utteranceVoicedMs += frameMs;
     } else {
       this.silenceAccumMs += frameMs;
     }
@@ -533,6 +737,7 @@ export class AudioCallEngine {
     this.utteranceRmsSum = initialRms;
     this.utteranceFrameCount = 1;
     this.utteranceElapsedMs = 0;
+    this.utteranceVoicedMs = SPEECH_START_MIN_MS;
     this.utteranceChunks = [...this.preRollChunks];
     this.utteranceSampleCount = this.preRollSampleCount;
     this.callbacks.onSpeechStart();
@@ -542,11 +747,12 @@ export class AudioCallEngine {
     const chunks = this.utteranceChunks;
     const totalSamples = this.utteranceSampleCount;
     const peakRms = this.utterancePeakRms;
+    const voicedMs = this.utteranceVoicedMs;
     this.resetVadCapture();
 
-    // Reject weak ambient noise spikes before ever hitting local ASR.
+    // Reject brief noise spikes/clicks before ever hitting local ASR (voicedMs excludes pre-roll & hangover).
     const minPeak = Math.max(0.038, this.noiseFloor * 3.6);
-    if (totalSamples < MIN_UTTERANCE_SAMPLES || peakRms < minPeak) {
+    if (totalSamples < MIN_UTTERANCE_SAMPLES || voicedMs < MIN_VOICED_MS || peakRms < minPeak) {
       this.noiseFloor = this.noiseFloor * 0.9 + Math.min(peakRms, 0.08) * 0.1;
       this.callbacks.onSpeechCancel?.();
       return;
@@ -554,8 +760,8 @@ export class AudioCallEngine {
 
     this.cooldownRemainingMs = POST_UTTERANCE_COOLDOWN_MS;
     const combined = concatChunks(chunks);
-    // Trim excessive trailing silence while keeping ~240ms tail for natural ASR punctuation.
-    const trimTail = Math.min(combined.length, Math.max(MIN_UTTERANCE_SAMPLES, combined.length - Math.round(TARGET_SAMPLE_RATE * 0.32)));
+    // Trim excessive trailing silence while keeping ~200ms tail for natural ASR punctuation.
+    const trimTail = Math.min(combined.length, Math.max(MIN_UTTERANCE_SAMPLES, combined.length - Math.round(TARGET_SAMPLE_RATE * 0.16)));
     const trimmed = combined.subarray(0, trimTail);
     const wavBytes = encodePcm16Wav(trimmed, TARGET_SAMPLE_RATE);
     this.callbacks.onUtterance(wavBytes);
@@ -570,6 +776,7 @@ export class AudioCallEngine {
     this.utteranceRmsSum = 0;
     this.utteranceFrameCount = 0;
     this.utteranceElapsedMs = 0;
+    this.utteranceVoicedMs = 0;
     this.utteranceChunks = [];
     this.utteranceSampleCount = 0;
   }

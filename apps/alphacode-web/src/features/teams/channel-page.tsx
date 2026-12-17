@@ -412,12 +412,12 @@ export function ChannelPage() {
                   ? t("workspace:teamsChannelTurnsExhausted", { used: room.turnsUsed ?? 0, max: room.maxTurns ?? 0 })
                   : t("workspace:teamsChannelTurns", { used: room.turnsUsed ?? 0, max: room.maxTurns ?? 0 })}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10.5px] tabular-nums",
+                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] tabular-nums",
                   turnTier === "exhausted"
-                    ? "bg-destructive/12 text-destructive"
+                    ? "border-status-danger-border bg-status-danger-bg text-status-danger"
                     : turnTier === "warning"
-                      ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                      : "bg-muted/70 text-muted-foreground",
+                      ? "border-status-warning-border bg-status-warning-bg text-status-warning"
+                      : "border-transparent bg-muted/70 text-muted-foreground",
                 )}
               >
                 {turnTier !== "normal" && <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />}
@@ -478,7 +478,7 @@ export function ChannelPage() {
             >
               <PanelRight className="size-4" aria-hidden="true" />
               {!drawerOpen && hasAssets && (
-                <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500" />
+                <span aria-hidden="true" className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-status-success" />
               )}
             </Button>
           </div>
@@ -487,7 +487,7 @@ export function ChannelPage() {
         {view.recovery && <ChannelRecovery recovery={view.recovery} busy={actionBusy || view.busy}
           onRecover={() => void handleRecover()} onClose={() => void handleSettleLocal("closed")}
           onDelete={() => setConfirmDelete(true)} />}
-        {actionError && <div role="alert" className="border-b border-border px-4 py-2 text-xs text-destructive">
+        {actionError && <div role="alert" className="border-b border-border px-4 py-2 text-xs text-status-danger">
           <p>{t("workspace:teamsActionFailed")}</p><p className="break-all">{actionError}</p>
         </div>}
         {statusAnnouncement && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{statusAnnouncement}</p>}
@@ -502,12 +502,12 @@ export function ChannelPage() {
                   </span>
                 )}
                 {room.origin === "external_event" && (
-                  <span className="rounded-full bg-amber-500/12 px-2.5 py-0.5 text-amber-700 dark:text-amber-300">
+                  <span className="rounded-full border border-status-warning-border bg-status-warning-bg px-2.5 py-0.5 text-status-warning">
                     {t("workspace:teamsExternalAlert")}
                   </span>
                 )}
                 {room.mode === "race" && (
-                  <span className="rounded-full bg-violet-500/12 px-2.5 py-0.5 text-violet-700 dark:text-violet-300">
+                  <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 font-medium text-foreground">
                     {t("workspace:teamsModeRace")}
                   </span>
                 )}
@@ -540,11 +540,11 @@ export function ChannelPage() {
                     onDoubleClick={() => startReply(msg.id)}
                     className={cn(
                       "group/msg flex max-w-[78%] flex-col items-end self-end rounded-xl transition-colors",
-                      flashed && "bg-sky-500/12 ring-4 ring-sky-500/12",
+                      flashed && "bg-accent ring-4 ring-accent",
                     )}
                   >
                     <div className="flex max-w-full flex-row-reverse items-center gap-1.5">
-                      <div className="min-w-0 max-w-full rounded-[18px] rounded-br-[6px] bg-[#0099f7] px-3.5 py-2 text-[13px] leading-[1.52] text-white">
+                      <div className="min-w-0 max-w-full rounded-[18px] rounded-br-[6px] bg-primary px-3.5 py-2 text-[13px] leading-[1.52] text-primary-foreground">
                         {renderQuoteChip(msg, true)}
                         <div className="break-words whitespace-pre-wrap">{msg.content}</div>
                       </div>
@@ -592,7 +592,7 @@ export function ChannelPage() {
                     onDoubleClick={() => startReply(msg.id)}
                     className={cn(
                       "group/msg flex items-end gap-2.5 rounded-xl transition-colors",
-                      flashed && "bg-sky-500/12 ring-4 ring-sky-500/12",
+                      flashed && "bg-accent ring-4 ring-accent",
                     )}
                   >
                     <button
@@ -623,7 +623,7 @@ export function ChannelPage() {
                         <div
                           className={cn(
                             "relative min-w-0 max-w-full rounded-[18px] rounded-bl-[6px] bg-muted/75 px-3.5 py-2.5 text-[13px] leading-[1.56] text-foreground dark:bg-muted/60",
-                            msg.kind === "bug" && "pl-4 before:absolute before:bottom-2.5 before:left-1.5 before:top-2.5 before:w-[2.5px] before:rounded-full before:bg-amber-500/60",
+                            msg.kind === "bug" && "pl-4 before:absolute before:bottom-2.5 before:left-1.5 before:top-2.5 before:w-[2.5px] before:rounded-full before:bg-status-warning/70",
                           )}
                         >
                           {renderQuoteChip(msg, false)}
@@ -639,14 +639,14 @@ export function ChannelPage() {
                                   setDrawerTab(isPrCard ? "github" : "artifacts");
                                   setDrawerOpen(true);
                                 }}
-                                className="flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-border/80 bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:border-border"
+                                className="flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-border/80 bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:border-input"
                               >
                                 <span className="flex min-w-0 items-center gap-1.5">
-                                  <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                                  <span className="size-1.5 shrink-0 rounded-full bg-status-success" />
                                   <span className="truncate font-medium text-foreground">{msg.deliverMeta.title}</span>
                                   <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">{msg.deliverMeta.meta}</span>
                                 </span>
-                                <span className="shrink-0 rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                                <span className="shrink-0 rounded-md border border-status-success-border bg-status-success-bg px-1.5 py-0.5 font-mono text-[10.5px] text-status-success">
                                   {msg.deliverMeta.tag}
                                 </span>
                               </button>
@@ -658,7 +658,7 @@ export function ChannelPage() {
                                       className={cn(
                                         "rounded-[10px] border px-2.5 py-1.5 text-[11px]",
                                         cand.winner
-                                          ? "border-emerald-500/40 bg-emerald-500/8 text-foreground"
+                                          ? "border-status-success-border bg-status-success-bg text-foreground"
                                           : "border-border/70 bg-background/70 text-muted-foreground",
                                       )}
                                     >
@@ -696,7 +696,7 @@ export function ChannelPage() {
                 {activeActor && (
                   <TeamAvatar initial={activeActor.initial} tone={activeActor.avatarTone} size="xs" />
                 )}
-                <span className="size-1.5 shrink-0 rounded-full bg-sky-500 motion-safe:animate-pulse" aria-hidden="true" />
+                <span className="size-1.5 shrink-0 rounded-full bg-foreground/70 motion-safe:animate-pulse" aria-hidden="true" />
                 <span className="font-medium text-foreground/90">
                   {t("workspace:teamsChannelActorWorking", { name: activeActor?.name ?? members[0]?.name ?? "Team" })}
                 </span>
@@ -706,8 +706,8 @@ export function ChannelPage() {
                   </span>
                 )}
                 {view.activeActivity?.toolName && (
-                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-sky-700 dark:text-sky-300">
-                    <Wrench className="size-2.5 shrink-0" aria-hidden="true" />
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border/80 bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                    <Wrench className="size-2.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="truncate">
                       {view.activeActivity.toolName}
                       {view.activeActivity.toolDetail ? `: ${view.activeActivity.toolDetail}` : ""}
@@ -767,9 +767,9 @@ export function ChannelPage() {
             )}
 
             {replyTarget && (
-              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/40 py-1.5 pl-3 pr-2 text-xs text-muted-foreground">
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/40 py-1.5 ps-3 pe-2 text-xs text-muted-foreground">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="h-4 w-0.5 shrink-0 rounded-full bg-[#0099f7]" />
+                  <span className="h-4 w-0.5 shrink-0 rounded-full bg-foreground/70" />
                   <span className="truncate">
                     <strong className="font-medium text-foreground">{t("workspace:teamsChannelReplyTo", { name: replyTarget.authorName })}</strong>
                     {replyTarget.content.replace(/`/g, "")}
@@ -787,12 +787,12 @@ export function ChannelPage() {
             )}
 
             {sendError && (
-              <p role="alert" className="mb-1.5 px-3 text-xs text-destructive">{sendError}</p>
+              <p role="alert" className="mb-1.5 px-3 text-xs text-status-danger">{sendError}</p>
             )}
 
             <form
               onSubmit={e => void handleSubmit(e)}
-              className="flex h-10 items-center gap-1.5 rounded-full border border-border/90 bg-background pl-3.5 pr-1.5 transition-shadow focus-within:border-[#0099f7]/60 focus-within:ring-2 focus-within:ring-[#0099f7]/15"
+              className="flex h-10 items-center gap-1.5 rounded-full border border-border bg-background ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
             >
               <input
                 disabled={actionBusy || Boolean(view.recovery)}
@@ -853,7 +853,12 @@ export function ChannelPage() {
                 type="submit"
                 disabled={!draft.trim() || sending || actionBusy || Boolean(view.recovery)}
                 aria-label={t("workspace:alfiSend")}
-                className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-full bg-[#0099f7] text-white transition-opacity hover:bg-[#0088de] disabled:opacity-45"
+                className={cn(
+                  "inline-flex size-7.5 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96]",
+                  draft.trim() && !sending && !actionBusy && !view.recovery
+                    ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+                    : "bg-muted text-muted-foreground",
+                )}
               >
                 <ArrowUp className="size-3.5" aria-hidden="true" />
               </button>
@@ -948,12 +953,12 @@ export function ChannelPage() {
                             </span>
                             <span
                               className={cn(
-                                "shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10.5px]",
+                                "shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px]",
                                 artifact.kind === "skill"
-                                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                                  ? "border-status-success-border bg-status-success-bg text-status-success"
                                   : artifact.kind === "preview"
-                                    ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
-                                    : "bg-muted text-muted-foreground",
+                                    ? "border-border bg-muted text-foreground"
+                                    : "border-transparent bg-muted text-muted-foreground",
                               )}
                             >
                               {artifact.kind === "skill"
@@ -994,7 +999,7 @@ export function ChannelPage() {
                           <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
                           <span className="font-medium text-foreground">{member.name}</span>
                           {room.writeLockOwner === member.id && (
-                            <span className="rounded bg-sky-500/12 px-1 py-px text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                            <span className="rounded border border-border bg-muted px-1 py-px text-[10px] font-medium text-foreground">
                               {t("workspace:teamsChannelWriteLock")}
                             </span>
                           )}
@@ -1025,7 +1030,7 @@ export function ChannelPage() {
                 </div>
 
                 {view.lastMergeable === "CONFLICTING" && (
-                  <div className="rounded-[10px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                  <div className="rounded-[10px] border border-status-warning-border bg-status-warning-bg px-2.5 py-1.5 text-[11px] text-status-warning">
                     {t("workspace:teamsChannelConflictAutoRebase")}
                   </div>
                 )}
@@ -1070,7 +1075,7 @@ export function ChannelPage() {
                         <span className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-foreground">
                           <span className={cn(
                             "size-1.5 rounded-full",
-                            link.state === "open" ? "bg-emerald-500" : link.state === "merged" ? "bg-violet-500" : "bg-muted-foreground",
+                            link.state === "open" ? "bg-status-success" : link.state === "merged" ? "bg-foreground" : "bg-muted-foreground",
                           )} />
                           {link.kind === "pr" ? "PR" : "Issue"} #{link.number}
                         </span>
@@ -1079,7 +1084,7 @@ export function ChannelPage() {
                             href={link.url}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                            className="text-[11px] font-medium text-foreground underline decoration-foreground/35 underline-offset-2 hover:decoration-foreground"
                           >
                             {t("workspace:teamsChannelOpenGithub")}
                           </a>
@@ -1092,7 +1097,7 @@ export function ChannelPage() {
                         <button
                           type="button"
                           onClick={() => void handleCopyCmd(link.command)}
-                          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                         >
                           {copiedCmd === link.command ? <Check className="size-3" /> : <Copy className="size-3" />}
                           <span>{copiedCmd === link.command ? t("workspace:alfiCopied") : t("workspace:teamsChannelCopyCmd")}</span>

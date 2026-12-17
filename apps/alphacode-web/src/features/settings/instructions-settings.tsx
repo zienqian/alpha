@@ -163,7 +163,7 @@ export function InstructionsSettingsSection() {
                         className={cn(
                           "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[0.6875rem] font-medium tabular-nums",
                           data.global.exists && data.global.bytes > 0
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            ? "border-status-success-border bg-status-success-bg text-status-success"
                             : "border-border bg-muted/40 text-muted-foreground",
                         )}
                       >
@@ -191,7 +191,7 @@ export function InstructionsSettingsSection() {
                     className="h-7 shrink-0 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
                   >
                     {copiedPath === data.global.path
-                      ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      ? <Check className="size-3 text-status-success" aria-hidden="true" />
                       : <Copy className="size-3" aria-hidden="true" />}
                     {copiedPath === data.global.path
                       ? t("settings:instructions.copiedPath")
@@ -292,8 +292,8 @@ export function InstructionsSettingsSection() {
                                       className={cn(
                                         "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[0.6875rem] font-medium",
                                         scoped
-                                          ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                                          ? "border-border bg-muted text-foreground"
+                                          : "border-status-success-border bg-status-success-bg text-status-success",
                                       )}
                                     >
                                       {scoped
@@ -335,8 +335,8 @@ export function InstructionsSettingsSection() {
                 )}
 
                 {project.diagnostics.length > 0 && (
-                  <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                    <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+                  <div className="space-y-1.5 rounded-xl border border-status-warning-border bg-status-warning-bg p-3">
+                    <p className="flex items-center gap-1.5 text-xs font-medium text-status-warning">
                       <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>{t("settings:instructions.diagnosticsTitle", { count: project.diagnostics.length })}</span>
                     </p>
@@ -344,7 +344,7 @@ export function InstructionsSettingsSection() {
                       {project.diagnostics.map((diag, idx) => (
                         <li
                           key={`${diag.code}:${diag.path}:${idx}`}
-                          className="font-mono text-[0.6875rem] text-amber-900/90 dark:text-amber-100/90"
+                          className="font-mono text-[0.6875rem] text-status-warning/90"
                         >
                           {diag.code} · {diag.path}
                           {diag.detail ? ` — ${diag.detail}` : ""}

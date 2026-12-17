@@ -44,7 +44,8 @@ export function forwardRequest(descriptor: Descriptor, path: string, method: str
       const stream = Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>;
       resolve(new Response(status === 204 ? null : stream, { status, headers }));
     });
-    const timer = setTimeout(() => request.destroy(new Error("SERVER_REQUEST_TIMEOUT")), 30000);
+    const timeoutMs = path.startsWith("/api/voice/") ? 240000 : 30000;
+    const timer = setTimeout(() => request.destroy(new Error("SERVER_REQUEST_TIMEOUT")), timeoutMs);
     request.once("error", error => { clearTimeout(timer); reject(error); });
     request.end(body);
   });

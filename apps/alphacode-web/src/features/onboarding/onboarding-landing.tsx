@@ -208,12 +208,12 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
             src="/icons/alphacode-180.png"
             alt=""
             aria-hidden="true"
-            className="mx-auto size-12 rounded-2xl shadow-xs"
+            className="mx-auto size-12 rounded-2xl outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
           />
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+          <h1 className="text-[1.375rem] leading-[1.28] font-semibold tracking-[-0.022em] text-balance text-foreground">
             {t("settings:onboarding.title")}
           </h1>
-          <p className="mx-auto max-w-xl text-sm text-muted-foreground">
+          <p className="mx-auto max-w-xl text-[0.8125rem] leading-[1.55] text-muted-foreground">
             {t("settings:onboarding.subtitle")}
           </p>
         </header>
@@ -221,62 +221,66 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
         <div className="grid gap-4 lg:grid-cols-2">
           <MagpiePanel mode="onboarding" onConnected={onFinished} />
 
-          <section className="flex h-full flex-col rounded-2xl border border-border/80 bg-card/60 p-5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-foreground/8 text-foreground">
-                  <KeyRound className="size-3.5" aria-hidden="true" />
-                </span>
-                <h2 className="text-sm font-medium text-foreground">
+          <section className="flex h-full flex-col divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="flex items-start gap-3 p-4 sm:p-5">
+              <span
+                aria-hidden="true"
+                className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card"
+              >
+                <KeyRound className="size-4" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-[0.8125rem] leading-[1.4] font-medium text-foreground">
                   {t("settings:onboarding.ownKeyTitle")}
                 </h2>
+                <p className="text-xs leading-[1.5] text-muted-foreground">
+                  {t("settings:onboarding.ownKeyDescription")}
+                </p>
               </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("settings:onboarding.ownKeyDescription")}
-              </p>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-1.5">
-              {QUICK_TEMPLATES.map(template => {
-                const active = selectedTemplateId === template.id;
-                return (
-                  <button
-                    key={template.id}
-                    type="button"
-                    onClick={() => selectTemplate(template)}
-                    className={cn(
-                      "rounded-full border px-2.5 py-1 text-xs transition-colors",
-                      active
-                        ? "border-foreground/30 bg-accent font-medium text-foreground"
-                        : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t(template.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
+            <form onSubmit={handleSaveOwnKey} className="flex flex-1 flex-col space-y-3.5 p-4 sm:p-5">
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_TEMPLATES.map(template => {
+                  const active = selectedTemplateId === template.id;
+                  return (
+                    <button
+                      key={template.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => selectTemplate(template)}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                        active
+                          ? "border-foreground bg-background font-medium text-foreground shadow-xs dark:bg-accent"
+                          : "border-border bg-background/60 text-muted-foreground hover:border-input hover:text-foreground",
+                      )}
+                    >
+                      {t(template.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
 
-            <form onSubmit={handleSaveOwnKey} className="mt-4 flex flex-1 flex-col space-y-3">
-              <div className="space-y-1">
-                <label htmlFor="onboarding-base-url" className="text-xs font-medium text-foreground/85">
+              <div className="space-y-1.5">
+                <label htmlFor="onboarding-base-url" className="block text-xs font-medium text-foreground">
                   {t("settings:providers.fieldBaseUrl")}
                 </label>
                 <Input
                   id="onboarding-base-url"
                   value={baseURL}
                   onChange={event => setBaseURL(event.target.value)}
-                  className="h-8.5 font-mono text-xs"
+                  className="h-9 rounded-lg font-mono text-xs"
                 />
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label htmlFor="onboarding-adapter" className="text-xs font-medium text-foreground/85">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="onboarding-adapter" className="block text-xs font-medium text-foreground">
                     {t("settings:providers.fieldAdapter")}
                   </label>
                   <Select value={adapter} onValueChange={value => setAdapter(value as ProviderAdapterKind)}>
-                    <SelectTrigger id="onboarding-adapter" className="h-8.5 text-xs">
+                    <SelectTrigger id="onboarding-adapter" className="h-9 w-full rounded-lg text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -287,8 +291,8 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
                   </Select>
                 </div>
 
-                <div className="space-y-1">
-                  <label htmlFor="onboarding-model" className="text-xs font-medium text-foreground/85">
+                <div className="space-y-1.5">
+                  <label htmlFor="onboarding-model" className="block text-xs font-medium text-foreground">
                     {t("settings:providers.fieldDefaultModel")}
                   </label>
                   <Input
@@ -296,14 +300,14 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
                     value={modelId}
                     onChange={event => setModelId(event.target.value)}
                     placeholder={t("settings:providers.modelIdPlaceholder")}
-                    className="h-8.5 font-mono text-xs"
+                    className="h-9 rounded-lg font-mono text-xs"
                   />
                 </div>
               </div>
 
               {authKind === "stored" && (
-                <div className="space-y-1">
-                  <label htmlFor="onboarding-api-key" className="text-xs font-medium text-foreground/85">
+                <div className="space-y-1.5">
+                  <label htmlFor="onboarding-api-key" className="block text-xs font-medium text-foreground">
                     {t("settings:providers.fieldApiKey")}
                   </label>
                   <Input
@@ -313,19 +317,19 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
                     value={apiKey}
                     onChange={event => setApiKey(event.target.value)}
                     placeholder={t("settings:providers.apiKeyPlaceholder")}
-                    className="h-8.5 font-mono text-xs"
+                    className="h-9 rounded-lg font-mono text-xs"
                   />
                 </div>
               )}
 
               {formError && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-status-danger">
                   {formError}
                 </p>
               )}
 
               <div className="mt-auto flex items-center justify-end pt-2">
-                <Button type="submit" size="sm" variant="secondary" disabled={saving} className="h-8 gap-1.5 text-xs">
+                <Button type="submit" size="sm" variant="outline" disabled={saving} className="h-8 gap-1.5 rounded-full px-3.5 text-xs">
                   {saving && <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
                   {t("settings:onboarding.saveAndContinue")}
                   {!saving && <ArrowRight className="size-3.5" aria-hidden="true" />}

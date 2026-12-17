@@ -140,7 +140,7 @@ export function SessionWorktreeBar({
   const badgeTone = isCleaned
     ? "border-border bg-muted/60 text-muted-foreground"
     : isMerged
-      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+      ? "border-status-success-border bg-status-success-bg text-status-success"
       : "border-border bg-background/80 text-foreground dark:bg-card";
 
   return (
@@ -168,12 +168,12 @@ export function SessionWorktreeBar({
                 {t("sessions:worktree.badgeCleaned")}
               </span>
             ) : isMerged ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-status-success-bg px-1.5 py-0.2 text-[10px] font-medium text-status-success">
                 <Check className="size-2.5" aria-hidden="true" />
                 {t("sessions:worktree.badgeMerged")}
               </span>
             ) : dirtyFiles > 0 ? (
-              <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">
+              <span className="shrink-0 rounded-full bg-status-warning-bg px-1.5 py-0.2 text-[10px] font-medium tabular-nums text-status-warning">
                 {t("sessions:worktree.badgeDirty", { count: dirtyFiles })}
               </span>
             ) : aheadCount > 0 ? (
@@ -208,7 +208,7 @@ export function SessionWorktreeBar({
                     aria-label={t("sessions:worktree.copyBranch")}
                     onClick={() => void copyBranch()}
                   >
-                    {copied ? <Check className="size-3 text-emerald-600" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                    {copied ? <Check className="size-3 text-status-success" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
                   </Button>
                 </div>
                 {targetBranch ? (
@@ -247,7 +247,7 @@ export function SessionWorktreeBar({
                     {t("sessions:worktree.aheadCount", { count: aheadCount })}
                   </span>
                   {isMerged ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-status-success-border bg-status-success-bg px-2 py-0.5 text-status-success">
                       <Check className="size-3" aria-hidden="true" />
                       {t("sessions:worktree.badgeMerged")}
                     </span>

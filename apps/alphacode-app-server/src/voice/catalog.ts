@@ -23,13 +23,115 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
 
 export const VOICE_MODEL_CATALOG: readonly VoiceModelSpec[] = [
   {
+    id: DEFAULT_TTS_MODEL_ID,
+    kind: "tts",
+    engine: "matcha",
+    name: "Matcha ZH-EN",
+    description: "轻量纯 CPU 极速端侧 TTS（默认推荐 · 0 显存占用 · ~105MB · 毫秒级秒出声不卡顿）",
+    sizeMb: 105,
+    recommended: true,
+    defaultSpeakerId: 0,
+    speakers: [
+      { id: 0, label: "默认女声（中英混读）", lang: "zh-en", gender: "female" },
+    ],
+    artifacts: [
+      {
+        url: `${SHERPA_RELEASE_BASE}/tts-models/matcha-icefall-zh-en.tar.bz2`,
+        filename: "matcha-icefall-zh-en.tar.bz2",
+        archive: "tar.bz2",
+        stripRootDir: "matcha-icefall-zh-en",
+      },
+      {
+        url: `${MODELSCOPE_SHERPA_BASE}/matcha_tts_zh_en_20251010/vocos-16khz-univ.onnx`,
+        fallbackUrls: [`${SHERPA_RELEASE_BASE}/vocoder-models/vocos-16khz-univ.onnx`],
+        filename: "vocos-16khz-univ.onnx",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-us-en.txt`,
+        filename: "lexicon-us-en.txt",
+      },
+    ],
+    requiredFiles: [
+      "model-steps-3.onnx",
+      "vocos-16khz-univ.onnx",
+      "tokens.txt",
+      "lexicon.txt",
+      "lexicon-us-en.txt",
+    ],
+  },
+  {
+    id: KOKORO_TTS_MODEL_ID,
+    kind: "tts",
+    engine: "kokoro",
+    name: "Kokoro v1.1-zh",
+    description: "端侧高拟人多音色 TTS（0 显存占用 · 10 种精选男女中英音色 · 纯 CPU 流畅运行）",
+    sizeMb: 340,
+    recommended: false,
+    defaultSpeakerId: 45,
+    // Curated Chinese & English speaker IDs in kokoro-multi-lang-v1_1 (total 103 speakers:
+    // 0-44 English, 45-102 Chinese zf/zm voices).
+    speakers: [
+      { id: 45, label: "晓夏（中文女声 · 柔和）", lang: "zh-en", gender: "female" },
+      { id: 46, label: "晓语（中文女声 · 清亮）", lang: "zh-en", gender: "female" },
+      { id: 47, label: "晓晴（中文女声 · 活泼）", lang: "zh-en", gender: "female" },
+      { id: 48, label: "晓岚（中文女声 · 温润）", lang: "zh-en", gender: "female" },
+      { id: 50, label: "云扬（中文男声 · 沉稳）", lang: "zh-en", gender: "male" },
+      { id: 51, label: "云泽（中文男声 · 自然）", lang: "zh-en", gender: "male" },
+      { id: 52, label: "云枫（中文男声 · 磁性）", lang: "zh-en", gender: "male" },
+      { id: 3, label: "Bella (US Female)", lang: "en", gender: "female" },
+      { id: 0, label: "Alloy / Heart (US Female)", lang: "en", gender: "female" },
+      { id: 11, label: "Michael (US Male)", lang: "en", gender: "male" },
+    ],
+    artifacts: [
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/model.onnx`,
+        filename: "model.onnx",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/voices.bin`,
+        filename: "voices.bin",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/tokens.txt`,
+        filename: "tokens.txt",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-us-en.txt`,
+        filename: "lexicon-us-en.txt",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-zh.txt`,
+        filename: "lexicon-zh.txt",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/phone-zh.fst`,
+        filename: "phone-zh.fst",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/date-zh.fst`,
+        filename: "date-zh.fst",
+      },
+      {
+        url: `${MODELSCOPE_KOKORO_BASE}/number-zh.fst`,
+        filename: "number-zh.fst",
+      },
+    ],
+    requiredFiles: [
+      "model.onnx",
+      "voices.bin",
+      "tokens.txt",
+      "lexicon-us-en.txt",
+      "lexicon-zh.txt",
+    ],
+  },
+  {
     id: QWEN3_CUSTOM_TTS_MODEL_ID,
     kind: "tts",
     engine: "qwen3-custom",
     name: "Qwen3-TTS 0.6B CustomVoice",
-    description: "阿里千问新一代真人感端侧语音（RTX 显卡加速 · 9 大精品音色 · 自然对话质感）",
+    description: "阿里千问真人感端侧语音（单图融合 CUDA Graph 流式秒出声 · 仅占 ~1.5GB 显存 · 4GB RTX 显卡流畅运行 · 9 大精品音色）",
     sizeMb: 2380,
-    recommended: true,
+    recommended: false,
     supportsInstruct: false,
     defaultSpeakerId: 0,
     speakers: [
@@ -103,108 +205,6 @@ export const VOICE_MODEL_CATALOG: readonly VoiceModelSpec[] = [
       "model.safetensors",
       "speech_tokenizer/config.json",
       "speech_tokenizer/model.safetensors",
-    ],
-  },
-  {
-    id: DEFAULT_TTS_MODEL_ID,
-    kind: "tts",
-    engine: "matcha",
-    name: "Matcha ZH-EN",
-    description: "轻量纯 CPU 极速端侧 TTS（无独显推荐，~105MB，几乎秒出声）",
-    sizeMb: 105,
-    recommended: false,
-    defaultSpeakerId: 0,
-    speakers: [
-      { id: 0, label: "默认女声（中英混读）", lang: "zh-en", gender: "female" },
-    ],
-    artifacts: [
-      {
-        url: `${SHERPA_RELEASE_BASE}/tts-models/matcha-icefall-zh-en.tar.bz2`,
-        filename: "matcha-icefall-zh-en.tar.bz2",
-        archive: "tar.bz2",
-        stripRootDir: "matcha-icefall-zh-en",
-      },
-      {
-        url: `${MODELSCOPE_SHERPA_BASE}/matcha_tts_zh_en_20251010/vocos-16khz-univ.onnx`,
-        fallbackUrls: [`${SHERPA_RELEASE_BASE}/vocoder-models/vocos-16khz-univ.onnx`],
-        filename: "vocos-16khz-univ.onnx",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-us-en.txt`,
-        filename: "lexicon-us-en.txt",
-      },
-    ],
-    requiredFiles: [
-      "model-steps-3.onnx",
-      "vocos-16khz-univ.onnx",
-      "tokens.txt",
-      "lexicon.txt",
-      "lexicon-us-en.txt",
-    ],
-  },
-  {
-    id: KOKORO_TTS_MODEL_ID,
-    kind: "tts",
-    engine: "kokoro",
-    name: "Kokoro v1.1-zh",
-    description: "端侧高拟人多音色 TTS（103 种中英音色，接近云端自然度）",
-    sizeMb: 340,
-    recommended: false,
-    defaultSpeakerId: 45,
-    // Curated Chinese & English speaker IDs in kokoro-multi-lang-v1_1 (total 103 speakers:
-    // 0-44 English, 45-102 Chinese zf/zm voices).
-    speakers: [
-      { id: 45, label: "晓夏（中文女声 · 柔和）", lang: "zh-en", gender: "female" },
-      { id: 46, label: "晓语（中文女声 · 清亮）", lang: "zh-en", gender: "female" },
-      { id: 47, label: "晓晴（中文女声 · 活泼）", lang: "zh-en", gender: "female" },
-      { id: 48, label: "晓岚（中文女声 · 温润）", lang: "zh-en", gender: "female" },
-      { id: 50, label: "云扬（中文男声 · 沉稳）", lang: "zh-en", gender: "male" },
-      { id: 51, label: "云泽（中文男声 · 自然）", lang: "zh-en", gender: "male" },
-      { id: 52, label: "云枫（中文男声 · 磁性）", lang: "zh-en", gender: "male" },
-      { id: 3, label: "Bella (US Female)", lang: "en", gender: "female" },
-      { id: 0, label: "Alloy / Heart (US Female)", lang: "en", gender: "female" },
-      { id: 11, label: "Michael (US Male)", lang: "en", gender: "male" },
-    ],
-    artifacts: [
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/model.onnx`,
-        filename: "model.onnx",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/voices.bin`,
-        filename: "voices.bin",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/tokens.txt`,
-        filename: "tokens.txt",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-us-en.txt`,
-        filename: "lexicon-us-en.txt",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/lexicon-zh.txt`,
-        filename: "lexicon-zh.txt",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/phone-zh.fst`,
-        filename: "phone-zh.fst",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/date-zh.fst`,
-        filename: "date-zh.fst",
-      },
-      {
-        url: `${MODELSCOPE_KOKORO_BASE}/number-zh.fst`,
-        filename: "number-zh.fst",
-      },
-    ],
-    requiredFiles: [
-      "model.onnx",
-      "voices.bin",
-      "tokens.txt",
-      "lexicon-us-en.txt",
-      "lexicon-zh.txt",
     ],
   },
   {

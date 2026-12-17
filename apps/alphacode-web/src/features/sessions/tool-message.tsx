@@ -226,7 +226,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
                   </Badge>
                 )}
                 {subagent.status === "limited" && (
-                  <Badge variant="outline" className="inline-flex items-center gap-1 border-amber-500/40 text-[0.6875rem] font-normal text-amber-700 dark:text-amber-300">
+                  <Badge variant="outline" className="inline-flex items-center gap-1 border-status-warning-border bg-status-warning-bg text-[0.6875rem] font-normal text-status-warning">
                     <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                     {t("tools:subagent.limited")}
                   </Badge>

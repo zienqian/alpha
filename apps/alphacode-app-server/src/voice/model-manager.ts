@@ -295,6 +295,7 @@ export function createVoiceModelManager(options: {
       description: spec.description,
       sizeMb: spec.sizeMb,
       recommended: spec.recommended,
+      supportsInstruct: spec.supportsInstruct,
       defaultSpeakerId: spec.defaultSpeakerId,
       speakers: spec.speakers,
       status: installed ? "installed" : "not_installed",

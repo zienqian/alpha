@@ -73,21 +73,21 @@ const BUCKETS: readonly {
     labelKey: "settings:governance.bucketDeny",
     hintKey: "settings:governance.bucketDenyHint",
     Icon: ShieldBan,
-    badgeClass: "border-status-danger/30 bg-status-danger/10 text-status-danger",
+    badgeClass: "border-status-danger-border bg-status-danger-bg text-status-danger",
   },
   {
     id: "ask",
     labelKey: "settings:governance.bucketAsk",
     hintKey: "settings:governance.bucketAskHint",
     Icon: ShieldAlert,
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    badgeClass: "border-status-warning-border bg-status-warning-bg text-status-warning",
   },
   {
     id: "allow",
     labelKey: "settings:governance.bucketAllow",
     hintKey: "settings:governance.bucketAllowHint",
     Icon: ShieldCheck,
-    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+    badgeClass: "border-status-success-border bg-status-success-bg text-status-success",
   },
 ];
 
@@ -413,9 +413,9 @@ export function PermissionsSettingsSection() {
                         )}
                       >
                         {busy
-                          ? <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+                          ? <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
                           : added
-                            ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                            ? <Check className="size-3 text-status-success" aria-hidden="true" />
                             : <Plus className="size-3 text-muted-foreground" aria-hidden="true" />}
                         <span>{t(preset.labelKey)}</span>
                         <span className="text-[0.6875rem] text-muted-foreground">
@@ -502,8 +502,8 @@ export function PermissionsSettingsSection() {
                     className={cn(
                       "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem] font-medium",
                       data.project.trusted
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                        ? "border-status-success-border bg-status-success-bg text-status-success"
+                        : "border-status-warning-border bg-status-warning-bg text-status-warning",
                     )}
                   >
                     {data.project.trusted
@@ -522,7 +522,7 @@ export function PermissionsSettingsSection() {
                     {t("settings:governance.projectRulesNone")}
                   </p>
                 ) : !data.project.trusted ? (
-                  <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                  <p className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs text-status-warning">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                     <span>{t("settings:governance.projectUntrustedHint")}</span>
                   </p>
@@ -547,9 +547,9 @@ export function PermissionsSettingsSection() {
                     {data.diagnostics.map((diag, idx) => (
                       <li
                         key={`${diag.code}-${idx}`}
-                        className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground"
+                        className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg/70 px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground"
                       >
-                        <AlertTriangle className="mt-0.5 size-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                        <AlertTriangle className="mt-0.5 size-3 shrink-0 text-status-warning" aria-hidden="true" />
                         <span className="min-w-0 break-words">
                           <code className="font-mono text-foreground">{diag.code}</code>
                           {diag.detail ? ` — ${diag.detail}` : ""}
@@ -665,10 +665,10 @@ export function PermissionsSettingsSection() {
                           className={cn(
                             "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
                             simResult.decision === "deny"
-                              ? "border-status-danger/30 bg-status-danger/10 text-status-danger"
+                              ? "border-status-danger-border bg-status-danger-bg text-status-danger"
                               : simResult.decision === "ask"
-                                ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                                ? "border-status-warning-border bg-status-warning-bg text-status-warning"
+                                : "border-status-success-border bg-status-success-bg text-status-success",
                           )}
                         >
                           {simResult.decision === "deny"

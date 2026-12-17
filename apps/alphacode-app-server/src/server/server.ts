@@ -118,6 +118,8 @@ export interface ServerOptions {
   magpieService?: MagpieService;
   /** Optional Voice service override for offline testing. */
   voiceService?: VoiceService;
+  /** Proactively pre-warm installed local ASR/TTS models in the background on daemon startup. */
+  autoWarmupVoice?: boolean;
   browserStreams?: BrowserStreamManager;
 }
 
@@ -273,6 +275,7 @@ export async function startServer(options: ServerOptions) {
   });
   const voiceRoutes = createVoiceRoutes({
     service: voiceService,
+    personal: personalService,
     stream: (read, signal) => stream(read, signal, undefined, "voice"),
   });
   const traceRoutes = createTraceRoutes({ service: traces,
@@ -758,7 +761,16 @@ export async function startServer(options: ServerOptions) {
         return personalRoutes(request, url);
       }
       if (path.startsWith("/api/voice/")) {
-        if (path.endsWith("/events")) server.timeout(request, 0);
+        if (
+          path.endsWith("/events")
+          || path === "/api/voice/warmup"
+          || path === "/api/voice/tts"
+          || path === "/api/voice/tts/stream"
+          || path === "/api/voice/asr"
+          || path === "/api/voice/turn"
+        ) {
+          server.timeout(request, 0);
+        }
         return voiceRoutes(request, url);
       }
       if (path.startsWith("/api/teams/")) {
@@ -1752,12 +1764,35 @@ export async function startServer(options: ServerOptions) {
         return response;
       } catch (error) {
         const known = error as { status?: number; code?: string };
+        if (!known.status) {
+          console.error(`[server] ${request.method} ${new URL(request.url).pathname}`, error);
+        }
         return Response.json({ code: known.status ? known.code : "SERVER_ERROR" }, { status: known.status ?? 500 });
       } finally { operations--; lastActivity = Date.now(); }
     },
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
+  let eagerWarmupTimer: ReturnType<typeof setTimeout> | undefined;
+  let eagerWarmupTriggered = false;
+  const triggerEagerVoiceWarmup = () => {
+    if (
+      eagerWarmupTriggered
+      || !options.autoWarmupVoice
+      || !ownsVoiceService
+      || process.env.ALPHACODE_VOICE_AUTO_WARMUP === "0"
+    ) {
+      return;
+    }
+    eagerWarmupTriggered = true;
+    eagerWarmupTimer = setTimeout(() => {
+      eagerWarmupTimer = undefined;
+      if (closed || stopping || updating) return;
+      void voiceService.warmup({ asr: true, tts: true, backgroundGpu: true }).catch(() => undefined);
+    }, 300);
+    eagerWarmupTimer.unref?.();
+  };
+  if (!updating) triggerEagerVoiceWarmup();
   const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
@@ -1769,6 +1804,10 @@ export async function startServer(options: ServerOptions) {
   }, Math.min(idleMs, 1000));
   async function close() {
     if (closed) return;
+    if (eagerWarmupTimer) {
+      clearTimeout(eagerWarmupTimer);
+      eagerWarmupTimer = undefined;
+    }
     personalService.scheduler.setSuspended(true);
     stopping ??= (async () => {
       while (operations > 0) await Bun.sleep(10);
@@ -1819,5 +1858,6 @@ export async function startServer(options: ServerOptions) {
     canReload: () => !closed && !stopping && !updating && settled(), resume: () => {
       updating = false;
       personalService.scheduler.setSuspended(false);
+      triggerEagerVoiceWarmup();
     } };
 }

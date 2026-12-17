@@ -156,9 +156,9 @@ export function HooksSettingsSection() {
                             className={cn(
                               "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[0.6875rem] font-medium tabular-nums",
                               source.exists && source.trusted
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                ? "border-status-success-border bg-status-success-bg text-status-success"
                                 : source.exists && !source.trusted
-                                  ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                  ? "border-status-warning-border bg-status-warning-bg text-status-warning"
                                   : "border-border bg-muted/40 text-muted-foreground",
                             )}
                           >
@@ -182,7 +182,7 @@ export function HooksSettingsSection() {
                         className="h-7 shrink-0 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
                       >
                         {copied
-                          ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                          ? <Check className="size-3 text-status-success" aria-hidden="true" />
                           : <Copy className="size-3" aria-hidden="true" />}
                         {copied ? t("settings:hooks.copiedPath") : t("settings:hooks.copyPath")}
                       </Button>
@@ -268,7 +268,7 @@ export function HooksSettingsSection() {
                   {data.diagnostics.map((diag, idx) => (
                     <li
                       key={`${diag.code}-${idx}`}
-                      className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+                      className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs text-status-warning"
                     >
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                       <div className="min-w-0 flex-1">

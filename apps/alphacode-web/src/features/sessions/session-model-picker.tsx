@@ -218,12 +218,12 @@ export function SessionModelPicker({
                         {quotaBadgeText && (
                           <span
                             className={cn(
-                              "rounded-full border px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                              "rounded-full border px-1.5 py-0.5 text-[0.625rem] font-medium tabular-nums",
                               quotaProvider?.status === "limited" || (primaryWindow?.remainingPercent !== undefined && primaryWindow.remainingPercent <= 10)
-                                ? "border-destructive/30 text-destructive"
+                                ? "border-status-danger-border bg-status-danger-bg text-status-danger"
                                 : primaryWindow?.remainingPercent !== undefined && primaryWindow.remainingPercent <= 25
-                                  ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
-                                  : "border-border/80 text-muted-foreground",
+                                  ? "border-status-warning-border bg-status-warning-bg text-status-warning"
+                                  : "border-border/80 bg-muted/45 text-muted-foreground",
                             )}
                           >
                             {quotaBadgeText}

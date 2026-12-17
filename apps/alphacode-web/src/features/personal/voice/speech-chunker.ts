@@ -56,33 +56,49 @@ export function splitSpeechClauses(
   let isFirst = Boolean(options.isFirst);
 
   while (rest.length > 0) {
-    const minLen = isFirst ? 6 : 16;
-    const maxLen = isFirst ? 24 : 52;
+    const minLen = isFirst ? 2 : 14;
+    const maxLen = isFirst ? 14 : 48;
 
     if (rest.length < minLen && !options.flush) break;
 
     let splitAt = -1;
     const scanLimit = Math.min(rest.length, maxLen);
 
-    for (let i = minLen - 1; i < scanLimit; i++) {
-      if (HARD_BOUNDARY_RE.test(rest[i] ?? "")) {
-        splitAt = i + 1;
-        break;
-      }
-    }
-
-    if (splitAt < 0 && (isFirst || rest.length >= maxLen)) {
+    if (isFirst) {
+      // For the very first clause, split on the earliest hard OR soft boundary
+      // (e.g. "好的，", "我在呢，", "收到！") to minimize Time-To-First-Audio.
       for (let i = minLen - 1; i < scanLimit; i++) {
-        if (SOFT_BOUNDARY_RE.test(rest[i] ?? "")) {
+        const ch = rest[i] ?? "";
+        if (HARD_BOUNDARY_RE.test(ch) || SOFT_BOUNDARY_RE.test(ch)) {
           splitAt = i + 1;
           break;
         }
       }
-    }
+      if (splitAt < 0 && rest.length >= maxLen + 2) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      }
+    } else {
+      for (let i = minLen - 1; i < scanLimit; i++) {
+        if (HARD_BOUNDARY_RE.test(rest[i] ?? "")) {
+          splitAt = i + 1;
+          break;
+        }
+      }
 
-    if (splitAt < 0 && rest.length >= maxLen + 16) {
-      const spaceIdx = rest.lastIndexOf(" ", maxLen);
-      splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      if (splitAt < 0 && rest.length >= maxLen) {
+        for (let i = minLen - 1; i < scanLimit; i++) {
+          if (SOFT_BOUNDARY_RE.test(rest[i] ?? "")) {
+            splitAt = i + 1;
+            break;
+          }
+        }
+      }
+
+      if (splitAt < 0 && rest.length >= maxLen + 12) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+      }
     }
 
     if (splitAt < 0) {

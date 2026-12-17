@@ -119,69 +119,85 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm">
-        <div className="mb-5 flex items-center gap-2.5">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Cloud className="size-5" />
-          </div>
+    <main className="flex min-h-dvh items-center justify-center bg-background p-4">
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-(--shadow-border)">
+        <div className="mb-5 flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card"
+          >
+            <Cloud className="size-4" />
+          </span>
           <div>
-            <h1 className="text-base font-semibold text-foreground">AlphaCode Cloud</h1>
+            <h1 className="text-[1rem] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground">
+              AlphaCode Cloud
+            </h1>
             <p className="text-xs text-muted-foreground">PostgreSQL + Cloud Brain + Remote Hands</p>
           </div>
         </div>
 
-        <form onSubmit={e => { void handleSubmit(e); }} className="space-y-3">
+        <form onSubmit={e => { void handleSubmit(e); }} className="space-y-3.5">
           {mode === "register" && (
-            <div className="space-y-1">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <User className="size-3.5 text-muted-foreground" />
+            <div className="space-y-1.5">
+              <label htmlFor="cloud-display-name" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 Display Name
               </label>
               <Input
+                id="cloud-display-name"
                 value={displayName}
                 onChange={e => setDisplayName(e.target.value)}
                 placeholder="Your Name"
+                className="h-9 rounded-lg text-xs"
                 required
               />
             </div>
           )}
 
-          <div className="space-y-1">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <Mail className="size-3.5 text-muted-foreground" />
+          <div className="space-y-1.5">
+            <label htmlFor="cloud-email" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Mail className="size-3.5 text-muted-foreground" aria-hidden="true" />
               Email
             </label>
             <Input
+              id="cloud-email"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
               placeholder="dev@alpha.local"
+              className="h-9 rounded-lg text-xs"
               required
             />
           </div>
 
-          <div className="space-y-1">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <Lock className="size-3.5 text-muted-foreground" />
+          <div className="space-y-1.5">
+            <label htmlFor="cloud-password" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Lock className="size-3.5 text-muted-foreground" aria-hidden="true" />
               Password
             </label>
             <Input
+              id="cloud-password"
               type="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
               value={password}
               onChange={e => setPassword(e.target.value)}
               placeholder="At least 8 characters"
+              className="h-9 rounded-lg text-xs"
               required
             />
           </div>
 
           {error && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <div
+              role="alert"
+              className="rounded-xl border border-status-danger-border bg-status-danger-bg px-3 py-2 text-xs text-status-danger"
+            >
               {error}
             </div>
           )}
 
-          <Button type="submit" className="w-full" disabled={submitting}>
+          <Button type="submit" className="h-9 w-full rounded-full text-xs" disabled={submitting}>
             {submitting ? "Connecting..." : mode === "login" ? "Sign In to Cloud" : "Create Cloud Account"}
           </Button>
         </form>
@@ -189,7 +205,7 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
         <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
           <button
             type="button"
-            className="underline hover:text-foreground"
+            className="underline decoration-foreground/35 underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground"
             onClick={() => {
               setMode(mode === "login" ? "register" : "login");
               setError(null);
@@ -197,11 +213,14 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
           >
             {mode === "login" ? "Need an account? Register" : "Have an account? Sign In"}
           </button>
-          <a href="/console" className="underline hover:text-foreground">
+          <a
+            href="/console"
+            className="underline decoration-foreground/35 underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground"
+          >
             Admin Console
           </a>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
