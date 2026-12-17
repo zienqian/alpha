@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
 import { appDirectory, buildDesktop, repository, run } from "./desktop";
@@ -51,6 +51,69 @@ export async function resolveRuntimeWorkspaces(root: string, entries = ["apps/al
     }
   }
   return ordered;
+}
+
+/**
+ * Remove package-manager `.bin` shims and materialize (or prune dangling)
+ * symlinks inside the packaged runtime directory.
+ *
+ * macOS `codesign --verify --deep --strict` rejects bundles containing
+ * `node_modules/.bin/*` symlinks (or broken/external symlinks) under
+ * `Contents/Resources/runtime` with:
+ *   "invalid destination for symbolic link in bundle"
+ */
+export async function sanitizeRuntimeBundle(runtimeDir: string): Promise<void> {
+  const canonicalRoot = await realpath(runtimeDir);
+  const removeNodeModulesBins = async (directory: string) => {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = join(directory, entry.name);
+      if (entry.name === ".bin" && basename(directory) === "node_modules") {
+        await rm(fullPath, { recursive: true, force: true });
+        continue;
+      }
+      if (!entry.isSymbolicLink() && entry.isDirectory()) {
+        await removeNodeModulesBins(fullPath);
+      }
+    }
+  };
+  const materializeSymlinks = async (directory: string) => {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = join(directory, entry.name);
+      if (entry.isSymbolicLink()) {
+        let canonicalTarget: string;
+        try {
+          canonicalTarget = await realpath(fullPath);
+        } catch {
+          await unlink(fullPath);
+          continue;
+        }
+        const relToRoot = relative(canonicalRoot, canonicalTarget);
+        if (relToRoot.startsWith("..") || isAbsolute(relToRoot)) {
+          throw new Error(`Unexpected symlink escaping packaged runtime: ${fullPath} -> ${canonicalTarget}`);
+        }
+        const canonicalParent = await realpath(directory);
+        const relToTarget = relative(canonicalTarget, canonicalParent);
+        if (!relToTarget.startsWith("..") && !isAbsolute(relToTarget)) {
+          await unlink(fullPath);
+          continue;
+        }
+        await unlink(fullPath);
+        await cp(canonicalTarget, fullPath, { recursive: true, dereference: true });
+        if ((await lstat(fullPath)).isDirectory()) {
+          await removeNodeModulesBins(fullPath);
+          await materializeSymlinks(fullPath);
+        }
+        continue;
+      }
+      if (entry.isDirectory()) {
+        await materializeSymlinks(fullPath);
+      }
+    }
+  };
+  await removeNodeModulesBins(runtimeDir);
+  await materializeSymlinks(runtimeDir);
 }
 
 async function packageDesktopApp() {
@@ -104,7 +167,8 @@ async function packageDesktopApp() {
         await cp(target, link, { recursive: true, dereference: true });
       }
     }
-    await cp(process.execPath, join(runtime, "bin", process.platform === "win32" ? "bun.exe" : "bun"));
+    await sanitizeRuntimeBundle(runtime);
+    await cp(await realpath(process.execPath), join(runtime, "bin", process.platform === "win32" ? "bun.exe" : "bun"));
     const ripgrep = process.env.ALPHACODE_APP_RG || Bun.which("rg");
     if (!ripgrep) throw new Error("Install ripgrep or set ALPHACODE_APP_RG before packaging.");
     await cp(await realpath(ripgrep), join(runtime, "bin", process.platform === "win32" ? "rg.exe" : "rg"));

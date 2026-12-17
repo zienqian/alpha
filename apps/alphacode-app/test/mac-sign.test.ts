@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { repository } from "../scripts/desktop";
 import { adHocSignMacApp, findMachOBinaries, isMachOHeader, macInternalTestReadme } from "../scripts/mac-sign";
-import { resolveRuntimeWorkspaces } from "../scripts/package";
+import { resolveRuntimeWorkspaces, sanitizeRuntimeBundle } from "../scripts/package";
 
 const roots: string[] = [];
 
@@ -102,4 +103,43 @@ test("resolveRuntimeWorkspaces discovers transitive workspace dependencies inclu
   expect(paths).toContain("packages/adk-memory");
   expect(paths).toContain("packages/coding-agent");
   expect(paths).toContain("packages/provider");
+});
+
+test("sanitizeRuntimeBundle removes node_modules/.bin and materializes or prunes symlinks", async () => {
+  const root = await tempRoot();
+  const topBin = join(root, "node_modules", ".bin");
+  const nestedPkg = join(root, "node_modules", "pkg");
+  const nestedBin = join(nestedPkg, "node_modules", ".bin");
+  const targetDir = join(root, "packages", "demo");
+  await mkdir(topBin, { recursive: true });
+  await mkdir(nestedBin, { recursive: true });
+  await mkdir(targetDir, { recursive: true });
+
+  await writeFile(join(topBin, "tsc"), "#!/usr/bin/env node\n");
+  await writeFile(join(nestedBin, "yaml"), "#!/usr/bin/env node\n");
+  await writeFile(join(nestedPkg, "index.js"), "export const ok = true;\n");
+  await writeFile(join(targetDir, "entry.js"), "export const v = 42;\n");
+
+  const dirLink = join(root, "node_modules", "demo-link");
+  await symlink(targetDir, dirLink, process.platform === "win32" ? "junction" : "dir");
+
+  const danglingLink = join(root, "node_modules", "dangling-link");
+  let createdDangling = false;
+  try {
+    await symlink(join(root, "does-not-exist"), danglingLink);
+    createdDangling = true;
+  } catch {
+    // Windows without Developer Mode may disallow non-junction symlinks.
+  }
+
+  await sanitizeRuntimeBundle(root);
+
+  expect(existsSync(topBin)).toBe(false);
+  expect(existsSync(nestedBin)).toBe(false);
+  expect(existsSync(join(nestedPkg, "index.js"))).toBe(true);
+  expect((await lstat(dirLink)).isSymbolicLink()).toBe(false);
+  expect(await readFile(join(dirLink, "entry.js"), "utf8")).toBe("export const v = 42;\n");
+  if (createdDangling) {
+    expect(existsSync(danglingLink)).toBe(false);
+  }
 });
