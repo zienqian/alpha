@@ -69,7 +69,8 @@ export async function waitFor(predicate: () => boolean | Promise<boolean>, timeo
 }
 
 export async function fixture(reply: (body: RequestBody, index: number) => Response,
-  titleReply: (body: RequestBody, signal?: AbortSignal | null) => Response | Promise<Response> = () => Response.json({ choices: [{ message: { content: "Fixture conversation" }, finish_reason: "stop" }] })) {
+  titleReply: (body: RequestBody, signal?: AbortSignal | null) => Response | Promise<Response> = () => Response.json({ choices: [{ message: { content: "Fixture conversation" }, finish_reason: "stop" }] }),
+  configOverrides?: Partial<AppConfig>) {
   const root = await mkdtemp(join(tmpdir(), "alphacode-test-"));
   const workspaceRoot = join(root, "workspace");
   await mkdir(workspaceRoot);
@@ -82,6 +83,7 @@ export async function fixture(reply: (body: RequestBody, index: number) => Respo
     skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
     workspaceRoot, databasePath: join(root, "sessions.db"),
     modelId: "test-model", baseURL: "https://offline.invalid/v1", apiKeyEnv: "UNUSED_KEY", noAuth: true,
+    ...configOverrides,
   };
   const fetch: Fetch = async (_url, init) => {
     init?.signal?.throwIfAborted();
@@ -96,7 +98,7 @@ export async function fixture(reply: (body: RequestBody, index: number) => Respo
       chat, config, requests, titleRequests,
       async dispose() {
         await chat.close();
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
       },
     };
   } catch (error) {

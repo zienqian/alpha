@@ -147,6 +147,13 @@ export interface ToolSubagentSummary {
   totalTokens?: number;
 }
 
+export interface ToolHtmlPreview {
+  artifactRef: string;
+  title: string;
+  height?: number;
+  sourcePath?: string;
+}
+
 export interface ToolRecord {
   name: string;
   description: string;
@@ -167,6 +174,7 @@ export interface ToolRecord {
   outputIncomplete?: boolean;
   diff?: ToolDiffPreview;
   subagent?: ToolSubagentSummary;
+  preview?: ToolHtmlPreview;
 }
 
 export interface ChatAttachment {
@@ -189,6 +197,8 @@ export interface HistoryMessage {
   localResult?: LocalResult;
   streaming?: boolean;
   tool?: ToolRecord;
+  turnDurationMs?: number;
+  turnCompletedAt?: number;
   completion?: { durationMs: number; completedAt: number; status: string };
 }
 

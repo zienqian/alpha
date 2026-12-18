@@ -266,6 +266,41 @@ export function createProviderRoutes(options: {
       return Response.json({ models });
     }
 
+    if (path === "/api/settings/providers/test") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      const started = performance.now();
+      try {
+        const models = await discoverModels(dir, {
+          providerId: typeof body.providerId === "string" ? body.providerId.trim() : undefined,
+          baseURL: typeof body.baseURL === "string" ? body.baseURL.trim() : undefined,
+          adapter: isAdapter(body.adapter) ? body.adapter : undefined,
+          authKind: isAuthKind(body.authKind) ? body.authKind : undefined,
+          apiKeyEnv: typeof body.apiKeyEnv === "string" ? body.apiKeyEnv.trim() : undefined,
+          apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : undefined,
+        });
+        return Response.json({
+          ok: true,
+          latencyMs: Math.max(1, Math.round(performance.now() - started)),
+          modelCount: models.length,
+        });
+      } catch (error) {
+        let code = "CONNECTION_FAILED";
+        let message = error instanceof Error ? error.message : "Connection failed";
+        if (error instanceof Response) {
+          const payload = await error.json().catch(() => null) as { code?: string; message?: string } | null;
+          if (payload?.code) code = payload.code;
+          if (payload?.message) message = payload.message;
+        }
+        return Response.json({
+          ok: false,
+          latencyMs: Math.max(1, Math.round(performance.now() - started)),
+          code,
+          message,
+        });
+      }
+    }
+
     if (path === "/api/settings/providers") {
       if (request.method === "GET") {
         return Response.json(await buildProviderCatalog(dir));

@@ -45,6 +45,9 @@ function getHighlighter() {
     ],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
+  }).catch((error) => {
+    highlighter = undefined
+    throw error
   })
 
   return highlighter
@@ -57,11 +60,11 @@ function getLanguage(language: string) {
     return name
   }
 
-  if (name in languages) {
+  if (Object.hasOwn(languages, name)) {
     return name as keyof typeof languages
   }
 
-  return aliases[name] ?? null
+  return Object.hasOwn(aliases, name) ? aliases[name] : null
 }
 
 // Loads a language and returns a highlighter for it, or null for a language

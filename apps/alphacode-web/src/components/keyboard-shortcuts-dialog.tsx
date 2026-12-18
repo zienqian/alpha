@@ -122,7 +122,8 @@ export function KeyboardShortcutsDialog({
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild forceMount>
               <m.div
-                className="fixed inset-0 z-50 bg-black/28 backdrop-blur-[2px] dark:bg-black/55"
+                data-slot="dialog-overlay"
+                className="fixed inset-0 z-50 bg-black/20 dark:bg-black/50"
                 initial={false}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: exitTransition }}

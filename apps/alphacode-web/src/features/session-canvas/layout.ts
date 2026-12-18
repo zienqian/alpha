@@ -11,7 +11,10 @@ const global: IJsonModel["global"] = {
 };
 const blank = (): IJsonRowNode => ({ type: "row", id: "workspace", children: [{ type: "tabset", id: "main", children: [] }] });
 export const emptyCanvas = () => Model.fromJson({ global, borders: [], layout: blank() });
-export const sessionIdOf = (node: TabNode): string => node.getConfig().sessionId;
+export const sessionIdOf = (node: TabNode): string => {
+  const config = node.getConfig() as { sessionId?: unknown } | undefined;
+  return typeof config?.sessionId === "string" ? config.sessionId : "";
+};
 export const isCollapsed = (node: Node | undefined): boolean => node instanceof TabSetNode && node.getConfig()?.collapsed === true;
 export function collapseAxis(node: TabSetNode) {
   const parent = node.getParent();

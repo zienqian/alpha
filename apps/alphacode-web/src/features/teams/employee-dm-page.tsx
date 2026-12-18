@@ -23,7 +23,7 @@ export function EmployeeDmPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { employeeId: rawId } = useParams<{ employeeId: string }>();
-  const employeeId = rawId ? decodeURIComponent(rawId) : "";
+  const employeeId = rawId ?? "";
   const roomId = employeeId ? `dm:${employeeId}` : "";
 
   const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));

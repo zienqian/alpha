@@ -231,4 +231,36 @@ describe("Skills marketplace", () => {
     fireEvent.click(screen.getByRole("button", { name: "技能市场" }));
     await waitFor(() => expect(skillsLoads).toBe(2));
   });
+
+  it("offers Use in chat inside SkillDetailSheet for available user-invocable skills", async () => {
+    const onUseSkill = vi.fn();
+    const data = fixture();
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.startsWith("/api/skills/content")) {
+        return Response.json({
+          name: "code-review",
+          filePath: data.skills[0]?.filePath ?? "",
+          baseDir: "C:/user/.alphacode/skills/code-review",
+          revision: "rev1",
+          content: "# Code Review",
+          files: [],
+        });
+      }
+      return Response.json(data);
+    }));
+
+    render(
+      <AppProviders>
+        <SidebarProvider>
+          <SkillsMarket initialProjectId="alpha" onUseSkill={onUseSkill} />
+        </SidebarProvider>
+      </AppProviders>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看 code-review 详情" }));
+    const useBtn = await screen.findByRole("button", { name: "在对话中使用" });
+    fireEvent.click(useBtn);
+
+    expect(onUseSkill).toHaveBeenCalledWith("code-review", "alpha");
+  });
 });

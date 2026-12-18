@@ -19,6 +19,8 @@
     "skill": "Read skill: {{target}}",
     "plan": "Update task plan",
     "subagent": "Delegate task: {{target}}",
+    "taskOutput": "Check background task: {{target}}",
+    "taskStop": "Stop background task: {{target}}",
     "other": "Run tool: {{target}}"
   },
   "result": {
@@ -32,6 +34,8 @@
   "reportedFailure": "Tool reported failure",
   "verb": {
     "run_command": "Ran",
+    "task_output": "Checked",
+    "task_stop": "Stopped",
     "read_file": "Read",
     "edit_file": "Edited",
     "create_file": "Created",

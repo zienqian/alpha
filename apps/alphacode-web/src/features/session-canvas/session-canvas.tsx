@@ -242,8 +242,15 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
     if (!isCollapsed(node)) {
       const selectedTab = node.getSelectedNode();
       const tabSessionId = selectedTab instanceof TabNode ? sessionIdOf(selectedTab) : undefined;
-      values.buttons.push(<WorkspaceBrowserControl key="browser-live" sessionId={tabSessionId} />);
-      values.buttons.push(<WorkspaceGitSummaryControls key="git-summary" sessionId={tabSessionId} />);
+      values.buttons.push(
+        <div
+          key="inspector-switcher"
+          className="me-0.5 inline-flex items-center gap-0.5 rounded-lg border border-border/75 bg-surface-sunken/75 p-0.5"
+        >
+          <WorkspaceBrowserControl sessionId={tabSessionId} />
+          <WorkspaceGitSummaryControls sessionId={tabSessionId} />
+        </div>,
+      );
       values.buttons.push(<CollapseButton key="collapse" node={node} />);
     }
   }, [focus, t]);

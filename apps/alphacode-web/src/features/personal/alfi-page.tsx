@@ -2,14 +2,37 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useNavigate } from "react-router";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import * as m from "motion/react-m";
-import { ArrowDown, ArrowUp, CalendarClock, Check, Copy, Phone, Plug } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CalendarClock,
+  Check,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  PanelRight,
+  Phone,
+  Plug,
+  Settings,
+  SlidersHorizontal,
+  Volume2,
+} from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { Markdown } from "@/components/markdown";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SessionApiError } from "@/features/sessions/api";
 import { exitTransition, swapSpring } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { AlfiAvatar } from "./alfi-avatar";
+import { AlfiOverviewCard } from "./alfi-overview-card";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import { AlfiSchedulesDialog } from "./schedules-dialog";
 import { AlfiMergeRecovery } from "./merge-recovery";
@@ -107,11 +130,16 @@ export function AlfiPage() {
   const [optimisticMessages, setOptimisticMessages] = useState<AlfiMessage[]>([]);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const avatarTriggerRef = useRef<HTMLButtonElement>(null);
+  const panelTriggerRef = useRef<HTMLButtonElement>(null);
+  const cardTriggerRefs = useMemo(() => [avatarTriggerRef, panelTriggerRef], []);
   const stickToBottomRef = useRef(true);
   const didInitialScrollRef = useRef(false);
   const initialHistoryIdsRef = useRef<Set<string>>(new Set());
@@ -279,14 +307,14 @@ export function AlfiPage() {
   // Global "just start typing" focus so users can type immediately without clicking the pill.
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (connectorsOpen || schedulesOpen || call.setupOpen || (call.callActive && call.expanded) || fatalErrorCode) return;
+      if (connectorsOpen || schedulesOpen || configOpen || call.setupOpen || (call.callActive && call.expanded) || fatalErrorCode) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       const inEditable = target && (
         target.tagName === "INPUT"
         || target.tagName === "TEXTAREA"
         || target.isContentEditable
-        || Boolean(target.closest("[role='dialog']"))
+        || Boolean(target.closest("[role='dialog'], [role='menu'], [data-slot='popover-content']"))
         || Boolean(target.closest("button, a, summary"))
       );
       if (!inEditable && event.key.length === 1 && !event.repeat) {
@@ -295,7 +323,7 @@ export function AlfiPage() {
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [connectorsOpen, schedulesOpen, call.setupOpen, call.callActive, call.expanded, fatalErrorCode]);
+  }, [connectorsOpen, schedulesOpen, configOpen, call.setupOpen, call.callActive, call.expanded, fatalErrorCode]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -309,14 +337,14 @@ export function AlfiPage() {
     submitDraft();
   }
 
-  const runningTask = view?.activeTasks.find(task => task.status === "running" || task.status === "queued");
+  const runningTask = view?.activeTasks?.find(task => task.status === "running" || task.status === "queued");
   const connectedCount = view?.connectors?.filter(c => c.enabled && c.status === "connected").length ?? 0;
   const activeScheduleCount = view?.schedules?.filter(s => s.enabled).length ?? 0;
   const hasDraft = Boolean(draft.trim());
   const canSubmit = hasDraft && !fatalErrorCode;
   const isWaitingReply = Boolean(view?.thinking ?? view?.busy) || (view?.pendingInputCount ?? 0) > 0 || optimisticMessages.length > 0;
   const showThinking = isWaitingReply && !isStreaming;
-  const mascotActive = Boolean(view?.busy) || Boolean(runningTask) || optimisticMessages.length > 0;
+  const mascotActive = Boolean(view?.busy) || Boolean(runningTask) || optimisticMessages.length > 0 || call.callActive;
 
   const formattedViewError = view?.error === "MODEL_REQUIRED"
     ? t("workspace:alfiModelRequired")
@@ -325,11 +353,39 @@ export function AlfiPage() {
       : view?.error;
   const visibleError = actionError ?? formattedViewError;
 
-  const topCaption = view?.activityHint
-    ? `${t("workspace:alfiMascotLabel")} · ${view.activityHint}`
-    : runningTask
-      ? `${t("workspace:alfiMascotLabel")} · ${t("workspace:alfiWorking", { title: runningTask.title })}`
-      : t("workspace:alfiMascotLabel");
+  const topCaption = call.callActive
+    ? `${t("workspace:alfiMascotLabel")} · ${t("workspace:alfiStatusInCall")}`
+    : view?.activityHint
+      ? `${t("workspace:alfiMascotLabel")} · ${view.activityHint}`
+      : runningTask
+        ? `${t("workspace:alfiMascotLabel")} · ${t("workspace:alfiWorking", { title: runningTask.title })}`
+        : t("workspace:alfiMascotLabel");
+
+  const cardStatus: { kind: "idle" | "thinking" | "working" | "in_call" | "attention"; text: string } = call.callActive
+    ? { kind: "in_call", text: t("workspace:alfiStatusInCall") }
+    : fatalErrorCode
+      ? { kind: "attention", text: t("workspace:alfiStatusAttention") }
+      : view?.activityHint
+        ? { kind: "working", text: view.activityHint }
+        : runningTask
+          ? { kind: "working", text: t("workspace:alfiStatusWorking") }
+          : isWaitingReply
+            ? { kind: "thinking", text: t("workspace:alfiStatusThinking") }
+            : { kind: "idle", text: t("workspace:alfiStatusIdle") };
+
+  const connectorsSummary = connectedCount > 0
+    ? t("workspace:alfiConnectorsConnectedCount", { count: connectedCount })
+    : t("workspace:alfiConnectorsNone");
+
+  const schedulesSummary = activeScheduleCount > 0
+    ? t("workspace:alfiSchedulesActiveCount", { count: activeScheduleCount })
+    : t("workspace:alfiSchedulesNone");
+
+  const voiceSummary = call.callActive
+    ? t("workspace:alfiVoiceStatusActive")
+    : call.modelsReady
+      ? t("workspace:alfiVoiceStatusReady")
+      : t("workspace:alfiVoiceStatusSetup");
 
   const handleConnectorsChange = useCallback((nextConnectors: NonNullable<AlfiStateView["connectors"]>) => {
     setView(prev => prev ? { ...prev, connectors: nextConnectors } : prev);
@@ -338,6 +394,25 @@ export function AlfiPage() {
   const handleSchedulesChange = useCallback((nextSchedules: NonNullable<AlfiStateView["schedules"]>) => {
     setView(prev => prev ? { ...prev, schedules: nextSchedules } : prev);
   }, []);
+
+  const handleCloseCard = useCallback(() => {
+    setCardOpen(false);
+  }, []);
+
+  const openConnectorsModal = useCallback(() => {
+    setConfigOpen(false);
+    setConnectorsOpen(true);
+  }, []);
+
+  const openSchedulesModal = useCallback(() => {
+    setConfigOpen(false);
+    setSchedulesOpen(true);
+  }, []);
+
+  const openVoiceSetupModal = useCallback(() => {
+    setConfigOpen(false);
+    call.setSetupOpen(true);
+  }, [call]);
 
   const bubbleEnterTransition = reducedMotion
     ? { duration: 0.14, ease: "easeOut" as const }
@@ -350,19 +425,208 @@ export function AlfiPage() {
       tabIndex={-1}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
-      {/* Floating centered mascot with soft fade mask & living presence */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-24 flex-col items-center bg-gradient-to-b from-background from-64% via-background/96 via-82% to-transparent pt-3">
-        <AlfiAvatar active={mascotActive} />
-        <span className="mt-1 max-w-[260px] truncate text-xs font-medium text-muted-foreground transition-opacity duration-150">
-          {topCaption}
-        </span>
+      {/* Floating centered interactive mascot + top-right Codex Dot utility bar */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-22 items-start justify-center bg-gradient-to-b from-background from-58% via-background/92 via-78% to-transparent pt-2">
+        <button
+          ref={avatarTriggerRef}
+          type="button"
+          onClick={() => setCardOpen(prev => !prev)}
+          aria-expanded={cardOpen}
+          aria-label={t("workspace:alfiAvatarAriaLabel")}
+          title={t("workspace:alfiAvatarAriaLabel")}
+          className={cn(
+            "flex flex-col items-center rounded-2xl px-3.5 py-1 transition-[background-color,opacity,transform] duration-180 ease-out hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.97]",
+            cardOpen ? "pointer-events-none scale-95 opacity-0" : "pointer-events-auto opacity-100",
+          )}
+        >
+          <AlfiAvatar active={mascotActive} />
+          <span className="mt-0.5 max-w-[240px] truncate text-xs font-medium text-muted-foreground">
+            {topCaption}
+          </span>
+        </button>
       </div>
+
+      {/* Top-right utility cluster (More · Voice Call · Configure · Overview Card) */}
+      <div className="absolute top-3 end-3.5 z-20 flex items-center gap-0.5 sm:end-5">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("workspace:alfiMoreActions")}
+              title={t("workspace:alfiMoreActions")}
+              className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.95]"
+            >
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem onSelect={() => openVoiceSetupModal()}>
+              <Volume2 className="size-4" aria-hidden="true" />
+              <span>{t("workspace:alfiVoiceSettings")}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void navigate("/schedules")}>
+              <CalendarClock className="size-4" aria-hidden="true" />
+              <span>{t("workspace:alfiOpenSchedulesPage")}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void navigate("/settings")}>
+              <Settings className="size-4" aria-hidden="true" />
+              <span>{t("workspace:alfiOpenSettings")}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <button
+          type="button"
+          disabled={Boolean(fatalErrorCode)}
+          onClick={() => {
+            if (call.callActive) {
+              call.setExpanded(!call.expanded);
+            } else {
+              void call.startCall();
+            }
+          }}
+          aria-label={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
+          title={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
+          className={cn(
+            "relative inline-flex h-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform,padding] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.95] disabled:opacity-40",
+            call.callActive
+              ? "gap-1.5 bg-status-success-bg px-2.5 text-xs font-medium text-status-success hover:bg-status-success-bg/85"
+              : "w-8 text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          {call.callActive && (
+            <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full rounded-full bg-status-success opacity-70 motion-safe:animate-ping" />
+              <span className="relative inline-flex size-1.5 rounded-full bg-status-success" />
+            </span>
+          )}
+          <Phone className="size-4" aria-hidden="true" />
+          {call.callActive && (
+            <span className="hidden sm:inline">{t("workspace:alfiVoiceStatusActive")}</span>
+          )}
+        </button>
+
+        <Popover open={configOpen} onOpenChange={setConfigOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("workspace:alfiConfig")}
+              title={t("workspace:alfiConfig")}
+              className={cn(
+                "relative inline-flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.95]",
+                configOpen
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" sideOffset={6} className="w-[272px] p-1.5">
+            <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+              {t("workspace:alfiConfigTitle")}
+            </div>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={openConnectorsModal}
+                className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
+              >
+                <Plug className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  {t("workspace:alfiConnectors")}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  {connectedCount > 0 && (
+                    <span className="size-1.5 rounded-full bg-status-success" aria-hidden="true" />
+                  )}
+                  <span>{connectorsSummary}</span>
+                  <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openSchedulesModal}
+                className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
+              >
+                <CalendarClock className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  {t("workspace:alfiSchedules")}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  {activeScheduleCount > 0 && (
+                    <span className="size-1.5 rounded-full bg-foreground/65" aria-hidden="true" />
+                  )}
+                  <span>{schedulesSummary}</span>
+                  <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openVoiceSetupModal}
+                className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
+              >
+                <Volume2 className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  {t("workspace:alfiVoiceSettings")}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  {call.callActive && (
+                    <span className="size-1.5 rounded-full bg-status-success motion-safe:animate-pulse" aria-hidden="true" />
+                  )}
+                  <span>{voiceSummary}</span>
+                  <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+                </span>
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        <button
+          ref={panelTriggerRef}
+          type="button"
+          onClick={() => setCardOpen(prev => !prev)}
+          aria-expanded={cardOpen}
+          aria-label={t("workspace:alfiPanelToggle")}
+          title={t("workspace:alfiPanelToggle")}
+          className={cn(
+            "inline-flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.95]",
+            cardOpen
+              ? "bg-muted text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          <PanelRight className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <AlfiOverviewCard
+        open={cardOpen}
+        onClose={handleCloseCard}
+        mascotActive={mascotActive}
+        statusKind={cardStatus.kind}
+        statusText={cardStatus.text}
+        connectedCount={connectedCount}
+        activeScheduleCount={activeScheduleCount}
+        voiceActive={call.callActive}
+        voiceReady={call.modelsReady}
+        activeTasks={view?.activeTasks ?? []}
+        messages={displayedMessages}
+        hasOpenModal={connectorsOpen || schedulesOpen || call.setupOpen || (call.callActive && call.expanded)}
+        triggerRefs={cardTriggerRefs}
+        onOpenConnectors={openConnectorsModal}
+        onOpenSchedules={openSchedulesModal}
+        onOpenVoiceSetup={openVoiceSetupModal}
+      />
 
       {/* Pure centered chat stream */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-24 pb-6 [scrollbar-width:thin] sm:px-7"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-22 px-3.5 pt-22 pb-6 [scrollbar-width:thin] sm:px-7"
       >
         <div className="mx-auto flex w-full max-w-[620px] flex-col">
           {loading && (
@@ -448,7 +712,7 @@ export function AlfiPage() {
                   );
                 }
 
-                if (message.role === "assistant" && message.text.trim()) {
+                if (message.role === "assistant" && (message.text ?? "").trim()) {
                   return (
                     <div key={message.id} className="flex flex-col">
                       {dividerLabel && (
@@ -545,42 +809,10 @@ export function AlfiPage() {
         <form
           onSubmit={handleSubmit}
           className={cn(
-            "mx-auto flex w-full max-w-[620px] items-end gap-1.5 border border-border bg-background ps-1.5 pe-1.5 py-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow,border-radius] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)",
+            "mx-auto flex w-full max-w-[620px] items-end gap-2 border border-border bg-background ps-4 pe-1.5 py-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow,border-radius] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)",
             isMultiline ? "rounded-[22px]" : "rounded-full",
           )}
         >
-          <button
-            type="button"
-            onClick={() => setConnectorsOpen(true)}
-            aria-label={t("workspace:alfiConnectors")}
-            title={t("workspace:alfiConnectors")}
-            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96]"
-          >
-            <Plug className="size-4" aria-hidden="true" />
-            {connectedCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-status-success ring-2 ring-background"
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSchedulesOpen(true)}
-            aria-label={t("workspace:alfiSchedules")}
-            title={t("workspace:alfiSchedules")}
-            className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96]"
-          >
-            <CalendarClock className="size-4" aria-hidden="true" />
-            {activeScheduleCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-foreground/75 ring-2 ring-background"
-              />
-            )}
-          </button>
-
           <textarea
             ref={inputRef}
             rows={1}
@@ -595,34 +827,6 @@ export function AlfiPage() {
             aria-label={t("workspace:alfiPlaceholder")}
             className="max-h-[136px] min-h-[24px] min-w-0 flex-1 resize-none self-center bg-transparent py-1 text-[13.5px] leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground/75 disabled:opacity-50"
           />
-
-          <button
-            type="button"
-            disabled={Boolean(fatalErrorCode)}
-            onClick={() => {
-              if (call.callActive) {
-                call.setExpanded(true);
-              } else {
-                void call.startCall();
-              }
-            }}
-            aria-label={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
-            title={call.callActive ? t("workspace:alfiVoiceExpand") : t("workspace:alfiVoiceStartCall")}
-            className={cn(
-              "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.96] disabled:opacity-40",
-              call.callActive
-                ? "bg-status-success-bg text-status-success hover:bg-status-success-bg/80"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Phone className="size-4" aria-hidden="true" />
-            {call.callActive && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-status-success ring-2 ring-background"
-              />
-            )}
-          </button>
 
           <button
             type="submit"

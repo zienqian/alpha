@@ -1,11 +1,15 @@
 import type { ToolContext } from '@alpha/adk/core';
 import type { CodingContext, CodingContextOptions, CodingEvent } from './contracts';
 import { createLocalHandsBackend } from './hands';
+import { createBackgroundCommandManager } from './process/background-commands';
 import { selectShell } from './process/shell';
 import { failure, positive } from './internal';
 import { validateSkillMetadata } from './skills/read';
 import { normalizeSessionPlan } from './tools/update-plan';
 import { maxArtifactBytes } from '@alpha/adk-artifact';
+
+export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
+export const DEFAULT_COMMAND_MAX_TIMEOUT_MS = 600_000;
 
 export function createCodingContext<C = undefined>(options: CodingContextOptions<C>): CodingContext<C> {
   if (options.skills !== undefined && !Array.isArray(options.skills)) throw failure('SKILL_INVALID_METADATA');
@@ -20,18 +24,43 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
   if (budget < 4096) throw failure('RESULT_BUDGET_TOO_SMALL');
   const fileAccess = options.fileAccess ?? 'workspace';
   if (fileAccess !== 'workspace' && fileAccess !== 'host') throw failure('INVALID_FILE_ACCESS');
-  const commandTimeoutMs = options.commandTimeoutMs === null ? null : positive(options.commandTimeoutMs ?? 60000, 'COMMAND_TIMEOUT', 2_147_483_647);
+  const commandTimeoutMs = options.commandTimeoutMs === null
+    ? null
+    : positive(options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS, 'COMMAND_TIMEOUT', 2_147_483_647);
+  const commandMaxTimeoutMs = commandTimeoutMs === null
+    ? null
+    : options.commandMaxTimeoutMs === null
+      ? null
+      : positive(
+          Math.max(commandTimeoutMs, options.commandMaxTimeoutMs ?? Math.max(commandTimeoutMs, DEFAULT_COMMAND_MAX_TIMEOUT_MS)),
+          'COMMAND_TIMEOUT',
+          2_147_483_647,
+        );
   const artifacts = options.artifacts ? Object.freeze({ store: options.artifacts.store, scope: Object.freeze({ ...options.artifacts.scope }),
     maxOutputBytes: positive(options.artifacts.maxOutputBytes ?? maxArtifactBytes, 'ARTIFACT_LIMIT', maxArtifactBytes) }) : undefined;
   const shell = options.hands
     ? (options.hands.shell ?? null)
     : selectShell({ configured: options.shell });
-  const hands = options.hands ?? createLocalHandsBackend(options.cwd, shell, fileAccess, commandTimeoutMs, options.commandInterceptor, options.commandEnv);
+  const backgroundManager = !options.hands && options.backgroundCommands
+    ? createBackgroundCommandManager(typeof options.backgroundCommands === 'object' ? options.backgroundCommands : undefined)
+    : undefined;
+  const hands = options.hands ?? createLocalHandsBackend(
+    options.cwd,
+    shell,
+    fileAccess,
+    commandTimeoutMs,
+    options.commandInterceptor,
+    options.commandEnv,
+    backgroundManager,
+  );
   return Object.freeze({
     artifacts, readContext: options.readContext ?? (artifacts ? request => artifacts.store.read(artifacts.scope, request) : undefined),
     skills,
-    fileAccess, commandTimeoutMs,
-    cwd: options.cwd, shell, hands, ...(options.subagentRunner ? { subagentRunner: options.subagentRunner } : {}), data: options.appContext as C,
+    fileAccess, commandTimeoutMs, commandMaxTimeoutMs,
+    cwd: options.cwd, shell, hands,
+    ...(backgroundManager ? { backgroundCommands: backgroundManager } : {}),
+    ...(options.subagentRunner ? { subagentRunner: options.subagentRunner } : {}),
+    data: options.appContext as C,
     controls: Object.freeze({ policy: options.policy, approve: options.approve, onEvent: options.onEvent }),
     state: { budget, plans: new Map(), observations: new Map(), skillReads: new Map(), plan: normalizeSessionPlan(options.initialPlan), used: false },
   });

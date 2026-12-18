@@ -1,3 +1,4 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   testMcpServer,
@@ -170,7 +171,7 @@ function buildSyntheticAction(toolName: string, targetArg: string, cwd: string):
       ? "edit"
       : toolName === "create_file"
         ? "create"
-        : toolName === "read_file" || toolName === "list_files" || toolName === "readSkill" || toolName === "read_context" || toolName === "update_plan"
+        : toolName === "read_file" || toolName === "list_files" || toolName === "readSkill" || toolName === "read_context" || toolName === "update_plan" || toolName === "task_output" || toolName === "task_stop"
           ? "read"
           : toolName === "search"
             ? "search"
@@ -211,7 +212,7 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     return first?.configDirectory ?? globalConfigDirectory();
   }
 
-  async function resolveContext(requestedProjectId: string | null) {
+  async function resolveContext(requestedProjectId: string | null, globalOnly = false) {
     const configDirectory = resolveConfigDirectory();
     const defaults: GlobalDefaults = await readGlobalDefaults(configDirectory).catch(() => ({}));
     const skillsSettings = defaults.skills ?? options.configs.values().next().value?.skills ?? defaultSkillsSettings;
@@ -219,16 +220,18 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
 
     let projectId: string | undefined;
     let projectConfig: AppConfig | undefined;
-    if (requestedProjectId) {
-      const found = options.configs.get(requestedProjectId);
-      if (!found) fail(404, "PROJECT_NOT_FOUND");
-      projectId = requestedProjectId;
-      projectConfig = found;
-    } else {
-      const firstId = options.configs.keys().next().value;
-      if (firstId) {
-        projectId = firstId;
-        projectConfig = options.configs.get(firstId);
+    if (!globalOnly) {
+      if (requestedProjectId) {
+        const found = options.configs.get(requestedProjectId);
+        if (!found) fail(404, "PROJECT_NOT_FOUND");
+        projectId = requestedProjectId;
+        projectConfig = found;
+      } else {
+        const firstId = options.configs.keys().next().value;
+        if (firstId) {
+          projectId = firstId;
+          projectConfig = options.configs.get(firstId);
+        }
       }
     }
 
@@ -251,8 +254,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
-  async function buildPermissionsView(requestedProjectId: string | null): Promise<PermissionsSettingsView> {
-    const ctx = await resolveContext(requestedProjectId);
+  async function buildPermissionsView(
+    requestedProjectId: string | null,
+    globalOnly = false,
+  ): Promise<PermissionsSettingsView> {
+    const ctx = await resolveContext(requestedProjectId, globalOnly);
     const loaded = await loadRuntimePermissionRules(
       { permissions: ctx.permissionsSettings, skills: ctx.skillsSettings },
       ctx.projectConfig?.workspaceRoot,
@@ -291,8 +297,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
-  async function buildHooksView(requestedProjectId: string | null): Promise<HooksSettingsView> {
-    const ctx = await resolveContext(requestedProjectId);
+  async function buildHooksView(
+    requestedProjectId: string | null,
+    globalOnly = false,
+  ): Promise<HooksSettingsView> {
+    const ctx = await resolveContext(requestedProjectId, globalOnly);
     const loaded = await loadRuntimeHooks(
       { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
       ctx.projectConfig?.workspaceRoot,
@@ -325,8 +334,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
-  async function buildInstructionsView(requestedProjectId: string | null): Promise<InstructionsSettingsView> {
-    const ctx = await resolveContext(requestedProjectId);
+  async function buildInstructionsView(
+    requestedProjectId: string | null,
+    globalOnly = false,
+  ): Promise<InstructionsSettingsView> {
+    const ctx = await resolveContext(requestedProjectId, globalOnly);
     const info = await loadRuntimeInstructionsInfo(
       { configDirectory: ctx.configDirectory },
       ctx.projectConfig?.workspaceRoot,
@@ -355,8 +367,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     };
   }
 
-  async function buildMcpView(requestedProjectId: string | null): Promise<McpSettingsView> {
-    const ctx = await resolveContext(requestedProjectId);
+  async function buildMcpView(
+    requestedProjectId: string | null,
+    globalOnly = false,
+  ): Promise<McpSettingsView> {
+    const ctx = await resolveContext(requestedProjectId, globalOnly);
     const loaded = await loadRuntimeMcpConfig(
       { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
       ctx.projectConfig?.workspaceRoot,
@@ -378,10 +393,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
   return async (request: Request, url: URL): Promise<Response> => {
     const path = url.pathname;
     const requestedProjectId = url.searchParams.get("projectId");
+    const queryGlobalOnly = url.searchParams.get("scope") === "global";
 
     if (path === "/api/settings/permissions") {
       if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
-      return Response.json(await buildPermissionsView(requestedProjectId));
+      return Response.json(await buildPermissionsView(requestedProjectId, queryGlobalOnly));
     }
 
     if (path === "/api/settings/permissions/rules") {
@@ -395,6 +411,7 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
       const parsed = parsePermissionRule(rawRule);
       if (!parsed) return fail(400, "INVALID_PERMISSION_RULE");
       const bucket = body.bucket;
+      const globalOnly = queryGlobalOnly || body.scope === "global";
       const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
         ? body.projectId.trim()
         : requestedProjectId;
@@ -435,7 +452,7 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
           await options.onPermissionsChanged?.(updated);
           options.onChanged?.();
         }
-        const view = await buildPermissionsView(bodyProjectId);
+        const view = await buildPermissionsView(bodyProjectId, globalOnly);
         return {
           ...view,
           canonical: parsed.canonical,
@@ -467,11 +484,12 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
         : isInteractionMode(body.interactionMode)
           ? body.interactionMode
           : fail(400, "INVALID_INTERACTION_MODE");
+      const globalOnly = queryGlobalOnly || body.scope === "global";
       const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
         ? body.projectId.trim()
         : requestedProjectId;
 
-      const ctx = await resolveContext(bodyProjectId);
+      const ctx = await resolveContext(bodyProjectId, globalOnly);
       const cwd = ctx.projectConfig?.workspaceRoot ?? process.cwd();
       const loaded = await loadRuntimePermissionRules(
         { permissions: ctx.permissionsSettings, skills: ctx.skillsSettings },
@@ -502,18 +520,195 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
     }
 
     if (path === "/api/settings/hooks") {
-      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
-      return Response.json(await buildHooksView(requestedProjectId));
+      if (request.method === "GET") {
+        return Response.json(await buildHooksView(requestedProjectId, queryGlobalOnly));
+      }
+      if (request.method !== "POST" && request.method !== "DELETE") {
+        return fail(405, "METHOD_NOT_ALLOWED");
+      }
+      const body = await jsonBody(request);
+      const event = typeof body.event === "string" ? body.event.trim() : "";
+      if (event !== "PreToolUse" && event !== "PostToolUse" && event !== "Stop") {
+        return fail(400, "INVALID_HOOK_EVENT");
+      }
+      const command = typeof body.command === "string" ? body.command.trim() : "";
+      if (!command || command.length > 16_384 || command.includes("\0")) {
+        return fail(400, "INVALID_HOOK_COMMAND");
+      }
+      const matcher = typeof body.matcher === "string" && body.matcher.trim() && body.matcher.trim() !== "*"
+        ? body.matcher.trim()
+        : undefined;
+      const failClosed = body.failClosed === true ? true : undefined;
+      const globalOnly = queryGlobalOnly || body.scope === "global";
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+
+      const work = saving.catch(() => undefined).then(async () => {
+        const configDirectory = resolveConfigDirectory();
+        const hooksPath = join(configDirectory, "hooks.json");
+        const loaded = await loadRuntimeHooks({ configDirectory });
+        const existing = loaded.hooks
+          .filter(rule => rule.source === "user")
+          .map(rule => ({
+            ...(rule.id ? { id: rule.id } : {}),
+            event: rule.event,
+            ...(rule.matcher ? { matcher: rule.matcher } : {}),
+            command: rule.command,
+            ...(rule.timeoutMs !== undefined ? { timeoutMs: rule.timeoutMs } : {}),
+            ...(rule.failClosed ? { failClosed: true } : {}),
+          }));
+
+        let nextHooks = existing;
+        if (request.method === "POST") {
+          nextHooks = [
+            ...existing,
+            {
+              event,
+              ...(event !== "Stop" && matcher ? { matcher } : {}),
+              command,
+              ...(failClosed ? { failClosed: true } : {}),
+            },
+          ];
+        } else {
+          let removed = false;
+          nextHooks = existing.filter(rule => {
+            if (removed) return true;
+            const same = rule.event === event
+              && rule.command === command
+              && (rule.matcher ?? undefined) === (event === "Stop" ? undefined : matcher);
+            if (same) {
+              removed = true;
+              return false;
+            }
+            return true;
+          });
+        }
+
+        await mkdir(configDirectory, { recursive: true });
+        await writeFile(hooksPath, `${JSON.stringify(nextHooks, null, 2)}\n`, "utf8");
+        options.onChanged?.();
+        return await buildHooksView(bodyProjectId, globalOnly);
+      });
+      saving = work.then(() => undefined, () => undefined);
+      return Response.json(await work);
     }
 
     if (path === "/api/settings/instructions") {
-      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
-      return Response.json(await buildInstructionsView(requestedProjectId));
+      if (request.method === "GET") {
+        return Response.json(await buildInstructionsView(requestedProjectId, queryGlobalOnly));
+      }
+      if (request.method !== "PUT") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      if (typeof body.content !== "string") return fail(400, "INVALID_INSTRUCTIONS");
+      if (Buffer.byteLength(body.content, "utf8") > 128 * 1024) return fail(400, "INSTRUCTIONS_TOO_LARGE");
+      const content = body.content;
+      const globalOnly = queryGlobalOnly || body.scope === "global";
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+
+      const work = saving.catch(() => undefined).then(async () => {
+        const configDirectory = resolveConfigDirectory();
+        const filePath = join(configDirectory, "AGENTS.md");
+        await mkdir(configDirectory, { recursive: true });
+        await writeFile(filePath, content, "utf8");
+        options.onChanged?.();
+        return await buildInstructionsView(bodyProjectId, globalOnly);
+      });
+      saving = work.then(() => undefined, () => undefined);
+      return Response.json(await work);
     }
 
     if (path === "/api/settings/mcp") {
       if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
-      return Response.json(await buildMcpView(requestedProjectId));
+      return Response.json(await buildMcpView(requestedProjectId, queryGlobalOnly));
+    }
+
+    if (path === "/api/settings/mcp/servers") {
+      if (request.method !== "POST" && request.method !== "PATCH" && request.method !== "DELETE") {
+        return fail(405, "METHOD_NOT_ALLOWED");
+      }
+      const body = await jsonBody(request);
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || name.length > 64 || /[\0\r\n]/.test(name)) {
+        return fail(400, "INVALID_MCP_SERVER");
+      }
+      const globalOnly = queryGlobalOnly || body.scope === "global";
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+
+      const work = saving.catch(() => undefined).then(async () => {
+        const configDirectory = resolveConfigDirectory();
+        const mcpPath = userMcpConfigPath(configDirectory);
+        let root: Record<string, unknown> = {};
+        try {
+          const raw = await readFile(mcpPath, "utf8");
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            root = { ...(parsed as Record<string, unknown>) };
+          }
+        } catch {
+          // New file.
+        }
+        const existingServers = root.mcpServers && typeof root.mcpServers === "object" && !Array.isArray(root.mcpServers)
+          ? { ...(root.mcpServers as Record<string, unknown>) }
+          : {};
+
+        if (request.method === "POST") {
+          const transport = body.transport === "stdio" ? "stdio" : body.transport === "http" ? "http" : "";
+          if (!transport) fail(400, "INVALID_MCP_TRANSPORT");
+          if (transport === "http") {
+            const urlText = typeof body.url === "string" ? body.url.trim() : "";
+            let parsedUrl: URL | undefined;
+            try {
+              parsedUrl = new URL(urlText);
+            } catch {
+              return fail(400, "INVALID_MCP_URL");
+            }
+            if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
+              return fail(400, "INVALID_MCP_URL");
+            }
+            existingServers[name] = {
+              type: "http",
+              url: parsedUrl.toString(),
+              ...(body.disabled === true ? { disabled: true } : {}),
+            };
+          } else {
+            const command = typeof body.command === "string" ? body.command.trim() : "";
+            if (!command || /[\0\r\n]/.test(command)) fail(400, "INVALID_MCP_COMMAND");
+            const args = Array.isArray(body.args)
+              ? body.args.filter((item): item is string => typeof item === "string" && item.length > 0)
+              : [];
+            existingServers[name] = {
+              type: "stdio",
+              command,
+              ...(args.length > 0 ? { args } : {}),
+              ...(body.disabled === true ? { disabled: true } : {}),
+            };
+          }
+        } else if (request.method === "PATCH") {
+          const current = existingServers[name];
+          if (!current || typeof current !== "object" || Array.isArray(current)) {
+            fail(404, "MCP_SERVER_NOT_FOUND");
+          }
+          const nextEntry = { ...(current as Record<string, unknown>) };
+          if (body.disabled === true) nextEntry.disabled = true;
+          else delete nextEntry.disabled;
+          existingServers[name] = nextEntry;
+        } else {
+          delete existingServers[name];
+        }
+
+        root.mcpServers = existingServers;
+        await mkdir(configDirectory, { recursive: true });
+        await writeFile(mcpPath, `${JSON.stringify(root, null, 2)}\n`, "utf8");
+        options.onChanged?.();
+        return await buildMcpView(bodyProjectId, globalOnly);
+      });
+      saving = work.then(() => undefined, () => undefined);
+      return Response.json(await work);
     }
 
     if (path === "/api/settings/mcp/test") {
@@ -521,10 +716,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
       const body = await jsonBody(request);
       const serverName = typeof body.serverName === "string" ? body.serverName.trim() : "";
       if (!serverName || serverName.length > 64) return fail(400, "INVALID_MCP_SERVER");
+      const globalOnly = queryGlobalOnly || body.scope === "global";
       const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
         ? body.projectId.trim()
         : requestedProjectId;
-      const ctx = await resolveContext(bodyProjectId);
+      const ctx = await resolveContext(bodyProjectId, globalOnly);
       const loaded = await loadRuntimeMcpConfig(
         { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
         ctx.projectConfig?.workspaceRoot,

@@ -547,7 +547,9 @@ export default interface Resources {
       "read": "Read file: {{target}}",
       "search": "Search: {{target}}",
       "skill": "Read skill: {{target}}",
-      "subagent": "Delegate task: {{target}}"
+      "subagent": "Delegate task: {{target}}",
+      "taskOutput": "Check background task: {{target}}",
+      "taskStop": "Stop background task: {{target}}"
     },
     "diff": {
       "edits_one": "{{count}} edit",
@@ -604,6 +606,8 @@ export default interface Resources {
       "read_file": "Read",
       "run_command": "Ran",
       "search": "Searched",
+      "task_output": "Checked",
+      "task_stop": "Stopped",
       "update_plan": "Updated"
     }
   }

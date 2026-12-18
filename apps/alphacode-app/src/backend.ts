@@ -1,13 +1,101 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 export interface Descriptor { origin: string; token: string; instanceId: string; protocolVersion: number }
 export interface BackendOptions { root: string; bun: string; database?: string }
+export type BackendStatus =
+  | { state: "starting" }
+  | { state: "ready" }
+  | { state: "error"; code?: string };
+
+const expandHome = (value: string, home: string) =>
+  value === "~" ? home : /^~[/\\]/.test(value) ? join(home, value.slice(2)) : value;
+
+function isProcessAlive(pid: number) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+export async function resolveFastPathDescriptor(
+  database?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<{ database: string; descriptorPath: string } | undefined> {
+  let databasePath: string;
+  const explicit = database ?? env.ALPHACODE_DB;
+  if (explicit !== undefined) {
+    databasePath = resolve(expandHome(explicit, home));
+  } else {
+    const configDir = resolve(expandHome(env.ALPHACODE_HOME?.trim() || join(home, ".alphacode"), home));
+    try {
+      const configText = await readFile(join(configDir, "config.yaml"), "utf8");
+      // Defer to the server CLI whenever config.yaml specifies a custom databasePath.
+      if (/^\s*databasePath\s*:/m.test(configText)) return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    }
+    databasePath = resolve(configDir, "sessions.db");
+  }
+
+  let resolved: string;
+  try {
+    resolved = await realpath(databasePath);
+  } catch {
+    try {
+      resolved = join(await realpath(dirname(databasePath)), basename(databasePath));
+    } catch {
+      return undefined;
+    }
+  }
+  const normalized = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const directory = join(dirname(normalized), `.${basename(normalized)}.server`);
+  return { database: normalized, descriptorPath: join(directory, "server.json") };
+}
+
+export async function tryDiscoverBackend(
+  database?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<Descriptor | undefined> {
+  const target = await resolveFastPathDescriptor(database, env, home);
+  if (!target) return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(target.descriptorPath, "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as Partial<Descriptor> & { pid?: unknown; databasePath?: unknown };
+  if (candidate.databasePath !== target.database || typeof candidate.pid !== "number" || !isProcessAlive(candidate.pid)) {
+    return undefined;
+  }
+  let descriptor: Descriptor;
+  try {
+    descriptor = parseDescriptor(raw);
+  } catch {
+    return undefined;
+  }
+  try {
+    const response = await forwardRequest(descriptor, "/api/info", "GET", undefined, undefined, AbortSignal.timeout(1500));
+    const info = await response.json() as { instanceId?: string; protocolVersion?: number };
+    if (!response.ok || info.instanceId !== descriptor.instanceId || info.protocolVersion !== 2) return undefined;
+    return descriptor;
+  } catch {
+    return undefined;
+  }
+}
 
 export function parseDescriptor(value: unknown): Descriptor {
   if (!value || typeof value !== "object") throw new Error("SERVER_INCOMPATIBLE");
@@ -54,6 +142,9 @@ export function forwardRequest(descriptor: Descriptor, path: string, method: str
 export function createBackend(options: BackendOptions) {
   let connection: Promise<Descriptor> | undefined;
   const connect = () => connection ??= (async () => {
+    // Warm-start fast path: reuse a live local daemon directly without spawning Bun.
+    const existing = await tryDiscoverBackend(options.database);
+    if (existing) return existing;
     const entry = join(options.root, "apps/alphacode-app-server/src/main.ts");
     const args = ["--no-env-file", "--conditions=alpha-source", entry, "--ensure"];
     if (options.database) args.push("--database", options.database);

@@ -11,6 +11,7 @@ Use the built-in `alphacode plan` command via `run_command` to keep a short, ver
 ## Rules
 - Keep at most **one** step `in_progress` at a time.
 - Mark steps `completed` immediately after verification.
+- Before sending your final response, always update the checklist so completed work is marked `completed` (or run `alphacode plan clear`); never leave finished steps as `in_progress`.
 - Supported statuses: `pending`, `in_progress`, `completed`, `cancelled`.
 - Run a single clean `alphacode plan ...` command per `run_command` call (no shell chaining, pipes, or redirections).
 

@@ -100,7 +100,7 @@ export function buildApplicationMenuTemplate({
       },
       { type: "separator" },
       {
-        label: label("你的 Alfi", "Your Alfi"),
+        label: label("Alfi", "Alfi"),
         click: () => onCommand("open-alfi"),
       },
       {
@@ -112,6 +112,7 @@ export function buildApplicationMenuTemplate({
         click: () => onCommand("open-skills"),
       },
       { type: "separator" },
+      { role: "reload" }, { role: "forceReload" }, { type: "separator" },
       { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" },
       { role: "togglefullscreen" }, ...(!isPackaged ? [{ role: "toggleDevTools" as const }] : []),
     ],

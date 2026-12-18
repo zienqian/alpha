@@ -42,7 +42,15 @@ function SkillsSkeleton({ label }: { label: string }) {
   );
 }
 
-export function SkillsMarket({ initialProjectId, showHeader = true }: { initialProjectId?: string; showHeader?: boolean }) {
+export function SkillsMarket({
+  initialProjectId,
+  showHeader = true,
+  onUseSkill,
+}: {
+  initialProjectId?: string;
+  showHeader?: boolean;
+  onUseSkill?: (skillName: string, projectId?: string) => void;
+}) {
   const { t } = useTranslation();
   const [projectId, setProjectId] = useState(initialProjectId);
   const [filter, setFilter] = useState<FilterKind>("all");
@@ -221,7 +229,7 @@ export function SkillsMarket({ initialProjectId, showHeader = true }: { initialP
         onDrop={handlePageDrop}
       >
         {pageDragging && (
-          <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-background/80 backdrop-blur-xs">
+          <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-background/85">
             <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-foreground/35 bg-popover px-10 py-8 text-center shadow-(--shadow-overlay)">
               <span className="flex size-12 items-center justify-center rounded-xl border border-border/80 bg-background text-foreground shadow-xs dark:bg-card">
                 <Upload className="size-6" aria-hidden="true" />
@@ -231,10 +239,10 @@ export function SkillsMarket({ initialProjectId, showHeader = true }: { initialP
           </div>
         )}
 
-        <div className="@container mx-auto max-w-[964px] px-5 py-7 sm:px-8 sm:py-10">
+        <div className="@container mx-auto max-w-[964px] px-5 py-6 sm:px-8 sm:py-7">
           <div className="flex flex-col justify-between gap-4 @min-[700px]:flex-row @min-[700px]:items-center">
             <div className="min-w-0">
-              <h1 id="skills-title" className="text-[1.375rem] leading-[1.28] font-semibold tracking-[-0.022em] text-balance text-foreground">{t("skills:market.title")}</h1>
+              <h1 id="skills-title" className="text-lg leading-7 font-semibold tracking-[-0.02em] text-balance text-foreground">{t("skills:market.title")}</h1>
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -519,6 +527,7 @@ export function SkillsMarket({ initialProjectId, showHeader = true }: { initialP
           void applySettings(kind === "shared" ? { sharedDirectories: true } : { claudeDirectories: true });
         }}
         onUninstall={handleUninstall}
+        onUseSkill={onUseSkill ? skill => onUseSkill(skill.name, catalog?.projectId) : undefined}
       />
 
       <InstallSkillDialog

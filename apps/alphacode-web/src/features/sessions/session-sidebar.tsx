@@ -1,8 +1,8 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { BarChart3, CalendarClock, Folder, Hash, Keyboard, Play, Plus, Repeat, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
-import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
+import { BadgeCheck, BarChart3, CalendarClock, Folder, FolderOpen, Hash, Keyboard, Play, Plus, Repeat, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { AnimatedHammerIcon, AnimatedIconSwap, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import { runTeamRoutine, type TeamsStateView } from "@/features/teams/api";
@@ -32,6 +32,8 @@ interface SessionSidebarProps {
   selectedFolderId?: string;
   onCreateProject: () => void;
   onDeleteProject: (id: string) => Promise<void>;
+  onOpenProjectSettings?: (folderId: string) => void;
+  projectSettingsActiveId?: string;
   selectedSessionId: string | undefined;
   onSelectSession: (sessionId: string) => void;
   onNewSession: (folderId?: string) => void;
@@ -70,12 +72,14 @@ interface SessionSidebarProps {
   onOpenShortcuts?: () => void;
   shortcutsOpen?: boolean;
   onToggleDiff?: () => void;
+  onToggleBrowser?: () => void;
+  onOpenSettingsSection?: (section: string) => void;
   onExportCurrentSession?: () => void;
   onCycleTheme?: () => void;
   themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
@@ -90,6 +94,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     else setUncontrolledSearchOpen(resolved);
   };
   const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (activeChannelId || activeEmployeeId ? "channels" : "projects"));
+  const [activeOnlyFilter, setActiveOnlyFilter] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchReturnTarget = useRef<HTMLButtonElement | null>(null);
@@ -98,6 +103,27 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   const { setOpenMobile, isMobile, openMobile, state, setOpen, toggleSidebar } = useSidebar();
   const compact = !isMobile && state === "collapsed";
   const activeFolderId = selectedFolderId ?? folders.find((folder) => folder.sessions.some((session) => session.id === selectedSessionId))?.id;
+
+  const isAttentionSession = (session: SessionFolder["sessions"][number]) =>
+    session.status === "running"
+    || session.status === "awaiting_approval"
+    || session.status === "failed"
+    || session.status === "error"
+    || completed.has(session.id);
+  const activeSessionCount = folders.reduce(
+    (sum, folder) => sum + folder.sessions.filter(isAttentionSession).length,
+    0,
+  );
+  const filterActiveSessions = activeOnlyFilter && activeSessionCount > 0;
+  const displayedFolders = filterActiveSessions
+    ? folders
+      .map(folder => ({ ...folder, sessions: folder.sessions.filter(isAttentionSession) }))
+      .filter(folder => folder.sessions.length > 0)
+    : folders;
+
+  useEffect(() => {
+    if (activeOnlyFilter && activeSessionCount === 0) setActiveOnlyFilter(false);
+  }, [activeOnlyFilter, activeSessionCount]);
 
   useEffect(() => {
     if (searchOpen) searchReturnTarget.current = searchTriggerRef.current;
@@ -216,7 +242,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("skills:market.title")} aria-current={skillsActive ? "page" : undefined} onClick={onOpenSkills}><Blocks aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("skills:market.title")}</TooltipContent></Tooltip>}
         </SidebarHeader>
-        <SidebarContent className="items-center gap-1.5 px-1.5 py-2.5 group-data-[collapsible=icon]:overflow-y-auto" style={{ scrollbarGutter: "auto", scrollbarWidth: "none" }}>
+        <SidebarContent className="items-center gap-1.5 px-1.5 py-2.5 group-data-[collapsible=icon]:overflow-y-auto" style={{ scrollbarWidth: "none" }}>
           <div className="rail-divider" />
           <nav aria-label={t("workspace:folders")} className="flex flex-col gap-1.5">
             {onOpenChannel && <Tooltip><TooltipTrigger asChild>
@@ -228,7 +254,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {folders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:folder", { name: folder.name })} aria-expanded={false}
-                data-active={!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id}
+                data-active={(!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id) || projectSettingsActiveId === folder.id}
                 onClick={() => { setSidebarTab("projects"); folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{folder.name}</TooltipContent></Tooltip>)}
             {error && <Tooltip><TooltipTrigger asChild>
@@ -506,9 +532,28 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           </SidebarGroup>
         ) : (
         <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 flex items-center justify-between gap-1.5">
             <SidebarGroupLabel className="h-7 px-2.5 text-[0.75rem] font-medium text-(--sidebar-muted)">{t("workspace:projects")}</SidebarGroupLabel>
-            <Button data-create-project variant="ghost" size="icon-sm" className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button>
+            <div className="flex items-center gap-1">
+              {activeSessionCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={filterActiveSessions}
+                  title={filterActiveSessions ? t("sessions:sidebarShowAll") : t("sessions:sidebarActiveFilter", { count: activeSessionCount })}
+                  onClick={() => setActiveOnlyFilter(previous => !previous)}
+                  className={cn(
+                    "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+                    filterActiveSessions
+                      ? "border-foreground/25 bg-foreground text-background"
+                      : "border-border/75 bg-background/75 text-(--sidebar-muted) hover:border-input hover:text-foreground dark:bg-card/70",
+                  )}
+                >
+                  <span aria-hidden="true" className={cn("size-1.5 rounded-full", filterActiveSessions ? "bg-background" : "bg-status-success")} />
+                  <span>{t("sessions:sidebarActiveFilter", { count: activeSessionCount })}</span>
+                </button>
+              )}
+              <Button data-create-project variant="ghost" size="icon-sm" className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button>
+            </div>
           </div>
           <SidebarGroupContent>
             {loading && <p role="status" className="px-2.5 py-5 text-xs text-(--sidebar-muted)">{t("sessions:loadingList")}</p>}
@@ -518,8 +563,10 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             </div>}
             <nav aria-label={t("workspace:folders")}>
               <SidebarMenu className="gap-3">
-                {folders.map((folder) => (
-                  <Collapsible key={folder.id} asChild open={!collapsedFolders.has(folder.id)}
+                {displayedFolders.map((folder) => {
+                  const folderOpen = !collapsedFolders.has(folder.id);
+                  return (
+                  <Collapsible key={folder.id} asChild open={folderOpen}
                     onOpenChange={(open) => setFolderOpen(folder.id, open)}>
                     <SidebarMenuItem>
                       <div className="group/folder-header relative w-full">
@@ -527,7 +574,14 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                           <SidebarMenuButton ref={element => { if (element) folderTriggers.current.set(folder.id, element); else folderTriggers.current.delete(folder.id); }}
                             title={folder.path} aria-label={t("workspace:folder", { name: folder.name })}
                             className="h-8 w-full gap-2 rounded-lg pe-14 ps-2.5 text-[0.75rem] text-(--sidebar-muted) transition-colors duration-100 ease-out hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground group-hover/folder-header:bg-(--sidebar-hover) group-hover/folder-header:text-sidebar-accent-foreground md:h-7.5">
-                            <Folder className="size-icon text-(--sidebar-muted)" aria-hidden="true" />
+                            <AnimatedIconSwap
+                              activeKey={folderOpen ? "open" : "closed"}
+                              className="size-icon shrink-0 text-(--sidebar-muted)"
+                              items={[
+                                { key: "open", node: <FolderOpen className="size-icon" aria-hidden="true" /> },
+                                { key: "closed", node: <Folder className="size-icon" aria-hidden="true" /> },
+                              ]}
+                            />
                             <span className="font-medium">{folder.name}</span>
                           </SidebarMenuButton>
                         </CollapsibleTrigger>
@@ -539,39 +593,65 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                             await onNewWorktreeSession(folder.id);
                             setOpenMobile(false);
                           } : undefined}
+                          onOpenSettings={onOpenProjectSettings ? () => {
+                            onOpenProjectSettings(folder.id);
+                            setOpenMobile(false);
+                          } : undefined}
                           onDelete={onDeleteProject}
                         />
                       </div>
                       <CollapsibleContent>
                         <SidebarMenuSub className="mx-0 mt-0.5 translate-x-0 gap-0.5 border-0 p-0">
-                          {folder.sessions.map((session) => (
+                          {folder.sessions.map((session) => {
+                            const statusKind = session.status === "awaiting_approval"
+                              ? "approval"
+                              : (session.status === "failed" || session.status === "error")
+                                ? "failed"
+                                : session.status === "running"
+                                  ? "running"
+                                  : completed.has(session.id)
+                                    ? "completed"
+                                    : null;
+                            const statusLabel = statusKind === "approval"
+                              ? t("sessions:awaitingApproval")
+                              : statusKind === "failed"
+                                ? t("tools:status.failed")
+                                : statusKind === "running"
+                                  ? t("sessions:running")
+                                  : t("sessions:taskCompleted");
+                            const sessionActive = !alfiActive && !schedulesActive && !skillsActive && !settingsActive && !projectSettingsActiveId && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id;
+                            return (
                             <SidebarMenuSubItem key={session.id} className="relative">
-                              <SessionNavItem session={session} active={!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id} disabled={creatingIds[session.id]}
+                              <SessionNavItem session={session} active={sessionActive} disabled={creatingIds[session.id]}
                                 onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
                                 onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
                                 onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} onExport={onExportSession} />
-                              {(session.status === "running" || completed.has(session.id)) && <span role="img"
-                                aria-label={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
-                                title={t(session.status === "running" ? "sessions:running" : "sessions:taskCompleted")}
+                              {statusKind && <span role="img"
+                                aria-label={statusLabel}
+                                title={statusLabel}
                                 className="pointer-events-none absolute start-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center">
                                 <AnimatedIconSwap
-                                  activeKey={session.status === "running" ? "running" : "completed"}
+                                  activeKey={statusKind}
                                   items={[
-                                    { key: "running", node: <LoaderCircle className="size-3.5 text-(--sidebar-muted) motion-safe:animate-spin" /> },
-                                    { key: "completed", node: <span className="size-1.5 rounded-full bg-status-success" /> },
+                                    { key: "approval", node: <TraceSummaryIcon variant="approval" className="size-3.5" /> },
+                                    { key: "failed", node: <TraceSummaryIcon variant="error" className="size-3.5 text-status-danger" /> },
+                                    { key: "running", node: <AnimatedHammerIcon className={cn("size-3.5", sessionActive ? "text-sidebar-accent-foreground" : "text-(--sidebar-muted)")} /> },
+                                    { key: "completed", node: <BadgeCheck className="size-3.5 text-status-success" aria-hidden="true" /> },
                                   ]}
                                 />
                               </span>}
                             </SidebarMenuSubItem>
-                          ))}
+                            );
+                          })}
                           {folder.sessions.length === 0 && <SidebarMenuSubItem className="py-1.5 pe-3 ps-8 text-xs text-(--sidebar-muted)/80">{t("sessions:none")}</SidebarMenuSubItem>}
                         </SidebarMenuSub>
                       </CollapsibleContent>
                     </SidebarMenuItem>
                   </Collapsible>
-                ))}
+                  );
+                })}
               </SidebarMenu>
-              {!loading && !error && folders.length === 0 && <p role="status" className="px-2.5 py-5 text-xs leading-[1.5] text-(--sidebar-muted)">{t("workspace:emptyProjects")}</p>}
+              {!loading && !error && displayedFolders.length === 0 && <p role="status" className="px-2.5 py-5 text-xs leading-[1.5] text-(--sidebar-muted)">{t("workspace:emptyProjects")}</p>}
             </nav>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -634,6 +714,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         setOpenMobile(false);
       } : undefined}
       onToggleDiff={onToggleDiff ? () => { onToggleDiff(); setOpenMobile(false); } : undefined}
+      onToggleBrowser={onToggleBrowser ? () => { onToggleBrowser(); setOpenMobile(false); } : undefined}
+      onOpenSettingsSection={onOpenSettingsSection ? section => { onOpenSettingsSection(section); setOpenMobile(false); } : undefined}
+      onOpenUsage={onOpenUsage ? () => { onOpenUsage(); setOpenMobile(false); } : undefined}
       onExportSession={onExportCurrentSession ? () => { onExportCurrentSession(); setOpenMobile(false); } : undefined}
       onOpenSettings={() => { onOpenSettings(); setOpenMobile(false); }}
       onOpenSkills={onOpenSkills ? () => { onOpenSkills(); setOpenMobile(false); } : undefined}

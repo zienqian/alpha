@@ -11,6 +11,8 @@ export interface SessionMessage {
   localResult?: HistoryMessage["localResult"];
   streaming?: boolean;
   tool?: ToolRecord;
+  turnDurationMs?: number;
+  turnCompletedAt?: number;
   completion?: HistoryMessage["completion"];
 }
 
@@ -29,7 +31,7 @@ export interface Session {
 export function sessionSummary(info: SessionInfo): Session {
   return {
     id: info.id,
-    title: info.title.trim(),
+    title: (info.title ?? "").trim(),
     titleStatus: info.titleStatus,
     status: info.status,
     description: "",
@@ -41,16 +43,16 @@ export function sessionSummary(info: SessionInfo): Session {
 export function sessionFromView(view: SessionView): Session {
   return {
     ...sessionSummary(view.session), historyLoaded: true,
-    messages: view.state.messages.map(({ text, ...message }) => ({ ...message, content: text })),
+    messages: (view.state?.messages ?? []).map(({ text, ...message }) => ({ ...message, content: text ?? "" })),
   };
 }
 
 export function groupSessions(sessions: readonly SessionInfo[], projects: readonly ProjectInfo[] = []): SessionFolder[] {
   const folders = new Map<string, SessionFolder>();
-  for (const session of [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+  for (const session of [...sessions].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))) {
     let folder = folders.get(session.projectId);
     if (!folder) {
-      const folderPath = session.worktree?.repoRoot ?? session.workspaceRoot;
+      const folderPath = session.worktree?.repoRoot ?? session.workspaceRoot ?? "";
       folder = {
         id: session.projectId,
         name: folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath,
@@ -69,10 +71,11 @@ export function groupSessions(sessions: readonly SessionInfo[], projects: readon
       existing.isDefaultWorkspace = project.isDefaultWorkspace;
       existing.defaultContext = project.defaultContext ?? existing.defaultContext;
     }
+    const workspaceRoot = project.workspaceRoot ?? "";
     if (!folders.has(project.projectId)) folders.set(project.projectId, {
       id: project.projectId,
-      name: project.name || project.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || project.workspaceRoot,
-      path: project.workspaceRoot, sessions: [],
+      name: project.name || workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || workspaceRoot,
+      path: workspaceRoot, sessions: [],
       isDefaultWorkspace: project.isDefaultWorkspace,
       defaultContext: project.defaultContext,
     });

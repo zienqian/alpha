@@ -1,5 +1,5 @@
 export { createCodingAgent } from './create-coding-agent';
-export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool } from './tools/index';
+export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool } from './tools/index';
 export { applyEditOperations, findNearestEditMatches, formatUnifiedDiff } from './tools/edit-matcher';
 export { loadSkills } from './skills/load';
 export { formatSkillsForPrompt } from './skills/format';
@@ -31,6 +31,7 @@ export type {
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
   PlanItemStatus, PlanItem, SessionPlan,
   SubagentProfile, SubagentStatus, SubagentUsage, SubagentStats, SubagentOptions, SubagentRunInput, SubagentRunResult, SubagentRunner,
+  BackgroundCommandStatus, BackgroundCommandOptions, BackgroundCommandSummary, BackgroundCommandOutputResult, BackgroundCommandStopResult, BackgroundCommandNotification, BackgroundCommandManager,
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
   ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,

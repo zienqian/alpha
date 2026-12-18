@@ -127,11 +127,11 @@ export function CloudSettingsSection() {
   };
 
   return (
-    <section aria-labelledby="settings-cloud" className="mt-8">
-      <div className="mb-2.5 flex items-center justify-between gap-3 px-0.5">
+    <section aria-labelledby="settings-cloud" className="min-w-0">
+      <div className="mb-2.5 flex items-center justify-between gap-3">
         <h2
           id="settings-cloud"
-          className="text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase"
+          className="text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground"
         >
           Cloud Control Plane &amp; Nodes
         </h2>

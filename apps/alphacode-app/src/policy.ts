@@ -3,7 +3,7 @@ export { DESKTOP_COMMANDS, isDesktopCommand, type DesktopCommand } from "./comma
 
 export const applicationURL = "alphacode-app://app/";
 
-export const applicationContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'";
+export const applicationContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'self'; frame-ancestors 'none'";
 
 /** Only clipboard writes and audio-only microphone capture are granted to the trusted renderer. */
 export function isAllowedRendererPermission(permission: string, mediaTypes?: readonly string[]): boolean {
@@ -45,6 +45,24 @@ export function externalURL(value: string) {
     const url = new URL(value);
     return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
   } catch { return undefined; }
+}
+
+/** Only sandboxed inline HTML preview routes from the trusted renderer may load in subframes. */
+export function isAllowedSubframeURL(value: string, development?: string) {
+  if (value === "about:blank") return true;
+  if (!isRendererURL(value, development)) return false;
+  try {
+    const url = new URL(value);
+    if (/^\/api\/sessions\/[^/]+\/artifacts$/.test(url.pathname) && url.searchParams.get("mode") === "embed") {
+      return true;
+    }
+    if (/^\/api\/html-preview\/[A-Za-z0-9_-]{8,128}$/.test(url.pathname)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** Only document routes from the trusted renderer can be translated to the local server. */
@@ -91,4 +109,21 @@ export function shouldShowNotification(
 ) {
   if (!supported || window.isDestroyed()) return false;
   return !(window.isFocused() && window.isVisible() && !window.isMinimized());
+}
+
+/**
+ * Decides whether a crashed renderer should be reloaded automatically without
+ * entering an unbounded reload loop. Clean exits are ignored.
+ */
+export function createRendererCrashGuard(maxAutoReloads = 2, windowMs = 30_000) {
+  let timestamps: number[] = [];
+  return (reason: string, now = Date.now()): "ignore" | "reload" | "prompt" => {
+    if (reason === "clean-exit") return "ignore";
+    timestamps = timestamps.filter(ts => now - ts < windowMs);
+    if (timestamps.length < maxAutoReloads) {
+      timestamps.push(now);
+      return "reload";
+    }
+    return "prompt";
+  };
 }

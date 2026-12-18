@@ -13,9 +13,9 @@ export function ProjectPicker({ folders, selectedId, onSelect, onCreate, disable
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <Button variant="ghost" size="sm" disabled={disabled}
-        className="h-7.5 min-w-0 max-w-full gap-1.5 rounded-full border border-border bg-background ps-2.5 pe-2 text-xs font-medium text-foreground hover:bg-muted/70 dark:bg-card dark:hover:bg-accent/60"
+        className="h-7 min-w-0 max-w-44 gap-1.5 rounded-full border border-border/75 bg-background ps-2.5 pe-2 text-xs font-medium text-foreground hover:bg-muted/70 dark:bg-card dark:hover:bg-accent/60"
         aria-label={t("workspace:changeProject")} title={selected?.path}>
-        <Folder className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="truncate">{selected?.name ?? t("workspace:defaultWorkspace")}</span>
         <ChevronDown className="size-icon shrink-0 text-muted-foreground" aria-hidden="true" />
       </Button>

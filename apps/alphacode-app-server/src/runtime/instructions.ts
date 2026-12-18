@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   inspectProjectInstructions,
@@ -12,6 +12,7 @@ export interface GlobalInstructionsInfo {
   readonly path: string;
   readonly exists: boolean;
   readonly bytes: number;
+  readonly content?: string;
 }
 
 export interface RuntimeInstructionsInfo {
@@ -23,10 +24,11 @@ export async function inspectGlobalInstructions(configDirectory?: string): Promi
   const path = join(configDirectory ?? globalConfigDirectory(), "AGENTS.md");
   try {
     const info = await stat(path);
-    if (!info.isFile()) return { path, exists: false, bytes: 0 };
-    return { path, exists: true, bytes: info.size };
+    if (!info.isFile()) return { path, exists: false, bytes: 0, content: "" };
+    const content = await readFile(path, "utf8").catch(() => "");
+    return { path, exists: true, bytes: info.size, content };
   } catch {
-    return { path, exists: false, bytes: 0 };
+    return { path, exists: false, bytes: 0, content: "" };
   }
 }
 
@@ -39,11 +41,11 @@ export async function loadRuntimeInstructionsInfo(
     ? await (async (): Promise<GlobalInstructionsInfo> => {
         try {
           const info = await stat(explicitGlobalPath);
-          return info.isFile()
-            ? { path: explicitGlobalPath, exists: true, bytes: info.size }
-            : { path: explicitGlobalPath, exists: false, bytes: 0 };
+          if (!info.isFile()) return { path: explicitGlobalPath, exists: false, bytes: 0, content: "" };
+          const content = await readFile(explicitGlobalPath, "utf8").catch(() => "");
+          return { path: explicitGlobalPath, exists: true, bytes: info.size, content };
         } catch {
-          return { path: explicitGlobalPath, exists: false, bytes: 0 };
+          return { path: explicitGlobalPath, exists: false, bytes: 0, content: "" };
         }
       })()
     : await inspectGlobalInstructions(config.configDirectory);

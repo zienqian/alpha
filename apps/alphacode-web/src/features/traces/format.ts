@@ -137,7 +137,7 @@ export function stepIcon(step: TraceViewStep): TraceIconName {
               search: "Search",
               other: "Wrench",
             } as const
-          )[step.shape];
+          )[step.shape] ?? "Wrench";
 }
 export const filterKey = (step: TraceViewStep) =>
   step.kind === "call" ? `tool:${step.label}` : step.kind;

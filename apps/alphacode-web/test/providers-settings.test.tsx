@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/app";
 import { AppProviders } from "@/components/providers";
+import type { ProviderCatalog } from "@/features/settings/providers-api";
 import { mockSessionApi } from "./fixtures/session-api";
 
 beforeEach(() => {
@@ -11,12 +12,14 @@ beforeEach(() => {
 });
 
 const renderApp = () => render(<AppProviders><App /></AppProviders>);
+const openProviders = async () => fireEvent.click(await screen.findByRole("button", { name: "服务商" }));
 
 describe("Phase 1: Settings Models & Providers and Composer Model/Effort Picker", () => {
   it("adds a custom provider with masked key, discovers /models, sets default, and deletes it in Settings", async () => {
     window.history.replaceState(null, "", "/settings");
     renderApp();
 
+    await openProviders();
     expect(await screen.findByRole("heading", { name: "模型与服务商" })).toBeTruthy();
 
     // Open Create Provider dialog
@@ -59,6 +62,7 @@ describe("Phase 1: Settings Models & Providers and Composer Model/Effort Picker"
     // First configure DeepSeek via Settings, then return to a saved session and switch live
     window.history.replaceState(null, "", "/settings");
     renderApp();
+    await openProviders();
     await screen.findByRole("heading", { name: "模型与服务商" });
 
     fireEvent.click(await screen.findByRole("button", { name: "添加服务商" }));
@@ -86,7 +90,152 @@ describe("Phase 1: Settings Models & Providers and Composer Model/Effort Picker"
 
     // Manage providers shortcut navigates straight to /settings
     fireEvent.click(screen.getByRole("button", { name: "管理服务商" }));
-    expect(await screen.findByRole("heading", { name: "模型与服务商" })).toBeTruthy();
+    await screen.findByRole("button", { name: "服务商" });
     expect(window.location.pathname).toBe("/settings");
+  });
+
+  it("supports /settings?section=providers deep-link and inline provider connection test badge", async () => {
+    window.history.replaceState(null, "", "/settings?section=providers");
+    renderApp();
+
+    // Deep link lands directly on Providers section without clicking nav
+    expect(await screen.findByRole("heading", { level: 1, name: "服务商" })).toBeTruthy();
+
+    // Add a provider and run the inline connection test
+    fireEvent.click(await screen.findByRole("button", { name: "添加服务商" }));
+    fireEvent.change(await screen.findByLabelText("API Key"), { target: { value: "sk-probe-1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存服务商" }));
+    await screen.findByText("auth.json · sk-p…1234");
+
+    fireEvent.click(screen.getByRole("button", { name: "测连" }));
+    expect(await screen.findByText("42ms · 2 模型")).toBeTruthy();
+  });
+
+  it("groups default model selector options by provider without repeating provider prefix", async () => {
+    window.history.replaceState(null, "", "/settings?section=providers");
+    renderApp();
+    await screen.findByRole("heading", { level: 1, name: "服务商" });
+
+    // Add DeepSeek
+    fireEvent.click(await screen.findByRole("button", { name: "添加服务商" }));
+    fireEvent.change(await screen.findByLabelText("API Key"), { target: { value: "sk-ds-1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存服务商" }));
+    await screen.findByText("auth.json · sk-d…1234");
+
+    // Add OpenRouter
+    fireEvent.click(screen.getByRole("button", { name: "添加服务商" }));
+    fireEvent.click(screen.getByRole("button", { name: "OpenRouter" }));
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-or-5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存服务商" }));
+    await screen.findByText("auth.json · sk-o…5678");
+
+    // Open the default model Select combobox
+    const trigger = await screen.findByRole("combobox", { name: "切换全局默认模型" });
+    expect(trigger.textContent).toContain("OpenRouter");
+    expect(trigger.textContent).toContain("anthropic/claude-sonnet-4");
+    expect(trigger.textContent).not.toContain(" / ");
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+
+    const deepseekOption = await screen.findByRole("option", { name: "deepseek-chat" });
+    const openrouterOption = await screen.findByRole("option", { name: "anthropic/claude-sonnet-4" });
+    expect(deepseekOption.textContent).toBe("deepseek-chat");
+    expect(openrouterOption.textContent).toBe("anthropic/claude-sonnet-4");
+
+    const groups = screen.getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.textContent).toContain("DeepSeek");
+    expect(groups[1]?.textContent).toContain("OpenRouter");
+
+    fireEvent.click(deepseekOption);
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "切换全局默认模型" }).textContent).toContain("deepseek-chat");
+    });
+  });
+
+  it("isolates aggregator models into upstream vendor tabs and isolates multiple configured providers", async () => {
+    const api = mockSessionApi();
+    const multiVendorCatalog: ProviderCatalog = {
+      defaultProviderId: "magpie",
+      defaultModelId: "cloudbase/deepseek-v4.1-flash-1017",
+      presetModels: [],
+      providers: [
+        {
+          id: "magpie",
+          name: "Magpie",
+          adapter: "openai-completions",
+          baseURL: "http://127.0.0.1:3425/v1",
+          authKind: "none",
+          authConfigured: true,
+          models: [
+            { id: "codex/gpt-6-luna", label: "GPT-6 Luna · ChatGPT" },
+            { id: "codex/gpt-5.6-luna", label: "GPT-5.6 Luna · ChatGPT" },
+            { id: "cloudbase/hy4-flash", label: "Hunyuan 4 Flash · CloudBase Bridge" },
+            { id: "cloudbase/hy4", label: "Hunyuan 4 · CloudBase Bridge" },
+            { id: "cloudbase/hy4-preview", label: "Hunyuan 4 Preview · CloudBase Bridge" },
+            { id: "cloudbase/hy3", label: "Hunyuan 3 · CloudBase Bridge" },
+            { id: "cloudbase/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash · CloudBase Bridge" },
+            { id: "cloudbase/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash 1017 · CloudBase Bridge" },
+          ],
+        },
+        {
+          id: "openai",
+          name: "OpenAI",
+          adapter: "openai-responses",
+          baseURL: "https://api.openai.com/v1",
+          authKind: "stored",
+          authConfigured: true,
+          maskedKey: "sk-o…4321",
+          models: [
+            { id: "gpt-5.4" },
+            { id: "o3" },
+          ],
+        },
+      ],
+    };
+    api.overrides.set("/api/settings/providers", () => Response.json(multiVendorCatalog));
+
+    window.history.replaceState(null, "", "/settings?section=providers");
+    renderApp();
+
+    // Wait for Magpie card and vendor tablist
+    const vendorTablist = await screen.findByRole("tablist", { name: "Magpie 下的供应商分组" });
+    const cloudbaseTab = within(vendorTablist).getByRole("tab", { name: /CloudBase/ });
+    const codexTab = within(vendorTablist).getByRole("tab", { name: /Codex/ });
+    const allVendorsTab = within(vendorTablist).getByRole("tab", { name: /全部/ });
+
+    // Defaults to the vendor containing the active default model (CloudBase), hiding Codex models
+    expect(cloudbaseTab.getAttribute("aria-selected")).toBe("true");
+    const panel = screen.getByRole("tabpanel");
+    expect(within(panel).getByText("DeepSeek V4.1 Flash 1017")).toBeTruthy();
+    expect(within(panel).getByText("deepseek-v4.1-flash-1017")).toBeTruthy();
+    expect(within(panel).queryByText("GPT-6 Luna")).toBeNull();
+    // Redundant "CloudBase Bridge" suffix is stripped inside the CloudBase vendor view
+    expect(within(panel).queryByText(/CloudBase Bridge/)).toBeNull();
+
+    // Switching to Codex tab isolates strictly to Codex models
+    fireEvent.click(codexTab);
+    expect(codexTab.getAttribute("aria-selected")).toBe("true");
+    expect(within(panel).getByText("GPT-6 Luna")).toBeTruthy();
+    expect(within(panel).getByText("gpt-6-luna")).toBeTruthy();
+    expect(within(panel).queryByText("DeepSeek V4.1 Flash 1017")).toBeNull();
+
+    // Inline model filter searches across all upstream vendors under Magpie
+    const filterInput = screen.getByRole("searchbox", { name: "筛选 Magpie 下的模型" });
+    fireEvent.change(filterInput, { target: { value: "hy4-flash" } });
+    expect(within(panel).getByText("Hunyuan 4 Flash")).toBeTruthy();
+    expect(within(panel).queryByText("GPT-6 Luna")).toBeNull();
+
+    // Clearing search and clicking All shows both vendors in grouped sub-sections
+    fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
+    fireEvent.click(allVendorsTab);
+    expect(within(panel).getByText("GPT-6 Luna")).toBeTruthy();
+    expect(within(panel).getByText("DeepSeek V4.1 Flash 1017")).toBeTruthy();
+
+    // Top-level provider filter isolates individual configured providers
+    const providerFilter = screen.getByRole("tablist", { name: "按服务商筛选" });
+    fireEvent.click(within(providerFilter).getByRole("tab", { name: /OpenAI/ }));
+    expect(screen.getByText("gpt-5.4")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Magpie 下的供应商分组" })).toBeNull();
   });
 });

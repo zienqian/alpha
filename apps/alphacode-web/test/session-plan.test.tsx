@@ -82,6 +82,37 @@ describe("SessionPlanBar", () => {
     expect(screen.getByText("Step two")).toBeTruthy();
   });
 
+  it("collapses stale in-progress plans when idle and labels them as paused instead of in progress", () => {
+    render(
+      <AppProviders>
+        <SessionPlanBar
+          busy={false}
+          plan={{
+            explanation: "Redesign right panel",
+            updatedAt: "2026-12-18T08:54:06.218Z",
+            items: [
+              { id: "s1", step: "Capture baseline", status: "completed" },
+              { id: "s2", step: "Implement status bar", status: "in_progress" },
+              { id: "s3", step: "Verify layout", status: "pending" },
+            ],
+          }}
+        />
+      </AppProviders>,
+    );
+
+    const toggle = screen.getByRole("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText(/Implement status bar/)).toBeTruthy();
+    expect(screen.queryByText("Redesign right panel")).toBeNull();
+    expect(screen.getByRole("status").textContent).not.toContain("Implement status bar");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Redesign right panel")).toBeTruthy();
+    expect(screen.queryByText(/^(In progress|进行中)$/)).toBeNull();
+    expect(screen.getByText(/^(Paused|已暂停)$/)).toBeTruthy();
+  });
+
   it("keeps an empty live status region mounted when no plan exists", () => {
     render(
       <AppProviders>

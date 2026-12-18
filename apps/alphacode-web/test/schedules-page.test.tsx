@@ -234,4 +234,42 @@ describe("Sidebar placement and chat tool link", () => {
     const link = screen.getByRole("link", { name: "查看定时任务" });
     expect(link.getAttribute("href")).toBe("/schedules");
   });
+
+  it("offers one-click Diagnose in chat for failed schedules and failed runs", async () => {
+    const failedSchedule = makeSchedule({
+      id: "sched-fail",
+      name: "夜间构建巡检",
+      lastRunStatus: "failed",
+      lastResultSummary: "Exit code 1: vitest failed on settings.test.tsx",
+      recentRuns: [
+        {
+          taskId: "task-fail-1",
+          status: "failed",
+          createdAt: "2026-12-13T01:00:00.000Z",
+          updatedAt: "2026-12-13T01:02:00.000Z",
+          summary: "Exit code 1: vitest failed on settings.test.tsx",
+        },
+      ],
+    });
+    vi.mocked(fetchAlfiSchedules).mockResolvedValue({
+      schedules: [failedSchedule],
+      projects: [{ id: "proj-1", name: "alphacode-web" }],
+    });
+    const onDiagnoseSchedule = vi.fn();
+
+    render(
+      <LanguageProvider initialPreference="zh-CN">
+        <SchedulesPage defaultProjectId="proj-1" onDiagnoseSchedule={onDiagnoseSchedule} />
+      </LanguageProvider>,
+    );
+
+    const card = await screen.findByRole("article", { name: "夜间构建巡检" });
+    const diagnoseBtn = within(card).getByRole("button", { name: "在对话中排查" });
+    fireEvent.click(diagnoseBtn);
+
+    expect(onDiagnoseSchedule).toHaveBeenCalledTimes(1);
+    expect(onDiagnoseSchedule.mock.calls[0]?.[0]).toContain("夜间构建巡检");
+    expect(onDiagnoseSchedule.mock.calls[0]?.[0]).toContain("vitest failed on settings.test.tsx");
+    expect(onDiagnoseSchedule.mock.calls[0]?.[1]).toBe("proj-1");
+  });
 });

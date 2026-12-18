@@ -75,7 +75,8 @@ export function NewChannelDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("workspace:teamsNewChannelTitle")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      data-slot="dialog-overlay"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 dark:bg-black/55"
       onClick={onClose}
     >
       <div

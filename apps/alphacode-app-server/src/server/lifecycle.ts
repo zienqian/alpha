@@ -73,6 +73,7 @@ export async function ensureServer(databasePath: string) {
     child.unref();
   } finally { await log.close(); }
   const deadline = Date.now() + 20000;
+  let attempt = 0;
   while (Date.now() < deadline) {
     if (launchError) throw new ConfigurationError("Could not start the local AlphaCode server.", { cause: launchError, code: "SERVER_START_FAILED" });
     const found = await discover(paths.descriptor, paths.database);
@@ -80,7 +81,9 @@ export async function ensureServer(databasePath: string) {
       if (child.pid !== found.pid && child.exitCode === null) child.kill();
       return found;
     }
-    await Bun.sleep(100);
+    const delayMs = attempt < 4 ? 25 : attempt < 10 ? 50 : 100;
+    attempt += 1;
+    await Bun.sleep(delayMs);
   }
   throw new ConfigurationError(`Local server did not become ready. Inspect ${join(paths.directory, "server.log")}; an existing owner may still be starting.`, { code: "SERVER_START_TIMEOUT", params: { file: join(paths.directory, "server.log") } });
 }

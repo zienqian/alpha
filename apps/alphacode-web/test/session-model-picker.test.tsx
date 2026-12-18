@@ -7,6 +7,7 @@ import {
   MODEL_PICKER_FAVORITES_STORAGE_KEY,
   buildPickerProviderGroups,
   filterPickerProviderGroups,
+  groupProviderModels,
 } from "@/features/sessions/model-picker-groups";
 import { ProviderIcon, getProviderMonogram, resolveProviderBrand } from "@/features/sessions/provider-icon";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
@@ -151,6 +152,52 @@ describe("buildPickerProviderGroups & filterPickerProviderGroups", () => {
     expect(getProviderMonogram("Custom Bridge (Local)")).toBe("CB");
     expect(getProviderMonogram("Acme")).toBe("AC");
   });
+
+  it("groups aggregator provider models by upstream vendor and cleans redundant source suffixes", () => {
+    const groups = groupProviderModels({
+      id: "magpie",
+      name: "Magpie",
+      adapter: "openai-completions",
+      baseURL: "http://127.0.0.1:3425/v1",
+      authKind: "none",
+      authConfigured: true,
+      models: [
+        { id: "codex/gpt-6-luna", label: "GPT-6 Luna · ChatGPT" },
+        { id: "cloudbase/hy4-flash", label: "Hunyuan 4 Flash · CloudBase Bridge" },
+        { id: "cloudbase/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash · CloudBase Bridge" },
+      ],
+    });
+
+    expect(groups.map(group => ({
+      key: group.key,
+      label: group.label,
+      iconHint: group.iconHint,
+      items: group.items.map(item => ({
+        shortName: item.shortName,
+        displayName: item.displayName,
+        sourceTag: item.sourceTag,
+        iconHint: item.iconHint,
+      })),
+    }))).toEqual([
+      {
+        key: "codex",
+        label: "Codex",
+        iconHint: "codex",
+        items: [
+          { shortName: "gpt-6-luna", displayName: "GPT-6 Luna", sourceTag: undefined, iconHint: "codex" },
+        ],
+      },
+      {
+        key: "cloudbase",
+        label: "CloudBase",
+        iconHint: "cloudbase",
+        items: [
+          { shortName: "hy4-flash", displayName: "Hunyuan 4 Flash", sourceTag: undefined, iconHint: "hunyuan" },
+          { shortName: "deepseek-v4.1-flash", displayName: "DeepSeek V4.1 Flash", sourceTag: undefined, iconHint: "deepseek" },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("SessionModelPicker provider grouping UI", () => {
@@ -191,6 +238,20 @@ describe("SessionModelPicker provider grouping UI", () => {
       },
     ],
   };
+
+  it("displays short model name on the trigger while preserving the full model ID in aria-label", () => {
+    renderPicker({
+      catalog: multiProviderCatalog,
+      modelId: "antigravity/gemini-4-neon",
+      providerId: "openrouter",
+      reasoningEffort: "high",
+    });
+
+    const trigger = screen.getByRole("button", { name: /切换模型：antigravity\/gemini-4-neon/ });
+    expect(trigger.textContent).toContain("gemini-4-neon");
+    expect(trigger.textContent).not.toContain("antigravity/");
+    expect(trigger.textContent).toContain("· high");
+  });
 
   it("filters models by provider rail tabs, supports arrow-key rail navigation, and searches globally", async () => {
     const onSelectModel = vi.fn();

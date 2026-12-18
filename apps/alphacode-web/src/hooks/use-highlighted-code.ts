@@ -47,17 +47,23 @@ export function useHighlightedCode(value: string, language: string) {
 
   const end = code.lastIndexOf("\n") + 1
 
-  if (highlighter && end > next.text.length) {
-    const result = highlighter.highlight(
-      code.slice(next.text.length, end - 1),
-      next.state
-    )
+  let highlightFailed = false
 
-    next = {
-      highlighter,
-      text: code.slice(0, end),
-      lines: [...next.lines, ...result.lines],
-      state: result.state,
+  if (highlighter && end > next.text.length) {
+    try {
+      const result = highlighter.highlight(
+        code.slice(next.text.length, end - 1),
+        next.state
+      )
+
+      next = {
+        highlighter,
+        text: code.slice(0, end),
+        lines: [...next.lines, ...result.lines],
+        state: result.state,
+      }
+    } catch {
+      highlightFailed = true
     }
   }
 
@@ -69,10 +75,14 @@ export function useHighlightedCode(value: string, language: string) {
   const tail = code.slice(end)
 
   return React.useMemo(() => {
-    if (!highlighter) {
+    if (!highlighter || highlightFailed) {
       return code.split("\n")
     }
 
-    return [...next.lines, highlighter.highlight(tail, next.state).lines[0]]
-  }, [code, highlighter, next, tail])
+    try {
+      return [...next.lines, highlighter.highlight(tail, next.state).lines[0]]
+    } catch {
+      return code.split("\n")
+    }
+  }, [code, highlightFailed, highlighter, next, tail])
 }

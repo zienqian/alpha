@@ -254,7 +254,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     },
   });
 
+  let backfilled = false;
   const backfill = (): { inserted: number } => {
+    backfilled = true;
     return backfillUsageStore({
       store,
       databasePath: options.databasePath,
@@ -263,11 +265,11 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   };
 
   const getSummary = async (query: UsageSummaryQuery = {}): Promise<UsageSummaryResponse> => {
-    if (query.refresh) {
+    if (query.refresh || !backfilled) {
       try {
         backfill();
       } catch {
-        // Ignore backfill errors on manual refresh.
+        // Ignore backfill errors on manual refresh or lazy startup catch-up.
       }
     }
 

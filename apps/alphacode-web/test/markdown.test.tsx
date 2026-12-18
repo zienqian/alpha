@@ -2,6 +2,7 @@ import { fireEvent, render as renderUI, screen } from "./render";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Markdown } from "@/components/markdown";
+import { ChatMessage } from "@/components/ai-elements/message";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { SessionContent } from "@/features/sessions/session-content";
@@ -106,5 +107,34 @@ describe("Markdown", () => {
     expect(link.getAttribute("rel")).toContain("noopener");
     expect(screen.getByRole("table").parentElement?.classList.contains("overflow-x-auto")).toBe(true);
     expect(container.querySelector("pre")?.tabIndex).toBe(0);
+  });
+
+  it("renders inline image pills in document order inside user bubbles and opens preview on click", () => {
+    const { container } = render(
+      <ChatMessage
+        role="user"
+        content="先看 ![image.png](attachment:img-b) 再看 ![image.png](attachment:img-a)"
+        attachments={[
+          { id: "img-a", name: "image.png", mediaType: "image/png", size: 9600, url: "/api/sessions/s1/uploads/img-a" },
+          { id: "img-b", name: "image.png", mediaType: "image/png", size: 27648, url: "/api/sessions/s1/uploads/img-b" },
+        ]}
+      />,
+    );
+
+    const inlinePills = Array.from(container.querySelectorAll('[data-slot="inline-message-attachment"]'));
+    expect(inlinePills).toHaveLength(2);
+    expect(inlinePills.map(el => el.getAttribute("data-attachment-ref"))).toEqual(["img-b", "img-a"]);
+    expect(inlinePills.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    expect(inlinePills[0]?.textContent).toContain("#1");
+    expect(inlinePills[1]?.textContent).toContain("#2");
+
+    // Clicking an inline pill opens the full-size image preview dialog.
+    fireEvent.click(inlinePills[0] as HTMLElement);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    // Unknown attachment refs never render raw attachment: img src URLs.
+    const { container: orphanContainer } = render(<Markdown>{"参考 ![missing.png](attachment:nonexistent-id)"}</Markdown>);
+    expect(orphanContainer.querySelector('img[src^="attachment:"]')).toBeNull();
+    expect(orphanContainer.querySelector('[data-slot="inline-message-attachment"]')?.textContent).toContain("missing.png");
   });
 });

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
-import { forwardRequest, parseDescriptor } from "../src/backend";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { createBackend, forwardRequest, parseDescriptor, resolveFastPathDescriptor, tryDiscoverBackend } from "../src/backend";
 import { buildApplicationMenuTemplate } from "../src/menu";
-import { applicationContentSecurityPolicy, assetPath, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
+import { applicationContentSecurityPolicy, assetPath, createRendererCrashGuard, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
 
 test('document links map from the trusted desktop origin to a browser route without exposing credentials', () => {
   const path = '/api/sessions/s/files?path=C%3A%2Fdoc.html&mode=open&replyId=reply#section';
@@ -119,6 +121,23 @@ test("desktop renderer CSP restricts connections, scripts, and fonts to local or
   expect(directives.find(value => value.startsWith("script-src"))).toBe("script-src 'self' 'wasm-unsafe-eval'");
   expect(directives.find(value => value.startsWith("font-src"))).toBe("font-src 'self' data:");
   expect(directives.find(value => value.startsWith("media-src"))).toBe("media-src 'self' blob:");
+  expect(directives.find(value => value.startsWith("frame-src"))).toBe("frame-src 'self'");
+});
+
+test("desktop subframe navigation allows sandboxed HTML preview routes only", () => {
+  expect(isAllowedSubframeURL("about:blank")).toBe(true);
+  expect(isAllowedSubframeURL("alphacode-app://app/api/sessions/s1/artifacts?reference=ref&mode=embed")).toBe(true);
+  expect(isAllowedSubframeURL("alphacode-app://app/api/html-preview/AbCdEfGh1234")).toBe(true);
+  expect(isAllowedSubframeURL("http://127.0.0.1:5173/api/html-preview/AbCdEfGh1234", "http://127.0.0.1:5173/")).toBe(true);
+  for (const blocked of [
+    "alphacode-app://app/api/sessions/s1/artifacts?reference=ref&mode=open",
+    "alphacode-app://app/api/sessions/s1/files?path=a.html&mode=embed",
+    "alphacode-app://app/",
+    "https://example.com/",
+    "file:///tmp/a.html",
+  ]) {
+    expect(isAllowedSubframeURL(blocked)).toBe(false);
+  }
 });
 
 test("desktop permissions allow clipboard writes and audio-only microphone access only", () => {
@@ -218,4 +237,63 @@ test("application menu builds platform-appropriate accelerators, localized label
   expect(winFileSubmenu.some(item => item.accelerator === "CmdOrCtrl+," && item.label === "设置…")).toBe(true);
   const winViewSubmenu = winMenu[2]?.submenu as Electron.MenuItemConstructorOptions[];
   expect(winViewSubmenu.some(item => item.role === "toggleDevTools")).toBe(true);
+  expect(winViewSubmenu.some(item => item.role === "reload")).toBe(true);
+  expect(winViewSubmenu.some(item => item.role === "forceReload")).toBe(true);
+});
+
+test("renderer crash guard ignores clean exits, auto-reloads briefly, and prompts on crash loops", () => {
+  const guard = createRendererCrashGuard(2, 30_000);
+  expect(guard("clean-exit", 1_000)).toBe("ignore");
+  expect(guard("crashed", 1_000)).toBe("reload");
+  expect(guard("oom", 5_000)).toBe("reload");
+  expect(guard("crashed", 10_000)).toBe("prompt");
+  // Once earlier crashes fall outside the sliding window, auto-reload is allowed again.
+  expect(guard("crashed", 40_001)).toBe("reload");
+});
+
+test("warm-start backend discovery reuses a live local daemon without spawning Bun", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "alphacode-fastpath-test-"));
+  const dbPath = join(root, "sessions.db");
+  const normalizedDb = process.platform === "win32" ? dbPath.toLowerCase() : dbPath;
+  const serverDir = join(dirname(normalizedDb), `.${basename(normalizedDb)}.server`);
+  const token = "f".repeat(43);
+  const instanceId = "warm-start-instance";
+  const server = createServer((request, response) => {
+    if (request.url === "/api/info" && request.headers.authorization === `Bearer ${token}`) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ instanceId, protocolVersion: 2 }));
+      return;
+    }
+    response.writeHead(401).end();
+  });
+  await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await mkdir(serverDir, { recursive: true });
+    await writeFile(join(serverDir, "server.json"), JSON.stringify({
+      protocolVersion: 2,
+      instanceId,
+      pid: process.pid,
+      origin: `http://127.0.0.1:${port}`,
+      token,
+      databasePath: normalizedDb,
+    }));
+
+    const discovered = await tryDiscoverBackend(dbPath);
+    expect(discovered?.instanceId).toBe(instanceId);
+
+    // Even with a missing Bun binary, connect() succeeds immediately via warm-start fast path.
+    const backend = createBackend({ root, bun: join(root, "missing-bun"), database: dbPath });
+    expect((await backend.connect()).instanceId).toBe(instanceId);
+
+    // Custom databasePath in config.yaml defers to CLI resolution instead of guessing.
+    const customHome = join(root, "custom-home");
+    await mkdir(customHome, { recursive: true });
+    await writeFile(join(customHome, "config.yaml"), "defaults:\n  databasePath: ./custom.db\n");
+    expect(await resolveFastPathDescriptor(undefined, { ALPHACODE_HOME: customHome }, root)).toBeUndefined();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -138,6 +138,23 @@ export async function discoverProviderModels(input: DiscoverModelsInput): Promis
   return result.models ?? [];
 }
 
+export interface ProviderConnectionTestResult {
+  readonly ok: boolean;
+  readonly latencyMs: number;
+  readonly modelCount?: number;
+  readonly code?: string;
+  readonly message?: string;
+}
+
+export function testProviderConnection(input: DiscoverModelsInput): Promise<ProviderConnectionTestResult> {
+  return requestJson<ProviderConnectionTestResult>(
+    "/api/settings/providers/test",
+    AbortSignal.timeout(15_000),
+    input,
+    "POST",
+  );
+}
+
 export function dismissOnboarding(): Promise<ProviderCatalog> {
   return requestJson<ProviderCatalog>(
     "/api/settings/onboarding/dismiss",

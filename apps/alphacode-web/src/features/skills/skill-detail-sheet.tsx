@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, CircleAlert, Copy, FileText, FolderOpen, Layers, LoaderCircle, ShieldCheck, Terminal, Trash2 } from "lucide-react";
+import { Check, CircleAlert, Copy, FileText, FolderOpen, Layers, LoaderCircle, MessageSquare, ShieldCheck, Terminal, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,6 +36,7 @@ export function SkillDetailSheet({
   onTrustProject,
   onEnableDirectoryKind,
   onUninstall,
+  onUseSkill,
 }: {
   skill: InstalledSkill | undefined;
   directory: SkillDirectory | undefined;
@@ -48,6 +49,7 @@ export function SkillDetailSheet({
   onTrustProject: () => void;
   onEnableDirectoryKind: (kind: "shared" | "claude") => void;
   onUninstall: (skill: InstalledSkill) => Promise<void>;
+  onUseSkill?: (skill: InstalledSkill) => void;
 }) {
   const { t } = useTranslation();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -277,7 +279,7 @@ export function SkillDetailSheet({
                 </div>
               </ScrollArea>
 
-              <div className="flex items-center justify-end border-t border-separator bg-background px-5 py-3 dark:bg-card/60">
+              <div className="flex items-center justify-between gap-2 border-t border-separator bg-background px-5 py-3 dark:bg-card/60">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -288,6 +290,19 @@ export function SkillDetailSheet({
                   {uninstalling ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
                   {t(uninstalling ? "skills:market.uninstalling" : "skills:market.uninstall")}
                 </Button>
+                {onUseSkill && skill.status === "available" && skill.userInvocable && (
+                  <Button
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => {
+                      onUseSkill(skill);
+                      onOpenChange(false);
+                    }}
+                  >
+                    <MessageSquare aria-hidden="true" />
+                    {t("skills:market.useInChat")}
+                  </Button>
+                )}
               </div>
             </div>
           )}

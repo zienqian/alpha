@@ -104,9 +104,11 @@
 .trace-ui .backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0/0.1);
-  backdrop-filter: blur(4px);
+  background: rgb(0 0 0 / 0.22);
   z-index: 40;
+}
+.dark .trace-ui .backdrop {
+  background: rgb(0 0 0 / 0.5);
 }
 .trace-ui .dialog {
   position: fixed;

@@ -410,7 +410,18 @@ export const SessionOutline = memo(function SessionOutline({
     }
   }, [previewIndex]);
 
-  if (entries.length === 0) return null;
+  if (entries.length < 2) return null;
+  const viewport = viewportRef.current;
+  const isShortNonScrollable = entries.length < 3
+    && !scrollable.start
+    && !scrollable.end
+    && Boolean(
+      viewport
+      && viewport.clientHeight > 0
+      && viewport.scrollHeight >= viewport.clientHeight
+      && viewport.scrollHeight <= viewport.clientHeight + 4,
+    );
+  if (isShortNonScrollable) return null;
 
   const previewEntry = previewIndex !== null ? entries[previewIndex] ?? null : null;
   const previewBookmarked = previewEntry ? bookmarks.has(previewEntry.bookmarkKey) : false;

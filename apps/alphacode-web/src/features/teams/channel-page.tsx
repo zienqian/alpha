@@ -68,7 +68,7 @@ export function ChannelPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { roomId: rawRoomId } = useParams<{ roomId: string }>();
-  const roomId = rawRoomId ? decodeURIComponent(rawRoomId) : "";
+  const roomId = rawRoomId ?? "";
 
   const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));
   const [loading, setLoading] = useState(() => !(roomId && getCachedTeamRoom(roomId)));

@@ -13,7 +13,11 @@ export async function artifactDocument(store: ArtifactStore, scope: ContextScope
     return fail(code === 'CONTEXT_SCOPE_MISMATCH' ? 403 : code === 'CONTEXT_NOT_FOUND' ? 404 : 400, code ?? 'ARTIFACT_UNAVAILABLE');
   }
   const { artifact, content } = snapshot, source = artifact.source;
-  const path = source?.channel === 'file' ? source.path : `${source?.channel ?? artifact.id}.txt`;
+  const path = source?.channel === 'file'
+    ? source.path
+    : source?.channel === 'preview'
+      ? (source.path ?? `${(source.title ?? artifact.id).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || artifact.id}.html`)
+      : `${source?.channel ?? artifact.id}.txt`;
   return documentResponse({ path, name: basename(path), size: artifact.bytes, mediaType: artifact.mediaType,
     body: content, reference: artifact.reference, createdAt: artifact.createdAt }, url);
 }

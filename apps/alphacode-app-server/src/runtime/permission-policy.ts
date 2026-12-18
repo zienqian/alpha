@@ -4,6 +4,7 @@ import { isReadOnlyMemoryCommand, parseMemoryCliCommand } from "../memory-cli";
 import { parsePlanCliCommand } from "../plan-cli";
 import { isReadOnlyScheduleCommand, parseScheduleCliCommand } from "../schedule-cli";
 import { parseTeamCliCommand } from "../team-cli";
+import { HTML_PREVIEW_TOOL_NAMES } from "./html-preview-tools";
 import {
   matchesPermissionRule,
   parsePermissionRule,
@@ -82,6 +83,9 @@ export function evaluatePermissionPolicy(
 
   if (interactionMode === "plan") {
     if (action.kind === "read") return { decision: "allow", source: "plan" };
+    if (action.kind === "custom" && HTML_PREVIEW_TOOL_NAMES.has(action.call.name)) {
+      return { decision: "allow", source: "plan" };
+    }
     if (action.kind === "custom" && action.call.name.startsWith("mcp__") && action.call.effect === "read") {
       return { decision: "allow", source: "plan" };
     }
@@ -118,6 +122,9 @@ export function evaluatePermissionPolicy(
 
   if (mode === "full") return { decision: "allow", source: "mode" };
   if (action.kind === "custom") {
+    if (HTML_PREVIEW_TOOL_NAMES.has(action.call.name)) {
+      return { decision: "allow", source: "mode" };
+    }
     if (action.call.name.startsWith("mcp__")) {
       if (mode === "auto" && action.call.effect === "read") {
         return { decision: "allow", source: "mode" };

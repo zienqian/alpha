@@ -164,4 +164,11 @@ describe("full conversation search", () => {
     expect([...container.querySelectorAll("mark")].map(mark => mark.textContent)).toEqual(["a+b", "A+B"]);
     expect(container.querySelector("script")).toBeNull();
   });
+
+  it("renders the modal backdrop without backdrop-blur so translucent desktop sidebars do not double-composite text", async () => {
+    await openSearch();
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).toBeTruthy();
+    expect(overlay?.className).not.toMatch(/backdrop-blur/);
+  });
 });

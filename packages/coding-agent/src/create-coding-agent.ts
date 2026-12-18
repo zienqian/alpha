@@ -4,7 +4,7 @@ import type { Agent } from '@alpha/adk/core';
 import type { CodingAgentOptions, CodingContext, CodingContextOptions, SubagentRunner } from './contracts';
 import { createCodingContext, emitCodingEvent } from './context';
 import { createCodingPlugin } from './coding-plugin';
-import { codingTools, delegateTaskTool, readContextTool, readFileTool, readSkillTool, searchTool, updatePlanTool } from './tools/index';
+import { codingTools, delegateTaskTool, readContextTool, readFileTool, readSkillTool, runCommandTool, searchTool, taskOutputTool, taskStopTool, updatePlanTool } from './tools/index';
 import { createSubagentRunner } from './tools/delegate-task';
 import { createProjectInstructionsPlugin } from './instructions-plugin';
 import { createLoopGuardPlugin } from './loop-guard-plugin';
@@ -13,10 +13,12 @@ import { createSkillsPlugin } from './skills/plugin';
 import { buildCodingInstructions } from './instructions';
 
 export async function createCodingAgent<C = undefined>(options: CodingAgentOptions<C>): Promise<Agent<CodingContext<C>>> {
-  const { cwd: directory, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, commandEnv, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, extraTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
+  const { cwd: directory, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, commandMaxTimeoutMs, backgroundCommands, commandEnv, artifacts, readContext, policy, approve, onEvent, appContext, skills, tools: selectedTools, extraTools, projectInstructions, loopGuard, lifecycleHooks, initialPlan, subagents, plugins = [], instructions: extra, ...core } = options;
   const subagentsEnabled = Boolean(subagents);
+  const backgroundCommandsEnabled = Boolean(backgroundCommands) && !hands && shell !== false;
   const baseTools = selectedTools ?? [
     ...codingTools,
+    ...(backgroundCommandsEnabled ? [taskOutputTool, taskStopTool] : []),
     ...(subagentsEnabled ? [delegateTaskTool] : []),
     readSkillTool,
   ];
@@ -30,6 +32,7 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
   const hasReadSkillTool = tools.includes(readSkillTool);
   const hasUpdatePlanTool = tools.includes(updatePlanTool);
   const hasDelegateTaskTool = tools.includes(delegateTaskTool);
+  const hasBackgroundTaskTools = tools.includes(taskOutputTool) || tools.includes(taskStopTool);
   const cwd = hands ? directory : await canonicalCwd(directory);
   const limits = { maxModelCalls: 24, maxToolCalls: 64, timeoutMs: 180000, ...core.limits };
   const contextRef: { current?: CodingContext<C> } = {};
@@ -49,6 +52,8 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
         hands,
         fileAccess,
         commandTimeoutMs,
+        commandMaxTimeoutMs,
+        backgroundCommands: false,
         commandEnv,
         skills,
         projectInstructions: projectInstructions && typeof projectInstructions === 'object'
@@ -72,7 +77,28 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
       }),
     })
     : undefined;
-  const context = createCodingContext<C>({ cwd, shell, hands, commandInterceptor, fileAccess, commandTimeoutMs, commandEnv, artifacts, readContext, policy, approve, onEvent, appContext, skills, initialPlan, subagentRunner, maxResultBytes: core.limits?.maxToolResultBytes } as CodingContextOptions<C>);
+  const enableBackgroundManager = Boolean(backgroundCommands) && (tools.includes(runCommandTool) || hasBackgroundTaskTools);
+  const context = createCodingContext<C>({
+    cwd,
+    shell,
+    hands,
+    commandInterceptor,
+    fileAccess,
+    commandTimeoutMs,
+    commandMaxTimeoutMs,
+    backgroundCommands: enableBackgroundManager ? backgroundCommands : false,
+    commandEnv,
+    artifacts,
+    readContext,
+    policy,
+    approve,
+    onEvent,
+    appContext,
+    skills,
+    initialPlan,
+    subagentRunner,
+    maxResultBytes: core.limits?.maxToolResultBytes,
+  } as CodingContextOptions<C>);
   contextRef.current = context;
   return createAgent<CodingContext<C>>({
     ...core,
@@ -83,7 +109,7 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
     plugins: [
       ...(loopGuard === false ? [] : [createLoopGuardPlugin<CodingContext<C>>({ maxModelCalls: limits.maxModelCalls, ...loopGuard })]),
       ...(lifecycleHooks && lifecycleHooks.hooks.length > 0 && !hands ? [createLifecycleHooksPlugin<CodingContext<C>>({ cwd, shell, ...lifecycleHooks })] : []),
-      createCodingPlugin(context, hasReadSkillTool, tools.includes(readContextTool), hasUpdatePlanTool, hasDelegateTaskTool),
+      createCodingPlugin(context, hasReadSkillTool, tools.includes(readContextTool), hasUpdatePlanTool, hasDelegateTaskTool, hasBackgroundTaskTools),
       ...(hasReadSkillTool ? [createSkillsPlugin(context)] : []),
       ...(projectInstructions === false || hands ? [] : [createProjectInstructionsPlugin<CodingContext<C>>({ cwd, fileAccess: context.fileAccess, ...projectInstructions })]),
       ...plugins,

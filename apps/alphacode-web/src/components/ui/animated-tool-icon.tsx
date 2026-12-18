@@ -17,6 +17,7 @@ export type ToolIconKey =
   | "readSkill"
   | "memory"
   | "plan"
+  | "preview"
   | "schedule"
   | "team"
   | "wrench";
@@ -76,7 +77,11 @@ export function resolveToolIconKey(
     case "search": return "search";
     case "readSkill": return "readSkill";
     case "update_plan": return "plan";
-    case "run_command": return "run_command";
+    case "render_html":
+    case "preview_html": return "preview";
+    case "run_command":
+    case "task_output":
+    case "task_stop": return "run_command";
     default: return "wrench";
   }
 }
@@ -239,6 +244,14 @@ export function AnimatedToolIcon({
           <path className="anim-scan-l3" d="M13 18h8" />
         </IconSvg>
       );
+    case "preview":
+      return (
+        <IconSvg {...shared} className={cn("anim-tool-preview", className)}>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M3 9h18" />
+          <path d="M9 9v11" />
+        </IconSvg>
+      );
     case "schedule":
       return (
         <IconSvg {...shared} className={cn("anim-tool-clock", className)}>
@@ -375,6 +388,36 @@ export function ReplyPhaseIcon({
     default:
       return <MorphingSpinner active={false} className={cn("h-4 w-5", className)} />;
   }
+}
+
+/** Double-tap hammering Lucide-geometry icon with impact sparks for active work states. */
+export function AnimatedHammerIcon({
+  active = true,
+  className,
+  ...props
+}: Omit<ComponentProps<"svg">, "children"> & {
+  active?: boolean;
+}) {
+  return (
+    <IconSvg
+      data-slot="animated-tool-icon"
+      data-tool-icon="hammer"
+      data-active={active}
+      className={cn("anim-tool-hammer", className)}
+      {...props}
+    >
+      <g className="anim-hammer-body">
+        <path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9" />
+        <path d="m18 15 4-4" />
+        <path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5" />
+      </g>
+      <g className="anim-hammer-sparks" strokeWidth="2">
+        <path d="M19.5 18.5 22 20" />
+        <path d="M16.5 20.5 17 22.5" />
+        <path d="M21 15.5 23 15" />
+      </g>
+    </IconSvg>
+  );
 }
 
 /** Smooth scale + blur cross-fade container matching better-motion/icon-transitions.md. */

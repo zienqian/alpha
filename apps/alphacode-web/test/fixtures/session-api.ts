@@ -17,6 +17,25 @@ export function mockSessionApi() {
     ask: [] as string[],
     deny: [] as string[],
   };
+  let globalInstructionsContent = "";
+  const userHooksState: Array<{
+    event: "PreToolUse" | "PostToolUse" | "Stop";
+    matcher?: string;
+    command: string;
+    failClosed?: boolean;
+    source: "user";
+  }> = [];
+  const userMcpServersState: Array<{
+    name: string;
+    transport: "http" | "stdio";
+    scope: "user";
+    sourcePath: string;
+    disabled: boolean;
+    trusted: boolean;
+    url?: string;
+    command?: string;
+    args?: string[];
+  }> = [];
   const buildPermissionsView = () => ({
     configPath: "/home/test/.alphacode/config.yaml",
     projectId: projects[0]?.projectId,
@@ -52,9 +71,9 @@ export function mockSessionApi() {
       path: item.workspaceRoot,
       trusted: true,
     })),
-    hooks: [],
+    hooks: [...userHooksState],
     sources: [
-      { source: "user", path: "/home/test/.alphacode/hooks.json", exists: false, trusted: true, loaded: 0 },
+      { source: "user", path: "/home/test/.alphacode/hooks.json", exists: userHooksState.length > 0, trusted: true, loaded: userHooksState.length },
       ...(projects[0] ? [{
         source: "project",
         path: `${projects[0].workspaceRoot}/.alphacode/hooks.json`,
@@ -75,8 +94,9 @@ export function mockSessionApi() {
     })),
     global: {
       path: "/home/test/.alphacode/AGENTS.md",
-      exists: false,
-      bytes: 0,
+      exists: globalInstructionsContent.length > 0,
+      bytes: new TextEncoder().encode(globalInstructionsContent).length,
+      content: globalInstructionsContent,
     },
     ...(projects[0] ? {
       project: {
@@ -90,6 +110,14 @@ export function mockSessionApi() {
         maxDynamicBytes: 24576,
       },
     } : {}),
+  });
+  const buildMcpView = () => ({
+    userConfigPath: "/home/test/.alphacode/mcp.json",
+    projectId: projects[0]?.projectId,
+    projects: projects.map(p => ({ id: p.projectId, name: p.name ?? p.projectId, path: p.workspaceRoot, trusted: true })),
+    servers: [...userMcpServersState],
+    sources: [{ scope: "user", path: "/home/test/.alphacode/mcp.json", exists: userMcpServersState.length > 0, trusted: true, loaded: userMcpServersState.length }],
+    diagnostics: [],
   });
   let providerCatalog: {
     defaultModelId?: string;
@@ -180,6 +208,9 @@ export function mockSessionApi() {
     instanceId: "test-server", sequence: 1, session: info(session.id), modelId: "offline-model",
     state: { busy: false, canSend: true, closing: false, settingsSaving: false, phase: "idle", permissionMode: "ask", status: "Ready", messages: session.messages.map(({ content, ...message }) => ({ ...message, text: content })) },
   }])));
+  const memoryFiles = new Map<string, string>([
+    ["user/preferences.md", "# Preferences\n\nAlways run bun test.\n"],
+  ]);
   const overrides = new Map<string, (init: RequestInit) => Response | Promise<Response>>();
   const streams = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
   const encoder = new TextEncoder();
@@ -212,10 +243,10 @@ export function mockSessionApi() {
     emit("/api/events", { instanceId: "test-server", sequence: current.sequence });
   }
   const fetch = vi.fn(async (path: string, init: RequestInit) => {
-    const override = overrides.get(path);
-    if (override) return override(init);
     const parsedUrl = new URL(path, "http://localhost");
     const pathname = parsedUrl.pathname;
+    const override = overrides.get(path) ?? overrides.get(pathname);
+    if (override) return override(init);
     if (pathname === "/api/settings/onboarding/dismiss" && init.method === "POST") {
       providerCatalog = {
         ...providerCatalog,
@@ -235,6 +266,9 @@ export function mockSessionApi() {
     }
     if (pathname === "/api/settings/providers/discover" && init.method === "POST") {
       return Response.json({ models: ["deepseek-chat", "deepseek-reasoner"] });
+    }
+    if (pathname === "/api/settings/providers/test" && init.method === "POST") {
+      return Response.json({ ok: true, latencyMs: 42, modelCount: 2 });
     }
     if (pathname === "/api/settings/providers") {
       if ((init.method ?? "GET") === "GET") return Response.json(providerCatalog);
@@ -447,6 +481,33 @@ export function mockSessionApi() {
         return Response.json({ ...memorySettings });
       }
     }
+    if (pathname === "/api/settings/memory/files" && (init.method ?? "GET") === "GET") {
+      return Response.json({
+        memoryDir: memorySettings.memoryDir,
+        files: [...memoryFiles.entries()].map(([relativePath, content]) => ({
+          relativePath,
+          sizeBytes: content.length,
+          updatedAt: "2026-12-18T00:00:00.000Z",
+        })),
+      });
+    }
+    if (pathname.startsWith("/api/settings/memory/files/")) {
+      const relPath = decodeURIComponent(pathname.slice("/api/settings/memory/files/".length));
+      if ((init.method ?? "GET") === "GET") {
+        const content = memoryFiles.get(relPath);
+        if (content === undefined) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
+        return Response.json({ relativePath: relPath, content, sizeBytes: content.length, updatedAt: "2026-12-18T00:00:00.000Z" });
+      }
+      if (init.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { content: string };
+        memoryFiles.set(relPath, body.content);
+        return Response.json({ relativePath: relPath, sizeBytes: body.content.length, updatedAt: "2026-12-18T00:00:01.000Z" });
+      }
+      if (init.method === "DELETE") {
+        memoryFiles.delete(relPath);
+        return Response.json({ ok: true });
+      }
+    }
     if (pathname === "/api/settings/permissions" && (init.method ?? "GET") === "GET") {
       return Response.json(buildPermissionsView());
     }
@@ -477,21 +538,77 @@ export function mockSessionApi() {
         source: body.interactionMode === "plan" ? "plan" : "mode",
       });
     }
-    if (pathname === "/api/settings/hooks" && (init.method ?? "GET") === "GET") {
-      return Response.json(buildHooksView());
+    if (pathname === "/api/settings/hooks") {
+      if ((init.method ?? "GET") === "GET") return Response.json(buildHooksView());
+      const body = JSON.parse(String(init.body)) as {
+        event: "PreToolUse" | "PostToolUse" | "Stop";
+        matcher?: string;
+        command: string;
+        failClosed?: boolean;
+      };
+      if (init.method === "POST") {
+        userHooksState.push({
+          event: body.event,
+          ...(body.matcher ? { matcher: body.matcher } : {}),
+          command: body.command,
+          ...(body.failClosed ? { failClosed: true } : {}),
+          source: "user",
+        });
+        return Response.json(buildHooksView());
+      }
+      if (init.method === "DELETE") {
+        const idx = userHooksState.findIndex(h => h.event === body.event && h.command === body.command && h.matcher === body.matcher);
+        if (idx >= 0) userHooksState.splice(idx, 1);
+        return Response.json(buildHooksView());
+      }
     }
-    if (pathname === "/api/settings/instructions" && (init.method ?? "GET") === "GET") {
-      return Response.json(buildInstructionsView());
+    if (pathname === "/api/settings/instructions") {
+      if ((init.method ?? "GET") === "GET") return Response.json(buildInstructionsView());
+      if (init.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { content?: string };
+        globalInstructionsContent = body.content ?? "";
+        return Response.json(buildInstructionsView());
+      }
     }
     if (pathname === "/api/settings/mcp" && (init.method ?? "GET") === "GET") {
-      return Response.json({
-        userConfigPath: "/home/test/.alphacode/mcp.json",
-        projectId: projects[0]?.projectId,
-        projects: projects.map(p => ({ id: p.projectId, name: p.name ?? p.projectId, path: p.workspaceRoot, trusted: true })),
-        servers: [],
-        sources: [{ scope: "user", path: "/home/test/.alphacode/mcp.json", exists: false, trusted: true, loaded: 0 }],
-        diagnostics: [],
-      });
+      return Response.json(buildMcpView());
+    }
+    if (pathname === "/api/settings/mcp/servers") {
+      const body = JSON.parse(String(init.body)) as {
+        name: string;
+        transport?: "http" | "stdio";
+        url?: string;
+        command?: string;
+        args?: string[];
+        disabled?: boolean;
+      };
+      if (init.method === "POST") {
+        const idx = userMcpServersState.findIndex(s => s.name === body.name);
+        const entry = {
+          name: body.name,
+          transport: body.transport ?? "http",
+          scope: "user" as const,
+          sourcePath: "/home/test/.alphacode/mcp.json",
+          disabled: Boolean(body.disabled),
+          trusted: true,
+          ...(body.url ? { url: body.url } : {}),
+          ...(body.command ? { command: body.command } : {}),
+          ...(body.args ? { args: body.args } : {}),
+        };
+        if (idx >= 0) userMcpServersState[idx] = entry;
+        else userMcpServersState.push(entry);
+        return Response.json(buildMcpView());
+      }
+      if (init.method === "PATCH") {
+        const target = userMcpServersState.find(s => s.name === body.name);
+        if (target) target.disabled = Boolean(body.disabled);
+        return Response.json(buildMcpView());
+      }
+      if (init.method === "DELETE") {
+        const idx = userMcpServersState.findIndex(s => s.name === body.name);
+        if (idx >= 0) userMcpServersState.splice(idx, 1);
+        return Response.json(buildMcpView());
+      }
     }
     if (pathname === "/api/settings/mcp/test" && init.method === "POST") {
       const body = JSON.parse(String(init.body)) as { serverName?: string };

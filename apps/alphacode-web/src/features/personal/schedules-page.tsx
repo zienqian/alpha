@@ -60,6 +60,7 @@ export interface SchedulesPageProps {
   readonly defaultProjectId?: string;
   readonly onOpenSession?: (sessionId: string) => void;
   readonly onOpenAlfi?: () => void;
+  readonly onDiagnoseSchedule?: (prompt: string, projectId?: string) => void;
 }
 
 function runStatusDotClass(status: PersonalScheduleRunRecord["status"]): string {
@@ -76,6 +77,7 @@ export function SchedulesPage({
   defaultProjectId,
   onOpenSession,
   onOpenAlfi,
+  onDiagnoseSchedule,
 }: SchedulesPageProps) {
   const { t, i18n } = useTranslation();
   const [schedules, setSchedules] = useState<PersonalScheduleView[]>([]);
@@ -371,10 +373,10 @@ export function SchedulesPage({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 [scrollbar-width:thin] sm:px-8">
         <div className="mx-auto flex w-full max-w-[820px] flex-col gap-5">
           {/* Page Header */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 border-b border-separator pb-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
+                <h1 className="text-lg leading-7 font-semibold tracking-[-0.02em] text-foreground">
                   {t("workspace:schedulesTitle")}
                 </h1>
                 {!loading && counts.active > 0 && (
@@ -405,7 +407,7 @@ export function SchedulesPage({
           {errorBanner && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive"
+              className="flex items-center justify-between gap-2 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs text-status-danger"
             >
               <div className="flex items-center gap-2">
                 <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
@@ -415,7 +417,7 @@ export function SchedulesPage({
                 type="button"
                 onClick={() => setErrorBanner(null)}
                 aria-label={t("workspace:closeDialog")}
-                className="rounded-md p-0.5 text-destructive/80 hover:bg-destructive/12 hover:text-destructive"
+                className="rounded-md p-0.5 text-status-danger/80 hover:bg-status-danger/10 hover:text-status-danger"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -425,7 +427,7 @@ export function SchedulesPage({
           {loadError && !loading && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-xs text-destructive"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-4 py-3 text-xs text-status-danger"
             >
               <div className="flex items-center gap-2">
                 <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
@@ -503,7 +505,7 @@ export function SchedulesPage({
                     name="scheduleProject"
                     value={editor.projectId}
                     onChange={event => setEditor({ ...editor, projectId: event.target.value })}
-                    className="flex h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex h-8 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value="">{t("workspace:alfiScheduleScopePersonal")}</option>
                     {projects.map(project => (
@@ -801,12 +803,49 @@ export function SchedulesPage({
                     {item.prompt}
                   </p>
 
-                  {item.lastResultSummary && (
-                    <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-foreground/85">
-                      <span className="me-1.5 font-medium text-muted-foreground">
-                        {t("workspace:schedulesLatestResult")}
-                      </span>
-                      <span className="line-clamp-2">{item.lastResultSummary}</span>
+                  {(item.lastResultSummary || (item.lastRunStatus === "failed" && onDiagnoseSchedule)) && (
+                    <div
+                      className={cn(
+                        "flex flex-wrap items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                        item.lastRunStatus === "failed"
+                          ? "border-status-danger-border/70 bg-status-danger-bg/50 text-foreground/90"
+                          : "border-border/60 bg-muted/30 text-foreground/85",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        {item.lastResultSummary ? (
+                          <>
+                            <span className="me-1.5 font-medium text-muted-foreground">
+                              {t("workspace:schedulesLatestResult")}
+                            </span>
+                            <span className="line-clamp-2">{item.lastResultSummary}</span>
+                          </>
+                        ) : (
+                          <span className="font-medium text-status-danger">
+                            {t("workspace:alfiScheduleStatusFailed")}
+                          </span>
+                        )}
+                      </div>
+                      {item.lastRunStatus === "failed" && onDiagnoseSchedule && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 shrink-0 border-status-danger-border/80 bg-background px-2 text-[11px] text-status-danger hover:bg-status-danger-bg hover:text-status-danger"
+                          onClick={() => onDiagnoseSchedule(
+                            t("workspace:schedulesDiagnosePrompt", {
+                              name: item.name,
+                              expression: item.expression,
+                              prompt: item.prompt,
+                              summary: item.lastResultSummary?.trim() || t("workspace:alfiScheduleStatusFailed"),
+                            }),
+                            item.projectId ?? undefined,
+                          )}
+                        >
+                          <MessageSquare className="size-3" aria-hidden="true" />
+                          {t("workspace:schedulesDiagnoseInChat")}
+                        </Button>
+                      )}
                     </div>
                   )}
 
@@ -845,6 +884,24 @@ export function SchedulesPage({
                                               : "workspace:schedulesRunCompleted",
                                       )}
                                     </span>
+                                    {run.status === "failed" && onDiagnoseSchedule && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onDiagnoseSchedule(
+                                          t("workspace:schedulesDiagnosePrompt", {
+                                            name: item.name,
+                                            expression: item.expression,
+                                            prompt: item.prompt,
+                                            summary: run.summary?.trim() || item.lastResultSummary?.trim() || t("workspace:alfiScheduleStatusFailed"),
+                                          }),
+                                          item.projectId ?? undefined,
+                                        )}
+                                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-status-danger transition-colors hover:bg-status-danger-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      >
+                                        <MessageSquare className="size-3" aria-hidden="true" />
+                                        {t("workspace:schedulesDiagnoseInChat")}
+                                      </button>
+                                    )}
                                   </div>
                                   {run.summary && (
                                     <p className="line-clamp-2 text-muted-foreground">{run.summary}</p>

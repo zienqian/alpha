@@ -28,5 +28,36 @@
   "uploadTooLarge": "文件超过大小上限（单个 20 MB，会话总计 200 MB）。",
   "tooManyAttachments": "单条消息最多上传 10 个附件。",
   "uploadFailed": "文件上传失败，请重试。",
-  "budgetExceeded": "当前会话已达到设定的费用预算上限。请新建会话或调高 --max-budget-usd 后继续。"
+  "budgetExceeded": "当前会话已达到设定的费用预算上限。请新建会话或调高 --max-budget-usd 后继续。",
+  "turn": {
+    "modelTitle": "模型请求失败",
+    "modelDescription": "模型服务返回异常，本轮回复已中断。请重试或切换模型后再试。",
+    "contextTitle": "超出上下文长度",
+    "contextDescription": "当前对话内容超过模型上下文上限，可以先执行 /compact 压缩上下文或新建会话。",
+    "budgetTitle": "已达到费用预算上限",
+    "configTitle": "模型配置不可用",
+    "configDescription": "当前模型或服务商配置无效或缺少密钥，请检查设置（{{code}}）。",
+    "toolInputTitle": "工具参数无效",
+    "unsavedTitle": "会话保存失败",
+    "blockedTitle": "执行状态未确认",
+    "permissionTitle": "权限保存失败",
+    "disconnectedTitle": "本地服务已断开",
+    "defaultTitle": "本轮执行出错"
+  },
+  "boundary": {
+    "appTitle": "AlphaCode 遇到了意外错误",
+    "appDescription": "界面渲染中断。重新加载应用即可继续使用，已保存的会话数据不会丢失。",
+    "pageTitle": "当前页面无法正常显示",
+    "pageDescription": "渲染此视图时发生了意外错误。你可以重试、返回首页，或通过侧栏切换到其他页面。",
+    "panelTitle": "此面板渲染出错",
+    "panelDescription": "工作区的其他部分仍可正常使用。",
+    "chunkTitle": "检测到应用资源更新",
+    "chunkDescription": "页面模块加载失败，可能是应用资源已更新或暂时不可用。重新加载即可恢复。",
+    "retry": "重试",
+    "reload": "重新加载",
+    "goHome": "返回首页",
+    "details": "错误详情",
+    "copy": "复制错误信息",
+    "copied": "已复制"
+  }
 }

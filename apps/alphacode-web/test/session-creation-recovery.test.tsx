@@ -19,7 +19,12 @@ function setup(handler: Handler) {
   return { api, fetch };
 }
 function mount() { return render(<AppProviders><App /></AppProviders>); }
-async function open() { fireEvent.click(await screen.findByRole("button", { name: "查看未完成的创建" })); }
+async function open() {
+  if (!screen.queryByRole("button", { name: "查看未完成的创建" })) {
+    fireEvent.click(await screen.findByRole("button", { name: "恢复" }));
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "查看未完成的创建" }));
+}
 const calls = (fetch: ReturnType<typeof vi.fn>, method?: string) => fetch.mock.calls.filter(([path, init]) => String(path).startsWith("/api/session-creations") && (!method || init?.method === method));
 
 beforeEach(() => { window.history.replaceState(null, "", "/settings"); });
@@ -31,6 +36,7 @@ it("loads only on demand, checks evidence, resumes once, and opens the original 
     return json(path.includes("creation-1") ? diagnostic() : { creations: [receipt], nextCursor: null });
   });
   mount();
+  fireEvent.click(await screen.findByRole("button", { name: "恢复" }));
   await screen.findByRole("heading", { name: "会话创建恢复" });
   expect(calls(fetch)).toHaveLength(0);
   await open();

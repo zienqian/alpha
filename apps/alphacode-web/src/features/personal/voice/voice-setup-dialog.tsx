@@ -258,7 +258,7 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
           {tab === "voice" && state && ttsInstalled && activeTts ? (
             <div className="space-y-4">
               {/* Uniform Voice Grid */}
-              {activeTts.speakers.length > 1 && (
+              {(activeTts.speakers?.length ?? 0) > 1 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 px-0.5">
                     <span className="text-xs font-medium text-foreground">
@@ -467,7 +467,7 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                     <ModelRow
                       key={model.id}
                       model={model}
-                      selected={state?.settings.ttsModelId === model.id}
+                      selected={state?.settings?.ttsModelId === model.id}
                       onSelect={() => void call.saveVoiceSettings({ ttsModelId: model.id })}
                       onDownload={() => void call.startModelDownload(model.id)}
                       onCancel={() => void call.cancelModelDownload(model.id)}
@@ -487,7 +487,7 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                     <ModelRow
                       key={model.id}
                       model={model}
-                      selected={state?.settings.asrModelId === model.id}
+                      selected={state?.settings?.asrModelId === model.id}
                       onDownload={() => void call.startModelDownload(model.id)}
                       onCancel={() => void call.cancelModelDownload(model.id)}
                       onDelete={() => void call.removeModel(model.id)}

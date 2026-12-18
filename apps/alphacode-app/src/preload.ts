@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { BackendStatus } from "./backend";
 import { isDesktopCommand, type DesktopCommand } from "./commands";
+
+function isBackendStatus(value: unknown): value is BackendStatus {
+  if (!value || typeof value !== "object" || !("state" in value)) return false;
+  const state = (value as { state?: unknown }).state;
+  return state === "starting" || state === "ready" || state === "error";
+}
 
 // Expose only specific native capabilities; filesystem access stays in the host.
 contextBridge.exposeInMainWorld("alphacodeDesktop", {
@@ -25,5 +32,17 @@ contextBridge.exposeInMainWorld("alphacodeDesktop", {
   },
   setAppearance: (appearance: { color: string; symbolColor: string; theme?: "light" | "dark" | "system" }) => {
     ipcRenderer.send("window:appearance", appearance);
+  },
+  getBackendStatus: (): Promise<BackendStatus> => ipcRenderer.invoke("backend:status"),
+  onBackendStatus: (listener: (status: BackendStatus) => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, status: unknown) => {
+      if (isBackendStatus(status)) listener(status);
+    };
+    ipcRenderer.on("backend:status", receive);
+    return () => ipcRenderer.removeListener("backend:status", receive);
+  },
+  retryBackend: (): Promise<BackendStatus> => ipcRenderer.invoke("backend:retry"),
+  quit: () => {
+    ipcRenderer.send("app:quit");
   },
 });

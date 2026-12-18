@@ -5,26 +5,6 @@
 @source "../index.html";
 @custom-variant dark (&:is(.dark *));
 
-/* Extend Tailwind's vertical scrolling utilities, including variants and @apply.
- * Keep native scrollbar space when content grows/shrinks; clipping wrappers and
- * horizontal-only scrollers must not acquire an extra vertical gutter.
- */
-@utility overflow-auto {
-  scrollbar-gutter: stable;
-}
-
-@utility overflow-y-auto {
-  scrollbar-gutter: stable;
-}
-
-@utility overflow-scroll {
-  scrollbar-gutter: stable;
-}
-
-@utility overflow-y-scroll {
-  scrollbar-gutter: stable;
-}
-
 /* Circles and capsules retain circular ends, including variant utilities. */
 @utility rounded-full {
   corner-shape: round;
@@ -453,10 +433,6 @@
   textarea, input {
     caret-color: var(--foreground);
   }
-
-  textarea {
-    scrollbar-gutter: stable;
-  }
 }
 
 @layer components {
@@ -522,6 +498,10 @@
   /* Semantic animated tool & trace icons (matched to Lucide 1.75 stroke weight) */
   .animated-tool-svg {
     stroke-width: var(--icon-stroke-width);
+  }
+
+  .anim-tool-hammer .anim-hammer-sparks {
+    opacity: 0;
   }
 
   .anim-trace-layers .anim-layer-top,
@@ -671,6 +651,16 @@
       animation: tool-sparkle-breathe 1.6s ease-in-out infinite;
     }
 
+    .anim-tool-hammer[data-active="true"] .anim-hammer-body {
+      transform-origin: 5px 19px;
+      animation: tool-hammer-strike 1.65s cubic-bezier(0.32, 0, 0.2, 1) infinite;
+    }
+
+    .anim-tool-hammer[data-active="true"] .anim-hammer-sparks {
+      transform-origin: 20px 17px;
+      animation: tool-hammer-sparks 1.65s ease-out infinite;
+    }
+
     .icon-swap-layer[data-visible="false"] .animated-tool-svg * {
       animation: none;
     }
@@ -798,6 +788,18 @@
     transition-timing-function: ease-out;
   }
 
+  /* Subtle tactile dot grid for the In-App Browser stage (empty or device-framed states) */
+  .browser-canvas-backdrop {
+    background-color: var(--surface-sunken);
+    background-image: radial-gradient(oklch(0 0 0 / 0.065) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .dark .browser-canvas-backdrop {
+    background-color: oklch(0.148 0 0);
+    background-image: radial-gradient(oklch(1 0 0 / 0.07) 1px, transparent 1px);
+  }
+
   .composer-surface:has([data-slot="input-group-control"]:focus-visible) {
     border-color: var(--ring);
     box-shadow: var(--shadow-composer-focus);
@@ -810,7 +812,6 @@
   .composer-editor {
     white-space: pre-wrap;
     caret-color: var(--foreground);
-    scrollbar-gutter: stable;
   }
 
   .composer-editor p.is-editor-empty:first-child::before {
@@ -861,6 +862,10 @@
 
   .composer-editor .ProseMirror-selectednode {
     @apply outline-2 outline-ring;
+  }
+
+  .composer-editor [data-attachment-ref].ProseMirror-selectednode {
+    outline: none;
   }
 
   .welcome-stage {
@@ -988,7 +993,7 @@
   }
 
   /* Pure neutral inset outline on content images (better-ui/surfaces.md) */
-  .markdown img {
+  .markdown img:not([data-inline-thumb="true"]) {
     @apply my-2.5 h-auto max-w-full rounded-lg;
     outline: 1px solid var(--image-outline);
     outline-offset: -1px;
@@ -1019,6 +1024,16 @@
 :root[data-translucent="true"] .workspace-shell {
   background: var(--sidebar-glass);
   box-shadow: var(--sidebar-glass-highlight);
+}
+
+/* Full-viewport CSS backdrop-filter over a transparent Acrylic/Vibrancy root
+ * double-composites blurred dark halos onto unblurred sidebar/titlebar text in Chromium. */
+:root[data-translucent="true"] [data-slot="dialog-overlay"],
+:root[data-translucent="true"] [data-slot="alert-dialog-overlay"],
+:root[data-translucent="true"] [data-slot="sheet-overlay"],
+:root[data-translucent="true"] .trace-ui .backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .workspace-sidebar [data-slot="sidebar-inner"],
@@ -1238,6 +1253,28 @@
 @keyframes tool-sparkle-breathe {
   0%, 100% { transform: scale(0.88); opacity: 0.65; }
   50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes tool-hammer-strike {
+  0% { transform: rotate(0deg); }
+  16% { transform: rotate(-26deg); }
+  27% { transform: rotate(15deg); }
+  35% { transform: rotate(2deg); }
+  48% { transform: rotate(-22deg); }
+  59% { transform: rotate(16deg); }
+  68% { transform: rotate(3deg); }
+  78% { transform: rotate(0deg); }
+  100% { transform: rotate(0deg); }
+}
+
+@keyframes tool-hammer-sparks {
+  0%, 24% { opacity: 0; transform: scale(0.5); }
+  29% { opacity: 1; transform: scale(1.05); }
+  40% { opacity: 0; transform: scale(1.2); }
+  56% { opacity: 0; transform: scale(0.5); }
+  61% { opacity: 1; transform: scale(1.1); }
+  74% { opacity: 0; transform: scale(1.25); }
+  100% { opacity: 0; transform: scale(0.5); }
 }
 
 @media (prefers-reduced-motion: reduce) {

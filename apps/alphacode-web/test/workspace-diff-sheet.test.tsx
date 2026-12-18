@@ -133,6 +133,12 @@ describe("Phase 4: Workspace Git Summary Popover -> Docked Diff Sidebar and Revi
       expect(editorInput().textContent).toContain("src/app.tsx");
     });
 
+    // Ask AlphaCode about a specific hunk injects file path + hunk range into the chat draft
+    fireEvent.click(within(refreshedAppCard).getByRole("button", { name: "向 AlphaCode 询问此变更块" }));
+    await waitFor(() => {
+      expect(editorInput().textContent).toContain("src/app.tsx (-10,4 +10,6)");
+    });
+
     // Discard requires explicit inline confirmation; cancelling preserves file, confirming removes it
     const gitApiCard = within(sidebar).getByRole("article", { name: "src/features/git-api.ts" });
     fireEvent.click(within(gitApiCard).getByRole("button", { name: "放弃文件更改" }));

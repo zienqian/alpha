@@ -14,7 +14,7 @@ function locateRipgrep(): string {
 async function capture(executable: string, args: string[], cwd: string, signal?: AbortSignal, timeoutMs?: number | null) {
   const result = await runProcess(executable, args, { cwd, signal, timeoutMs, maxOutputBytes: 4 * 1024 * 1024 });
   checkSignal(signal);
-  if (result.status !== 'exited') throw failure(result.code);
+  if (result.status !== 'exited') throw failure(result.status === 'backgrounded' ? 'COMMAND_BACKGROUNDED' : result.code);
   if (result.outputIncomplete) throw failure('SEARCH_OUTPUT_INCOMPLETE');
   return { text: result.stdout, exitCode: result.exitCode, truncated: result.truncated };
 }

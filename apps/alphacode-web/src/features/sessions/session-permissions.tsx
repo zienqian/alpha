@@ -6,6 +6,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PermissionMode } from "@/features/sessions/api";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
@@ -30,22 +31,27 @@ export function SessionPermissions({ mode, onChange, disabled, saving, busy }: {
     : disabled ? t("settings:permissions.unavailable") : t("settings:permissions.change", { mode: label });
 
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild disabled={disabled}>
-      <InputGroupButton size="sm" disabled={disabled} aria-label={title} title={title} aria-busy={saving}
-        className={cn(
-          "h-7.5 min-w-0 max-w-full shrink gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground",
-          mode === "full" && "border border-border bg-muted/75 font-medium text-foreground hover:bg-muted",
-        )}>
-        <AnimatedIconSwap
-          activeKey={saving ? "saving" : "mode"}
-          items={[
-            { key: "saving", node: <LoaderCircle className="size-icon motion-safe:animate-spin" /> },
-            { key: "mode", node: <Icon className={cn("size-icon", mode === "full" && "text-status-warning")} /> },
-          ]}
-        />
-        <span className="truncate">{saving ? t("settings:permissions.saving") : label}</span>
-      </InputGroupButton>
-    </DropdownMenuTrigger>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <DropdownMenuTrigger asChild disabled={disabled}>
+          <InputGroupButton size="sm" disabled={disabled} aria-label={title} aria-busy={saving}
+            className={cn(
+              "h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground @[440px]:px-2.5",
+              mode === "full" && "border border-status-warning-border/80 bg-status-warning-bg/70 font-medium text-status-warning hover:bg-status-warning-bg hover:text-status-warning",
+            )}>
+            <AnimatedIconSwap
+              activeKey={saving ? "saving" : "mode"}
+              items={[
+                { key: "saving", node: <LoaderCircle className="size-3.5 motion-safe:animate-spin" /> },
+                { key: "mode", node: <Icon className={cn("size-3.5", mode === "full" && "text-status-warning")} /> },
+              ]}
+            />
+            <span className="hidden whitespace-nowrap @[440px]:inline">{saving ? t("settings:permissions.saving") : label}</span>
+          </InputGroupButton>
+        </DropdownMenuTrigger>
+      </TooltipTrigger>
+      <TooltipContent>{title}</TooltipContent>
+    </Tooltip>
     <DropdownMenuContent side="top" align="start" sideOffset={8} collisionPadding={12}
       className="w-88 max-w-[calc(100vw-24px)] p-1.5" aria-label={t("settings:permissions.label")}>
       <DropdownMenuLabel className="px-2.5 pb-1 font-medium">{t("settings:permissions.title")}</DropdownMenuLabel>

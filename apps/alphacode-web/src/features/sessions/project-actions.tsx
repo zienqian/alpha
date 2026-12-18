@@ -1,16 +1,17 @@
 import { useRef, useState } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { GitBranchPlus, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { GitBranchPlus, MoreHorizontal, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTranslation } from "@/i18n/react";
 import { SessionApiError, worktreeErrorMessage } from "./api";
 import type { SessionFolder } from "./types";
 
-export function ProjectActions({ folder, onNewSession, onNewWorktreeSession, onDelete }: {
+export function ProjectActions({ folder, onNewSession, onNewWorktreeSession, onOpenSettings, onDelete }: {
   folder: SessionFolder;
   onNewSession: () => void;
   onNewWorktreeSession?: () => Promise<void>;
+  onOpenSettings?: () => void;
   onDelete: (id: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -60,13 +61,16 @@ export function ProjectActions({ folder, onNewSession, onNewWorktreeSession, onD
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (confirming || worktreeError) event.preventDefault(); }}>
           {onNewWorktreeSession && folder.path ? (
-            <>
-              <DropdownMenuItem disabled={pending} onSelect={() => { void createWorktree(); }}>
-                <GitBranchPlus aria-hidden="true" />{t("sessions:worktree.newSession")}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
+            <DropdownMenuItem disabled={pending} onSelect={() => { void createWorktree(); }}>
+              <GitBranchPlus aria-hidden="true" />{t("sessions:worktree.newSession")}
+            </DropdownMenuItem>
           ) : null}
+          {onOpenSettings && folder.path ? (
+            <DropdownMenuItem disabled={pending} onSelect={() => { onOpenSettings(); }}>
+              <SlidersHorizontal aria-hidden="true" />{t("workspace:projectSettings")}
+            </DropdownMenuItem>
+          ) : null}
+          {(onNewWorktreeSession || onOpenSettings) && folder.path ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem variant="destructive" onSelect={() => { setError(undefined); setConfirming(true); }}>
             <Trash2 aria-hidden="true" />{t("workspace:deleteProject")}
           </DropdownMenuItem>

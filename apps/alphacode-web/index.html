@@ -10,8 +10,124 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/alphacode-180.png" />
     <meta name="description" content="AlphaCode 开发工作区：按文件夹浏览会话，阅读 Markdown 消息。" />
     <title>AlphaCode · 开发工作区</title>
+    <style>
+      #app-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #f5f5f5;
+        color: #8f8f8f;
+        user-select: none;
+        transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @media (prefers-color-scheme: dark) {
+        html:not(.light) #app-boot-splash {
+          background: #141414;
+          color: #7d7d7d;
+        }
+        html:not(.light) #app-boot-splash .boot-caption {
+          color: #8c8c8c;
+        }
+      }
+      html.dark #app-boot-splash {
+        background: #141414;
+        color: #7d7d7d;
+      }
+      html.dark #app-boot-splash .boot-caption {
+        color: #8c8c8c;
+      }
+      #app-boot-splash[data-state="hidden"] {
+        opacity: 0;
+        transform: scale(0.985);
+        pointer-events: none;
+      }
+      #app-boot-splash .boot-drag {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 44px;
+        -webkit-app-region: drag;
+      }
+      #app-boot-splash .boot-emblem {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: alphacode-boot-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      #app-boot-splash .boot-mark {
+        width: 52px;
+        height: 34px;
+        color: currentColor;
+        animation: alphacode-boot-breathe 2.6s ease-in-out infinite;
+      }
+      #app-boot-splash .boot-mark path {
+        animation: alphacode-boot-morph 4.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+      }
+      #app-boot-splash .boot-caption {
+        position: absolute;
+        top: calc(50% + 34px);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        font-size: 12px;
+        letter-spacing: -0.005em;
+        color: #737373;
+        opacity: 0;
+        transform: translateY(4px);
+        transition: opacity 260ms ease, transform 260ms ease;
+        pointer-events: none;
+      }
+      #app-boot-splash[data-phase="slow"] .boot-caption {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      @keyframes alphacode-boot-enter {
+        from { opacity: 0; transform: scale(0.94); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      @keyframes alphacode-boot-breathe {
+        0%, 100% { opacity: 0.65; }
+        50% { opacity: 1; }
+      }
+      @keyframes alphacode-boot-morph {
+        0%, 100% {
+          d: path("M12 12 C14 8.5 19 8.5 19 12 C19 15.5 14 15.5 12 12 C10 8.5 5 8.5 5 12 C5 15.5 10 15.5 12 12 Z");
+        }
+        25% {
+          d: path("M12 16 C14.21 16 16 14.21 16 12 C16 9.79 14.21 8 12 8 C9.79 8 8 9.79 8 12 C8 14.21 9.79 16 12 16 Z");
+        }
+        50% {
+          d: path("M12 12 C14 8.5 19 8.5 19 12 C19 15.5 14 15.5 12 12 C10 8.5 5 8.5 5 12 C5 15.5 10 15.5 12 12 Z");
+        }
+        75% {
+          d: path("M12 8 C14.21 8 16 9.79 16 12 C16 14.21 14.21 16 12 16 C9.79 16 8 14.21 8 12 C8 9.79 9.79 8 12 8 Z");
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #app-boot-splash,
+        #app-boot-splash .boot-emblem,
+        #app-boot-splash .boot-mark,
+        #app-boot-splash .boot-mark path,
+        #app-boot-splash .boot-caption {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="app-boot-splash" data-state="visible" aria-hidden="true">
+      <div class="boot-drag"></div>
+      <div class="boot-emblem">
+        <svg class="boot-mark" viewBox="3 6 18 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 12 C14 8.5 19 8.5 19 12 C19 15.5 14 15.5 12 12 C10 8.5 5 8.5 5 12 C5 15.5 10 15.5 12 12 Z" />
+        </svg>
+      </div>
+      <div class="boot-caption" id="app-boot-caption"></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/index.tsx"></script>
   </body>

@@ -1,14 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   Check,
-  Cpu,
   KeyRound,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
-  Server,
+  Search,
   Star,
   Trash2,
   X,
@@ -33,8 +33,27 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  extractModelPrefix,
+  formatShortModelName,
+  groupModelIdsByUpstream,
+  groupProviderModels,
+  inferModelIconHint,
+  type ProviderModelGroup,
+  type ProviderModelGroupItem,
+} from "@/features/sessions/model-picker-groups";
+import { ProviderIcon } from "@/features/sessions/provider-icon";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 import {
@@ -46,9 +65,11 @@ import {
   removeProviderModel,
   saveCustomProvider,
   setDefaultModel,
+  testProviderConnection,
   type CustomProviderSummary,
   type ProviderAdapterKind,
   type ProviderAuthKind,
+  type ProviderConnectionTestResult,
   type ProviderModelSummary,
 } from "./providers-api";
 
@@ -150,15 +171,651 @@ function isAuthKind(value: string): value is ProviderAuthKind {
   return value === "stored" || value === "env" || value === "none";
 }
 
+function handleHorizontalTabKeyDown<T extends string>(
+  event: KeyboardEvent<HTMLDivElement>,
+  tabIds: readonly T[],
+  activeId: T,
+  tabRefs: React.RefObject<Array<HTMLButtonElement | null>>,
+  onSelect: (id: T) => void,
+) {
+  const total = tabIds.length;
+  if (total <= 1) return;
+  const currentIndex = Math.max(0, tabIds.indexOf(activeId));
+  let nextIndex: number | undefined;
+  if (event.key === "ArrowRight") {
+    nextIndex = (currentIndex + 1) % total;
+  } else if (event.key === "ArrowLeft") {
+    nextIndex = (currentIndex - 1 + total) % total;
+  } else if (event.key === "Home") {
+    nextIndex = 0;
+  } else if (event.key === "End") {
+    nextIndex = total - 1;
+  }
+  if (nextIndex === undefined) return;
+  event.preventDefault();
+  const nextId = tabIds[nextIndex];
+  if (!nextId) return;
+  onSelect(nextId);
+  tabRefs.current[nextIndex]?.focus();
+}
+
+function ModelRow({
+  providerId,
+  group,
+  entry,
+  isDefault,
+  busyAction,
+  onSetDefault,
+  onRemoveModel,
+}: {
+  readonly providerId: string;
+  readonly group: ProviderModelGroup;
+  readonly entry: ProviderModelGroupItem;
+  readonly isDefault: boolean;
+  readonly busyAction: string | null;
+  readonly onSetDefault: (modelId: string, providerId: string) => void;
+  readonly onRemoveModel: (providerId: string, modelId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const shownId = group.prefix ? entry.shortName : entry.model.id;
+
+  return (
+    <div
+      className={cn(
+        "group/row flex items-center justify-between gap-3 px-3 py-2 transition-colors",
+        isDefault
+          ? "bg-surface-sunken/65 dark:bg-accent/35"
+          : "hover:bg-surface-sunken/50 dark:hover:bg-muted/25",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <ProviderIcon
+          hint={entry.iconHint}
+          label={group.label}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+        <div className="min-w-0 flex-1">
+          {entry.displayName ? (
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="truncate text-[0.8125rem] leading-5 font-medium text-foreground">
+                {entry.displayName}
+              </span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <code className="truncate font-mono text-[0.75rem] leading-5 text-muted-foreground">
+                    {shownId}
+                  </code>
+                </TooltipTrigger>
+                <TooltipContent className="font-mono text-xs">{entry.model.id}</TooltipContent>
+              </Tooltip>
+              {entry.sourceTag && (
+                <span className="truncate text-[0.6875rem] leading-4 text-muted-foreground/80">
+                  · {entry.sourceTag}
+                </span>
+              )}
+            </div>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <code className="block truncate font-mono text-[0.8125rem] leading-5 font-medium text-foreground">
+                  {shownId}
+                </code>
+              </TooltipTrigger>
+              <TooltipContent className="font-mono text-xs">{entry.model.id}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {isDefault ? (
+          <span
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-foreground/20 bg-background px-2 text-[0.6875rem] font-medium text-foreground shadow-2xs dark:bg-card"
+            aria-label={t("settings:providers.isDefault")}
+          >
+            <Star className="size-3 shrink-0 fill-current" aria-hidden="true" />
+            <span>{t("settings:providers.defaultBadgeShort")}</span>
+          </span>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                disabled={Boolean(busyAction)}
+                aria-label={t("settings:providers.setDefaultAria", { modelId: entry.model.id })}
+                onClick={() => onSetDefault(entry.model.id, providerId)}
+              >
+                <Star className="size-3 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t("settings:providers.setDefaultShort")}</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{t("settings:providers.setDefault")}</TooltipContent>
+          </Tooltip>
+        )}
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-status-danger-bg hover:text-status-danger focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+              disabled={Boolean(busyAction)}
+              aria-label={t("settings:providers.removeModelAria", { modelId: entry.model.id })}
+              onClick={() => onRemoveModel(providerId, entry.model.id)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{t("settings:providers.removeModelAria", { modelId: entry.model.id })}</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+function ProviderCard({
+  provider,
+  defaultProviderId,
+  defaultModelId,
+  testResult,
+  isTesting,
+  busyAction,
+  isAddingModel,
+  newModelId,
+  newModelLabel,
+  focusedModelId,
+  onNewModelIdChange,
+  onNewModelLabelChange,
+  onStartAddModel,
+  onCancelAddModel,
+  onSubmitAddModel,
+  onTestProvider,
+  onOpenDiscover,
+  onEditProvider,
+  onDeleteProvider,
+  onSetDefault,
+  onRemoveModel,
+}: {
+  readonly provider: CustomProviderSummary;
+  readonly defaultProviderId?: string;
+  readonly defaultModelId?: string;
+  readonly testResult?: ProviderConnectionTestResult;
+  readonly isTesting: boolean;
+  readonly busyAction: string | null;
+  readonly isAddingModel: boolean;
+  readonly newModelId: string;
+  readonly newModelLabel: string;
+  readonly focusedModelId?: string;
+  readonly onNewModelIdChange: (value: string) => void;
+  readonly onNewModelLabelChange: (value: string) => void;
+  readonly onStartAddModel: () => void;
+  readonly onCancelAddModel: () => void;
+  readonly onSubmitAddModel: (event: FormEvent) => void;
+  readonly onTestProvider: () => void;
+  readonly onOpenDiscover: () => void;
+  readonly onEditProvider: () => void;
+  readonly onDeleteProvider: () => void;
+  readonly onSetDefault: (modelId: string, providerId: string) => void;
+  readonly onRemoveModel: (providerId: string, modelId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const baseId = useId();
+  const vendorTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [selectedVendor, setSelectedVendor] = useState<string | null>(null);
+  const [modelFilter, setModelFilter] = useState("");
+  const [lastFocusedModelId, setLastFocusedModelId] = useState<string | undefined>(undefined);
+
+  const groups = useMemo(() => groupProviderModels(provider), [provider]);
+  const hasMultipleVendors = groups.length > 1;
+  const providerIconHint = useMemo(() => inferModelIconHint("", provider), [provider]);
+
+  // If a model was just added to this provider, focus its vendor tab automatically.
+  if (focusedModelId && focusedModelId !== lastFocusedModelId) {
+    setLastFocusedModelId(focusedModelId);
+    if (hasMultipleVendors && selectedVendor !== "all") {
+      const targetGroup = groups.find(group => group.items.some(item => item.model.id === focusedModelId));
+      if (targetGroup) {
+        setSelectedVendor(targetGroup.key);
+      }
+    }
+  }
+
+  const defaultVendorKey = useMemo(() => {
+    if (!hasMultipleVendors) return groups[0]?.key ?? "all";
+    if (defaultProviderId === provider.id && defaultModelId) {
+      const matched = groups.find(group => group.items.some(item => item.model.id === defaultModelId));
+      if (matched) return matched.key;
+    }
+    return groups[0]?.key ?? "all";
+  }, [defaultModelId, defaultProviderId, groups, hasMultipleVendors, provider.id]);
+
+  const effectiveVendor = useMemo(() => {
+    if (!hasMultipleVendors) return groups[0]?.key ?? "all";
+    if (selectedVendor === "all") return "all";
+    if (selectedVendor && groups.some(group => group.key === selectedVendor)) {
+      return selectedVendor;
+    }
+    return defaultVendorKey;
+  }, [defaultVendorKey, groups, hasMultipleVendors, selectedVendor]);
+
+  const filterTokens = useMemo(
+    () => modelFilter.trim().toLowerCase().split(/\s+/).filter(Boolean),
+    [modelFilter],
+  );
+  const isFiltering = filterTokens.length > 0;
+
+  const visibleGroups = useMemo(() => {
+    if (isFiltering) {
+      return groups
+        .map(group => ({
+          ...group,
+          items: group.items.filter(item => {
+            const haystack = [
+              item.model.id,
+              item.shortName,
+              item.model.label ?? "",
+              group.label,
+            ].join(" ").toLowerCase();
+            return filterTokens.every(token => haystack.includes(token));
+          }),
+        }))
+        .filter(group => group.items.length > 0);
+    }
+    if (hasMultipleVendors && effectiveVendor !== "all") {
+      const activeGroup = groups.find(group => group.key === effectiveVendor);
+      return activeGroup ? [activeGroup] : groups;
+    }
+    return groups;
+  }, [effectiveVendor, filterTokens, groups, hasMultipleVendors, isFiltering]);
+
+  const authBadge = provider.authKind === "none"
+    ? { label: t("settings:providers.authNoneShort"), tone: "text-muted-foreground border-border/80 bg-muted/40" }
+    : provider.authKind === "stored"
+      ? provider.authConfigured
+        ? {
+          label: provider.maskedKey
+            ? t("settings:providers.authStoredMasked", { masked: provider.maskedKey })
+            : t("settings:providers.authStoredSet"),
+          tone: "text-status-success border-status-success-border bg-status-success-bg",
+        }
+        : { label: t("settings:providers.authMissing"), tone: "text-status-warning border-status-warning-border bg-status-warning-bg" }
+      : provider.authConfigured
+        ? { label: `$${provider.apiKeyEnv ?? "ENV"}`, tone: "text-status-success border-status-success-border bg-status-success-bg" }
+        : { label: t("settings:providers.authEnvMissing", { env: provider.apiKeyEnv ?? "ENV" }), tone: "text-status-warning border-status-warning-border bg-status-warning-bg" };
+
+  const vendorTabIds = useMemo(
+    () => (hasMultipleVendors ? [...groups.map(group => group.key), "all"] : []),
+    [groups, hasMultipleVendors],
+  );
+  const showSearch = provider.models.length > 6;
+  const panelId = `${baseId}-panel`;
+  const tabIdFor = (key: string) => `${baseId}-vendor-${key}`;
+  const activeTabForAria = isFiltering ? "all" : effectiveVendor;
+  const showGroupHeaders = hasMultipleVendors && (isFiltering || effectiveVendor === "all");
+
+  return (
+    <article className="overflow-hidden rounded-xl border border-border/85 bg-card">
+      {/* Provider header */}
+      <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:px-5 sm:py-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken/70 text-foreground">
+            <ProviderIcon hint={providerIconHint} label={provider.name} className="size-[18px]" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-[0.875rem] leading-5 font-semibold text-foreground">{provider.name}</h3>
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                {provider.adapter}
+              </span>
+              <span className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[0.6875rem]", authBadge.tone)}>
+                {provider.authKind !== "none" && <KeyRound className="size-2.5" aria-hidden="true" />}
+                {authBadge.label}
+              </span>
+              {testResult && (
+                <span
+                  role="status"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums",
+                    testResult.ok
+                      ? "border-status-success-border bg-status-success-bg text-status-success"
+                      : "border-status-danger-border bg-status-danger-bg text-status-danger",
+                  )}
+                >
+                  {testResult.ok
+                    ? t("settings:providers.testOk", { ms: testResult.latencyMs, count: testResult.modelCount ?? 0 })
+                    : t("settings:providers.testFailed", { ms: testResult.latencyMs })}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              <span className="max-w-full truncate font-mono text-[0.75rem]" title={provider.baseURL}>
+                {provider.baseURL}
+              </span>
+              {provider.models.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-muted-foreground/45">·</span>
+                  <span className="shrink-0 tabular-nums">
+                    {t("settings:providers.modelCount", { count: provider.models.length })}
+                  </span>
+                  {hasMultipleVendors && (
+                    <>
+                      <span aria-hidden="true" className="text-muted-foreground/45">·</span>
+                      <span className="shrink-0 tabular-nums">
+                        {t("settings:providers.vendorCount", { count: groups.length })}
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+            disabled={Boolean(busyAction) || isTesting}
+            onClick={onTestProvider}
+          >
+            {isTesting
+              ? <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
+              : <Activity className="size-3" aria-hidden="true" />}
+            {isTesting ? t("settings:providers.testingConnection") : t("settings:providers.testConnection")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+            disabled={Boolean(busyAction)}
+            onClick={onOpenDiscover}
+          >
+            <RefreshCw className="size-3" aria-hidden="true" />
+            {t("settings:providers.fetchModels")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+            disabled={Boolean(busyAction)}
+            onClick={onEditProvider}
+          >
+            <Pencil className="size-3" aria-hidden="true" />
+            {t("settings:providers.edit")}
+          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                className="size-7 rounded-lg text-muted-foreground hover:text-status-danger"
+                disabled={Boolean(busyAction)}
+                aria-label={t("settings:providers.deleteProviderAria", { name: provider.name })}
+                onClick={onDeleteProvider}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("settings:providers.deleteProviderAria", { name: provider.name })}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Isolated vendor tabs & structured model list */}
+      <div className="border-t border-separator/80 bg-surface-sunken/30 px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {hasMultipleVendors ? (
+            <div
+              role="tablist"
+              aria-label={t("settings:providers.vendorTabsAria", { name: provider.name })}
+              onKeyDown={event => {
+                handleHorizontalTabKeyDown(event, vendorTabIds, activeTabForAria, vendorTabRefs, next => {
+                  setSelectedVendor(next);
+                  if (modelFilter) setModelFilter("");
+                });
+              }}
+              className="flex min-w-0 flex-wrap items-center gap-1"
+            >
+              {groups.map((group, index) => {
+                const selected = !isFiltering && effectiveVendor === group.key;
+                const containsDefault = defaultProviderId === provider.id
+                  && group.items.some(item => item.model.id === defaultModelId);
+                return (
+                  <button
+                    key={group.key}
+                    ref={el => { vendorTabRefs.current[index] = el; }}
+                    id={tabIdFor(group.key)}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={panelId}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => {
+                      setSelectedVendor(group.key);
+                      if (modelFilter) setModelFilter("");
+                    }}
+                    className={cn(
+                      "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      selected
+                        ? "border-border bg-background font-medium text-foreground shadow-2xs dark:bg-card"
+                        : "border-transparent bg-transparent text-muted-foreground hover:bg-background/70 hover:text-foreground",
+                    )}
+                  >
+                    <ProviderIcon hint={group.iconHint} label={group.label} className="size-3.5" />
+                    <span>{group.label}</span>
+                    {containsDefault && (
+                      <Star className="size-2.5 shrink-0 fill-current text-foreground/75" aria-hidden="true" />
+                    )}
+                    <span className="rounded-full bg-muted/85 px-1.5 py-px text-[0.6875rem] leading-tight text-muted-foreground tabular-nums">
+                      {group.items.length}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-separator/90" />
+
+              <button
+                ref={el => { vendorTabRefs.current[groups.length] = el; }}
+                id={tabIdFor("all")}
+                type="button"
+                role="tab"
+                aria-selected={isFiltering || effectiveVendor === "all"}
+                aria-controls={panelId}
+                tabIndex={isFiltering || effectiveVendor === "all" ? 0 : -1}
+                onClick={() => {
+                  setSelectedVendor("all");
+                  if (modelFilter) setModelFilter("");
+                }}
+                className={cn(
+                  "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                  isFiltering || effectiveVendor === "all"
+                    ? "border-border bg-background font-medium text-foreground shadow-2xs dark:bg-card"
+                    : "border-transparent bg-transparent text-muted-foreground hover:bg-background/70 hover:text-foreground",
+                )}
+              >
+                <span>{t("settings:providers.allVendors")}</span>
+                <span className="rounded-full bg-muted/85 px-1.5 py-px text-[0.6875rem] leading-tight text-muted-foreground tabular-nums">
+                  {provider.models.length}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("settings:providers.configuredModels")}
+              </span>
+              {provider.models.length > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-px text-[0.6875rem] text-muted-foreground tabular-nums">
+                  {provider.models.length}
+                </span>
+              )}
+            </div>
+          )}
+
+          {!isAddingModel && (
+            <button
+              type="button"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-dashed border-border bg-background/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={onStartAddModel}
+            >
+              <Plus className="size-3" aria-hidden="true" />
+              {t("settings:providers.addModel")}
+            </button>
+          )}
+        </div>
+
+        {showSearch && (
+          <div className="relative mt-2.5 flex items-center">
+            <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground/75" />
+            <Input
+              type="search"
+              value={modelFilter}
+              onChange={event => setModelFilter(event.target.value)}
+              placeholder={t("settings:providers.filterModelsPlaceholder", { name: provider.name })}
+              aria-label={t("settings:providers.filterModelsAria", { name: provider.name })}
+              className="h-8 rounded-lg border-border/80 bg-background pe-8 ps-8 text-xs shadow-none [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {modelFilter && (
+              <button
+                type="button"
+                aria-label={t("settings:providers.clearFilter")}
+                onClick={() => setModelFilter("")}
+                className="absolute end-1.5 flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {isAddingModel && (
+          <form
+            className="mt-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-background p-2.5"
+            onSubmit={onSubmitAddModel}
+          >
+            <Input
+              value={newModelId}
+              onChange={event => onNewModelIdChange(event.target.value)}
+              placeholder={t("settings:providers.modelIdPlaceholder")}
+              aria-label={t("settings:providers.fieldModelId")}
+              className="h-7.5 min-w-44 flex-1 rounded-lg font-mono text-xs"
+              autoFocus
+            />
+            <Input
+              value={newModelLabel}
+              onChange={event => onNewModelLabelChange(event.target.value)}
+              placeholder={t("settings:providers.modelLabelPlaceholder")}
+              aria-label={t("settings:providers.fieldModelLabel")}
+              className="h-7.5 w-32 rounded-lg text-xs"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7.5 rounded-lg px-2.5 text-xs"
+              disabled={!newModelId.trim() || Boolean(busyAction)}
+            >
+              {t("settings:providers.add")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7.5 rounded-lg px-2 text-xs"
+              onClick={onCancelAddModel}
+            >
+              {t("settings:providers.cancel")}
+            </Button>
+          </form>
+        )}
+
+        <div
+          id={hasMultipleVendors ? panelId : undefined}
+          role={hasMultipleVendors ? "tabpanel" : undefined}
+          aria-labelledby={hasMultipleVendors ? tabIdFor(activeTabForAria) : undefined}
+          className="mt-3"
+        >
+          {provider.models.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border/80 bg-background/60 px-3 py-3 text-xs text-muted-foreground">
+              {t("settings:providers.noModelsYet")}
+            </p>
+          ) : visibleGroups.length === 0 ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/80 bg-background/60 px-3 py-3 text-xs text-muted-foreground">
+              <span>{t("settings:providers.noMatchingModels")}</span>
+              <Button type="button" size="sm" variant="ghost" className="h-6 rounded-md px-2 text-xs" onClick={() => setModelFilter("")}>
+                {t("settings:providers.clearFilter")}
+              </Button>
+            </div>
+          ) : showGroupHeaders ? (
+            <div className="space-y-3">
+              {visibleGroups.map(group => (
+                <div key={group.key} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                      <ProviderIcon hint={group.iconHint} label={group.label} className="size-3.5" />
+                      <span className="truncate">{group.label}</span>
+                    </span>
+                    <span className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">
+                      {t("settings:providers.modelCount", { count: group.items.length })}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-separator/70 overflow-hidden rounded-lg border border-border/80 bg-background">
+                    {group.items.map(entry => (
+                      <ModelRow
+                        key={entry.model.id}
+                        providerId={provider.id}
+                        group={group}
+                        entry={entry}
+                        isDefault={defaultProviderId === provider.id && defaultModelId === entry.model.id}
+                        busyAction={busyAction}
+                        onSetDefault={onSetDefault}
+                        onRemoveModel={onRemoveModel}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : visibleGroups[0] ? (
+            (() => {
+              const singleGroup = visibleGroups[0];
+              return (
+                <div className="divide-y divide-separator/70 overflow-hidden rounded-lg border border-border/80 bg-background">
+                  {singleGroup.items.map(entry => (
+                    <ModelRow
+                      key={entry.model.id}
+                      providerId={provider.id}
+                      group={singleGroup}
+                      entry={entry}
+                      isDefault={defaultProviderId === provider.id && defaultModelId === entry.model.id}
+                      busyAction={busyAction}
+                      onSetDefault={onSetDefault}
+                      onRemoveModel={onRemoveModel}
+                    />
+                  ))}
+                </div>
+              );
+            })()
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+}
+
 export function ProvidersSettingsSection() {
   const { t } = useTranslation();
   const client = useQueryClient();
+  const providerTabsId = useId();
+  const providerTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const catalogQuery = useQuery({
     queryKey: providerCatalogQueryKey,
     queryFn: ({ signal }) => getProviderCatalog(signal),
     retry: false,
   });
 
+  const [selectedProviderFilter, setSelectedProviderFilter] = useState<string>("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<CustomProviderSummary | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("deepseek");
@@ -173,6 +830,7 @@ export function ProvidersSettingsSection() {
   const [addingModelFor, setAddingModelFor] = useState<string | null>(null);
   const [newModelId, setNewModelId] = useState("");
   const [newModelLabel, setNewModelLabel] = useState("");
+  const [focusedModels, setFocusedModels] = useState<Record<string, string>>({});
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [sectionError, setSectionError] = useState<string | null>(null);
 
@@ -183,9 +841,46 @@ export function ProvidersSettingsSection() {
   const [discoverDialogError, setDiscoverDialogError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<CustomProviderSummary | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, ProviderConnectionTestResult>>({});
+  const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
 
   const catalog = catalogQuery.data;
-  const providers = catalog?.providers ?? [];
+  const providers = useMemo(() => catalog?.providers ?? [], [catalog?.providers]);
+
+  const effectiveProviderFilter = useMemo(() => {
+    if (selectedProviderFilter === "all") return "all";
+    return providers.some(provider => provider.id === selectedProviderFilter)
+      ? selectedProviderFilter
+      : "all";
+  }, [providers, selectedProviderFilter]);
+
+  const visibleProviders = useMemo(
+    () => (effectiveProviderFilter === "all"
+      ? providers
+      : providers.filter(provider => provider.id === effectiveProviderFilter)),
+    [effectiveProviderFilter, providers],
+  );
+
+  const providerFilterTabIds = useMemo(
+    () => ["all", ...providers.map(provider => provider.id)],
+    [providers],
+  );
+
+  async function handleTestProvider(provider: CustomProviderSummary) {
+    if (testingProviderId) return;
+    setTestingProviderId(provider.id);
+    try {
+      const result = await testProviderConnection({ providerId: provider.id });
+      setTestResults(previous => ({ ...previous, [provider.id]: result }));
+    } catch {
+      setTestResults(previous => ({
+        ...previous,
+        [provider.id]: { ok: false, latencyMs: 0, code: "NETWORK_ERROR" },
+      }));
+    } finally {
+      setTestingProviderId(null);
+    }
+  }
 
   function openCreateDialog(template: TemplateItem = PROVIDER_TEMPLATES[0]) {
     setEditingProvider(null);
@@ -380,6 +1075,7 @@ export function ProvidersSettingsSection() {
         ...(newModelLabel.trim() ? { label: newModelLabel.trim() } : {}),
       });
       client.setQueryData(providerCatalogQueryKey, updated);
+      setFocusedModels(prev => ({ ...prev, [providerId]: id }));
       setNewModelId("");
       setNewModelLabel("");
       setAddingModelFor(null);
@@ -412,6 +1108,7 @@ export function ProvidersSettingsSection() {
     try {
       const updated = await addProviderModel(provider.id, { id: modelId });
       client.setQueryData(providerCatalogQueryKey, updated);
+      setFocusedModels(prev => ({ ...prev, [provider.id]: modelId }));
       setDiscoverDialogProvider(updated.providers.find(item => item.id === provider.id) ?? provider);
     } catch {
       setDiscoverDialogError(t("settings:providers.saveFailed"));
@@ -424,225 +1121,259 @@ export function ProvidersSettingsSection() {
     ? (catalog.defaultProviderId ? `${catalog.defaultProviderId}/${catalog.defaultModelId}` : catalog.defaultModelId)
     : null;
 
-  const filteredDiscoverList = discoverDialogFilter.trim()
-    ? discoverDialogModels.filter(id => id.toLowerCase().includes(discoverDialogFilter.trim().toLowerCase()))
-    : discoverDialogModels;
+  const groupedDefaultOptions = useMemo(() => {
+    return providers.flatMap(provider => {
+      const providerGroups = groupProviderModels(provider);
+      const multiple = providerGroups.length > 1;
+      return providerGroups.map(group => ({
+        key: `${provider.id}::${group.key}`,
+        heading: multiple ? `${group.label} · ${provider.name}` : provider.name,
+        iconHint: group.iconHint,
+        items: group.items.map(entry => ({
+          value: `${provider.id}::${entry.model.id}`,
+          providerId: provider.id,
+          providerName: provider.name,
+          modelId: entry.model.id,
+          shortName: group.prefix ? entry.shortName : entry.model.id,
+          displayName: entry.displayName,
+          iconHint: entry.iconHint,
+          fullLabel: `${provider.name} / ${entry.model.id}`,
+        })),
+      }));
+    }).filter(group => group.items.length > 0);
+  }, [providers]);
+
+  const selectableDefaultModels = useMemo(
+    () => groupedDefaultOptions.flatMap(group => group.items),
+    [groupedDefaultOptions],
+  );
+
+  const currentDefaultValue = catalog?.defaultProviderId && catalog.defaultModelId
+    ? `${catalog.defaultProviderId}::${catalog.defaultModelId}`
+    : undefined;
+  const currentDefaultOption = useMemo(
+    () => (currentDefaultValue ? selectableDefaultModels.find(item => item.value === currentDefaultValue) : undefined),
+    [currentDefaultValue, selectableDefaultModels],
+  );
+
+  const filteredDiscoverList = useMemo(
+    () => (discoverDialogFilter.trim()
+      ? discoverDialogModels.filter(id => id.toLowerCase().includes(discoverDialogFilter.trim().toLowerCase()))
+      : discoverDialogModels),
+    [discoverDialogFilter, discoverDialogModels],
+  );
+
+  const groupedDiscoverList = useMemo(() => {
+    const providerName = discoverDialogProvider?.name ?? "";
+    const fallbackIcon = discoverDialogProvider ? inferModelIconHint("", discoverDialogProvider) : "default";
+    return groupModelIdsByUpstream(filteredDiscoverList, providerName, fallbackIcon);
+  }, [discoverDialogProvider, filteredDiscoverList]);
 
   return (
-    <section aria-labelledby="settings-providers" className="mt-8">
-      <div className="mb-2.5 flex items-center justify-between gap-3 px-0.5">
-        <h2 id="settings-providers" className="text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase">
+    <section aria-labelledby="settings-providers" className="min-w-0">
+      <div className="mb-2.5 flex items-center justify-between gap-3">
+        <h2 id="settings-providers" className="text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground">
           {t("settings:providers.sectionTitle")}
         </h2>
         {providers.length > 0 && (
-          <Button size="sm" variant="outline" className="h-7 gap-1.5 rounded-full px-3 text-xs" onClick={() => openCreateDialog()}>
+          <Button size="sm" variant="outline" className="h-8 gap-1.5 rounded-lg px-3 text-xs font-medium" onClick={() => openCreateDialog()}>
             <Plus className="size-3.5" aria-hidden="true" />
             {t("settings:providers.addProvider")}
           </Button>
         )}
       </div>
 
-      <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
-        <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <div className="flex min-w-0 items-start gap-3">
-            <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-              <Cpu className="size-4" />
-            </span>
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[0.8125rem] leading-[1.4] font-medium text-foreground">
+      <div className="space-y-3.5">
+        {/* Global Default Model card */}
+        <div className="overflow-hidden rounded-xl border border-border/85 bg-card">
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[0.875rem] leading-5 font-medium text-foreground">
                 {t("settings:providers.defaultModelLabel")}
               </p>
-              <p className="text-xs leading-[1.5] text-muted-foreground">
+              <p className="text-xs leading-[1.5] text-pretty text-muted-foreground">
                 {t("settings:providers.syncHint")}
               </p>
             </div>
+            {selectableDefaultModels.length > 1 && currentDefaultOption ? (
+              <Select
+                value={currentDefaultValue}
+                disabled={Boolean(busyAction)}
+                onValueChange={value => {
+                  const matched = selectableDefaultModels.find(item => item.value === value);
+                  if (matched) void handleSetDefault(matched.modelId, matched.providerId);
+                }}
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <SelectTrigger
+                      aria-label={t("settings:providers.switchDefaultPlaceholder")}
+                      size="sm"
+                      className="h-8 w-full min-w-0 max-w-full shrink-0 rounded-lg border-border/85 bg-background px-3 font-mono text-xs font-medium text-foreground sm:w-auto sm:max-w-[56%]"
+                    >
+                      <Star className="size-3 shrink-0 fill-current text-foreground" aria-hidden="true" />
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-px font-sans text-[0.6875rem] font-medium text-muted-foreground">
+                        {currentDefaultOption.providerName}
+                      </span>
+                      <SelectValue placeholder={t("settings:providers.switchDefaultPlaceholder")} />
+                    </SelectTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent className="font-mono text-xs">{currentDefaultOption.fullLabel}</TooltipContent>
+                </Tooltip>
+                <SelectContent align="end" className="max-h-72">
+                  {groupedDefaultOptions.map((group, groupIndex) => (
+                    <Fragment key={group.key}>
+                      {groupIndex > 0 && <SelectSeparator />}
+                      <SelectGroup>
+                        <SelectLabel className="flex items-center gap-1.5 px-2 py-1 text-[0.6875rem] font-medium text-muted-foreground">
+                          <ProviderIcon hint={group.iconHint} label={group.heading} className="size-3.5" />
+                          <span>{group.heading}</span>
+                        </SelectLabel>
+                        {group.items.map(item => (
+                          <SelectItem key={item.value} value={item.value} className="font-mono text-xs">
+                            {item.modelId}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </Fragment>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : defaultDisplay ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-lg border border-border/85 bg-surface-sunken px-3 py-1 font-mono text-xs font-medium text-foreground sm:max-w-[54%]">
+                    <Star className="size-3 shrink-0 fill-current text-foreground" aria-hidden="true" />
+                    <span className="truncate">{defaultDisplay}</span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="font-mono text-xs">{defaultDisplay}</TooltipContent>
+              </Tooltip>
+            ) : null}
           </div>
-          {defaultDisplay && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-3 py-1 text-xs font-medium text-foreground">
-              <Star className="size-3 fill-current text-foreground" aria-hidden="true" />
-              {defaultDisplay}
-            </span>
+
+          {sectionError && (
+            <div role="alert" className="border-t border-separator px-4 py-2.5 text-xs text-status-danger sm:px-5">
+              {sectionError}
+            </div>
+          )}
+
+          {providers.length === 0 && !catalogQuery.isPending && (
+            <div className="flex flex-col items-start justify-between gap-3 border-t border-separator px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+              <p className="text-xs leading-[1.5] text-muted-foreground">
+                {t("settings:providers.empty")}
+              </p>
+              <Button size="sm" className="h-8 gap-1.5 rounded-lg px-3.5 text-xs font-medium" onClick={() => openCreateDialog()}>
+                <Plus className="size-3.5" aria-hidden="true" />
+                {t("settings:providers.addProvider")}
+              </Button>
+            </div>
           )}
         </div>
 
-        {sectionError && (
-          <div role="alert" className="px-4 py-2.5 text-xs text-status-danger sm:px-5">
-            {sectionError}
-          </div>
-        )}
+        {/* Top-level provider filter tabs when multiple providers are configured */}
+        {providers.length > 1 && (
+          <div
+            role="tablist"
+            aria-label={t("settings:providers.providerFilterLabel")}
+            onKeyDown={event => {
+              handleHorizontalTabKeyDown(
+                event,
+                providerFilterTabIds,
+                effectiveProviderFilter,
+                providerTabRefs,
+                setSelectedProviderFilter,
+              );
+            }}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              ref={el => { providerTabRefs.current[0] = el; }}
+              id={`${providerTabsId}-all`}
+              type="button"
+              role="tab"
+              aria-selected={effectiveProviderFilter === "all"}
+              tabIndex={effectiveProviderFilter === "all" ? 0 : -1}
+              onClick={() => setSelectedProviderFilter("all")}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                effectiveProviderFilter === "all"
+                  ? "border-border bg-card font-medium text-foreground shadow-2xs"
+                  : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <span>{t("settings:providers.allProviders")}</span>
+              <span className="rounded-full bg-muted px-1.5 py-px text-[0.6875rem] text-muted-foreground tabular-nums">
+                {providers.length}
+              </span>
+            </button>
 
-        {providers.length === 0 && !catalogQuery.isPending && (
-          <div className="flex flex-col items-start justify-between gap-3 p-4 sm:flex-row sm:items-center sm:p-5">
-            <p className="text-xs leading-[1.5] text-muted-foreground">
-              {t("settings:providers.empty")}
-            </p>
-            <Button size="sm" className="h-8 gap-1.5 rounded-full px-3.5 text-xs" onClick={() => openCreateDialog()}>
-              <Plus className="size-3.5" aria-hidden="true" />
-              {t("settings:providers.addProvider")}
-            </Button>
-          </div>
-        )}
-
-        {providers.map(provider => {
-          const authBadge = provider.authKind === "none"
-            ? { label: t("settings:providers.authNoneShort"), tone: "text-muted-foreground border-border" }
-            : provider.authKind === "stored"
-              ? provider.authConfigured
-                ? {
-                  label: provider.maskedKey
-                    ? t("settings:providers.authStoredMasked", { masked: provider.maskedKey })
-                    : t("settings:providers.authStoredSet"),
-                  tone: "text-status-success border-status-success-border bg-status-success-bg",
-                }
-                : { label: t("settings:providers.authMissing"), tone: "text-status-warning border-status-warning-border bg-status-warning-bg" }
-              : provider.authConfigured
-                ? { label: `$${provider.apiKeyEnv ?? "ENV"}`, tone: "text-status-success border-status-success-border bg-status-success-bg" }
-                : { label: t("settings:providers.authEnvMissing", { env: provider.apiKeyEnv ?? "ENV" }), tone: "text-status-warning border-status-warning-border bg-status-warning-bg" };
-
-          return (
-            <div key={provider.id} className="p-4 sm:p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex min-w-0 items-start gap-3">
-                  <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-                    <Server className="size-4" />
+            {providers.map((provider, offset) => {
+              const index = offset + 1;
+              const selected = effectiveProviderFilter === provider.id;
+              return (
+                <button
+                  key={provider.id}
+                  ref={el => { providerTabRefs.current[index] = el; }}
+                  id={`${providerTabsId}-${provider.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => setSelectedProviderFilter(provider.id)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    selected
+                      ? "border-border bg-card font-medium text-foreground shadow-2xs"
+                      : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <ProviderIcon hint={inferModelIconHint("", provider)} label={provider.name} className="size-3.5" />
+                  <span>{provider.name}</span>
+                  <span className="rounded-full bg-muted px-1.5 py-px text-[0.6875rem] text-muted-foreground tabular-nums">
+                    {provider.models.length}
                   </span>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[0.8125rem] font-medium text-foreground">{provider.name}</span>
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] text-muted-foreground">
-                        {provider.adapter}
-                      </span>
-                      <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem]", authBadge.tone)}>
-                        {provider.authKind !== "none" && <KeyRound className="size-2.5" aria-hidden="true" />}
-                        {authBadge.label}
-                      </span>
-                    </div>
-                    <p className="truncate font-mono text-xs text-muted-foreground">{provider.baseURL}</p>
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 rounded-full px-2.5 text-xs"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => { void openDiscoverDialog(provider); }}
-                  >
-                    <RefreshCw className="size-3" aria-hidden="true" />
-                    {t("settings:providers.fetchModels")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 rounded-full px-2.5 text-xs"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => openEditDialog(provider)}
-                  >
-                    <Pencil className="size-3" aria-hidden="true" />
-                    {t("settings:providers.edit")}
-                  </Button>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        className="size-7 rounded-full text-muted-foreground hover:text-status-danger"
-                        disabled={Boolean(busyAction)}
-                        aria-label={t("settings:providers.deleteProviderAria", { name: provider.name })}
-                        onClick={() => setDeleteTarget(provider)}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("settings:providers.deleteProviderAria", { name: provider.name })}</TooltipContent>
-                  </Tooltip>
-                </div>
-              </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 ps-0 sm:ps-11">
-                {provider.models.map(model => {
-                  const isDefault = catalog?.defaultProviderId === provider.id && catalog?.defaultModelId === model.id;
-                  return (
-                    <span
-                      key={model.id}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-                        isDefault
-                          ? "border-foreground/30 bg-accent font-medium text-foreground"
-                          : "border-border/80 bg-muted/40 text-foreground",
-                      )}
-                    >
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1 text-left transition-opacity hover:opacity-80 disabled:opacity-50"
-                            disabled={Boolean(busyAction) || isDefault}
-                            aria-label={t("settings:providers.setDefaultAria", { modelId: model.id })}
-                            onClick={() => { void handleSetDefault(model.id, provider.id); }}
-                          >
-                            <Star className={cn("size-3", isDefault ? "fill-current text-foreground" : "text-muted-foreground")} aria-hidden="true" />
-                            <span>{model.id}</span>
-                            {model.label && <span className="font-sans text-[0.6875rem] text-muted-foreground">· {model.label}</span>}
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{isDefault ? t("settings:providers.isDefault") : t("settings:providers.setDefault")}</TooltipContent>
-                      </Tooltip>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            className="ms-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                            disabled={Boolean(busyAction)}
-                            aria-label={t("settings:providers.removeModelAria", { modelId: model.id })}
-                            onClick={() => { void handleRemoveModel(provider.id, model.id); }}
-                          >
-                            <X className="size-2.5" aria-hidden="true" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t("settings:providers.removeModelAria", { modelId: model.id })}</TooltipContent>
-                      </Tooltip>
-                    </span>
-                  );
-                })}
-                {addingModelFor === provider.id ? (
-                  <form className="flex flex-wrap items-center gap-1.5" onSubmit={event => { void handleAddModelSubmit(provider.id, event); }}>
-                    <Input
-                      value={newModelId}
-                      onChange={event => setNewModelId(event.target.value)}
-                      placeholder={t("settings:providers.modelIdPlaceholder")}
-                      aria-label={t("settings:providers.fieldModelId")}
-                      className="h-7 w-44 rounded-lg font-mono text-xs"
-                      autoFocus
-                    />
-                    <Input
-                      value={newModelLabel}
-                      onChange={event => setNewModelLabel(event.target.value)}
-                      placeholder={t("settings:providers.modelLabelPlaceholder")}
-                      aria-label={t("settings:providers.fieldModelLabel")}
-                      className="h-7 w-28 rounded-lg text-xs"
-                    />
-                    <Button type="submit" size="sm" className="h-7 rounded-lg px-2.5 text-xs" disabled={!newModelId.trim() || Boolean(busyAction)}>
-                      {t("settings:providers.add")}
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg px-2 text-xs" onClick={() => { setAddingModelFor(null); setNewModelId(""); setNewModelLabel(""); }}>
-                      {t("settings:providers.cancel")}
-                    </Button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-input hover:text-foreground"
-                    onClick={() => { setAddingModelFor(provider.id); setNewModelId(""); setNewModelLabel(""); }}
-                  >
-                    <Plus className="size-3" aria-hidden="true" />
-                    {t("settings:providers.addModel")}
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
+        {/* Separated provider cards */}
+        {visibleProviders.map(provider => (
+          <ProviderCard
+            key={provider.id}
+            provider={provider}
+            defaultProviderId={catalog?.defaultProviderId}
+            defaultModelId={catalog?.defaultModelId}
+            testResult={testResults[provider.id]}
+            isTesting={testingProviderId === provider.id}
+            busyAction={busyAction}
+            isAddingModel={addingModelFor === provider.id}
+            newModelId={newModelId}
+            newModelLabel={newModelLabel}
+            focusedModelId={focusedModels[provider.id]}
+            onNewModelIdChange={setNewModelId}
+            onNewModelLabelChange={setNewModelLabel}
+            onStartAddModel={() => {
+              setAddingModelFor(provider.id);
+              setNewModelId("");
+              setNewModelLabel("");
+            }}
+            onCancelAddModel={() => {
+              setAddingModelFor(null);
+              setNewModelId("");
+              setNewModelLabel("");
+            }}
+            onSubmitAddModel={event => { void handleAddModelSubmit(provider.id, event); }}
+            onTestProvider={() => { void handleTestProvider(provider); }}
+            onOpenDiscover={() => { void openDiscoverDialog(provider); }}
+            onEditProvider={() => openEditDialog(provider)}
+            onDeleteProvider={() => setDeleteTarget(provider)}
+            onSetDefault={(modelId, providerId) => { void handleSetDefault(modelId, providerId); }}
+            onRemoveModel={(providerId, modelId) => { void handleRemoveModel(providerId, modelId); }}
+          />
+        ))}
       </div>
 
       {/* Add / Edit Provider Dialog */}
@@ -903,32 +1634,53 @@ export function ProvidersSettingsSection() {
             </div>
           ) : discoverDialogError ? (
             <p role="alert" className="py-4 text-xs text-status-danger">{discoverDialogError}</p>
+          ) : groupedDiscoverList.length === 0 ? (
+            <p className="py-4 text-xs text-muted-foreground">{t("settings:providers.noMatchingModels")}</p>
           ) : (
-            <div className="max-h-64 divide-y divide-separator overflow-y-auto overscroll-contain rounded-xl border border-border bg-background">
-              {filteredDiscoverList.map(id => {
-                const alreadyAdded = Boolean(discoverDialogProvider?.models.some(item => item.id === id));
-                return (
-                  <div key={id} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <span className="min-w-0 truncate font-mono text-xs text-foreground">{id}</span>
-                    {alreadyAdded ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-status-success">
-                        <Check className="size-3" aria-hidden="true" />
-                        {t("settings:providers.added")}
+            <div className="max-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background">
+              {groupedDiscoverList.map((group, groupIndex) => (
+                <div key={group.key} className={cn(groupIndex > 0 && "border-t border-separator")}>
+                  {groupedDiscoverList.length > 1 && (
+                    <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-separator/80 bg-surface-sunken/95 px-3 py-1.5 text-[0.6875rem] font-medium text-muted-foreground backdrop-blur-xs">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <ProviderIcon hint={group.iconHint} label={group.label} className="size-3.5" />
+                        <span className="truncate">{group.label}</span>
                       </span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-6 shrink-0 rounded-md px-2 text-xs"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => { if (discoverDialogProvider) void handleImportDiscoveredModel(discoverDialogProvider, id); }}
-                      >
-                        {t("settings:providers.add")}
-                      </Button>
-                    )}
+                      <span className="shrink-0 tabular-nums">{group.ids.length}</span>
+                    </div>
+                  )}
+                  <div className="divide-y divide-separator/70">
+                    {group.ids.map(id => {
+                      const alreadyAdded = Boolean(discoverDialogProvider?.models.some(item => item.id === id));
+                      const prefix = extractModelPrefix(id);
+                      const displayId = groupedDiscoverList.length > 1 && prefix ? formatShortModelName(id) : id;
+                      return (
+                        <div key={id} className="flex items-center justify-between gap-2 px-3 py-2">
+                          <span className="min-w-0 truncate font-mono text-xs text-foreground" title={id}>
+                            {displayId}
+                          </span>
+                          {alreadyAdded ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-status-success">
+                              <Check className="size-3" aria-hidden="true" />
+                              {t("settings:providers.added")}
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 shrink-0 rounded-md px-2 text-xs"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => { if (discoverDialogProvider) void handleImportDiscoveredModel(discoverDialogProvider, id); }}
+                            >
+                              {t("settings:providers.add")}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
           <DialogFooter>

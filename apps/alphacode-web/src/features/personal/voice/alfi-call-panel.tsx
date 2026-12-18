@@ -88,7 +88,20 @@ export function AlfiCallExpandedOverlay({
   const phaseRef = useRef(call.phase);
   phaseRef.current = call.phase;
 
-  const { subscribeLevels } = call;
+  const { subscribeLevels, setExpanded } = call;
+
+  // Allow Escape to smoothly collapse the call overlay back to chat without hanging up.
+  useEffect(() => {
+    if (!call.callActive || !call.expanded || call.setupOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [call.callActive, call.expanded, call.setupOpen, setExpanded]);
 
   // Mutate ring scale directly on the DOM so live audio levels never re-render AlfiPage.
   useEffect(() => {
@@ -316,6 +329,7 @@ const MINI_BAR_MULTIPLIERS = [0.55, 1, 0.7] as const;
 export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController }) {
   const { t } = useTranslation();
   const phaseLabel = usePhaseLabel(call.phase, call.muted, call.activityHint, Boolean(call.streamingSubtitle));
+  const dockedText = call.liveSubtitle || call.streamingSubtitle || phaseLabel;
   const canInterrupt = call.phase === "speaking" || call.phase === "responding" || call.phase === "thinking";
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const phaseRef = useRef(call.phase);
@@ -343,7 +357,7 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 6, scale: 0.98, transition: exitTransition }}
           transition={{ duration: 0.16, ease: "easeOut" }}
-          className="mx-auto mb-2.5 flex w-full max-w-[620px] items-center justify-between gap-2.5 rounded-full border border-border bg-popover ps-3.5 pe-2 py-1.5 shadow-(--shadow-border)"
+          className="mx-auto mb-2.5 flex w-full max-w-[620px] items-center justify-between gap-2.5 rounded-full border border-border/80 bg-popover/96 ps-3.5 pe-2 py-1.5 shadow-(--shadow-overlay) backdrop-blur-md"
         >
           <button
             type="button"
@@ -369,7 +383,7 @@ export function AlfiCallDockedBar({ call }: { readonly call: AlfiCallController 
               ))}
             </span>
 
-            <span className="truncate text-xs font-medium text-foreground">{phaseLabel}</span>
+            <span className="truncate text-xs font-medium text-foreground">{dockedText}</span>
             <CallTimer active={call.callActive} className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums" />
           </button>
 

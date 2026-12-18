@@ -452,7 +452,7 @@ export function TraceIcon({
       aria-hidden="true"
       {...props}
     >
-      {glyphs[name].map(([tag, attributes], i) =>
+      {(glyphs[name] ?? glyphs.Wrench).map(([tag, attributes], i) =>
         createElement(tag, { ...attributes, key: i }),
       )}
     </svg>

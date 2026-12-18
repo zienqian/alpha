@@ -40,7 +40,7 @@ import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
 import { formatInstructionsStatus, inspectGlobalInstructions } from "./instructions";
 import { formatMcpStatus, loadRuntimeMcpConfig } from "./mcp";
-import { parseInput, encodeAttachmentInput } from "../input";
+import { parseInput, encodeAttachmentInput, orderAttachmentsByInlineRefs, stripInlineAttachmentRefsForTitle } from "../input";
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
 import { modelContext, restoreContext } from "./context-usage";
@@ -54,6 +54,7 @@ import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } 
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
+import { createHtmlPreviewTools, HTML_PREVIEW_INSTRUCTIONS } from "./html-preview-tools";
 import type { UsageRecorder, UsageSource } from "../usage/contracts";
 
 export type { RuntimeScheduleOptions } from "../schedule-cli";
@@ -133,6 +134,24 @@ function isOfficialOpenAiBaseUrl(baseURL: string): boolean {
   } catch {
     return false;
   }
+}
+
+function parsePositiveEnvInt(names: readonly string[]): number | undefined {
+  for (const name of names) {
+    const raw = process.env[name]?.trim();
+    if (!raw) continue;
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647) return parsed;
+  }
+  return undefined;
+}
+
+function isEnvFlagEnabled(names: readonly string[]): boolean {
+  for (const name of names) {
+    const raw = process.env[name]?.trim().toLowerCase();
+    if (raw === "1" || raw === "true" || raw === "yes") return true;
+  }
+  return false;
 }
 
 export async function createRuntime(config: AppConfig, options: {
@@ -607,7 +626,15 @@ export async function createRuntime(config: AppConfig, options: {
           return undefined;
         }
         : undefined;
+      const htmlPreviewTools = createHtmlPreviewTools({
+        cwd,
+        artifactStore: artifacts,
+        scope: { namespace, sessionId },
+        uploads,
+        uploadScope,
+      });
       const mergedExtraTools = [
+        ...htmlPreviewTools,
         ...(mcpSession ? mcpSession.tools : []),
         ...(options.team?.extraTools ?? []),
       ];
@@ -637,7 +664,16 @@ export async function createRuntime(config: AppConfig, options: {
         artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
         initialPlan: sessionPlan ?? null,
         subagents: true,
-        fileAccess: "host", commandTimeoutMs: null,
+        fileAccess: "host",
+        commandTimeoutMs: config.commandTimeoutMs !== undefined
+          ? config.commandTimeoutMs
+          : (parsePositiveEnvInt(["ALPHACODE_BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS"]) ?? 120_000),
+        commandMaxTimeoutMs: config.commandMaxTimeoutMs !== undefined
+          ? config.commandMaxTimeoutMs
+          : (parsePositiveEnvInt(["ALPHACODE_BASH_MAX_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"]) ?? 600_000),
+        backgroundCommands: config.backgroundCommands !== undefined
+          ? config.backgroundCommands
+          : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]),
         onEvent: event => {
           if (event.type === "plan.updated") {
             sessionPlan = event.plan.items.length > 0 ? event.plan : undefined;
@@ -773,9 +809,11 @@ export async function createRuntime(config: AppConfig, options: {
             options.trace?.service.recordApproval(scope, ctx.runId, action.call.assistantId, action.call.callId, 'end', allowed);
           }
         } : undefined,
-        instructions: options.team?.extraInstructions
-          ? `You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.\n\n${options.team.extraInstructions}`
-          : "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
+        instructions: [
+          "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
+          HTML_PREVIEW_INSTRUCTIONS,
+          ...(options.team?.extraInstructions ? [options.team.extraInstructions] : []),
+        ].join("\n\n"),
         plugins: [
           ...(config.globalInstructions ? [globalInstructionsPlugin<CodingContext<undefined>>(config.globalInstructions, config.globalInstructionsPath ?? "~/.alphacode/AGENTS.md")] : []),
           {
@@ -959,7 +997,8 @@ export async function createRuntime(config: AppConfig, options: {
         if (command.kind === "command" && ["skills", "permission", "compact", "remember", "memory"].includes(command.name)) return false;
         prepared = await prepareSkillInput(input, loadedSkills.skills, preparation?.signal ?? new AbortController().signal);
       }
-      const payload = hasAttachments && attachments ? encodeAttachmentInput(prepared, attachments) : prepared;
+      const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, prepared) : attachments;
+      const payload = hasAttachments && orderedAttachments ? encodeAttachmentInput(prepared, orderedAttachments) : prepared;
       return !closing && !cancelled && agent.state.canSteer ? agent.steer(payload) : false;
     },
     setPermissionMode(mode) {
@@ -1603,8 +1642,10 @@ export async function createRuntime(config: AppConfig, options: {
         const preparedText = input.trim() ? await prepareSkillInput(input, loadedSkills.skills, preparation.signal) : "";
         if (!preparedText.trim() && !hasAttachments) throw settingsError("SESSION_INPUT_INVALID");
         if (cancelled || closing) return { status: "cancelled" };
-        const promptInput = hasAttachments && attachments ? encodeAttachmentInput(preparedText, attachments) : preparedText;
-        const titleSeed = input.trim() || (attachments?.length ? `Uploaded files: ${attachments.map(item => item.name).join(", ")}` : "");
+        const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, preparedText) : attachments;
+        const promptInput = hasAttachments && orderedAttachments ? encodeAttachmentInput(preparedText, orderedAttachments) : preparedText;
+        const cleanedTitleText = stripInlineAttachmentRefsForTitle(input);
+        const titleSeed = cleanedTitleText || (orderedAttachments?.length ? `Uploaded files: ${orderedAttachments.map(item => item.name).join(", ")}` : "");
         const { agent: activeAgent, session: activeSession } = await initialize(titleSeed);
         const snapshot = await activeSession.getSnapshot();
         if (cancelled || closing) return { status: "cancelled" };

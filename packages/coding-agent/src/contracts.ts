@@ -13,8 +13,10 @@ export interface CodingExecutionOptions {
   readonly readContext?: ContextReader;
   /** Default workspace rejects paths outside cwd and symbolic links; host follows filesystem paths. */
   readonly fileAccess?: FileAccess;
-  /** Default 60 seconds. null disables command deadlines, including model-requested timeouts. */
+  /** Default foreground command timeout in ms (default 120s in AlphaCode, 60s in core library). null disables command deadlines, including model-requested timeouts. */
   readonly commandTimeoutMs?: number | null;
+  /** Maximum foreground timeout in ms that the model may request via `timeoutMs` (defaults to max(commandTimeoutMs, 600000)). Ignored when commandTimeoutMs is null. */
+  readonly commandMaxTimeoutMs?: number | null;
   /** Optional host-owned environment variables merged into `run_command` processes. */
   readonly commandEnv?: Readonly<Record<string, string>>;
 }
@@ -105,6 +107,61 @@ export type SubagentRunner = (
   input: SubagentRunInput,
   context: CodingCallContext,
 ) => Promise<SubagentRunResult>;
+export type BackgroundCommandStatus = 'running' | 'completed' | 'failed' | 'killed' | 'timed_out';
+export interface BackgroundCommandOptions {
+  /** Maximum concurrent running background commands per session. Default: 16. */
+  readonly maxConcurrent?: number;
+  /** Maximum lifetime for a background command in ms before it is terminated. null disables. Default: 1800000 (30m). */
+  readonly maxBackgroundTimeoutMs?: number | null;
+  /** Maximum in-memory output bytes retained per channel for background commands. Default: 262144 (256 KiB). */
+  readonly maxOutputBytes?: number;
+}
+export interface BackgroundCommandSummary {
+  readonly taskId: string;
+  readonly command: string;
+  readonly cwd: string;
+  readonly status: BackgroundCommandStatus;
+  readonly pid?: number;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly elapsedMs: number;
+  readonly exitCode?: number | null;
+  readonly outputPath?: string;
+}
+export interface BackgroundCommandOutputResult extends BackgroundCommandSummary {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly timedOutWaiting?: boolean;
+  readonly fromStart?: boolean;
+}
+export interface BackgroundCommandStopResult extends BackgroundCommandSummary {
+  readonly alreadyExited: boolean;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+}
+export interface BackgroundCommandNotification {
+  readonly taskId: string;
+  readonly command: string;
+  readonly status: Exclude<BackgroundCommandStatus, 'running'>;
+  readonly exitCode?: number | null;
+  readonly elapsedMs: number;
+  readonly outputPath?: string;
+  readonly tail: string;
+}
+export interface BackgroundCommandManager {
+  readonly maxConcurrent: number;
+  readonly maxBackgroundTimeoutMs: number | null;
+  list(): readonly BackgroundCommandSummary[];
+  getOutput(
+    taskId: string,
+    options?: { readonly block?: boolean; readonly timeoutMs?: number; readonly fromStart?: boolean; readonly signal?: AbortSignal },
+  ): Promise<BackgroundCommandOutputResult | undefined>;
+  stop(taskId: string): Promise<BackgroundCommandStopResult | undefined>;
+  consumeNotifications(): readonly BackgroundCommandNotification[];
+  dispose(): Promise<void>;
+}
 export type CodingEvent =
   | { readonly type: 'command.output'; readonly runId: string; readonly callId: string;
       readonly channel: 'stdout' | 'stderr'; readonly text: string }
@@ -136,8 +193,10 @@ export interface CodingContext<C = unknown> {
   readonly cwd: string;
   readonly fileAccess: FileAccess;
   readonly commandTimeoutMs: number | null;
+  readonly commandMaxTimeoutMs: number | null;
   readonly shell: Shell | null;
   readonly hands: HandsBackend;
+  readonly backgroundCommands?: BackgroundCommandManager;
   readonly subagentRunner?: SubagentRunner;
   /** Caller-owned application data, separate from coding execution state. */
   readonly data: C;
@@ -196,6 +255,8 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly maxResultBytes?: number;
   /** Optional restored session task plan for compaction-resilient tracking. */
   readonly initialPlan?: SessionPlan | null;
+  /** Opt-in background command support (auto-background on timeout, runInBackground, task_output, task_stop). */
+  readonly backgroundCommands?: boolean | BackgroundCommandOptions;
   /** Internal subagent runner injected by createCodingAgent when subagents are enabled. */
   readonly subagentRunner?: SubagentRunner;
 };
@@ -305,6 +366,8 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly lifecycleHooks?: false | Omit<LifecycleHooksOptions, 'cwd'>;
   /** Optional restored session task plan for compaction-resilient tracking. */
   readonly initialPlan?: SessionPlan | null;
+  /** Opt-in background command support (auto-background on foreground timeout, explicit runInBackground, task_output, task_stop). */
+  readonly backgroundCommands?: boolean | BackgroundCommandOptions;
   /** Opt-in scoped subagent delegation (`delegate_task` tool with explore/general profiles and depth=1 guard). */
   readonly subagents?: boolean | SubagentOptions;
   /** Additional custom tools (such as MCP tools) appended alongside the built-in coding tools. */
@@ -339,10 +402,14 @@ export interface CommandInput {
   readonly command: string;
   readonly cwd?: string;
   readonly timeoutMs?: number;
+  readonly runInBackground?: boolean;
 }
 export type CommandOutcome =
   | { readonly status: 'exited'; readonly exitCode: number;
       readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputIncomplete: boolean }
+  | { readonly status: 'backgrounded'; readonly taskId: string; readonly pid?: number;
+      readonly autoBackgrounded: boolean; readonly elapsedMs: number; readonly timeoutMs?: number;
+      readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputPath?: string }
   | { readonly status: 'not_started'; readonly code: string }
   | { readonly status: 'unknown'; readonly code: string };
 /** Tool results remain core strings. C1 encodes bounded JSON, not a new core message type. */
@@ -382,6 +449,7 @@ export type SearchFilesOutcome = {
 export interface HandsCommandOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number | null;
+  readonly maxTimeoutMs?: number | null;
   readonly onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
   readonly captureOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
 }

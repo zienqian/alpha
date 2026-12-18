@@ -148,6 +148,7 @@ export function executePlanCli(args: readonly string[], ctx: PlanCliContext): Pl
 
     ctx.setPlan(normalized);
     const inProgressCount = normalized.items.filter(item => item.status === "in_progress").length;
+    const hasOpenSteps = normalized.items.some(item => item.status === "in_progress" || item.status === "pending");
     return {
       exitCode: 0,
       stdout: `${JSON.stringify({
@@ -156,6 +157,7 @@ export function executePlanCli(args: readonly string[], ctx: PlanCliContext): Pl
         ...(normalized.explanation ? { explanation: normalized.explanation } : {}),
         items: normalized.items,
         summary: summarizePlan(normalized.items),
+        ...(hasOpenSteps ? { reminder: "Update completed steps or run 'alphacode plan clear' before your final response." } : {}),
         ...(inProgressCount > 1 ? { warning: "Multiple steps are marked in_progress; prefer keeping at most one active step at a time." } : {}),
       })}\n`,
       stderr: "",

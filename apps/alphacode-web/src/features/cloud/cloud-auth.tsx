@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Cloud, Lock, Mail, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { dismissBootSplash } from "@/components/boot-splash";
 
 const TOKEN_STORAGE_KEY = "alpha_cloud_token";
 const AUTH_EVENT = "alpha-cloud-auth-change";
@@ -85,6 +86,10 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
     window.addEventListener(AUTH_EVENT, onAuthChange);
     return () => window.removeEventListener(AUTH_EVENT, onAuthChange);
   }, []);
+
+  useEffect(() => {
+    if (isCloudMode() && !token) dismissBootSplash();
+  }, [token]);
 
   if (!isCloudMode() || token) {
     return <>{children}</>;

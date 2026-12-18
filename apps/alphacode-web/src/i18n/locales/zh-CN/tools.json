@@ -8,6 +8,30 @@
   "activity": "工具活动",
   "allow": "允许执行 {{toolName}}？",
   "steps_other": "执行过程 · {{count}} 步",
+  "stepCount_other": "{{count}} 步",
+  "workedFor": "工作了 {{duration}}",
+  "workedUnderSecond": "工作了不到 1 秒",
+  "workedSeconds": "工作了 {{seconds}} 秒",
+  "workedMinutes": "工作了 {{minutes}} 分钟",
+  "workedMinutesSeconds": "工作了 {{minutes}} 分 {{seconds}} 秒",
+  "workedHours": "工作了 {{hours}} 小时",
+  "workedHoursMinutes": "工作了 {{hours}} 小时 {{minutes}} 分",
+  "intermediateSingle": "中间过程",
+  "intermediateSteps_other": "中间过程 · {{count}} 步",
+  "summary": {
+    "edited_other": "修改 {{count}} 个文件",
+    "created_other": "创建 {{count}} 个文件",
+    "command_other": "执行 {{count}} 条命令",
+    "browser_other": "浏览器操作 {{count}} 步",
+    "read_other": "查看 {{count}} 个文件",
+    "search_other": "搜索 {{count}} 次",
+    "subagent_other": "委派 {{count}} 个子代理",
+    "mcp_other": "调用 {{count}} 次 MCP",
+    "skill_other": "加载 {{count}} 个技能",
+    "plan_other": "更新计划",
+    "preview_other": "渲染 {{count}} 个预览",
+    "other_other": "{{count}} 项工具操作"
+  },
   "records": "工具执行记录",
   "call": "工具调用",
   "details": "查看详情",
@@ -34,6 +58,10 @@
     "skill": "读取技能：{{target}}",
     "plan": "更新任务计划",
     "subagent": "委派子代理：{{target}}",
+    "taskOutput": "查看后台任务：{{target}}",
+    "taskStop": "停止后台任务：{{target}}",
+    "renderHtml": "渲染预览：{{target}}",
+    "previewHtml": "预检预览：{{target}}",
     "other": "调用工具：{{target}}"
   },
   "result": {
@@ -64,6 +92,7 @@
   },
   "diff": {
     "label": "变更预览",
+    "open": "查看变更",
     "edits_other": "{{count}} 处修改",
     "truncated": "变更预览已截断。",
     "strategy": {
@@ -72,5 +101,18 @@
       "indent-flexible": "缩进自适应匹配",
       "mixed": "混合自适应匹配"
     }
+  },
+  "preview": {
+    "reload": "刷新预览",
+    "viewSource": "查看 HTML 源码",
+    "sourceLabel": "HTML",
+    "showPreview": "预览",
+    "showCode": "代码",
+    "expand": "放大预览",
+    "openExternal": "在浏览器中打开",
+    "codeBlockTitle": "HTML 预览",
+    "dialogDescription": "放大的交互式 HTML 预览",
+    "loadError": "无法加载 HTML 预览。",
+    "scriptError": "预览脚本报错：{{message}}"
   }
 }

@@ -188,6 +188,7 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
                 : {}),
             });
           } else {
+            const code = outcome.status === 'backgrounded' ? 'COMMAND_BACKGROUNDED' : outcome.code;
             emitHookEvent(options.onHookEvent, {
               event: 'Stop',
               hookId,
@@ -195,8 +196,8 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
               source: rule.source,
               runId,
               durationMs,
-              outcome: outcome.code === 'COMMAND_TIMEOUT' ? 'timeout' : 'error',
-              reason: outcome.code,
+              outcome: code === 'COMMAND_TIMEOUT' ? 'timeout' : 'error',
+              reason: code,
             });
           }
         }
@@ -254,10 +255,11 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
           );
 
           if (outcome.status !== 'exited') {
-            const isTimeout = outcome.code === 'COMMAND_TIMEOUT';
+            const code = outcome.status === 'backgrounded' ? 'COMMAND_BACKGROUNDED' : outcome.code;
+            const isTimeout = code === 'COMMAND_TIMEOUT';
             const reason = isTimeout
               ? `PreToolUse hook "${hookId}" timed out.`
-              : `PreToolUse hook "${hookId}" failed (${outcome.code}).`;
+              : `PreToolUse hook "${hookId}" failed (${code}).`;
             emitHookEvent(options.onHookEvent, {
               event: 'PreToolUse',
               hookId,
@@ -270,7 +272,7 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
               outcome: isTimeout ? 'timeout' : 'error',
               reason,
             });
-            if (rule.failClosed || outcome.code === 'COMMAND_CANCELLED' || outcome.code === 'CANCELLED') {
+            if (rule.failClosed || code === 'COMMAND_CANCELLED' || code === 'CANCELLED') {
               blockedCalls.set(key, { toolName: call.name, hookId, reason });
               pendingCalls.delete(key);
               return { action: 'deny', reason };
@@ -416,7 +418,8 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
           );
 
           if (outcome.status !== 'exited') {
-            const isTimeout = outcome.code === 'COMMAND_TIMEOUT';
+            const code = outcome.status === 'backgrounded' ? 'COMMAND_BACKGROUNDED' : outcome.code;
+            const isTimeout = code === 'COMMAND_TIMEOUT';
             emitHookEvent(options.onHookEvent, {
               event: 'PostToolUse',
               hookId,
@@ -427,7 +430,7 @@ export function createLifecycleHooksPlugin<C = unknown>(options: LifecycleHooksO
               callId: result.callId,
               durationMs,
               outcome: isTimeout ? 'timeout' : 'error',
-              reason: outcome.code,
+              reason: code,
             });
             continue;
           }

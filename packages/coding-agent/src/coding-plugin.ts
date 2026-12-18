@@ -1,5 +1,5 @@
 import type { Message, Plugin } from '@alpha/adk/core';
-import type { CodingAction, CodingContext, SessionPlan } from './contracts';
+import type { BackgroundCommandNotification, CodingAction, CodingContext, SessionPlan } from './contracts';
 import { callKey } from './context';
 import { checkSignal, digest, failure } from './internal';
 import { prepareCodingCall } from './tools/index';
@@ -23,6 +23,19 @@ function formatActivePlanReminder(plan: SessionPlan): string {
   ].join('\n');
 }
 
+function formatBackgroundNotifications(notifications: readonly BackgroundCommandNotification[]): string {
+  const entries = notifications.map(item => [
+    `- ${item.taskId} (${item.status}${item.exitCode !== undefined && item.exitCode !== null ? `, exitCode=${item.exitCode}` : ''}, ${Math.round(item.elapsedMs / 1000)}s): ${item.command}`,
+    ...(item.outputPath ? [`  log: ${item.outputPath}`] : []),
+    `  output: ${item.tail}`,
+  ].join('\n'));
+  return [
+    '[Background Command Notifications]',
+    ...entries,
+    'Use task_output with fromStart: true or read_file on the log path if you need full output.',
+  ].join('\n');
+}
+
 /** Internal permission hook. Tools are registered explicitly by createCodingAgent. */
 export function createCodingPlugin<C>(
   context: CodingContext<C>,
@@ -30,6 +43,7 @@ export function createCodingPlugin<C>(
   hasReadContextTool = false,
   hasUpdatePlanTool = false,
   hasDelegateTaskTool = false,
+  hasBackgroundTaskTools = false,
 ): Plugin<CodingContext<C>> {
   const { cwd, shell, controls, state } = context;
   return {
@@ -39,14 +53,15 @@ export function createCodingPlugin<C>(
       state.used = true;
       api.hook('beforeModel', (messages, ctx) => {
         if (ctx.app !== context) throw failure('CODING_CONTEXT_MISMATCH');
+        let next = messages;
         if (
           hasUpdatePlanTool
           && state.plan
           && state.plan.items.some(item => item.status === 'pending' || item.status === 'in_progress')
-          && !hasVisiblePlanCall(messages)
+          && !hasVisiblePlanCall(next)
         ) {
-          return [
-            ...messages,
+          next = [
+            ...next,
             {
               id: `coding-plan:${globalThis.crypto.randomUUID()}`,
               role: 'user',
@@ -54,11 +69,31 @@ export function createCodingPlugin<C>(
             },
           ];
         }
-        return messages;
+        const bgNotifications = context.backgroundCommands?.consumeNotifications();
+        if (bgNotifications && bgNotifications.length > 0) {
+          next = [
+            ...next,
+            {
+              id: `coding-bg:${globalThis.crypto.randomUUID()}`,
+              role: 'user',
+              content: formatBackgroundNotifications(bgNotifications),
+            },
+          ];
+        }
+        return next;
       });
       api.hook('authorizeTool', async (call, ctx) => {
         if (ctx.app !== context) throw failure('CODING_CONTEXT_MISMATCH');
-        const plan = await prepareCodingCall(ctx.app, call, ctx.signal, hasReadSkillTool, hasReadContextTool, hasUpdatePlanTool, hasDelegateTaskTool);
+        const plan = await prepareCodingCall(
+          ctx.app,
+          call,
+          ctx.signal,
+          hasReadSkillTool,
+          hasReadContextTool,
+          hasUpdatePlanTool,
+          hasDelegateTaskTool,
+          hasBackgroundTaskTools,
+        );
         const invocation = Object.freeze({ ...ctx, assistantId: call.assistantId, callId: call.callId });
         checkSignal(ctx.signal);
         const key = callKey(invocation);
@@ -82,6 +117,9 @@ export function createCodingPlugin<C>(
         if (event.status !== 'completed') state.observations.clear();
       } });
     },
-    dispose() { state.plans.clear(); state.observations.clear(); state.skillReads.clear(); },
+    async dispose() {
+      state.plans.clear(); state.observations.clear(); state.skillReads.clear();
+      await context.backgroundCommands?.dispose();
+    },
   };
 }

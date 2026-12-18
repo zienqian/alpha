@@ -381,7 +381,7 @@ export function AlfiSchedulesDialog({
           </div>
         )}
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pe-0.5 [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
           {editor && (
             <form
               onSubmit={event => void handleSave(event)}

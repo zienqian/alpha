@@ -1,9 +1,25 @@
 import type { ReasoningEffort } from "@/features/sessions/api";
-import type { CustomProviderSummary, ProviderCatalog } from "@/features/settings/providers-api";
+import type { CustomProviderSummary, ProviderCatalog, ProviderModelSummary } from "@/features/settings/providers-api";
 
 export const MODEL_PICKER_FAVORITES_STORAGE_KEY = "alphacode-model-picker-favorites";
 
 export type ModelPickerRailTab = "all" | "favorites" | (string & {});
+
+export interface ProviderModelGroupItem {
+  readonly model: ProviderModelSummary;
+  readonly shortName: string;
+  readonly displayName?: string;
+  readonly sourceTag?: string;
+  readonly iconHint: string;
+}
+
+export interface ProviderModelGroup {
+  readonly key: string;
+  readonly prefix?: string;
+  readonly label: string;
+  readonly iconHint: string;
+  readonly items: readonly ProviderModelGroupItem[];
+}
 
 export interface PickerModelItem {
   readonly key: string;
@@ -76,7 +92,38 @@ const KNOWN_UPSTREAM_LABELS: Readonly<Record<string, string>> = {
   siliconflow: "SiliconFlow",
 };
 
-function formatUpstreamLabel(prefix: string): string {
+const BRIDGE_UPSTREAM_PREFIXES = new Set([
+  "cloudbase",
+  "openrouter",
+  "siliconcloud",
+  "siliconflow",
+  "bedrock",
+  "azure",
+  "vertex",
+  "volcengine",
+  "groq",
+]);
+
+const REDUNDANT_SOURCE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  codex: ["codex", "chatgpt", "openai"],
+  openai: ["openai", "chatgpt"],
+  chatgpt: ["chatgpt", "openai"],
+  anthropic: ["anthropic", "claude"],
+  claude: ["claude", "anthropic"],
+  cloudbase: ["cloudbase", "tencent"],
+  google: ["google", "gemini"],
+  gemini: ["gemini", "google"],
+  deepseek: ["deepseek"],
+  qwen: ["qwen", "alibaba", "dashscope"],
+  kimi: ["kimi", "moonshot"],
+  moonshot: ["moonshot", "kimi"],
+  zhipu: ["zhipu", "glm", "bigmodel"],
+  zcode: ["zcode", "z.ai", "zai"],
+  xai: ["xai", "grok"],
+  grok: ["grok", "xai"],
+};
+
+export function formatUpstreamLabel(prefix: string): string {
   const lower = prefix.toLowerCase();
   const known = KNOWN_UPSTREAM_LABELS[lower];
   if (known) return known;
@@ -87,7 +134,7 @@ function formatUpstreamLabel(prefix: string): string {
     .join(" ") || prefix;
 }
 
-function extractModelPrefix(modelId: string): string | undefined {
+export function extractModelPrefix(modelId: string): string | undefined {
   const slash = modelId.indexOf("/");
   if (slash <= 0 || slash === modelId.length - 1) return undefined;
   const prefix = modelId.slice(0, slash).trim();
@@ -95,7 +142,7 @@ function extractModelPrefix(modelId: string): string | undefined {
   return prefix.toLowerCase();
 }
 
-function isAggregatorProvider(provider: CustomProviderSummary): boolean {
+export function isAggregatorProvider(provider: CustomProviderSummary): boolean {
   const id = provider.id.toLowerCase();
   const baseURL = provider.baseURL.toLowerCase();
   if (id === "magpie" || id === "openrouter" || baseURL.includes("openrouter.ai")) {
@@ -112,6 +159,154 @@ function isAggregatorProvider(provider: CustomProviderSummary): boolean {
     }
   }
   return knownPrefixes.size >= 2;
+}
+
+function shouldSplitProviderModels(provider: CustomProviderSummary): boolean {
+  if (isAggregatorProvider(provider)) return true;
+  const id = provider.id.toLowerCase();
+  const baseURL = provider.baseURL.toLowerCase();
+  if (id === "ollama" || baseURL.includes(":11434")) return false;
+  const prefixes = new Set<string>();
+  for (const model of provider.models) {
+    const prefix = extractModelPrefix(model.id);
+    if (prefix && !prefix.includes(".")) {
+      prefixes.add(prefix);
+    }
+  }
+  return prefixes.size >= 2;
+}
+
+function isRedundantSourceTag(sourceTag: string, groupLabel: string, prefix?: string): boolean {
+  const normalized = sourceTag.trim().toLowerCase();
+  if (!normalized) return true;
+  const groupLower = groupLabel.trim().toLowerCase();
+  if (normalized === groupLower || normalized.startsWith(`${groupLower} `)) return true;
+  if (prefix) {
+    const prefixLower = prefix.toLowerCase();
+    if (normalized === prefixLower || normalized.startsWith(`${prefixLower} `)) return true;
+    const aliases = REDUNDANT_SOURCE_ALIASES[prefixLower];
+    if (aliases?.some(alias => normalized === alias || normalized.startsWith(`${alias} `))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function parseProviderModelLabel(
+  label: string | undefined,
+  groupLabel: string,
+  prefix?: string,
+): { readonly displayName?: string; readonly sourceTag?: string } {
+  const trimmed = label?.trim();
+  if (!trimmed) return {};
+  const parts = trimmed.split(/\s+·\s+/).map(part => part.trim()).filter(Boolean);
+  if (parts.length <= 1) {
+    return { displayName: trimmed };
+  }
+  const displayName = parts[0];
+  const trailing = parts.slice(1).filter(part => !isRedundantSourceTag(part, groupLabel, prefix));
+  return {
+    displayName,
+    ...(trailing.length > 0 ? { sourceTag: trailing.join(" · ") } : {}),
+  };
+}
+
+export function groupProviderModels(provider: CustomProviderSummary): readonly ProviderModelGroup[] {
+  const providerLabel = provider.name || provider.id;
+  const providerIconHint = inferModelIconHint("", provider);
+  const splitByPrefix = shouldSplitProviderModels(provider);
+
+  if (!splitByPrefix) {
+    return [
+      {
+        key: "__provider__",
+        label: providerLabel,
+        iconHint: providerIconHint,
+        items: provider.models.map(model => {
+          const parsed = parseProviderModelLabel(model.label, providerLabel);
+          return {
+            model,
+            shortName: model.id,
+            ...parsed,
+            iconHint: providerIconHint === "default" ? inferModelIconHint(model.id, provider) : providerIconHint,
+          };
+        }),
+      },
+    ];
+  }
+
+  const groupMap = new Map<string, {
+    key: string;
+    prefix?: string;
+    label: string;
+    iconHint: string;
+    items: ProviderModelGroupItem[];
+  }>();
+
+  for (const model of provider.models) {
+    const prefix = extractModelPrefix(model.id);
+    const shortName = prefix ? formatShortModelName(model.id) : model.id;
+    const groupKey = prefix ?? "__other__";
+    const groupLabel = prefix ? formatUpstreamLabel(prefix) : providerLabel;
+    const groupIconHint = prefix ?? providerIconHint;
+    const inferredFromSlug = shortName !== model.id ? inferModelIconHint(shortName) : "default";
+    const itemIconHint = prefix
+      ? (BRIDGE_UPSTREAM_PREFIXES.has(prefix) && inferredFromSlug !== "default" ? inferredFromSlug : prefix)
+      : (providerIconHint === "default" ? inferModelIconHint(model.id, provider) : providerIconHint);
+    const parsed = parseProviderModelLabel(model.label, groupLabel, prefix);
+
+    let group = groupMap.get(groupKey);
+    if (!group) {
+      group = {
+        key: groupKey,
+        ...(prefix ? { prefix } : {}),
+        label: groupLabel,
+        iconHint: groupIconHint,
+        items: [],
+      };
+      groupMap.set(groupKey, group);
+    }
+    group.items.push({
+      model,
+      shortName,
+      ...parsed,
+      iconHint: itemIconHint,
+    });
+  }
+
+  return [...groupMap.values()];
+}
+
+export function groupModelIdsByUpstream(
+  modelIds: readonly string[],
+  fallbackLabel: string,
+  fallbackIconHint: string,
+): readonly { readonly key: string; readonly label: string; readonly iconHint: string; readonly ids: readonly string[] }[] {
+  const prefixes = new Set<string>();
+  for (const id of modelIds) {
+    const prefix = extractModelPrefix(id);
+    if (prefix && !prefix.includes(".")) prefixes.add(prefix);
+  }
+  if (prefixes.size < 2) {
+    return modelIds.length > 0
+      ? [{ key: "__all__", label: fallbackLabel, iconHint: fallbackIconHint, ids: modelIds }]
+      : [];
+  }
+
+  const map = new Map<string, { key: string; label: string; iconHint: string; ids: string[] }>();
+  for (const id of modelIds) {
+    const prefix = extractModelPrefix(id);
+    const key = prefix && !prefix.includes(".") ? prefix : "__other__";
+    const label = key === "__other__" ? fallbackLabel : formatUpstreamLabel(key);
+    const iconHint = key === "__other__" ? fallbackIconHint : key;
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = { key, label, iconHint, ids: [] };
+      map.set(key, bucket);
+    }
+    bucket.ids.push(id);
+  }
+  return [...map.values()];
 }
 
 export function inferModelIconHint(
@@ -191,7 +386,7 @@ export function buildPickerProviderGroups({
     const shortName = formatShortModelName(modelId);
     const inferredFromSlug = shortName !== modelId ? inferModelIconHint(shortName) : "default";
     if (prefix) {
-      const isBridgePrefix = prefix === "cloudbase" || prefix === "openrouter" || prefix === "siliconcloud" || prefix === "siliconflow" || prefix === "bedrock" || prefix === "azure" || prefix === "vertex" || prefix === "volcengine" || prefix === "groq";
+      const isBridgePrefix = BRIDGE_UPSTREAM_PREFIXES.has(prefix);
       return {
         groupKey: `provider:${provider.id}:${prefix}`,
         groupLabel: formatUpstreamLabel(prefix),

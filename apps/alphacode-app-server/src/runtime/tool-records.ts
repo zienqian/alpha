@@ -1,10 +1,10 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ToolResultMessage } from "@alpha/adk/core";
 import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
-import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
+import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolHtmlPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task"]);
+const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "render_html", "preview_html"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -174,6 +174,9 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
       : call.name === "readSkill" ? displayText(args.name, 64)
       : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
       : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
+      : call.name === "task_output" ? (displayText(args.taskId, 64) || "all tasks")
+      : call.name === "task_stop" ? (displayText(args.taskId, 64) || "task")
+      : call.name === "render_html" || call.name === "preview_html" ? (displayText(args.title, 160) || path || "HTML preview")
       : mcpParts ? `${mcpParts.server}/${mcpParts.tool}`
       : path)
     || name;
@@ -191,6 +194,10 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "search" ? `Search: ${target}`
     : call.name === "update_plan" ? "Update task plan"
     : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
+    : call.name === "task_output" ? `Check background task: ${target}`
+    : call.name === "task_stop" ? `Stop background task: ${target}`
+    : call.name === "render_html" ? `Render preview: ${target}`
+    : call.name === "preview_html" ? `Inspect preview: ${target}`
     : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
   const description = displayText(args.description);
   const editHunks = call.name === "edit_file" ? extractEditHunks(args) : undefined;
@@ -247,6 +254,14 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
   if (name === "run_command") {
     const stdout = typeof data.stdout === "string" ? data.stdout.trimEnd() : "";
     const stderr = typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "";
+    if (data.background === true) {
+      const taskId = typeof data.taskId === "string" ? data.taskId : "background";
+      const header = data.autoBackgrounded === true
+        ? `Moved to background (${taskId})${typeof data.timeoutMs === "number" ? ` after ${Math.round(data.timeoutMs / 1000)}s` : ""}`
+        : `Running in background (${taskId})`;
+      const logLine = typeof data.outputPath === "string" && data.outputPath ? `log: ${data.outputPath}` : "";
+      return [header, logLine, stdout, stderr].filter(Boolean).join("\n");
+    }
     if (!stderr && stdout.startsWith("{") && stdout.includes("\"cleared\"") && stdout.includes("\"items\"")) {
       try {
         const parsed = JSON.parse(stdout) as unknown;
@@ -258,6 +273,36 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
       }
     }
     return [stdout, stderr].filter(Boolean).join("\n");
+  }
+  if (name === "task_output") {
+    if (Array.isArray(data.tasks)) {
+      if (data.tasks.length === 0) return "No background tasks.";
+      return data.tasks
+        .filter(isObject)
+        .map(task => {
+          const id = typeof task.taskId === "string" ? task.taskId : "?";
+          const status = typeof task.status === "string" ? task.status : "unknown";
+          const cmd = typeof task.command === "string" ? displayText(task.command, 100) : "";
+          const exit = typeof task.exitCode === "number" ? ` exit=${task.exitCode}` : "";
+          return `${id} [${status}${exit}] ${cmd}`.trim();
+        })
+        .join("\n");
+    }
+    const taskId = typeof data.taskId === "string" ? data.taskId : "task";
+    const status = typeof data.status === "string" ? data.status : "unknown";
+    const exit = typeof data.exitCode === "number" ? `, exitCode=${data.exitCode}` : "";
+    const header = `${taskId}: ${status}${exit}`;
+    const stdout = typeof data.stdout === "string" ? data.stdout.trimEnd() : "";
+    const stderr = typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "";
+    return [header, stdout, stderr].filter(Boolean).join("\n");
+  }
+  if (name === "task_stop") {
+    const taskId = typeof data.taskId === "string" ? data.taskId : "task";
+    const status = typeof data.status === "string" ? data.status : "killed";
+    const header = data.alreadyExited === true ? `${taskId}: already exited (${status})` : `${taskId}: stopped (${status})`;
+    const stdout = typeof data.stdout === "string" ? data.stdout.trimEnd() : "";
+    const stderr = typeof data.stderr === "string" && data.stderr ? `stderr:\n${data.stderr.trimEnd()}` : "";
+    return [header, stdout, stderr].filter(Boolean).join("\n");
   }
   if (name === "read_file" && data.kind === "image") {
     const mediaType = typeof data.mediaType === "string" ? data.mediaType : "image/*";
@@ -302,6 +347,18 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     const warning = typeof data.warning === "string" ? data.warning.trim() : "";
     return [summary, warning ? `Note: ${warning}` : ""].filter(Boolean).join("\n\n");
   }
+  if (name === "render_html") {
+    const title = typeof data.title === "string" ? displayText(data.title, 160) : "HTML preview";
+    const height = typeof data.height === "number" && Number.isFinite(data.height) ? `${Math.round(data.height)}px` : "";
+    const sourcePath = typeof data.sourcePath === "string" ? displayText(data.sourcePath, 160) : "";
+    return [title, sourcePath, height].filter(Boolean).join(" · ");
+  }
+  if (name === "preview_html") {
+    const height = typeof data.contentHeight === "number" && Number.isFinite(data.contentHeight) ? `height: ${Math.round(data.contentHeight)}px` : "";
+    const mode = data.headlessAvailable === true ? "headless verified" : "static check";
+    const errs = typeof data.errors === "string" && data.errors.trim() ? `errors: ${displayText(data.errors, 200)}` : "";
+    return [mode, height, errs].filter(Boolean).join(" · ");
+  }
   if (name.startsWith("mcp__")) {
     if (typeof data.output === "string") return data.output;
     if (typeof data.message === "string") return data.message;
@@ -328,6 +385,28 @@ function parseSubagentSummary(data: Record<string, unknown>, fallbackProfile?: "
     ...(filesChanged !== undefined && filesChanged > 0 ? { filesChanged } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(totalTokens !== undefined && totalTokens > 0 ? { totalTokens } : {}),
+  };
+}
+
+function parseHtmlPreview(data: Record<string, unknown>, fallbackTitle?: string): ToolHtmlPreview | undefined {
+  const artifactRef = typeof data.artifactRef === "string" && data.artifactRef.startsWith("context://")
+    ? data.artifactRef
+    : undefined;
+  if (!artifactRef) return undefined;
+  const title = typeof data.title === "string" && data.title.trim()
+    ? displayText(data.title, 200)
+    : displayText(fallbackTitle ?? "HTML preview", 200) || "HTML preview";
+  const height = typeof data.height === "number" && Number.isFinite(data.height)
+    ? Math.max(80, Math.min(2000, Math.round(data.height)))
+    : undefined;
+  const sourcePath = typeof data.sourcePath === "string" && data.sourcePath.trim()
+    ? displayText(data.sourcePath, 256)
+    : undefined;
+  return {
+    artifactRef,
+    title,
+    ...(height !== undefined ? { height } : {}),
+    ...(sourcePath ? { sourcePath } : {}),
   };
 }
 
@@ -367,6 +446,10 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
           const parsed = parseSubagentSummary(data, tool.subagent?.profile);
           if (parsed) record.subagent = parsed;
         }
+        if (value.ok && tool.name === "render_html") {
+          const parsed = parseHtmlPreview(data, tool.target);
+          if (parsed) record.preview = parsed;
+        }
         if (value.ok && tool.name === "edit_file" && data.changed === true) {
           record.summaryCode = "FILE_UPDATED";
           if (record.diff) {
@@ -393,7 +476,8 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
           if (data.exitCode !== 0) record.status = "failed";
         }
       } else output = record.error || "";
-      if (tool.name === "run_command" && value.ok && record.exitCode === undefined) {
+      const isBackgroundCommand = tool.name === "run_command" && isObject(data) && data.background === true;
+      if (tool.name === "run_command" && value.ok && record.exitCode === undefined && !isBackgroundCommand) {
         record.status = "outcome_unknown";
         record.error = "Command exit code unavailable";
         record.errorCode = "COMMAND_EXIT_UNAVAILABLE";

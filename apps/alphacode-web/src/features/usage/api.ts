@@ -194,27 +194,39 @@ export function formatSharePercent(share: number): string {
 }
 
 export function formatBucketShortDate(startMs: number, bucketKind: "hour" | "day", language: string): string {
+  if (!Number.isFinite(startMs)) return "--";
   const date = new Date(startMs);
-  if (bucketKind === "hour") {
-    return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+  if (Number.isNaN(date.getTime())) return "--";
+  try {
+    if (bucketKind === "hour") {
+      return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+    }
+    return new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }).format(date);
+  } catch {
+    return "--";
   }
-  return new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }).format(date);
 }
 
 export function formatBucketTableDate(startMs: number, bucketKind: "hour" | "day", language: string): string {
+  if (!Number.isFinite(startMs)) return "--";
   const date = new Date(startMs);
-  if (bucketKind === "hour") {
+  if (Number.isNaN(date.getTime())) return "--";
+  try {
+    if (bucketKind === "hour") {
+      return new Intl.DateTimeFormat(language, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(date);
+    }
     return new Intl.DateTimeFormat(language, {
+      year: "numeric",
       month: "short",
       day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
     }).format(date);
+  } catch {
+    return "--";
   }
-  return new Intl.DateTimeFormat(language, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
 }

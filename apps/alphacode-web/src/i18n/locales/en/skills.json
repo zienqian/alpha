@@ -58,6 +58,7 @@
     "toggleSkill": "Toggle {{name}}",
     "openDetails": "View details for {{name}}",
     "copyCommand": "Copy command",
+    "useInChat": "Use in chat",
     "copyPath": "Copy path",
     "command": "Slash command",
     "invocation": "Invocation",

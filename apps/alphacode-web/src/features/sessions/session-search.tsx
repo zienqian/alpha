@@ -6,8 +6,8 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { commandSurfaceMotion, exitTransition, surfaceTransition } from "@/lib/motion";
 import {
-  Blocks, CalendarClock, Download, FileDiff, FolderOpen, GitBranch, Keyboard, MessageCircle,
-  PanelLeft, Search, Settings, Sparkles, SquarePen, SunMoon, X,
+  BarChart3, Blocks, CalendarClock, Cpu, Download, FileDiff, FolderOpen, GitBranch, Globe, Keyboard, MessageCircle,
+  PanelLeft, Plug, Search, Settings, Sparkles, SquarePen, SunMoon, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSessionSearch } from "@/features/sessions/application/use-session-search";
@@ -39,6 +39,9 @@ interface SessionSearchProps {
   onOpenFolder: () => void;
   onNewWorktreeSession?: () => void;
   onToggleDiff?: () => void;
+  onToggleBrowser?: () => void;
+  onOpenSettingsSection?: (section: string) => void;
+  onOpenUsage?: () => void;
   onExportSession?: () => void;
   onOpenSettings?: () => void;
   onOpenSkills?: () => void;
@@ -82,6 +85,9 @@ export function SessionSearch({
   onOpenFolder,
   onNewWorktreeSession,
   onToggleDiff,
+  onToggleBrowser,
+  onOpenSettingsSection,
+  onOpenUsage,
   onExportSession,
   onOpenSettings,
   onOpenSkills,
@@ -107,7 +113,7 @@ export function SessionSearch({
     <AnimatePresence>
     {open && <Dialog.Portal forceMount>
       <Dialog.Overlay asChild forceMount>
-        <m.div className="fixed inset-0 z-50 bg-black/28 backdrop-blur-[2px] dark:bg-black/55"
+        <m.div data-slot="dialog-overlay" className="fixed inset-0 z-50 bg-black/20 dark:bg-black/50"
           initial={false} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: exitTransition }} transition={surfaceTransition} />
       </Dialog.Overlay>
       <Dialog.Content asChild forceMount aria-describedby="session-search-description"
@@ -130,6 +136,9 @@ export function SessionSearch({
           onOpenFolder={() => runAfterClose(onOpenFolder)}
           onNewWorktreeSession={onNewWorktreeSession ? () => runAfterClose(onNewWorktreeSession) : undefined}
           onToggleDiff={onToggleDiff ? () => runAfterClose(onToggleDiff) : undefined}
+          onToggleBrowser={onToggleBrowser ? () => runAfterClose(onToggleBrowser) : undefined}
+          onOpenSettingsSection={onOpenSettingsSection ? section => runAfterClose(() => onOpenSettingsSection(section)) : undefined}
+          onOpenUsage={onOpenUsage ? () => runAfterClose(onOpenUsage) : undefined}
           onExportSession={onExportSession ? () => runAfterClose(onExportSession) : undefined}
           onOpenSettings={onOpenSettings ? () => runAfterClose(onOpenSettings) : undefined}
           onOpenSkills={onOpenSkills ? () => runAfterClose(onOpenSkills) : undefined}
@@ -175,6 +184,9 @@ function SearchContent({
   onOpenFolder,
   onNewWorktreeSession,
   onToggleDiff,
+  onToggleBrowser,
+  onOpenSettingsSection,
+  onOpenUsage,
   onExportSession,
   onOpenSettings,
   onOpenSkills,
@@ -191,6 +203,9 @@ function SearchContent({
   onOpenFolder: () => void;
   onNewWorktreeSession?: () => void;
   onToggleDiff?: () => void;
+  onToggleBrowser?: () => void;
+  onOpenSettingsSection?: (section: string) => void;
+  onOpenUsage?: () => void;
   onExportSession?: () => void;
   onOpenSettings?: () => void;
   onOpenSkills?: () => void;
@@ -241,6 +256,13 @@ function SearchContent({
       keywords: t("sessions:paletteKeywords.toggleDiff"),
       onSelect: onToggleDiff,
     }] : []),
+    ...(onToggleBrowser ? [{
+      id: "toggle-browser",
+      label: t("sessions:paletteToggleBrowser"),
+      icon: Globe,
+      keywords: t("sessions:paletteKeywords.toggleBrowser"),
+      onSelect: onToggleBrowser,
+    }] : []),
     ...(onExportSession ? [{
       id: "export-session",
       label: t("sessions:paletteExportSession"),
@@ -265,6 +287,29 @@ function SearchContent({
       modKey: ",",
       keywords: t("sessions:paletteKeywords.openSettings"),
       onSelect: onOpenSettings,
+    }] : []),
+    ...(onOpenSettingsSection ? [
+      {
+        id: "open-settings-providers",
+        label: t("sessions:paletteOpenProviders"),
+        icon: Cpu,
+        keywords: t("sessions:paletteKeywords.openProviders"),
+        onSelect: () => onOpenSettingsSection("providers"),
+      },
+      {
+        id: "open-settings-mcp",
+        label: t("sessions:paletteOpenMcp"),
+        icon: Plug,
+        keywords: t("sessions:paletteKeywords.openMcp"),
+        onSelect: () => onOpenSettingsSection("mcp"),
+      },
+    ] : []),
+    ...(onOpenUsage ? [{
+      id: "open-usage",
+      label: t("sessions:paletteOpenUsage"),
+      icon: BarChart3,
+      keywords: t("sessions:paletteKeywords.openUsage"),
+      onSelect: onOpenUsage,
     }] : []),
     ...(onOpenSkills ? [{
       id: "open-skills",

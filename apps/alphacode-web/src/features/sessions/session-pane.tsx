@@ -5,6 +5,7 @@ import { PromptInput } from "@/components/ai-elements/prompt-input";
 import type { MarkdownEditorApi, MarkdownEditorCursorContext } from "@/components/ai-elements/markdown-editor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { sessionErrorMessage, worktreeErrorMessage } from "./api";
 import { SessionApproval } from "./session-approval";
 import { SessionPlanBar } from "./session-plan";
@@ -19,14 +20,13 @@ import {
 } from "./file-mention-palette";
 import type { WorkspaceFileEntry, WorkspaceFileScope } from "./file-mention-api";
 import type { SessionWorkspace } from "./use-session-workspace";
-import { presentNotice } from "@/i18n/presentation";
+
 import { cn } from "@/lib/utils";
 import { ProjectPicker } from "./project-picker";
 const SessionContent = lazy(() => import("./session-content").then(module => ({ default: module.SessionContent })));
 
 function HistoryColumn({ className, ...props }: ComponentProps<"div">) {
-  // Reserve the same native scrollbar gutter as the message viewport.
-  return <div className="shrink-0 overflow-y-hidden scrollbar-gutter-stable">
+  return <div className="shrink-0 overflow-y-hidden">
     <div className={cn("mx-auto w-full max-w-[744px] px-3 sm:px-8", className)} {...props} />
   </div>;
 }
@@ -295,13 +295,16 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
             <Button variant="outline" size="sm" disabled={workspace.history.isFetching} onClick={() => void workspace.history.refetch()}>{t("sessions:retryHistory")}</Button>
           </div>
         </HistoryColumn>}
-        {workspace.history.data?.state.error && <HistoryColumn role="status" className="py-2 text-xs leading-[1.5] text-status-danger">{presentNotice(t, workspace.history.data.state.notice, workspace.history.data.state.error)}</HistoryColumn>}
+
         {workspace.history.isPending ? <HistoryLoading /> : selectedSession?.historyLoaded && (
-          <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity}
-            canMutateHistory={workspace.canChangePermission}
-            onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex }) : undefined}
-            onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}
-            onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
+          <ErrorBoundary variant="page" scope="session-content" resetKeys={[selectedSessionId]}>
+            <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity}
+              error={view?.state.error} notice={view?.state.notice}
+              canMutateHistory={workspace.canChangePermission}
+              onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex }) : undefined}
+              onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}
+              onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
+          </ErrorBoundary>
         )}
       </div>
       <HistoryColumn className="pt-2 pb-4">{composer}</HistoryColumn>

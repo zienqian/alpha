@@ -56,7 +56,7 @@ describe("session outline domain", () => {
     expect(entries[0]).toMatchObject({
       id: "u1",
       bookmarkKey: "srv-u1",
-      memberIds: ["u1", "a1-pre", "t1", "a1-final"],
+      memberIds: ["u1", "process:a1-pre", "a1-final"],
       index: 1,
       title: "检查登录状态",
       preview: "已完成检查 未发现异常，token 刷新逻辑正常。",
@@ -176,5 +176,20 @@ describe("SessionOutline component", () => {
 
     fireEvent.keyDown(secondBar, { key: "Escape" });
     expect(document.querySelector('[data-slot="session-outline-popover"]')).toBeNull();
+  });
+
+  it("hides SessionOutline on single-turn conversations to avoid a stray lone bar", () => {
+    const singleTurnSession: Session = {
+      id: "single-turn",
+      title: "单轮测试",
+      description: "",
+      local: true,
+      messages: [
+        { id: "u1", sourceId: "turn-1", role: "user", content: "你好" },
+        { id: "a1", role: "assistant", content: "你好！有什么可以帮你？" },
+      ],
+    };
+    render(<SessionContent session={singleTurnSession} />, { wrapper: TooltipProvider });
+    expect(screen.queryByRole("navigation", { name: "对话大纲" })).toBeNull();
   });
 });

@@ -105,7 +105,7 @@ export function buildSessionOutline(
     }
 
     const current = groups.at(-1);
-    if (item.type === "tools") {
+    if (item.type === "process" || item.type === "preview") {
       if (current) current.memberIds.push(item.id);
       continue;
     }

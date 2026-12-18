@@ -68,6 +68,78 @@ export function presentNotice(t: Translate, notice?: Notice, fallback = "") {
     default: return t("errors:generic", { code: notice.code });
   }
 }
+
+export interface TurnErrorPresentation {
+  title: string;
+  description: string;
+}
+
+export function presentTurnError(t: Translate, notice?: Notice, fallback = ""): TurnErrorPresentation {
+  const code = notice?.code;
+  const detail = notice?.params?.detail ? String(notice.params.detail).trim() : "";
+  switch (code) {
+    case "MODEL_FAILED":
+    case "REQUEST_FAILED":
+    case "RESPONSE_FAILED":
+    case "MODEL_PROTOCOL":
+    case "MODEL_OUTPUT_TOO_LARGE":
+    case "MODEL_TOOL_BATCH_TOO_LARGE":
+      return {
+        title: t("errors:turn.modelTitle"),
+        description: detail || t("errors:turn.modelDescription"),
+      };
+    case "CONTEXT_LIMIT":
+    case "CONTEXT_LENGTH_EXCEEDED":
+      return {
+        title: t("errors:turn.contextTitle"),
+        description: detail || t("errors:turn.contextDescription"),
+      };
+    case "BUDGET_EXCEEDED":
+      return {
+        title: t("errors:turn.budgetTitle"),
+        description: t("errors:budgetExceeded"),
+      };
+    case "PROVIDER_NOT_FOUND":
+    case "MODEL_NOT_FOUND":
+    case "SECRET_MISSING":
+    case "CONFIG_INVALID":
+      return {
+        title: t("errors:turn.configTitle"),
+        description: detail || t("errors:turn.configDescription", { code }),
+      };
+    case "TOOL_INPUT_INVALID":
+      return {
+        title: t("errors:turn.toolInputTitle"),
+        description: presentNotice(t, notice, fallback),
+      };
+    case "SESSION_UNSAVED":
+      return {
+        title: t("errors:turn.unsavedTitle"),
+        description: t("errors:unsaved"),
+      };
+    case "EXECUTION_UNCONFIRMED":
+      return {
+        title: t("errors:turn.blockedTitle"),
+        description: t("errors:blocked"),
+      };
+    case "PERMISSION_SAVE_FAILED":
+      return {
+        title: t("errors:turn.permissionTitle"),
+        description: presentNotice(t, notice, fallback),
+      };
+    case "SERVER_DISCONNECTED":
+    case "SERVER_UNAVAILABLE":
+      return {
+        title: t("errors:turn.disconnectedTitle"),
+        description: t("errors:disconnected"),
+      };
+    default:
+      return {
+        title: t("errors:turn.defaultTitle"),
+        description: detail || presentNotice(t, notice, fallback),
+      };
+  }
+}
 interface DisplayTool {
   name: string; description: string; descriptionSource?: string; target?: string; path?: string; command?: string;
   output?: string; summaryCode?: string; outputLines?: readonly string[]; omittedLines?: number;
@@ -77,6 +149,8 @@ const descriptions = {
   run_command: "tools:description.command", read_file: "tools:description.read", edit_file: "tools:description.edit",
   create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list",
   readSkill: "tools:description.skill", update_plan: "tools:description.plan", delegate_task: "tools:description.subagent",
+  task_output: "tools:description.taskOutput", task_stop: "tools:description.taskStop",
+  render_html: "tools:description.renderHtml", preview_html: "tools:description.previewHtml",
 } as const;
 export function presentToolDescription(t: Translate, tool: DisplayTool) {
   if (tool.descriptionSource !== "fallback") return tool.description || tool.name;

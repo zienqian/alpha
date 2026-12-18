@@ -8,8 +8,6 @@ import {
   FlaskConical,
   LoaderCircle,
   Plus,
-  RefreshCw,
-  Shield,
   ShieldAlert,
   ShieldBan,
   ShieldCheck,
@@ -64,28 +62,24 @@ type SimModeChoice = "ask" | "auto" | "full" | "plan";
 const BUCKETS: readonly {
   id: PermissionRuleBucket;
   labelKey: "settings:governance.bucketDeny" | "settings:governance.bucketAsk" | "settings:governance.bucketAllow";
-  hintKey: "settings:governance.bucketDenyHint" | "settings:governance.bucketAskHint" | "settings:governance.bucketAllowHint";
   Icon: typeof ShieldBan;
   badgeClass: string;
 }[] = [
   {
     id: "deny",
     labelKey: "settings:governance.bucketDeny",
-    hintKey: "settings:governance.bucketDenyHint",
     Icon: ShieldBan,
     badgeClass: "border-status-danger-border bg-status-danger-bg text-status-danger",
   },
   {
     id: "ask",
     labelKey: "settings:governance.bucketAsk",
-    hintKey: "settings:governance.bucketAskHint",
     Icon: ShieldAlert,
     badgeClass: "border-status-warning-border bg-status-warning-bg text-status-warning",
   },
   {
     id: "allow",
     labelKey: "settings:governance.bucketAllow",
-    hintKey: "settings:governance.bucketAllowHint",
     Icon: ShieldCheck,
     badgeClass: "border-status-success-border bg-status-success-bg text-status-success",
   },
@@ -99,22 +93,20 @@ function isSimMode(value: string): value is SimModeChoice {
   return value === "ask" || value === "auto" || value === "full" || value === "plan";
 }
 
-export function PermissionsSettingsSection() {
+export function PermissionsSettingsSection({ projectId }: { projectId?: string } = {}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const headingId = useId();
   const bucketSelectId = useId();
   const patternInputId = useId();
-  const patternHintId = useId();
   const patternErrorId = useId();
-  const projectSelectId = useId();
   const simToolId = useId();
   const simTargetId = useId();
   const simModeId = useId();
   const simPanelId = useId();
   const patternInputRef = useRef<HTMLInputElement>(null);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>(undefined);
+  const isProjectScope = Boolean(projectId);
   const [bucket, setBucket] = useState<PermissionRuleBucket>("deny");
   const [pattern, setPattern] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -130,13 +122,12 @@ export function PermissionsSettingsSection() {
   const [simResult, setSimResult] = useState<PermissionSimulationResult | null>(null);
 
   const query = useQuery({
-    queryKey: permissionsSettingsQueryKey(selectedProjectId),
-    queryFn: ({ signal }) => getPermissionsSettings(signal, selectedProjectId),
+    queryKey: permissionsSettingsQueryKey(projectId),
+    queryFn: ({ signal }) => getPermissionsSettings(signal, projectId),
     retry: false,
   });
 
   const data = query.data;
-  const activeProjectId = selectedProjectId ?? data?.projectId;
 
   function bucketLabel(value: PermissionRuleBucket): string {
     if (value === "deny") return t("settings:governance.bucketDeny");
@@ -172,9 +163,9 @@ export function PermissionsSettingsSection() {
       const response = await addPermissionRule({
         bucket: targetBucket,
         rule: trimmed,
-        projectId: activeProjectId,
+        ...(projectId ? { projectId } : { scope: "global" }),
       });
-      client.setQueryData(permissionsSettingsQueryKey(selectedProjectId), response);
+      client.setQueryData(permissionsSettingsQueryKey(projectId), response);
       if (key === "form") setPattern("");
       setAnnouncement(
         response.changed
@@ -209,9 +200,9 @@ export function PermissionsSettingsSection() {
       const response = await removePermissionRule({
         bucket: targetBucket,
         rule,
-        projectId: activeProjectId,
+        ...(projectId ? { projectId } : { scope: "global" }),
       });
-      client.setQueryData(permissionsSettingsQueryKey(selectedProjectId), response);
+      client.setQueryData(permissionsSettingsQueryKey(projectId), response);
       setAnnouncement(
         t("settings:governance.announcedRuleRemoved", {
           bucket: bucketLabel(targetBucket),
@@ -236,7 +227,7 @@ export function PermissionsSettingsSection() {
         target: simTarget.trim() || undefined,
         mode: simMode === "plan" ? "ask" : simMode,
         interactionMode: simMode === "plan" ? "plan" : "default",
-        projectId: activeProjectId,
+        ...(projectId ? { projectId } : { scope: "global" }),
       });
       setSimResult(result);
     } catch {
@@ -247,63 +238,250 @@ export function PermissionsSettingsSection() {
   }
 
   const userRules = data?.user ?? { allow: [], ask: [], deny: [] };
+  const project = data?.project;
+  const projectRules = project && project.exists && project.trusted
+    ? (["deny", "ask", "allow"] as const).flatMap(targetBucket =>
+        project.rules[targetBucket].map(rule => ({ targetBucket, rule })),
+      )
+    : [];
+  const projectDiagnostics = data?.diagnostics.filter(diag =>
+    !data.configPath || diag.path !== data.configPath,
+  ) ?? [];
 
-  return (
-    <section aria-labelledby={headingId} className="mt-8">
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
+  const simulatorBlock = (
+    <div className="p-4 sm:p-5">
+      <button
+        type="button"
+        aria-expanded={simulatorOpen}
+        aria-controls={simPanelId}
+        onClick={() => setSimulatorOpen(open => !open)}
+        className="flex w-full items-center justify-between gap-2 rounded-lg py-0.5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+          <FlaskConical className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span>{t("settings:governance.simulatorToggle")}</span>
+        </span>
+        {simulatorOpen
+          ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      </button>
+
+      {simulatorOpen && (
+        <div id={simPanelId} className="mt-3 space-y-3">
+          <form onSubmit={handleSimulate} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
+            <div className="sm:col-span-3">
+              <label htmlFor={simToolId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
+                {t("settings:governance.simToolLabel")}
+              </label>
+              <Select value={simTool} onValueChange={setSimTool}>
+                <SelectTrigger id={simToolId} size="sm" className="h-9 w-full rounded-lg font-mono text-xs sm:h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SIMULATOR_TOOLS.map(tool => (
+                    <SelectItem key={tool} value={tool} className="font-mono text-xs">
+                      {tool}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="sm:col-span-4">
+              <label htmlFor={simTargetId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
+                {t("settings:governance.simTargetLabel")}
+              </label>
+              <Input
+                id={simTargetId}
+                type="text"
+                value={simTarget}
+                onChange={event => setSimTarget(event.target.value)}
+                placeholder={
+                  simTool === "run_command"
+                    ? t("settings:governance.simTargetCommandPlaceholder")
+                    : t("settings:governance.simTargetPathPlaceholder")
+                }
+                className="h-9 rounded-lg font-mono text-base sm:h-8 md:text-xs"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor={simModeId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
+                {t("settings:governance.simModeLabel")}
+              </label>
+              <Select
+                value={simMode}
+                onValueChange={value => {
+                  if (isSimMode(value)) setSimMode(value);
+                }}
+              >
+                <SelectTrigger id={simModeId} size="sm" className="h-9 w-full rounded-lg text-xs sm:h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ask">{t("settings:governance.simModeAsk")}</SelectItem>
+                  <SelectItem value="auto">{t("settings:governance.simModeAuto")}</SelectItem>
+                  <SelectItem value="full">{t("settings:governance.simModeFull")}</SelectItem>
+                  <SelectItem value="plan">{t("settings:governance.simModePlan")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <Button type="submit" size="sm" variant="secondary" disabled={simRunning} className="h-9 w-full rounded-lg sm:h-8">
+                {simRunning && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
+                {simRunning ? t("settings:governance.simTesting") : t("settings:governance.simRunButton")}
+              </Button>
+            </div>
+          </form>
+
+          {simError && (
+            <p role="alert" className="text-xs text-status-danger">{simError}</p>
+          )}
+
+          {simResult && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 dark:bg-muted/20"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
+                    simResult.decision === "deny"
+                      ? "border-status-danger-border bg-status-danger-bg text-status-danger"
+                      : simResult.decision === "ask"
+                        ? "border-status-warning-border bg-status-warning-bg text-status-warning"
+                        : "border-status-success-border bg-status-success-bg text-status-success",
+                  )}
+                >
+                  {simResult.decision === "deny"
+                    ? <ShieldBan className="size-3.5" aria-hidden="true" />
+                    : simResult.decision === "ask"
+                      ? <ShieldAlert className="size-3.5" aria-hidden="true" />
+                      : <ShieldCheck className="size-3.5" aria-hidden="true" />}
+                  <span>
+                    {simResult.decision === "deny"
+                      ? t("settings:governance.simVerdictDeny")
+                      : simResult.decision === "ask"
+                        ? t("settings:governance.simVerdictAsk")
+                        : t("settings:governance.simVerdictAllow")}
+                  </span>
+                </span>
+
+                <span className="text-xs text-muted-foreground">
+                  {simResult.source === "plan"
+                    ? t("settings:governance.simSourcePlan")
+                    : simResult.source === "mode"
+                      ? t("settings:governance.simSourceMode", { mode: simResult.mode })
+                      : t("settings:governance.simSourceMatched", {
+                          origin: originLabel(simResult.ruleOrigin),
+                          source: bucketLabel(simResult.source),
+                        })}
+                </span>
+
+                {simResult.matchedRule && (
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-foreground">
+                    {simResult.matchedRule}
+                  </code>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  if (isProjectScope) {
+    return (
+      <section aria-labelledby={headingId} className="min-w-0">
         <h2
           id={headingId}
-          className="text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase"
+          className="mb-2.5 text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground"
         >
-          {t("settings:governance.sectionTitle")}
+          {t("settings:governance.projectSectionTitle")}
         </h2>
-        {data && data.projects.length > 1 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor={projectSelectId} className="text-[0.6875rem] text-muted-foreground">
-              {t("settings:governance.projectScopeLabel")}
-            </label>
-            <Select value={activeProjectId ?? ""} onValueChange={value => setSelectedProjectId(value || undefined)}>
-              <SelectTrigger id={projectSelectId} size="sm" className="h-7 w-44 rounded-lg text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {data.projects.map(project => (
-                  <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
+
+        <p role="status" className="sr-only">{announcement}</p>
+
+        <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
+          {query.isError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+              <p role="alert" className="text-xs text-status-danger">
+                {t("settings:governance.loadFailed")}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+                {t("settings:governance.retry")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              {project && (
+                <div className="space-y-3 p-4 sm:p-5">
+                  {project.exists && !project.trusted && (
+                    <p className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs text-status-warning">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t("settings:governance.projectUntrustedHint")}</span>
+                    </p>
+                  )}
+
+                  {projectRules.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {projectRules.map(({ targetBucket, rule }) => (
+                        <span
+                          key={`${targetBucket}:${rule}`}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[0.6875rem] text-foreground"
+                        >
+                          <span className="text-muted-foreground">{bucketLabel(targetBucket)}:</span>
+                          <span>{rule}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : !project.exists || project.trusted ? (
+                    <p className="py-1 text-center text-xs text-muted-foreground">{t("settings:governance.emptyBucket")}</p>
+                  ) : null}
+
+                  {projectDiagnostics.length > 0 && (
+                    <ul className="space-y-1">
+                      {projectDiagnostics.map((diag, idx) => (
+                        <li
+                          key={`${diag.code}-${idx}`}
+                          className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg/70 px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground"
+                        >
+                          <AlertTriangle className="mt-0.5 size-3 shrink-0 text-status-warning" aria-hidden="true" />
+                          <span className="min-w-0 break-words">
+                            <code className="font-mono text-foreground">{diag.code}</code>
+                            {diag.detail ? ` — ${diag.detail}` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {simulatorBlock}
+            </>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-labelledby={headingId} className="min-w-0">
+      <h2
+        id={headingId}
+        className="mb-2.5 text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground"
+      >
+        {t("settings:governance.sectionTitle")}
+      </h2>
 
       {/* Persistent polite live region for screen-reader announcements (better-accessibility). */}
       <p role="status" className="sr-only">{announcement}</p>
 
-      <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
-        {/* Header summary */}
-        <div className="p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card"
-            >
-              <Shield className="size-4" />
-            </span>
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-[0.8125rem] leading-[1.4] font-medium text-foreground">
-                {t("settings:governance.sectionTitle")}
-              </p>
-              <p className="text-xs leading-[1.5] text-muted-foreground">
-                {t("settings:governance.sectionSubtitle")}
-              </p>
-              {data?.configPath && (
-                <p className="truncate font-mono text-[0.6875rem] text-muted-foreground/85" title={data.configPath}>
-                  {t("settings:governance.configFileLabel")}: {data.configPath}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
+      <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
 
         {query.isError ? (
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
@@ -311,7 +489,6 @@ export function PermissionsSettingsSection() {
               {t("settings:governance.loadFailed")}
             </p>
             <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
-              <RefreshCw className="size-3.5" aria-hidden="true" />
               {t("settings:governance.retry")}
             </Button>
           </div>
@@ -359,7 +536,7 @@ export function PermissionsSettingsSection() {
                       }}
                       placeholder={t("settings:governance.rulePatternPlaceholder")}
                       aria-invalid={formError ? "true" : undefined}
-                      aria-describedby={formError ? `${patternHintId} ${patternErrorId}` : patternHintId}
+                      aria-describedby={formError ? patternErrorId : undefined}
                       className="h-9 rounded-lg font-mono text-base sm:h-8 md:text-xs"
                     />
                   </div>
@@ -379,9 +556,6 @@ export function PermissionsSettingsSection() {
                   </Button>
                 </div>
 
-                <p id={patternHintId} className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
-                  {t("settings:governance.ruleSyntaxHint")}
-                </p>
                 {formError && (
                   <p id={patternErrorId} role="alert" className="text-xs text-status-danger">
                     {formError}
@@ -418,9 +592,6 @@ export function PermissionsSettingsSection() {
                             ? <Check className="size-3 text-status-success" aria-hidden="true" />
                             : <Plus className="size-3 text-muted-foreground" aria-hidden="true" />}
                         <span>{t(preset.labelKey)}</span>
-                        <span className="text-[0.6875rem] text-muted-foreground">
-                          ({added ? t("settings:governance.presetAdded") : bucketLabel(preset.bucket)})
-                        </span>
                       </button>
                     );
                   })}
@@ -430,7 +601,7 @@ export function PermissionsSettingsSection() {
 
             {/* Active global rules grouped by precedence bucket */}
             <div className="grid grid-cols-1 divide-y divide-separator md:grid-cols-3 md:divide-x md:divide-y-0">
-              {BUCKETS.map(({ id, labelKey, hintKey, Icon, badgeClass }) => {
+              {BUCKETS.map(({ id, labelKey, Icon, badgeClass }) => {
                 const rules = userRules[id];
                 return (
                   <div key={id} className="flex min-w-0 flex-col gap-2.5 p-4">
@@ -443,11 +614,8 @@ export function PermissionsSettingsSection() {
                         {rules.length}
                       </span>
                     </div>
-                    <p className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
-                      {t(hintKey)}
-                    </p>
                     {rules.length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-border/80 px-2.5 py-2 text-[0.6875rem] text-muted-foreground/80">
+                      <p className="py-1 text-xs text-muted-foreground/70">
                         {t("settings:governance.emptyBucket")}
                       </p>
                     ) : (
@@ -486,227 +654,8 @@ export function PermissionsSettingsSection() {
               })}
             </div>
 
-            {/* Project-level permission rules & diagnostics */}
-            {data?.project && (
-              <div className="space-y-2.5 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-foreground">
-                      {t("settings:governance.projectRulesTitle")} · {data.project.name}
-                    </p>
-                    <p className="truncate font-mono text-[0.6875rem] text-muted-foreground" title={data.project.path}>
-                      {data.project.path}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem] font-medium",
-                      data.project.trusted
-                        ? "border-status-success-border bg-status-success-bg text-status-success"
-                        : "border-status-warning-border bg-status-warning-bg text-status-warning",
-                    )}
-                  >
-                    {data.project.trusted
-                      ? <ShieldCheck className="size-3" aria-hidden="true" />
-                      : <ShieldAlert className="size-3" aria-hidden="true" />}
-                    <span>
-                      {data.project.trusted
-                        ? t("settings:governance.projectTrusted")
-                        : t("settings:governance.projectUntrusted")}
-                    </span>
-                  </span>
-                </div>
-
-                {!data.project.exists ? (
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings:governance.projectRulesNone")}
-                  </p>
-                ) : !data.project.trusted ? (
-                  <p className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs text-status-warning">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t("settings:governance.projectUntrustedHint")}</span>
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {(["deny", "ask", "allow"] as const).flatMap(targetBucket =>
-                      data.project!.rules[targetBucket].map(rule => (
-                        <span
-                          key={`${targetBucket}:${rule}`}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[0.6875rem] text-foreground"
-                        >
-                          <span className="text-muted-foreground">{bucketLabel(targetBucket)}:</span>
-                          <span>{rule}</span>
-                        </span>
-                      )),
-                    )}
-                  </div>
-                )}
-
-                {data.diagnostics.length > 0 && (
-                  <ul className="space-y-1">
-                    {data.diagnostics.map((diag, idx) => (
-                      <li
-                        key={`${diag.code}-${idx}`}
-                        className="flex items-start gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg/70 px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground"
-                      >
-                        <AlertTriangle className="mt-0.5 size-3 shrink-0 text-status-warning" aria-hidden="true" />
-                        <span className="min-w-0 break-words">
-                          <code className="font-mono text-foreground">{diag.code}</code>
-                          {diag.detail ? ` — ${diag.detail}` : ""}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
             {/* Collapsible Policy Simulator */}
-            <div className="p-4 sm:p-5">
-              <button
-                type="button"
-                aria-expanded={simulatorOpen}
-                aria-controls={simPanelId}
-                onClick={() => setSimulatorOpen(open => !open)}
-                className="flex w-full items-center justify-between gap-2 rounded-lg py-0.5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
-                  <FlaskConical className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span>{t("settings:governance.simulatorToggle")}</span>
-                </span>
-                {simulatorOpen
-                  ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-              </button>
-
-              {simulatorOpen && (
-                <div id={simPanelId} className="mt-3 space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings:governance.simulatorDescription")}
-                  </p>
-                  <form onSubmit={handleSimulate} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
-                    <div className="sm:col-span-3">
-                      <label htmlFor={simToolId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
-                        {t("settings:governance.simToolLabel")}
-                      </label>
-                      <Select value={simTool} onValueChange={setSimTool}>
-                        <SelectTrigger id={simToolId} size="sm" className="h-9 w-full rounded-lg font-mono text-xs sm:h-8">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {SIMULATOR_TOOLS.map(tool => (
-                            <SelectItem key={tool} value={tool} className="font-mono text-xs">
-                              {tool}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="sm:col-span-4">
-                      <label htmlFor={simTargetId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
-                        {t("settings:governance.simTargetLabel")}
-                      </label>
-                      <Input
-                        id={simTargetId}
-                        type="text"
-                        value={simTarget}
-                        onChange={event => setSimTarget(event.target.value)}
-                        placeholder={
-                          simTool === "run_command"
-                            ? t("settings:governance.simTargetCommandPlaceholder")
-                            : t("settings:governance.simTargetPathPlaceholder")
-                        }
-                        className="h-9 rounded-lg font-mono text-base sm:h-8 md:text-xs"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-3">
-                      <label htmlFor={simModeId} className="mb-1 block text-[0.6875rem] text-muted-foreground">
-                        {t("settings:governance.simModeLabel")}
-                      </label>
-                      <Select
-                        value={simMode}
-                        onValueChange={value => {
-                          if (isSimMode(value)) setSimMode(value);
-                        }}
-                      >
-                        <SelectTrigger id={simModeId} size="sm" className="h-9 w-full rounded-lg text-xs sm:h-8">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="ask">{t("settings:governance.simModeAsk")}</SelectItem>
-                          <SelectItem value="auto">{t("settings:governance.simModeAuto")}</SelectItem>
-                          <SelectItem value="full">{t("settings:governance.simModeFull")}</SelectItem>
-                          <SelectItem value="plan">{t("settings:governance.simModePlan")}</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <Button type="submit" size="sm" variant="secondary" disabled={simRunning} className="h-9 w-full rounded-lg sm:h-8">
-                        {simRunning && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
-                        {simRunning ? t("settings:governance.simTesting") : t("settings:governance.simRunButton")}
-                      </Button>
-                    </div>
-                  </form>
-
-                  {simError && (
-                    <p role="alert" className="text-xs text-status-danger">{simError}</p>
-                  )}
-
-                  {simResult && (
-                    <div
-                      role="status"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 dark:bg-muted/20"
-                    >
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-                            simResult.decision === "deny"
-                              ? "border-status-danger-border bg-status-danger-bg text-status-danger"
-                              : simResult.decision === "ask"
-                                ? "border-status-warning-border bg-status-warning-bg text-status-warning"
-                                : "border-status-success-border bg-status-success-bg text-status-success",
-                          )}
-                        >
-                          {simResult.decision === "deny"
-                            ? <ShieldBan className="size-3.5" aria-hidden="true" />
-                            : simResult.decision === "ask"
-                              ? <ShieldAlert className="size-3.5" aria-hidden="true" />
-                              : <ShieldCheck className="size-3.5" aria-hidden="true" />}
-                          <span>
-                            {simResult.decision === "deny"
-                              ? t("settings:governance.simVerdictDeny")
-                              : simResult.decision === "ask"
-                                ? t("settings:governance.simVerdictAsk")
-                                : t("settings:governance.simVerdictAllow")}
-                          </span>
-                        </span>
-
-                        <span className="text-xs text-muted-foreground">
-                          {simResult.source === "plan"
-                            ? t("settings:governance.simSourcePlan")
-                            : simResult.source === "mode"
-                              ? t("settings:governance.simSourceMode", { mode: simResult.mode })
-                              : t("settings:governance.simSourceMatched", {
-                                  origin: originLabel(simResult.ruleOrigin),
-                                  source: bucketLabel(simResult.source),
-                                })}
-                        </span>
-
-                        {simResult.matchedRule && (
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-foreground">
-                            {simResult.matchedRule}
-                          </code>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            {simulatorBlock}
           </>
         )}
       </div>

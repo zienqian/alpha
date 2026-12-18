@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import type { GenerateInput, LanguageModel, Message as ProviderMessage, StreamEvent, ToolContentPart, UserContentPart } from "@alpha/provider";
-import { parseAttachmentInput } from "../input";
+import { orderAttachmentsByInlineRefs, parseAttachmentInput, replaceInlineAttachmentRefs } from "../input";
 import { detectImageMagic, isLikelyUtf8Text, isVisionImage, type UploadStore } from "../uploads";
 
 const maxInlineTextBytes = 32 * 1024;
@@ -207,22 +207,50 @@ export async function hydrateModelInput(
       continue;
     }
 
+    const orderedAttachments = orderAttachmentsByInlineRefs(envelope.attachments, envelope.text);
+    const loadedEntries = await Promise.all(orderedAttachments.map(async item => {
+      const stored = options.uploads ? await options.uploads.readBytes(options.scopeId, item.id) : undefined;
+      const vision = stored
+        ? isVisionImage(stored.upload.mediaType, stored.bytes)
+        : /^image\/(?:png|jpeg|gif|webp)$/i.test(item.mediaType.split(";")[0]?.trim() ?? "");
+      return { item, stored, vision };
+    }));
+
+    const imageNumberById = new Map<string, number>();
+    const attachmentNameById = new Map<string, string>();
+    let imageCounter = 0;
+    for (const entry of loadedEntries) {
+      attachmentNameById.set(entry.item.id, entry.stored?.upload.name ?? entry.item.name);
+      if (entry.vision) {
+        imageCounter += 1;
+        imageNumberById.set(entry.item.id, imageCounter);
+      }
+    }
+
+    const resolvedText = replaceInlineAttachmentRefs(envelope.text, (id, alt) => {
+      const name = attachmentNameById.get(id) ?? (alt.trim() || "image");
+      const imageNumber = imageNumberById.get(id);
+      if (imageNumber !== undefined) return `[Image #${imageNumber}: ${name}]`;
+      if (attachmentNameById.has(id)) return `[File: ${name}]`;
+      return undefined;
+    });
+
     const lines: string[] = [];
-    if (envelope.text.trim()) {
-      lines.push(envelope.text);
+    if (resolvedText.trim()) {
+      lines.push(resolvedText);
     }
     lines.push("[Attached Files]");
     const imageParts: UserContentPart[] = [];
     let inlineTextBudget = maxTotalInlineTextBytes;
 
-    for (const item of envelope.attachments) {
-      const stored = options.uploads ? await options.uploads.readBytes(options.scopeId, item.id) : undefined;
+    for (const { item, stored, vision } of loadedEntries) {
+      const imageNumber = imageNumberById.get(item.id);
+      const imagePrefix = imageNumber !== undefined ? `[Image #${imageNumber}] ` : "";
       if (!stored) {
-        lines.push(`- ${item.name} (${item.mediaType}, ${formatBytes(item.size)}) — file unavailable on disk.`);
+        lines.push(`- ${imagePrefix}${item.name} (${item.mediaType}, ${formatBytes(item.size)}) — file unavailable on disk.`);
         continue;
       }
       const { upload, bytes } = stored;
-      const vision = isVisionImage(upload.mediaType, bytes);
       if (vision && includeImages && remainingImages > 0 && bytes.byteLength <= maxInlineImageBytes) {
         remainingImages--;
         hasImages = true;
@@ -231,7 +259,7 @@ export async function hydrateModelInput(
           mediaType: upload.mediaType,
           data: Buffer.from(bytes).toString("base64"),
         });
-        lines.push(`- ${upload.name} (${upload.mediaType}, ${formatBytes(upload.size)}, local path: ${upload.path}) — image attached inline below.`);
+        lines.push(`- ${imagePrefix}${upload.name} (${upload.mediaType}, ${formatBytes(upload.size)}, local path: ${upload.path}) — image ${imageNumber !== undefined ? `#${imageNumber} ` : ""}attached inline below.`);
         continue;
       }
       if (vision) {
@@ -240,7 +268,7 @@ export async function hydrateModelInput(
           : bytes.byteLength > maxInlineImageBytes
             ? "image exceeds inline size limit; inspect via local path"
             : "image omitted due to per-request image limit; inspect via local path";
-        lines.push(`- ${upload.name} (${upload.mediaType}, ${formatBytes(upload.size)}, local path: ${upload.path}) — ${reason}.`);
+        lines.push(`- ${imagePrefix}${upload.name} (${upload.mediaType}, ${formatBytes(upload.size)}, local path: ${upload.path}) — ${reason}.`);
         continue;
       }
 

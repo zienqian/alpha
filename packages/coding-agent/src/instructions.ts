@@ -1,6 +1,6 @@
 import type { Tool } from '@alpha/adk/core';
 import type { CodingContext } from './contracts';
-import { codingTools, createFileTool, delegateTaskTool, editFileTool, listFilesTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool, updatePlanTool } from './tools/index';
+import { codingTools, createFileTool, delegateTaskTool, editFileTool, listFilesTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool, taskOutputTool, taskStopTool, updatePlanTool } from './tools/index';
 
 const workflow = `You are a coding agent. Complete the user's requested work within the available tools and host policy.
 
@@ -25,7 +25,7 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
   const sections = [workflow];
   const hasFiles = [readFileTool, listFilesTool, searchTool, editFileTool, createFileTool].some(tool => tools.includes(tool));
   const hasCommands = tools.includes(runCommandTool);
-  if ([...codingTools, readSkillTool, updatePlanTool, delegateTaskTool].some(tool => tools.includes(tool))) {
+  if ([...codingTools, readSkillTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool].some(tool => tools.includes(tool))) {
     sections.push('Built-in coding tools return JSON: check ok, code, and data or detail before using a result. For truncated results or RESULT_TOO_LARGE, narrow the query or requested range; do not infer that omitted content is absent. Custom tools follow their own result contracts.');
   }
   if (tools.includes(updatePlanTool)) {
@@ -70,10 +70,21 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
   if (hasCommands) {
     if (context.shell) {
       sections.push('Use run_command with the configured shell syntax and correct cwd; quote paths and arguments for that shell. Commands run in separate processes: do not rely on a previous cd or environment assignment persisting. Supply a brief English description of the command purpose. Inspect exitCode, stdout, stderr, truncated, and outputIncomplete; a successful tool invocation alone does not mean the command passed.');
+      if (tools.includes(searchTool) || tools.includes(readFileTool)) {
+        sections.push('Do NOT use run_command for codebase search or file reading (never run find, grep, rg, Get-ChildItem -Recurse, Select-String, cat, head, or tail) when dedicated search or read_file tools are available; built-in search uses ripgrep, respects .gitignore, and avoids scanning node_modules.');
+      }
       if (context.shell.family === 'powershell') sections.push('For PowerShell commands that invoke a native program, propagate its failure explicitly (for a single native command, exit $LASTEXITCODE); do not let later successful commands hide an earlier failure.');
-      sections.push(context.commandTimeoutMs === null
-        ? 'Commands have no execution deadline; timeoutMs arguments are ignored.'
-        : `The command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower it, not raise it.`);
+      if (context.commandTimeoutMs === null) {
+        sections.push('Commands have no execution deadline; timeoutMs arguments are ignored.');
+      } else {
+        const maxTimeoutMs = context.commandMaxTimeoutMs ?? Math.max(context.commandTimeoutMs, 600_000);
+        sections.push(context.backgroundCommands
+          ? `The foreground command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms. Commands exceeding the foreground deadline are automatically moved to the background rather than killed; set runInBackground: true to launch long-running commands (such as dev servers or long builds) in the background immediately.`
+          : `The command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms.`);
+      }
+      if (tools.includes(taskOutputTool) || tools.includes(taskStopTool)) {
+        sections.push('Use task_output to check status/output or wait for background commands (omit taskId to list active tasks), and use task_stop to terminate any background command that is stuck, unintended, or no longer needed.');
+      }
     } else sections.push('run_command is unavailable because no shell is configured. Use available file tools and report checks that could not be executed.');
   }
   if (tools.some(tool => tool.info.name.startsWith('mcp__'))) {

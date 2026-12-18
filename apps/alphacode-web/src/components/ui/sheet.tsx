@@ -47,7 +47,7 @@ function SheetOverlay({
       asChild forceMount
       data-slot="sheet-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px] dark:bg-black/55",
+        "fixed inset-0 z-50 bg-black/25 dark:bg-black/55",
         className
       )}
       {...props}

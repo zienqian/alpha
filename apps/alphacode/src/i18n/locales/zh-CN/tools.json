@@ -19,6 +19,8 @@
     "skill": "读取技能：{{target}}",
     "plan": "更新任务计划",
     "subagent": "委派子代理：{{target}}",
+    "taskOutput": "查看后台任务：{{target}}",
+    "taskStop": "停止后台任务：{{target}}",
     "other": "调用工具：{{target}}"
   },
   "result": {
@@ -31,6 +33,8 @@
   "reportedFailure": "工具报告执行失败",
   "verb": {
     "run_command": "已执行",
+    "task_output": "已查看",
+    "task_stop": "已停止",
     "read_file": "已读取",
     "edit_file": "已编辑",
     "create_file": "已创建",

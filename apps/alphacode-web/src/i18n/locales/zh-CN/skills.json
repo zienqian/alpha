@@ -56,6 +56,7 @@
     "toggleSkill": "启用或禁用 {{name}}",
     "openDetails": "查看 {{name}} 详情",
     "copyCommand": "复制命令",
+    "useInChat": "在对话中使用",
     "copyPath": "复制路径",
     "command": "斜杠命令",
     "invocation": "调用方式",

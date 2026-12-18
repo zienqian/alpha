@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,14 +19,15 @@ import {
   MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import type { Session } from "@/features/sessions/types";
-import { presentNote, presentLocalResult } from "@/i18n/presentation";
-import { ToolActivity } from "@/features/sessions/tool-message";
+import { presentLocalResult, presentNote, presentTurnError, type Notice } from "@/i18n/presentation";
+import { formatProcessTimestamp, TurnProcess } from "@/features/sessions/tool-message";
 import { buildSessionHistory, type HistoryItem } from "@/features/sessions/domain/history";
 import { buildSessionOutline } from "@/features/sessions/domain/outline";
 import { SessionOutline } from "@/features/sessions/session-outline";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
 import type { CheckpointPreview, ModelActivity, RewindMode, RewindSessionResult, SessionCheckpointsSummary } from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
+import { InlineHtmlPreview } from "@/components/inline-html-preview";
 
 function getHistoryItemSpacing(
   current: HistoryItem,
@@ -40,25 +41,31 @@ function getHistoryItemSpacing(
     if (prevIsUser) return prevHasFooter ? "mt-1" : "mt-2.5";
     return prevHasFooter ? "mt-3" : "mt-5";
   }
-  if (prevIsUser) return prevHasFooter ? "mt-1" : "mt-3";
-  if (current.type === "tools" && previous.type === "tools") return "mt-1";
-  if (current.type === "tools" || previous.type === "tools") return "mt-1.5";
+  if (prevIsUser) return prevHasFooter ? "mt-2" : "mt-4";
+  if (current.type === "preview" && previous.type === "preview") return "mt-3";
+  if (current.type === "preview") return "mt-2.5";
+  if (previous.type === "preview") return "mt-3";
+  if (current.type === "process" && previous.type === "process") return "mt-1";
+  if (previous.type === "process") return "mt-3";
+  if (current.type === "process") return "mt-1.5";
   return prevHasFooter ? "mt-1.5" : "mt-2";
 }
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chat
-export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, canMutateHistory = false, onForkAtMessage, onLoadRewindPreview, onRewindAtMessage }: {
+export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, error, notice, canMutateHistory = false, onForkAtMessage, onLoadRewindPreview, onRewindAtMessage }: {
   session: Session;
   busy?: boolean;
   phase?: string;
   connected?: boolean;
   modelActivity?: ModelActivity;
+  error?: string;
+  notice?: Notice;
   canMutateHistory?: boolean;
   onForkAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
   onLoadRewindPreview?: (messageId: string, turnIndex: number, signal: AbortSignal) => Promise<SessionCheckpointsSummary | undefined>;
   onRewindAtMessage?: (messageId: string, turnIndex: number, mode?: RewindMode) => Promise<RewindSessionResult | void | undefined>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [rewindTarget, setRewindTarget] = useState<{ messageId: string; turnIndex: number } | null>(null);
   const [rewindMode, setRewindMode] = useState<RewindMode>("conversation");
@@ -67,7 +74,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
-  const { items, finalReplyIds, last, streamingReply, showProgress, empty } = useMemo(
+  const { items, finalReplyIds, last, lastTurnProcessId, streamingReply, showProgress, empty } = useMemo(
     () => buildSessionHistory(session.messages, busy, phase, connected),
     [session.messages, busy, phase, connected],
   );
@@ -117,7 +124,22 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   const hasFileCheckpoints = affectedFiles.length > 0;
   const externallyModifiedCount = rewindPreview?.externallyModifiedCount ?? 0;
 
-  if (empty) {
+  const turnError = !busy && (error || notice) ? presentTurnError(t, notice, error) : undefined;
+  let errorCompletedAt: number | undefined;
+  for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+    const msg = session.messages[i];
+    const ts = msg?.turnCompletedAt ?? msg?.completion?.completedAt;
+    if (ts !== undefined) {
+      errorCompletedAt = ts;
+      break;
+    }
+    if (msg?.role === "user") break;
+  }
+  const errorTime = turnError && errorCompletedAt !== undefined
+    ? formatProcessTimestamp(errorCompletedAt, i18n.language)
+    : undefined;
+
+  if (empty && !turnError) {
     return (
       <Empty role="status">
         <EmptyHeader>
@@ -255,13 +277,26 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
 
               return (
                 <MessageScrollerItem key={item.id} messageId={item.id} role="listitem" className={spacingClass}>
-                  <article aria-label={item.type === "tools" ? t("tools:activity") : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
-                    {item.type === "tools" ? <ToolActivity messages={item.messages} active={busy && connected && phase !== "stopping" && item === last} /> : <>
-                      <LocalFileLinks sessionId={session.id} replyId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}><ChatMessage role={item.message.role} content={item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content} attachments={item.message.attachments} streaming={busy && item.message.streaming}
-                        actions={messageActions}
-                        showCopy={item.message.role === "user" || finalReplyIds.has(item.id)} /></LocalFileLinks>
-                      {item.message.note && <p className="mt-1.5 text-xs leading-[1.45] text-muted-foreground">{presentNote(t, item.message)}</p>}
-                    </>}
+                  <article aria-label={item.type === "process" ? t("tools:activity") : item.type === "preview" ? item.preview.title : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
+                    {item.type === "process" ? (
+                      <TurnProcess sessionId={session.id} messages={item.messages} durationMs={item.durationMs} completedAt={item.completedAt} active={busy && connected && phase !== "stopping" && item.id === lastTurnProcessId} />
+                    ) : item.type === "preview" ? (
+                      <InlineHtmlPreview
+                        sessionId={session.id}
+                        artifactRef={item.preview.artifactRef}
+                        title={item.preview.title}
+                        initialHeight={item.preview.height}
+                      />
+                    ) : (
+                      <>
+                        <LocalFileLinks sessionId={session.id} replyId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}><ChatMessage role={item.message.role} content={item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content} attachments={item.message.attachments} streaming={busy && item.message.streaming}
+                          actions={messageActions}
+                          showCopy={item.message.role === "user" || finalReplyIds.has(item.id)} /></LocalFileLinks>
+                        {item.message.note && !(turnError && item === last && item.message.noteCode === "INCOMPLETE_PREVIEW") && (
+                          <p className="mt-1.5 text-xs leading-[1.45] text-muted-foreground">{presentNote(t, item.message)}</p>
+                        )}
+                      </>
+                    )}
                   </article>
                 </MessageScrollerItem>
               );
@@ -270,6 +305,40 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
             {showProgress && <MessageScrollerItem key="reply-progress" messageId={`${session.id}-progress`} role="listitem" className={items.length === 0 ? undefined : lastHasFooter ? "mt-1" : "mt-1.5"}>
               <ReplyProgress hasContent={streamingReply} phase={phase} connected={connected} activity={modelActivity} />
             </MessageScrollerItem>}
+            {turnError && (
+              <MessageScrollerItem
+                key="turn-error"
+                messageId={`${session.id}-error`}
+                role="listitem"
+                className={items.length === 0 ? undefined : last?.type === "process" ? "mt-3" : lastHasFooter ? "mt-2" : "mt-3.5"}
+              >
+                <div
+                  role="alert"
+                  data-slot="turn-error"
+                  className="group/turn-error flex items-start justify-between gap-3 py-0.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 text-[0.875rem] leading-[1.45] font-medium text-status-danger">
+                      <AlertCircle className="size-4 shrink-0 stroke-[1.75]" aria-hidden="true" />
+                      <span>{turnError.title}</span>
+                    </div>
+                    {turnError.description && (
+                      <p className="ps-6 text-[0.8125rem] leading-[1.55] text-muted-foreground">
+                        {turnError.description}
+                      </p>
+                    )}
+                  </div>
+                  {errorTime && errorCompletedAt !== undefined && (
+                    <time
+                      dateTime={new Date(errorCompletedAt).toISOString()}
+                      className="mt-0.5 shrink-0 text-xs leading-[1.4] text-muted-foreground/75 tabular-nums opacity-0 transition-opacity duration-150 ease-out group-hover/turn-error:opacity-100 group-focus-within/turn-error:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                      {errorTime}
+                    </time>
+                  )}
+                </div>
+              </MessageScrollerItem>
+            )}
             {mutateError && !rewindTarget && (
               <div role="alert" className="mt-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger">
                 {mutateError}
@@ -361,7 +430,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
                 </span>
               )}
             </div>
-            <ul className="max-h-40 space-y-1.5 overflow-y-auto overscroll-contain pr-1" aria-label={t("sessions:rewind.filesListLabel")}>
+            <ul className="max-h-40 space-y-1.5 overflow-y-auto overscroll-contain" aria-label={t("sessions:rewind.filesListLabel")}>
               {affectedFiles.map(file => (
                 <li key={file.path} className="flex items-center justify-between gap-2 text-xs">
                   <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground" title={file.path}>

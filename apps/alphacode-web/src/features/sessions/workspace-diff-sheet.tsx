@@ -160,11 +160,16 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
                 aria-expanded={summaryOpen}
                 aria-label={t("sessions:git.openSummary")}
                 className={cn(
-                  "text-muted-foreground hover:text-foreground",
-                  summaryOpen && "bg-accent text-foreground",
+                  "relative text-muted-foreground hover:text-foreground",
+                  summaryOpen && "bg-background text-foreground shadow-2xs",
                 )}
               >
                 <GitCompareArrows className="size-icon" aria-hidden="true" />
+                {snapshot && snapshot.files.length > 0 && (
+                  <span className="absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-1 font-mono text-[9px] font-semibold leading-none text-background tabular-nums">
+                    {snapshot.files.length > 99 ? "99+" : snapshot.files.length}
+                  </span>
+                )}
               </Button>
             </PopoverTrigger>
           </TooltipTrigger>
@@ -328,6 +333,7 @@ function CollapsibleFileDiffCard({
   onConfirmDiscard,
   onCancelDiscard,
   onAskAboutFile,
+  onAskAboutHunk,
   onCopyPath,
   cardRef,
 }: {
@@ -345,6 +351,7 @@ function CollapsibleFileDiffCard({
   onConfirmDiscard: () => void;
   onCancelDiscard: () => void;
   onAskAboutFile: () => void;
+  onAskAboutHunk?: (hunkHeader: string) => void;
   onCopyPath: () => void;
   cardRef?: (node: HTMLElement | null) => void;
 }) {
@@ -539,9 +546,20 @@ function CollapsibleFileDiffCard({
                   line.kind === "hunk" ? (
                     <div
                       key={index}
-                      className={cn("flex items-baseline whitespace-pre px-3 py-1 text-[11px]", diffRowClass(line.kind))}
+                      className={cn("group/hunk flex items-center justify-between gap-2 whitespace-pre px-3 py-1 text-[11px]", diffRowClass(line.kind))}
                     >
-                      <span className="truncate">{line.raw}</span>
+                      <span className="min-w-0 truncate">{line.raw}</span>
+                      {onAskAboutHunk && (
+                        <button
+                          type="button"
+                          onClick={() => onAskAboutHunk(line.raw.trim())}
+                          aria-label={t("sessions:git.askAboutHunk")}
+                          title={t("sessions:git.askAboutHunk")}
+                          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] group-hover/hunk:opacity-100 hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                        >
+                          <MessageSquarePlus className="size-3" aria-hidden="true" />
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div key={index} className={cn("flex items-stretch", diffRowClass(line.kind))}>
@@ -640,22 +658,34 @@ export function WorkspaceDiffSidebar({
     [files, filterTab, filterQuery],
   );
 
-  // When a file is explicitly chosen from the Changes summary popover, ensure it is visible, expanded, and scrolled into view.
+  const resolvedSelectedPath = useMemo(() => {
+    if (!selectedPath) return null;
+    const normalized = selectedPath.replace(/\\/g, "/");
+    const exact = files.find(file => file.path.replace(/\\/g, "/") === normalized);
+    if (exact) return exact.path;
+    const suffix = files.find(file => {
+      const candidate = file.path.replace(/\\/g, "/");
+      return normalized.endsWith(`/${candidate}`) || candidate.endsWith(`/${normalized}`);
+    });
+    return suffix?.path ?? selectedPath;
+  }, [files, selectedPath]);
+
+  // When a file is explicitly chosen from ToolActivity or the Changes summary popover, ensure it is visible, expanded, and scrolled into view.
   useEffect(() => {
-    if (!open || !selectedPath) return;
+    if (!open || !resolvedSelectedPath) return;
     setFilterTab("all");
     setFilterQuery("");
     setCollapsedPaths(previous => {
-      if (!previous.has(selectedPath)) return previous;
+      if (!previous.has(resolvedSelectedPath)) return previous;
       const next = new Set(previous);
-      next.delete(selectedPath);
+      next.delete(resolvedSelectedPath);
       return next;
     });
-    const node = cardRefs.current.get(selectedPath);
+    const node = cardRefs.current.get(resolvedSelectedPath);
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
-  }, [open, selectedPath, files.length]);
+  }, [open, resolvedSelectedPath, files.length]);
 
   const toggleCard = (filePath: string) => {
     const willExpand = collapsedPaths.has(filePath);
@@ -720,6 +750,25 @@ export function WorkspaceDiffSidebar({
         [targetSessionId]: {
           ...current,
           text: nextText,
+        },
+      };
+    });
+    shared.setFocusTarget(previous => ({ sessionId: targetSessionId, count: previous.count + 1 }));
+  };
+
+  const handleAskAboutHunk = (filePath: string, hunkHeader: string) => {
+    const targetSessionId = shared.selectedSessionId;
+    if (!targetSessionId) return;
+    const compactHunk = hunkHeader.replace(/^@@\s*|\s*@@.*$/g, "").trim();
+    const snippet = compactHunk ? `\`${filePath}\` (${compactHunk}) ` : `\`${filePath}\` `;
+    shared.draftStore.set(previous => {
+      const current = previous[targetSessionId] ?? emptyDraft;
+      const trimmed = current.text.trim();
+      return {
+        ...previous,
+        [targetSessionId]: {
+          ...current,
+          text: trimmed ? `${current.text.trimEnd()}\n${snippet}` : snippet,
         },
       };
     });
@@ -960,7 +1009,7 @@ export function WorkspaceDiffSidebar({
                   key={file.path}
                   file={file}
                   expanded={expanded}
-                  highlighted={selectedPath === file.path}
+                  highlighted={resolvedSelectedPath === file.path}
                   busy={busyPath === file.path}
                   confirmingDiscard={confirmDiscardPath === file.path}
                   copied={copiedPath === file.path}
@@ -972,6 +1021,7 @@ export function WorkspaceDiffSidebar({
                   onConfirmDiscard={() => void runFileAction(file.path, "discard")}
                   onCancelDiscard={() => setConfirmDiscardPath(null)}
                   onAskAboutFile={() => handleAskAboutFile(file.path)}
+                  onAskAboutHunk={hunk => handleAskAboutHunk(file.path, hunk)}
                   onCopyPath={() => void handleCopyPath(file.path)}
                   cardRef={node => {
                     if (node) cardRefs.current.set(file.path, node);

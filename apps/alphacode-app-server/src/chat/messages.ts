@@ -89,12 +89,13 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
       if (outcome === "steered") return { ...state, messages: state.messages
         .filter(message => message.id !== event.id || message.text.length > 0)
         .map(message => message.id === event.id ? { ...message, streaming: false, note: "Redirected by new instructions", noteCode: "RESPONSE_STEERED" } : message) };
+      if (outcome === "failed" || outcome === "cancelled") return { ...state, messages: state.messages
+        .filter(message => message.id !== event.id || message.text.trim().length > 0)
+        .map(message => message.id === event.id ? { ...message, streaming: false, note: "Incomplete preview", noteCode: "INCOMPLETE_PREVIEW" } : message) };
       return { ...state, messages: change(event.id, () => ({
         streaming: false,
-        noteCode: outcome === "failed" || outcome === "cancelled" ? "INCOMPLETE_PREVIEW"
-          : outcome === "completed" || outcome === "tool_calls" ? undefined : outcome,
-        note: outcome === "failed" || outcome === "cancelled" ? "Incomplete preview"
-          : outcome === "completed" || outcome === "tool_calls" ? undefined : statusLabels[outcome],
+        noteCode: outcome === "completed" || outcome === "tool_calls" ? undefined : outcome,
+        note: outcome === "completed" || outcome === "tool_calls" ? undefined : statusLabels[outcome],
       })) };
     }
     case "tool.start": {

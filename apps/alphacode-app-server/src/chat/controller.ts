@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { errorCode } from "../errors";
-import { publicAttachments } from "../input";
+import { orderAttachmentsByInlineRefs, publicAttachments } from "../input";
 import type { Approvals } from "./approval";
 import type { Chat, ChatMessage, ChatRunStatus, ChatRuntime, ChatState } from "./contracts";
 import { applyApproval, applyChatEvent, settlePendingTools, statusLabels } from "./messages";
@@ -44,7 +44,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async send(input, requestId, attachments) {
       const text = input.trimStart().startsWith("/") ? input : input.trim();
-      const visibleAttachments = publicAttachments(attachments);
+      const visibleAttachments = publicAttachments(attachments ? orderAttachmentsByInlineRefs(attachments, text) : undefined);
       if ((!text.trim() && !visibleAttachments?.length) || state.busy || !state.canSend || state.closing) return;
       const started = performance.now();
       let outcome: ChatRunStatus = "failed";
@@ -73,9 +73,12 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         const { unsaved, blocked } = runtime;
         const messages = settlePendingTools(state.messages).map(message => message.streaming ? { ...message, streaming: false } : message);
         const last = messages.at(-1);
-        if (last && !local) messages[messages.length - 1] = { ...last, completion: completion ?? {
-          durationMs: Math.max(0, Math.round(performance.now() - started)), completedAt: Date.now(), status: outcome,
-        } };
+        if (last && !local) {
+          const settledCompletion = completion ?? {
+            durationMs: Math.max(0, Math.round(performance.now() - started)), completedAt: Date.now(), status: outcome,
+          };
+          messages[messages.length - 1] = { ...last, turnDurationMs: settledCompletion.durationMs, turnCompletedAt: settledCompletion.completedAt, completion: settledCompletion };
+        }
         update({
           messages,
           busy: false, phase: "idle", activeRunStartedAt: undefined, modelActivity: undefined, canSend: !unsaved && !blocked && !state.closing,

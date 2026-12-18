@@ -372,4 +372,45 @@ describe("live conversation", () => {
     await waitFor(() => expect(sends()).toHaveLength(1));
     expect(await screen.findByRole("link", { name: "打开附件 large.txt" })).toBeTruthy();
   });
+
+  it("inserts multiple pasted images inline in order, rewrites uploaded ref IDs on send, and clears the draft", async () => {
+    const app = await open();
+    const pngA = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1])], "image.png", { type: "image/png" });
+    const pngB = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 2, 3])], "image.png", { type: "image/png" });
+
+    replaceDraft(input(), "请对比");
+    fireEvent.paste(input(), { clipboardData: { files: [pngA], items: [], getData: () => "" } });
+    fireEvent.paste(input(), { clipboardData: { files: [pngB], items: [], getData: () => "" } });
+
+    await waitFor(() => {
+      const inlineDraftChips = Array.from(input().querySelectorAll('[data-attachment-ref]'));
+      expect(inlineDraftChips).toHaveLength(2);
+      expect(inlineDraftChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+
+    const sentBody = JSON.parse(String(sends()[0]?.[1].body)) as { input: string; attachmentIds?: string[] };
+    expect(sentBody.attachmentIds).toHaveLength(2);
+    const [firstId, secondId] = sentBody.attachmentIds ?? [];
+    expect(firstId).toBeTruthy();
+    expect(secondId).toBeTruthy();
+    expect(sentBody.input).toContain(`![image.png](attachment:${firstId})`);
+    expect(sentBody.input).toContain(`![image.png](attachment:${secondId})`);
+    expect(sentBody.input.indexOf(`attachment:${firstId}`)).toBeLessThan(sentBody.input.indexOf(`attachment:${secondId}`));
+
+    // Draft clears cleanly after send even though draft IDs were rewritten to uploaded server IDs.
+    await waitFor(() => {
+      expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(0);
+      expect(app.container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(0);
+    });
+
+    // Sent message renders inline image pills in exact order.
+    await waitFor(() => {
+      const sentPills = Array.from(app.container.querySelectorAll('[data-slot="inline-message-attachment"]'));
+      expect(sentPills.map(el => el.getAttribute("data-attachment-ref"))).toEqual([firstId, secondId]);
+      expect(sentPills.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    });
+  });
 });

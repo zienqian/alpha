@@ -78,7 +78,7 @@ describe("internationalization", () => {
     const connections = api.fetch.mock.calls.filter(([url]) => url.endsWith("/events")).length;
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await chooseSelect(await screen.findByRole("combobox", { name: "语言" }), "English");
-    fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message draft" }).textContent).toBe("未发送 <draft>"));
     expect(screen.getByText("echo hello")).toBeTruthy();
     expect(view.requestId).toBe("running-request"); expect(view.approvalId).toBe("pending-approval");

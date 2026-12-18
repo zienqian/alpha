@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { MotionProvider } from "@/components/motion-provider";
 import { LanguageProvider } from "@/i18n/provider";
@@ -219,8 +219,9 @@ describe("AlfiPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     expect(await screen.findByText("第三条也马上发")).toBeTruthy();
 
-    // Open Connectors dialog, validate blank secret is rejected before POST, then configure GitHub.
-    fireEvent.click(screen.getByRole("button", { name: "连接器" }));
+    // Open Connectors dialog via the top-right Alfi config popover, validate blank secret, then configure GitHub.
+    fireEvent.click(screen.getByRole("button", { name: "Alfi 配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: /连接器/ }));
     expect(await screen.findByText("GitHub")).toBeTruthy();
     const configureButtons = screen.getAllByRole("button", { name: "配置" });
     const firstConfigure = configureButtons[0];
@@ -285,8 +286,9 @@ describe("AlfiPage", () => {
     expect(await screen.findByText("已经处理好了。")).toBeTruthy();
     expect(screen.queryByRole("status", { name: "Alfi 正在回复" })).toBeNull();
 
-    // Open Connectors -> Add MCP Server -> Cancel cleanly closes the inline form.
-    fireEvent.click(screen.getByRole("button", { name: "连接器" }));
+    // Open Connectors via Alfi config popover -> Add MCP Server -> Cancel cleanly closes the inline form.
+    fireEvent.click(screen.getByRole("button", { name: "Alfi 配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: /连接器/ }));
     fireEvent.click(await screen.findByRole("button", { name: "添加 MCP 服务" }));
     expect(screen.getByLabelText("MCP 服务地址（HTTP）")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
@@ -361,8 +363,9 @@ describe("AlfiPage", () => {
     renderAlfi();
     expect(await screen.findByText(/嗨，我是 Alfi/)).toBeTruthy();
 
-    // Open Automations dialog from composer clock button.
-    fireEvent.click(screen.getByRole("button", { name: "定时巡检" }));
+    // Open Automations dialog from the top-right Alfi config popover.
+    fireEvent.click(screen.getByRole("button", { name: "Alfi 配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: /定时巡检/ }));
     expect(await screen.findByText("还没有定时巡检")).toBeTruthy();
 
     // Click primary empty-state CTA to open form.
@@ -422,5 +425,77 @@ describe("AlfiPage", () => {
       );
     });
     expect(await screen.findByText("还没有定时巡检")).toBeTruthy();
+  });
+
+  it("keeps the composer clean and opens the floating Alfi overview card from the avatar and top-right controls", async () => {
+    const initial = makeState({
+      messages: [
+        { id: "m1", role: "assistant", text: "已生成截图 [01-聊天与成果.png](shots/01-聊天与成果.png) 和报告 [summary.md](summary.md)。" },
+      ],
+      activeTasks: [
+        {
+          id: "t1",
+          title: "整理前端构建日志",
+          kind: "coding",
+          status: "running",
+          workerSessionId: "w-1",
+          outputRef: "artifacts/build-log.md",
+        },
+      ],
+      connectors: [
+        {
+          id: "github",
+          type: "github",
+          name: "GitHub",
+          enabled: true,
+          config: {},
+          hasSecret: true,
+          status: "connected",
+        },
+      ],
+      schedules: [],
+    });
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/personal/alfi") {
+        return new Response(JSON.stringify(initial), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/alfi/events") {
+        return new Response(new ReadableStream(), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response("{}", { status: 404 });
+    }));
+
+    renderAlfi();
+    expect(await screen.findByText(/已生成截图/)).toBeTruthy();
+
+    // Bottom composer should contain only the Send button (no connectors, schedules, or phone buttons).
+    const input = screen.getByPlaceholderText("发送消息");
+    const form = input.closest("form");
+    if (!form) throw new Error("Expected composer form");
+    const composerButtons = within(form).getAllByRole("button");
+    expect(composerButtons).toHaveLength(1);
+    expect(composerButtons[0]?.getAttribute("aria-label")).toBe("发送消息");
+
+    // Top-right toolbar exposes More, Voice Call, Configure, and Panel toggle.
+    expect(screen.getByRole("button", { name: "更多操作" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "给 Alfi 打电话" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Alfi 配置" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "展开或收起 Alfi 面板" })).toBeTruthy();
+
+    // Clicking the centered Alfi avatar opens the floating overview card with status, activity, and outputs.
+    fireEvent.click(screen.getByRole("button", { name: "查看 Alfi 状态与配置" }));
+    const card = await screen.findByRole("complementary", { name: "Alfi 概览" });
+    expect(within(card).getByText("1 个已连接")).toBeTruthy();
+    expect(within(card).getByText("整理前端构建日志")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "build-log.md" })).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "01-聊天与成果.png" })).toBeTruthy();
+
+    // Pressing Escape dismisses the floating overview card.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Alfi 概览" })).toBeNull();
+    });
   });
 });

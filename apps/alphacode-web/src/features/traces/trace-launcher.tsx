@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { Activity } from "lucide-react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -43,22 +44,30 @@ export function TraceLauncher({
         <TooltipContent>{t("traces:open")}</TooltipContent>
       </Tooltip>
       {open && (
-        <Suspense
-          fallback={
-            <span role="status" className="sr-only">
-              {t("traces:loading")}
-            </span>
-          }
+        <ErrorBoundary
+          variant="panel"
+          scope="trace-dialog"
+          resetKeys={[open, sessionId, replyId]}
+          onReset={() => setOpen(false)}
+          className="fixed right-4 bottom-4 z-50 max-w-sm shadow-lg"
         >
-          <ReplyTraceDialog
-            sessionId={sessionId}
-            replyId={replyId}
-            onClose={() => {
-              setOpen(false);
-              requestAnimationFrame(() => trigger.current?.focus());
-            }}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <span role="status" className="sr-only">
+                {t("traces:loading")}
+              </span>
+            }
+          >
+            <ReplyTraceDialog
+              sessionId={sessionId}
+              replyId={replyId}
+              onClose={() => {
+                setOpen(false);
+                requestAnimationFrame(() => trigger.current?.focus());
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </>
   );

@@ -13,6 +13,7 @@ export type ArtifactInput = {
   readonly source?: { readonly runId: string; readonly assistantId: string; readonly callId: string } & (
     | { readonly channel: 'stdout' | 'stderr' }
     | { readonly channel: 'file'; readonly path: string; readonly revision: string }
+    | { readonly channel: 'preview'; readonly title?: string; readonly path?: string }
   );
 };
 export type Artifact = {
@@ -77,9 +78,13 @@ export async function prepareArtifact(scope: ContextScope, input: ArtifactInput)
   if (typeof mediaType !== 'string' || mediaType.length > 256 || (input.complete !== undefined && typeof input.complete !== 'boolean') ||
     (input.source && (typeof input.source.runId !== 'string' || input.source.runId.length > 1024 ||
       typeof input.source.assistantId !== 'string' || input.source.assistantId.length > 1024 ||
-      typeof input.source.callId !== 'string' || input.source.callId.length > 1024 || !['stdout', 'stderr', 'file'].includes(input.source.channel)))) throw contextError('ARTIFACT_INVALID');
+      typeof input.source.callId !== 'string' || input.source.callId.length > 1024 || !['stdout', 'stderr', 'file', 'preview'].includes(input.source.channel)))) throw contextError('ARTIFACT_INVALID');
   if (input.source?.channel === 'file' && (typeof input.source.path !== 'string' || !input.source.path || input.source.path.length > 8192 ||
     !/^[a-f0-9]{64}$/.test(input.source.revision))) throw contextError('ARTIFACT_INVALID');
+  if (input.source?.channel === 'preview' && (
+    (input.source.title !== undefined && (typeof input.source.title !== 'string' || input.source.title.length > 256)) ||
+    (input.source.path !== undefined && (typeof input.source.path !== 'string' || input.source.path.length > 8192))
+  )) throw contextError('ARTIFACT_INVALID');
   const id = crypto.randomUUID(), sha256 = await contentHash(input.content);
   return { id, reference: await createContextReference(scope, 'artifact', id, sha256), sha256, bytes, mediaType,
     complete: input.complete ?? true, createdAt: new Date().toISOString(), ...(input.source ? { source: { ...input.source } } : {}) };

@@ -14,6 +14,11 @@ export type DesktopCommand =
   | "open-schedules"
   | "keyboard-shortcuts";
 
+export type DesktopBackendStatus =
+  | { state: "starting" }
+  | { state: "ready" }
+  | { state: "error"; code?: string };
+
 declare global {
   interface Window {
     alphacodeDesktop?: {
@@ -24,6 +29,10 @@ declare global {
       onNotificationClick?: (listener: (sessionId: string) => void) => () => void;
       onCommand?: (listener: (command: DesktopCommand) => void) => () => void;
       setAppearance: (appearance: { color: string; symbolColor: string; theme?: ThemeMode }) => void;
+      getBackendStatus?: () => Promise<DesktopBackendStatus>;
+      onBackendStatus?: (listener: (status: DesktopBackendStatus) => void) => () => void;
+      retryBackend?: () => Promise<DesktopBackendStatus>;
+      quit?: () => void;
     };
   }
 }

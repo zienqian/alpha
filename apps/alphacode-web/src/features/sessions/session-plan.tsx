@@ -40,7 +40,7 @@ export function SessionPlanBar({ plan, busy = false }: {
   const summary = summarizeSessionPlan(items);
   const announcement = items.length === 0
     ? ""
-    : summary.activeItem
+    : busy && summary.activeItem
       ? t("sessions:taskPlan.announcementActive", { completed: summary.completed, total: summary.total, step: summary.activeItem.step })
       : t("sessions:taskPlan.announcement", { completed: summary.completed, total: summary.total });
 
@@ -48,8 +48,14 @@ export function SessionPlanBar({ plan, busy = false }: {
     return <p role="status" className="sr-only">{announcement}</p>;
   }
 
-  const expanded = userExpanded ?? summary.hasActiveSteps;
-  const headerPreview = summary.activeItem?.step ?? (summary.allCompleted ? t("sessions:taskPlan.allCompleted") : undefined);
+  const expanded = userExpanded ?? (busy && summary.hasActiveSteps);
+  const headerPreview = summary.activeItem
+    ? busy
+      ? summary.activeItem.step
+      : t("sessions:taskPlan.pausedPreview", { step: summary.activeItem.step })
+    : summary.allCompleted
+      ? t("sessions:taskPlan.allCompleted")
+      : undefined;
 
   return (
     <section
@@ -121,13 +127,18 @@ export function SessionPlanBar({ plan, busy = false }: {
           )}
           <ol className="space-y-1">
             {items.map(item => {
-              const statusLabel = t(`sessions:taskPlan.status.${item.status}`);
+              const isRunningStep = item.status === "in_progress" && busy;
+              const isPausedStep = item.status === "in_progress" && !busy;
+              const statusLabel = isPausedStep
+                ? t("sessions:taskPlan.status.paused")
+                : t(`sessions:taskPlan.status.${item.status}`);
               return (
                 <li
                   key={item.id}
                   className={cn(
                     "flex min-w-0 items-start gap-2 rounded-lg px-1.5 py-1 text-xs leading-5",
-                    item.status === "in_progress" && "bg-muted/50 font-medium text-foreground",
+                    isRunningStep && "bg-muted/50 font-medium text-foreground",
+                    isPausedStep && "text-foreground/90",
                     item.status === "completed" && "text-muted-foreground",
                     item.status === "cancelled" && "text-muted-foreground/80",
                     item.status === "pending" && "text-foreground/90",
@@ -143,7 +154,7 @@ export function SessionPlanBar({ plan, busy = false }: {
                       items={[
                         { key: "completed", node: <CheckCircle2 className="size-3.5 text-status-success" /> },
                         { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 text-primary motion-safe:animate-spin" /> },
-                        { key: "in_progress_idle", node: <CircleDot className="size-3.5 text-primary" /> },
+                        { key: "in_progress_idle", node: <CircleDot className="size-3.5 text-muted-foreground" /> },
                         { key: "cancelled", node: <CircleSlash className="size-3.5 text-muted-foreground/70" /> },
                         { key: "pending", node: <Circle className="size-3.5 text-muted-foreground/70" /> },
                       ]}
@@ -153,14 +164,19 @@ export function SessionPlanBar({ plan, busy = false }: {
                   <span
                     className={cn(
                       "min-w-0 flex-1 break-words motion-reduce:shimmer-none",
-                      item.status === "in_progress" && busy && "shimmer",
+                      isRunningStep && "shimmer",
                       (item.status === "completed" || item.status === "cancelled") && "line-through decoration-muted-foreground/50",
                     )}
                   >
                     {item.step}
                   </span>
-                  {item.status === "in_progress" && (
+                  {isRunningStep && (
                     <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[0.6875rem] font-normal">
+                      {statusLabel}
+                    </Badge>
+                  )}
+                  {isPausedStep && (
+                    <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[0.6875rem] font-normal">
                       {statusLabel}
                     </Badge>
                   )}

@@ -15,9 +15,12 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpRight,
   Camera,
   Check,
+  CornerDownLeft,
   ExternalLink,
+  Hand,
   Maximize2,
   MessageSquarePlus,
   Monitor,
@@ -42,6 +45,8 @@ import { sessionKeys } from "./application/session-cache";
 import type { SessionView } from "./api";
 import {
   detectSessionBrowserActivity,
+  detectSessionDevServerUrls,
+  isInteractiveBrowserCommand,
   runSessionBrowserAction,
   sendSessionBrowserInput,
   subscribeSessionBrowser,
@@ -52,6 +57,8 @@ import {
   type BrowserSessionStatus,
   type BrowserViewportFrame,
 } from "./browser-api";
+import { isRasterImage } from "@/components/ai-elements/attachment-list";
+import { formatAttachmentRef } from "@/lib/attachment-refs";
 import { emptyDraft, useSharedWorkspace } from "./workspace-state";
 
 type ViewportPreset = "fit" | "desktop" | "tablet" | "mobile";
@@ -227,6 +234,165 @@ function formatPinTargetLabel(el: BrowserInspectedElement): string {
   return `${selector} · "${compact}"`;
 }
 
+type BrowserAgentPhase = "running" | "working" | "idle" | "waiting";
+
+interface BrowserAgentStep {
+  readonly id: string;
+  readonly command: string;
+  readonly status: string;
+}
+
+/** Last few agent-browser commands from the transcript, newest first. */
+function collectRecentBrowserSteps(
+  messages: readonly SessionView["state"]["messages"][number][] | undefined,
+  limit = 3,
+): readonly BrowserAgentStep[] {
+  if (!messages?.length) return [];
+  const steps: BrowserAgentStep[] = [];
+  for (const message of messages) {
+    const tool = message.tool;
+    const command = tool?.command;
+    if (!tool || tool.name !== "run_command" || !command || !isInteractiveBrowserCommand(command)) continue;
+    steps.push({ id: message.id, command: command.trim(), status: tool.status });
+  }
+  return steps.slice(-limit).reverse();
+}
+
+/** Localized "3 分钟前" label; undefined when the timestamp is missing or just now. */
+function formatRelativeTime(iso: string | undefined, locale: string): string | undefined {
+  if (!iso) return undefined;
+  const timestamp = Date.parse(iso);
+  if (Number.isNaN(timestamp)) return undefined;
+  const seconds = Math.round((timestamp - Date.now()) / 1000);
+  if (Math.abs(seconds) < 45) return undefined;
+  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  for (const [unit, unitSeconds] of [["day", 86_400], ["hour", 3_600], ["minute", 60]] as const) {
+    if (Math.abs(seconds) >= unitSeconds) return formatter.format(Math.round(seconds / unitSeconds), unit);
+  }
+  return formatter.format(seconds, "second");
+}
+
+/** Ticks once a second while a browser command runs so the status bar shows live elapsed time. */
+function useAgentElapsedSeconds(command: string | undefined): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!command) {
+      setSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => {
+      setSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [command]);
+  return seconds;
+}
+
+/**
+ * Always-visible strip that answers "is the agent acting right now?".
+ * Running commands pulse in warning tone; an idle agent settles to success.
+ */
+function BrowserAgentStatusBar({
+  phase,
+  command,
+  meta,
+  onTakeover,
+  onResume,
+}: {
+  phase: BrowserAgentPhase;
+  command?: string;
+  meta?: string;
+  onTakeover?: () => void;
+  onResume?: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = phase === "running"
+    ? t("sessions:browser.agentRunning")
+    : phase === "working"
+      ? t("sessions:browser.agentWorking")
+      : phase === "idle"
+        ? t("sessions:browser.agentIdle")
+        : t("sessions:browser.agentWaiting");
+
+  return (
+    <div
+      aria-label={t("sessions:browser.agentStatusLabel")}
+      data-phase={phase}
+      className={cn(
+        "flex h-8 shrink-0 items-center gap-2 border-b px-2.5 transition-colors duration-150",
+        phase === "running" && "border-status-warning-border/70 bg-status-warning-bg/55",
+        phase === "working" && "border-status-warning-border/50 bg-status-warning-bg/35",
+        phase === "idle" && "border-status-success-border/60 bg-status-success-bg/40",
+        phase === "waiting" && "border-separator/80 bg-surface-sunken/85",
+      )}
+    >
+      <span aria-hidden="true" className="relative flex size-1.5 shrink-0 items-center justify-center">
+        {phase === "running" && (
+          <span className="absolute inline-flex size-full rounded-full bg-status-warning/60 motion-safe:animate-ping" />
+        )}
+        <span
+          className={cn(
+            "relative inline-flex size-1.5 rounded-full transition-colors",
+            phase === "running" && "bg-status-warning",
+            phase === "working" && "bg-status-warning/75 motion-safe:animate-pulse",
+            phase === "idle" && "bg-status-success",
+            phase === "waiting" && "bg-muted-foreground/45",
+          )}
+        />
+      </span>
+      <span
+        role="status"
+        className={cn(
+          "shrink-0 text-[11px] font-medium",
+          phase === "running" && "text-status-warning",
+          phase === "working" && "text-foreground",
+          phase === "idle" && "text-status-success",
+          phase === "waiting" && "text-muted-foreground",
+        )}
+      >
+        {label}
+      </span>
+      {command && (
+        <code
+          title={command}
+          className="min-w-0 flex-1 truncate rounded-md border border-border/60 bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85 dark:bg-card/80"
+        >
+          {command}
+        </code>
+      )}
+      <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        {meta && (
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+            {meta}
+          </span>
+        )}
+        {onTakeover && (
+          <button
+            type="button"
+            onClick={onTakeover}
+            className="inline-flex h-5.5 items-center gap-1 rounded-md border border-status-warning-border bg-background/90 px-2 text-[11px] font-medium text-status-warning transition-colors hover:bg-status-warning-bg focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            <Hand className="size-3" aria-hidden="true" />
+            <span>{t("sessions:browser.takeover")}</span>
+          </button>
+        )}
+        {!onTakeover && onResume && (
+          <button
+            type="button"
+            onClick={onResume}
+            className="inline-flex h-5.5 items-center gap-1 rounded-md bg-foreground px-2 text-[11px] font-medium text-background transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            <CornerDownLeft className="size-3" aria-hidden="true" />
+            <span>{t("sessions:browser.resumeAgent")}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Top-right session toolbar button for toggling the docked In-App Browser sidebar.
  * Displays a subtle live emerald dot whenever `agent-browser` is active in the session.
@@ -293,13 +459,23 @@ export function WorkspaceBrowserSidebar({
   onClose,
   sessionId,
   messages,
+  busy = false,
+  onCancelRun,
+  canCancelRun = false,
+  onResumeAgent,
+  canResumeAgent = false,
 }: {
   open: boolean;
   onClose: () => void;
   sessionId?: string;
   messages?: readonly SessionView["state"]["messages"][number][];
+  busy?: boolean;
+  onCancelRun?: () => void;
+  canCancelRun?: boolean;
+  onResumeAgent?: (prompt: string) => void;
+  canResumeAgent?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const shared = useSharedWorkspace();
   const [status, setStatus] = useState<BrowserSessionStatus | undefined>(undefined);
   const [frame, setFrame] = useState<BrowserViewportFrame | undefined>(undefined);
@@ -329,6 +505,24 @@ export function WorkspaceBrowserSidebar({
   const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const activity = useMemo(() => detectSessionBrowserActivity(messages), [messages]);
+  const detectedUrls = useMemo(() => detectSessionDevServerUrls(messages), [messages]);
+  const recentSteps = useMemo(() => collectRecentBrowserSteps(messages), [messages]);
+  const runningElapsed = useAgentElapsedSeconds(activity.runningCommand);
+  const agentPhase: BrowserAgentPhase = activity.runningCommand
+    ? "running"
+    : busy
+      ? "working"
+      : activity.hasActivity
+        ? "idle"
+        : "waiting";
+  const lastActionLabel = formatRelativeTime(status?.lastCommandAt, i18n.language);
+  const agentMeta = agentPhase === "running"
+    ? t("sessions:browser.agentElapsed", { seconds: runningElapsed })
+    : lastActionLabel
+      ? t("sessions:browser.lastAction", { when: lastActionLabel })
+      : activity.commandCount > 0
+        ? t("sessions:browser.stepsCount", { count: activity.commandCount })
+        : undefined;
   const isLive = status?.state === "live";
   const isConnecting = status?.state === "connecting" || status?.state === "reconnecting";
   const activePin = useMemo(() => pins.find(pin => pin.id === activePinId), [pins, activePinId]);
@@ -522,6 +716,26 @@ export function WorkspaceBrowserSidebar({
     }
   }, [consoleOpen, isLive, refreshConsole]);
 
+  // Gently poll console entries while the live browser panel is open so error counts surface even when the console drawer is closed.
+  useEffect(() => {
+    if (!open || !isLive || !sessionId) return;
+    const timer = window.setInterval(() => {
+      void runSessionBrowserAction(sessionId, { action: "console" })
+        .then(res => setConsoleEntries(res.consoleEntries ?? []))
+        .catch(() => undefined);
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [open, isLive, sessionId]);
+
+  const handleResumeAgent = useCallback(() => {
+    if (!onResumeAgent || !canResumeAgent) return;
+    const urlLabel = status?.url ? formatCompactUrl(status.url) : t("sessions:browser.title");
+    const prompt = status?.title
+      ? t("sessions:browser.resumePromptWithTitle", { title: status.title, url: urlLabel })
+      : t("sessions:browser.resumePrompt", { url: urlLabel });
+    onResumeAgent(prompt);
+  }, [onResumeAgent, canResumeAgent, status?.url, status?.title, t]);
+
   const navigateTo = useCallback((rawUrl: string) => {
     const trimmed = rawUrl.trim();
     if (!trimmed) return;
@@ -555,11 +769,16 @@ export function WorkspaceBrowserSidebar({
     if (!sessionId) return;
     shared.draftStore.set(previous => {
       const current = previous[sessionId] ?? emptyDraft;
-      const nextText = textToAppend
-        ? (current.text.trim() ? `${current.text.trimEnd()}\n\n${textToAppend}` : textToAppend)
+      const newAttachment = file ? { id: crypto.randomUUID(), file, status: "idle" as const } : undefined;
+      const imageRef = newAttachment && isRasterImage(newAttachment.file.type, newAttachment.file.name)
+        ? formatAttachmentRef(newAttachment.id, newAttachment.file.name)
+        : undefined;
+      const appendedBlock = [textToAppend, imageRef].filter(Boolean).join("\n\n");
+      const nextText = appendedBlock
+        ? (current.text.trim() ? `${current.text.trimEnd()}\n\n${appendedBlock}` : appendedBlock)
         : current.text;
-      const nextAttachments = file
-        ? [...current.attachments, { id: crypto.randomUUID(), file, status: "idle" as const }]
+      const nextAttachments = newAttachment
+        ? [...current.attachments, newAttachment]
         : current.attachments;
       return {
         ...previous,
@@ -855,14 +1074,14 @@ export function WorkspaceBrowserSidebar({
 
           {/* Compact rounded Codex URL bar */}
           <form onSubmit={handleAddressSubmit} className="min-w-0 flex-1">
-            <div className="flex h-7 min-w-0 items-center gap-2 rounded-lg bg-muted/55 px-2.5 transition-colors hover:bg-muted/80 focus-within:bg-background focus-within:ring-1 focus-within:ring-border">
+            <div className="flex h-7 min-w-0 items-center gap-2 rounded-lg border border-border/75 bg-surface-sunken/80 ps-2.5 pe-1.5 transition-colors hover:border-input hover:bg-muted/70 focus-within:border-ring/80 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20">
               <span
                 aria-hidden="true"
                 className={cn(
                   "size-1.5 shrink-0 rounded-full transition-colors",
                   isLive && "bg-status-success",
                   isConnecting && "motion-safe:animate-pulse bg-status-warning",
-                  !isLive && !isConnecting && "bg-muted-foreground/35",
+                  !isLive && !isConnecting && "bg-muted-foreground/40",
                 )}
               />
               <input
@@ -885,8 +1104,18 @@ export function WorkspaceBrowserSidebar({
                 onChange={event => setAddressDraft(event.target.value)}
                 placeholder={t("sessions:browser.urlPlaceholder")}
                 aria-label={t("sessions:browser.urlLabel")}
-                className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
+                className="h-full min-w-0 flex-1 bg-transparent font-mono text-[11.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/65 focus:outline-none"
               />
+              {editingAddress && addressDraft.trim().length > 0 && (
+                <button
+                  type="submit"
+                  aria-label={t("sessions:browser.urlLabel")}
+                  onMouseDown={event => event.preventDefault()}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground text-background transition-opacity hover:opacity-85"
+                >
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </form>
 
@@ -962,7 +1191,9 @@ export function WorkspaceBrowserSidebar({
                     >
                       <Terminal className="size-3.5" aria-hidden="true" />
                       {errorEntries.length > 0 && (
-                        <span className="absolute end-1 top-1 size-1.5 rounded-full bg-status-danger" />
+                        <span className="absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-status-danger px-1 font-mono text-[9px] font-semibold leading-none text-white tabular-nums">
+                          {errorEntries.length > 9 ? "9+" : errorEntries.length}
+                        </span>
                       )}
                     </Button>
                   </TooltipTrigger>
@@ -1011,11 +1242,12 @@ export function WorkspaceBrowserSidebar({
                       aria-pressed={preset === key}
                       onClick={() => selectPreset(key)}
                       className={cn(
-                        "flex flex-col items-center justify-center gap-0.5 rounded-md py-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground",
+                        "flex flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground",
                         preset === key && "bg-background text-foreground shadow-xs",
                       )}
                     >
                       <Icon className="size-3.5" aria-hidden="true" />
+                      <span className="max-w-full truncate leading-none">{label}</span>
                     </button>
                   ))}
                 </div>
@@ -1101,6 +1333,15 @@ export function WorkspaceBrowserSidebar({
           </div>
         )}
 
+        {/* Live agent status: always tells whether the agent is driving the browser */}
+        <BrowserAgentStatusBar
+          phase={agentPhase}
+          command={activity.runningCommand ?? activity.lastCommand}
+          meta={agentMeta}
+          onTakeover={busy && canCancelRun && onCancelRun ? onCancelRun : undefined}
+          onResume={!busy && isLive && canResumeAgent && onResumeAgent ? handleResumeAgent : undefined}
+        />
+
         {/* Full-bleed live browser viewport + Codex visual commenting overlay */}
         <div
           ref={viewportRef}
@@ -1110,7 +1351,7 @@ export function WorkspaceBrowserSidebar({
           className={cn(
             "relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden overscroll-contain outline-none",
             frame && preset === "fit" && "bg-background",
-            (!frame || preset !== "fit") && "bg-muted/25",
+            (!frame || preset !== "fit") && "browser-canvas-backdrop",
             frame && preset !== "fit" && "p-5",
           )}
         >
@@ -1283,34 +1524,96 @@ export function WorkspaceBrowserSidebar({
               )}
             </div>
           ) : (
-            <div className="mx-auto flex max-w-xs flex-col items-center gap-4 px-6 text-center">
-              <div className="flex size-11 items-center justify-center rounded-2xl border border-border/70 bg-background text-muted-foreground shadow-xs">
-                <AnimatedToolIcon
-                  kind="browser"
-                  active={isConnecting}
-                  className={cn("size-5", isConnecting && "text-status-warning")}
-                />
+            <div className="mx-auto flex w-full max-w-[344px] flex-col gap-2.5 px-5">
+              <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-(--shadow-border)">
+                <div className="flex items-start gap-3 px-4 pt-4 pb-3.5">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-surface-sunken text-muted-foreground shadow-2xs">
+                    <AnimatedToolIcon
+                      kind="browser"
+                      active={isConnecting}
+                      className={cn("size-4", isConnecting && "text-status-warning")}
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[0.875rem] leading-5 font-semibold tracking-[-0.015em] text-foreground">
+                      {isConnecting ? t("sessions:browser.waitingForFrame") : t("sessions:browser.emptyTitle")}
+                    </p>
+                    <p className="mt-1 text-xs leading-[1.5] text-pretty text-muted-foreground">
+                      {isConnecting ? t("sessions:browser.waitingForFrameHint") : t("sessions:browser.emptyHint")}
+                    </p>
+                  </div>
+                </div>
+
+                {!isConnecting && (
+                  <div className="border-t border-separator/80 bg-surface-sunken/45 px-4 py-3 space-y-3">
+                    {detectedUrls.length > 0 && (
+                      <div>
+                        <p className="mb-2 flex items-center gap-1.5 text-[10.5px] font-medium tracking-[0.04em] text-status-success uppercase">
+                          <span aria-hidden="true" className="size-1.5 rounded-full bg-status-success" />
+                          <span>{t("sessions:browser.detectedUrls")}</span>
+                        </p>
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {detectedUrls.map(detectedUrl => (
+                            <button
+                              key={detectedUrl}
+                              type="button"
+                              onClick={() => navigateTo(detectedUrl)}
+                              className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-status-success-border/70 bg-background px-2.5 font-mono text-[11px] font-medium text-foreground shadow-2xs transition-colors hover:border-status-success-border hover:bg-status-success-bg/40 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none dark:bg-card"
+                            >
+                              <span className="truncate">{detectedUrl}</span>
+                              <ArrowUpRight className="size-3 shrink-0 text-status-success opacity-70 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" aria-hidden="true" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <p className="mb-2 text-[10.5px] font-medium tracking-[0.04em] text-muted-foreground uppercase">
+                        {t("sessions:browser.quickUrls")}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {QUICK_URLS.filter(url => !detectedUrls.includes(url)).map(quickUrl => (
+                          <button
+                            key={quickUrl}
+                            type="button"
+                            onClick={() => navigateTo(quickUrl)}
+                            className="group flex h-8 items-center justify-between gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 font-mono text-[11px] text-foreground/85 shadow-2xs transition-colors hover:border-input hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none dark:bg-card"
+                          >
+                            <span className="truncate">{quickUrl}</span>
+                            <ArrowUpRight className="size-3 shrink-0 text-muted-foreground opacity-45 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="space-y-1.5">
-                <p className="text-sm font-medium tracking-[-0.01em] text-foreground">
-                  {isConnecting ? t("sessions:browser.waitingForFrame") : t("sessions:browser.emptyTitle")}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {isConnecting ? t("sessions:browser.waitingForFrameHint") : t("sessions:browser.emptyHint")}
-                </p>
-              </div>
-              {!isConnecting && (
-                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-                  {QUICK_URLS.map(quickUrl => (
-                    <button
-                      key={quickUrl}
-                      type="button"
-                      onClick={() => navigateTo(quickUrl)}
-                      className="rounded-full border border-border/70 bg-background px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-accent/60 hover:text-foreground"
-                    >
-                      {quickUrl}
-                    </button>
-                  ))}
+
+              {recentSteps.length > 0 && (
+                <div className="rounded-xl border border-border/60 bg-background/60 px-3 py-2">
+                  <p className="mb-1.5 text-[10px] font-medium tracking-[0.08em] text-muted-foreground/80 uppercase">
+                    {t("sessions:browser.recentActions")}
+                  </p>
+                  <ul className="space-y-1">
+                    {recentSteps.map(step => (
+                      <li key={step.id} className="flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "size-1 shrink-0 rounded-full",
+                            step.status === "running" || step.status === "queued"
+                              ? "bg-status-warning motion-safe:animate-pulse"
+                              : step.status === "failed" || step.status === "error"
+                                ? "bg-status-danger"
+                                : "bg-status-success/80",
+                          )}
+                        />
+                        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={step.command}>
+                          {step.command}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>
@@ -1343,13 +1646,6 @@ export function WorkspaceBrowserSidebar({
             </div>
           )}
 
-          {/* Subtle bottom-center frosted glass pill ONLY while the agent is actively acting */}
-          {activity.runningCommand && pins.length === 0 && (
-            <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1 text-[11px] shadow-sm backdrop-blur-md">
-              <AnimatedToolIcon kind="browser" active className="size-3.5 shrink-0 text-status-success" />
-              <code className="truncate font-mono text-foreground/90">{activity.runningCommand}</code>
-            </div>
-          )}
         </div>
 
         {/* Collapsible Codex-style DevTools Console & Errors drawer */}

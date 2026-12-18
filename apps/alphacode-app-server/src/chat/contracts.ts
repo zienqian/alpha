@@ -210,6 +210,13 @@ export interface ToolSubagentSummary {
   readonly totalTokens?: number;
 }
 
+export interface ToolHtmlPreview {
+  readonly artifactRef: string;
+  readonly title: string;
+  readonly height?: number;
+  readonly sourcePath?: string;
+}
+
 export interface ToolRecord {
   id: string;
   assistantId: string;
@@ -226,6 +233,7 @@ export interface ToolRecord {
   outputLines?: string[];
   diff?: ToolDiffPreview;
   subagent?: ToolSubagentSummary;
+  preview?: ToolHtmlPreview;
   summaryCode?: "FILE_UPDATED" | "FILE_CREATED";
   errorCode?: string;
   error?: string;
@@ -261,6 +269,10 @@ export interface ChatMessage {
   noteCode?: string;
   localResult?: LocalResult;
   tool?: ToolRecord;
+  /** Elapsed duration (ms) for the completed turn ending at this message. */
+  turnDurationMs?: number;
+  /** Completion timestamp (epoch ms) for the completed turn ending at this message. */
+  turnCompletedAt?: number;
   completion?: { durationMs: number; completedAt: number; status: ChatRunStatus };
 }
 

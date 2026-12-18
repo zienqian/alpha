@@ -197,6 +197,78 @@ test("Governance settings API: permissions CRUD, policy simulator, project trust
     expect(hooksTrusted.hooks.map(h => h.id)).toEqual(["guard-secrets", "notify-stop", "proj-fmt"]);
     expect(hooksTrusted.diagnostics).toEqual([]);
 
+    // 5b. scope=global omits project-level rules, hooks, and project simulation context.
+    const globalPermRes = await api("/api/settings/permissions?scope=global");
+    expect(globalPermRes.status).toBe(200);
+    const globalPerm = await globalPermRes.json() as PermissionsSettingsView;
+    expect(globalPerm.projectId).toBeUndefined();
+    expect(globalPerm.project).toBeUndefined();
+
+    const simGlobalOnly = await api("/api/settings/permissions/simulate", {
+      method: "POST",
+      body: JSON.stringify({ tool: "run_command", target: "git commit -m test", mode: "full", scope: "global" }),
+    });
+    const globalOnlyResult = await simGlobalOnly.json() as PermissionSimulationResult;
+    expect(globalOnlyResult.decision).toBe("allow");
+    expect(globalOnlyResult.source).toBe("mode");
+
+    const globalHooksRes = await api("/api/settings/hooks?scope=global");
+    expect(globalHooksRes.status).toBe(200);
+    const globalHooks = await globalHooksRes.json() as HooksSettingsView;
+    expect(globalHooks.projectId).toBeUndefined();
+    expect(globalHooks.hooks.map(h => h.id)).toEqual(["guard-secrets", "notify-stop"]);
+    expect(globalHooks.sources.every(s => s.source === "user")).toBe(true);
+
+    // 5c. Direct UI editing APIs: PUT instructions, POST/PATCH/DELETE MCP servers, POST/DELETE hooks.
+    const putInstRes = await api("/api/settings/instructions", {
+      method: "PUT",
+      body: JSON.stringify({ content: "Always reply in Chinese.\n", scope: "global" }),
+    });
+    expect(putInstRes.status).toBe(200);
+    const putInst = await putInstRes.json() as { global: { exists: boolean; content?: string } };
+    expect(putInst.global.exists).toBe(true);
+    expect(putInst.global.content).toBe("Always reply in Chinese.\n");
+
+    const addMcpRes = await api("/api/settings/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify({ name: "docs", transport: "http", url: "https://mcp.example.com/mcp", scope: "global" }),
+    });
+    expect(addMcpRes.status).toBe(200);
+    const addedMcp = await addMcpRes.json() as { servers: Array<{ name: string; disabled: boolean }> };
+    expect(addedMcp.servers.map(s => s.name)).toEqual(["docs"]);
+    expect(addedMcp.servers[0]?.disabled).toBe(false);
+
+    const toggleMcpRes = await api("/api/settings/mcp/servers", {
+      method: "PATCH",
+      body: JSON.stringify({ name: "docs", disabled: true, scope: "global" }),
+    });
+    expect(toggleMcpRes.status).toBe(200);
+    const toggledMcp = await toggleMcpRes.json() as { servers: Array<{ name: string; disabled: boolean }> };
+    expect(toggledMcp.servers[0]?.disabled).toBe(true);
+
+    const delMcpRes = await api("/api/settings/mcp/servers", {
+      method: "DELETE",
+      body: JSON.stringify({ name: "docs", scope: "global" }),
+    });
+    expect(delMcpRes.status).toBe(200);
+    expect(((await delMcpRes.json()) as { servers: unknown[] }).servers).toEqual([]);
+
+    const addHookRes = await api("/api/settings/hooks", {
+      method: "POST",
+      body: JSON.stringify({ event: "PostToolUse", matcher: "edit_file", command: "bun run lint", scope: "global" }),
+    });
+    expect(addHookRes.status).toBe(200);
+    const addedHooks = await addHookRes.json() as HooksSettingsView;
+    expect(addedHooks.hooks.some(h => h.command === "bun run lint")).toBe(true);
+
+    const delHookRes = await api("/api/settings/hooks", {
+      method: "DELETE",
+      body: JSON.stringify({ event: "PostToolUse", matcher: "edit_file", command: "bun run lint", scope: "global" }),
+    });
+    expect(delHookRes.status).toBe(200);
+    const deletedHooks = await delHookRes.json() as HooksSettingsView;
+    expect(deletedHooks.hooks.some(h => h.command === "bun run lint")).toBe(false);
+
     // 6. DELETE /api/settings/permissions/rules removes via alias normalization.
     const deleteRes = await api("/api/settings/permissions/rules", {
       method: "DELETE",
@@ -208,6 +280,6 @@ test("Governance settings API: permissions CRUD, policy simulator, project trust
     expect(deleted.user.deny).toEqual([]);
   } finally {
     await server.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });

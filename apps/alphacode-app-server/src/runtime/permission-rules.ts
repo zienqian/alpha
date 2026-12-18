@@ -122,6 +122,12 @@ const TOOL_ALIASES: Readonly<Record<string, string>> = {
   readskill: "readSkill",
   read_skill: "readSkill",
   read_context: "read_context",
+  task_output: "task_output",
+  taskoutput: "task_output",
+  bash_output: "task_output",
+  task_stop: "task_stop",
+  taskstop: "task_stop",
+  kill_shell: "task_stop",
 };
 
 function hasControlChars(text: string): boolean {

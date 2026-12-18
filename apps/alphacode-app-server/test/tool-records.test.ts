@@ -31,6 +31,26 @@ test("known coding results distinguish transport success, business failure, nonz
   expect(completeToolRecord(command(), { execution: "succeeded", content: JSON.stringify({ ok: true, data: { exitCode: 9 } }) }).status).toBe("failed");
   expect(completeToolRecord(command(), { execution: "succeeded", content: "invalid" }).status).toBe("outcome_unknown");
   expect(completeToolRecord(command(), { execution: "succeeded", content: '{"ok":true,"data":{}}' }).status).toBe("outcome_unknown");
+  const backgrounded = completeToolRecord(command(), {
+    execution: "succeeded",
+    content: JSON.stringify({ ok: true, data: { background: true, autoBackgrounded: true, taskId: "bg_1", timeoutMs: 120000, stdout: "compiling..." } }),
+  });
+  expect(backgrounded.status).toBe("succeeded");
+  expect(backgrounded.output).toContain("Moved to background (bg_1) after 120s");
+  expect(backgrounded.output).toContain("compiling...");
+  const bgCheck = completeToolRecord(createToolRecord("a", { id: "t1", name: "task_output", arguments: { taskId: "bg_1" } }), {
+    execution: "succeeded",
+    content: JSON.stringify({ ok: true, data: { taskId: "bg_1", status: "completed", exitCode: 0, stdout: "all green" } }),
+  });
+  expect(bgCheck.status).toBe("succeeded");
+  expect(bgCheck.output).toContain("bg_1: completed, exitCode=0");
+  expect(bgCheck.output).toContain("all green");
+  const bgStop = completeToolRecord(createToolRecord("a", { id: "t2", name: "task_stop", arguments: { taskId: "bg_1" } }), {
+    execution: "succeeded",
+    content: JSON.stringify({ ok: true, data: { taskId: "bg_1", status: "killed", alreadyExited: false } }),
+  });
+  expect(bgStop.status).toBe("succeeded");
+  expect(bgStop.output).toContain("bg_1: stopped (killed)");
   expect(completeToolRecord(command(), { execution: "outcome_unknown", content: "may have executed" }).status).toBe("outcome_unknown");
   expect(completeToolRecord(command(), { execution: "denied", content: "denied" }).status).toBe("denied");
   const custom = createToolRecord("a", { id: "c", name: "custom", arguments: {} });

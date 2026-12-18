@@ -1,9 +1,11 @@
 import { Link, useInRouterContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
-import { presentNote, presentStatus, presentToolDescription, presentToolOutput, presentToolError } from "@/i18n/presentation";
-import { AlertTriangle, CalendarClock, ChevronRight, Globe } from "lucide-react";
+import { presentLocalResult, presentNote, presentStatus, presentToolDescription, presentToolError, presentToolOutput } from "@/i18n/presentation";
+import { AlertTriangle, CalendarClock, ChevronRight, FileCode2, Globe } from "lucide-react";
 import { ChainOfThought } from "@/components/ai-elements/chain-of-thought";
+import { LocalFileLinks } from "@/components/local-file-links";
+import { Markdown } from "@/components/markdown";
 import { AnimatedIconSwap, AnimatedToolIcon, resolveToolIconKey, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -23,6 +25,39 @@ const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">
 
 function isScheduleCommand(tool?: { readonly name?: string; readonly command?: string }): boolean {
   return tool?.name === "run_command" && /^\s*alphacode\s+schedule(?:\s|$)/.test(tool.command ?? "");
+}
+
+export function formatWorkedDuration(t: Translate, ms: number): string {
+  if (ms < 1000) return t("tools:workedUnderSecond");
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return t("tools:workedSeconds", { seconds: totalSeconds });
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return seconds > 0
+      ? t("tools:workedMinutesSeconds", { minutes, seconds })
+      : t("tools:workedMinutes", { minutes });
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  return minutes > 0
+    ? t("tools:workedHoursMinutes", { hours, minutes })
+    : t("tools:workedHours", { hours });
+}
+
+export function formatProcessTimestamp(timestampMs: number, locale: string, now = new Date()): string | undefined {
+  const date = new Date(timestampMs);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  try {
+    return new Intl.DateTimeFormat(locale, sameDay
+      ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
+      : { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  } catch {
+    return undefined;
+  }
 }
 
 function formatSubagentDuration(ms: number): string {
@@ -62,67 +97,280 @@ function presentSubagentHeaderStatus(
   return parts.join(" · ") || presentStatus(t, toolStatus);
 }
 
-function activityStatus(t: Translate, messages: SessionMessage[]) {
+function liveStatus(t: Translate, messages: SessionMessage[]): string | undefined {
   const statuses = messages.map((message) => message.tool?.status);
   const counts = [
-    ["awaiting_approval", "tools:counts.awaiting_approval"], ["running", "tools:counts.running"], ["queued", "tools:counts.queued"],
-    ["failed", "tools:counts.failed"], ["denied", "tools:counts.denied"], ["outcome_unknown", "tools:counts.outcome_unknown"], ["not_executed", "tools:counts.not_executed"],
+    ["awaiting_approval", "tools:counts.awaiting_approval"],
+    ["running", "tools:counts.running"],
+    ["queued", "tools:counts.queued"],
   ] as const;
   const summaries = counts.flatMap(([status, label]) => {
     const count = statuses.filter((value) => value === status).length;
     return count ? [t(label, { count })] : [];
   });
-  return summaries.join(" · ") || (statuses.every((status) => status === "succeeded") ? t("tools:status.succeeded") : t("tools:details"));
+  return summaries.length > 0 ? summaries.join(" · ") : undefined;
 }
 
-export function ToolActivity({ messages, active = false }: { messages: SessionMessage[]; active?: boolean }) {
-  const { t } = useTranslation();
-  const running = active && hasActiveTools(messages);
-  const awaitingApproval = active && messages.some((message) => message.tool?.status === "awaiting_approval");
+function basenameOf(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slash = normalized.lastIndexOf("/");
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+function extractBrowserHost(command?: string): string | undefined {
+  if (!command) return undefined;
+  const match = command.match(/https?:\/\/[^\s"'`<>]+/i);
+  if (!match) return undefined;
+  try {
+    return new URL(match[0]).host;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface EditedFilePreview {
+  readonly path: string;
+  readonly name: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly created: boolean;
+}
+
+export interface ToolActivitySummary {
+  readonly label: string;
+  readonly description?: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly editedFiles: readonly EditedFilePreview[];
+}
+
+export function summarizeToolActivity(
+  t: Translate,
+  messages: SessionMessage[],
+): ToolActivitySummary {
+  const statusSummary = liveStatus(t, messages);
+  const editedByPath = new Map<string, { path: string; name: string; added: number; removed: number; created: boolean }>();
+  const readPaths = new Set<string>();
+  let editCount = 0;
+  let createCount = 0;
+  let commandCount = 0;
+  let browserCount = 0;
+  let browserHost: string | undefined;
+  let readCount = 0;
+  let searchCount = 0;
+  let subagentCount = 0;
+  let mcpCount = 0;
+  let skillCount = 0;
+  let planCount = 0;
+  let previewCount = 0;
+  let otherCount = 0;
+  let totalAdded = 0;
+  let totalRemoved = 0;
+
+  for (const message of messages) {
+    const tool = message.tool;
+    if (!tool) {
+      otherCount += 1;
+      continue;
+    }
+    const kind = resolveToolIconKey(tool.name, tool.subagent, tool.command);
+    if (tool.diff) {
+      totalAdded += tool.diff.added;
+      totalRemoved += tool.diff.removed;
+    }
+    if (kind === "edit_file" || kind === "create_file") {
+      const pathKey = tool.path || tool.target || message.id;
+      const existing = editedByPath.get(pathKey);
+      if (existing) {
+        existing.added += tool.diff?.added ?? 0;
+        existing.removed += tool.diff?.removed ?? 0;
+      } else {
+        editedByPath.set(pathKey, {
+          path: pathKey,
+          name: basenameOf(pathKey),
+          added: tool.diff?.added ?? 0,
+          removed: tool.diff?.removed ?? 0,
+          created: kind === "create_file",
+        });
+      }
+      if (kind === "create_file") createCount += 1;
+      else editCount += 1;
+    } else if (kind === "run_command") {
+      commandCount += 1;
+    } else if (kind === "browser") {
+      browserCount += 1;
+      browserHost ??= extractBrowserHost(tool.command);
+    } else if (kind === "read_file" || kind === "list_files") {
+      readCount += 1;
+      if (tool.path || tool.target) readPaths.add(tool.path || tool.target || "");
+    } else if (kind === "search") {
+      searchCount += 1;
+    } else if (kind === "compass" || kind === "bot") {
+      subagentCount += 1;
+    } else if (kind === "mcp") {
+      mcpCount += 1;
+    } else if (kind === "readSkill") {
+      skillCount += 1;
+    } else if (kind === "plan") {
+      planCount += 1;
+    } else if (kind === "preview") {
+      previewCount += 1;
+    } else {
+      otherCount += 1;
+    }
+  }
+
+  const editedFiles = Array.from(editedByPath.values());
+  const uniqueEditedCount = editedFiles.filter(file => !file.created).length;
+  const uniqueCreatedCount = editedFiles.filter(file => file.created).length;
+  const clauses: string[] = [];
+  if (uniqueEditedCount > 0 || editCount > 0) {
+    clauses.push(t("tools:summary.edited", { count: Math.max(uniqueEditedCount, editCount > 0 ? 1 : 0) }));
+  }
+  if (uniqueCreatedCount > 0 || createCount > 0) {
+    clauses.push(t("tools:summary.created", { count: Math.max(uniqueCreatedCount, createCount > 0 ? 1 : 0) }));
+  }
+  if (commandCount > 0) clauses.push(t("tools:summary.command", { count: commandCount }));
+  if (browserCount > 0) {
+    const browserClause = t("tools:summary.browser", { count: browserCount });
+    clauses.push(browserHost && clauses.length === 0 ? `${browserClause} · ${browserHost}` : browserClause);
+  }
+  if (readCount > 0) clauses.push(t("tools:summary.read", { count: Math.max(readPaths.size, readCount) }));
+  if (searchCount > 0) clauses.push(t("tools:summary.search", { count: searchCount }));
+  if (subagentCount > 0) clauses.push(t("tools:summary.subagent", { count: subagentCount }));
+  if (mcpCount > 0) clauses.push(t("tools:summary.mcp", { count: mcpCount }));
+  if (skillCount > 0) clauses.push(t("tools:summary.skill", { count: skillCount }));
+  if (planCount > 0) clauses.push(t("tools:summary.plan", { count: planCount }));
+  if (previewCount > 0) clauses.push(t("tools:summary.preview", { count: previewCount }));
+  if (otherCount > 0 && clauses.length === 0) clauses.push(t("tools:summary.other", { count: otherCount }));
+
+  const label = clauses.length > 0
+    ? clauses.slice(0, 2).join(" · ")
+    : t("tools:steps", { count: messages.length });
+
+  return {
+    label,
+    description: statusSummary,
+    added: totalAdded,
+    removed: totalRemoved,
+    editedFiles,
+  };
+}
+
+export function TurnProcess({
+  sessionId,
+  messages,
+  durationMs,
+  completedAt,
+  active = false,
+}: {
+  sessionId?: string;
+  messages: SessionMessage[];
+  durationMs?: number;
+  completedAt?: number;
+  active?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const toolMessages = messages.filter((message) => message.role === "tool");
+  const assistantMessages = messages.filter((message) => message.role === "assistant");
+  const running = active && hasActiveTools(toolMessages);
+  const awaitingApproval = active && toolMessages.some((message) => message.tool?.status === "awaiting_approval");
   const activeToolMessage = active
-    ? ([...messages].reverse().find((message) => message.tool?.status === "running")
-      ?? messages.find((message) => message.tool?.status === "queued"))
+    ? ([...toolMessages].reverse().find((message) => message.tool?.status === "running")
+      ?? toolMessages.find((message) => message.tool?.status === "queued"))
     : undefined;
-  const allSucceeded = messages.length > 0 && messages.every((message) => message.tool?.status === "succeeded");
-  const toolKinds = Array.from(new Set(messages.map((message) =>
+  const toolKinds = Array.from(new Set(toolMessages.map((message) =>
     resolveToolIconKey(message.tool?.name, message.tool?.subagent, message.tool?.command),
   )));
   const activeToolKey = activeToolMessage
     ? resolveToolIconKey(activeToolMessage.tool?.name, activeToolMessage.tool?.subagent, activeToolMessage.tool?.command)
     : undefined;
-  const indicatorKey = awaitingApproval
-    ? "approval"
-    : activeToolKey
-      ? `tool:${activeToolKey}`
-      : allSucceeded
-        ? "completed"
-        : "steps";
   const indicatorItems = [
     ...toolKinds.map((kind) => ({
       key: `tool:${kind}`,
       node: <AnimatedToolIcon kind={kind} active={!awaitingApproval && activeToolKey === kind} />,
     })),
     { key: "approval", node: <TraceSummaryIcon variant="approval" /> },
-    { key: "completed", node: <TraceSummaryIcon variant="completed" /> },
-    { key: "steps", node: <TraceSummaryIcon variant="steps" /> },
   ];
+  const summary = toolMessages.length > 0 ? summarizeToolActivity(t, toolMessages) : undefined;
+  const isLive = awaitingApproval || running;
+  const liveDescription = isLive ? summary?.description : undefined;
+  const label = isLive
+    ? (summary?.label ?? (awaitingApproval ? t("tools:status.awaiting_approval") : t("tools:steps", { count: messages.length })))
+    : durationMs !== undefined
+      ? formatWorkedDuration(t, durationMs)
+      : (summary?.label
+        ?? (assistantMessages.length === 1
+          ? t("tools:intermediateSingle")
+          : t("tools:intermediateSteps", { count: assistantMessages.length })));
+  const tooltip = !isLive && durationMs !== undefined ? summary?.label : undefined;
+  const formattedTime = !isLive && completedAt !== undefined
+    ? formatProcessTimestamp(completedAt, i18n.language)
+    : undefined;
+  const trailing = formattedTime && completedAt !== undefined ? (
+    <time
+      dateTime={new Date(completedAt).toISOString()}
+      className="shrink-0 text-xs leading-[1.4] text-muted-foreground/75 tabular-nums opacity-0 transition-opacity duration-150 ease-out group-hover/trace-collapsible-trigger:opacity-100 group-focus-visible/trace-collapsible-trigger:opacity-100 [@media(hover:none)]:opacity-100"
+    >
+      {formattedTime}
+    </time>
+  ) : undefined;
+  const indicator = awaitingApproval
+    ? (
+      <TraceIcon className="size-3.5">
+        <AnimatedIconSwap activeKey="approval" items={indicatorItems} />
+      </TraceIcon>
+    )
+    : running && activeToolKey
+      ? (
+        <TraceIcon className="size-3.5">
+          <AnimatedIconSwap activeKey={`tool:${activeToolKey}`} items={indicatorItems} />
+        </TraceIcon>
+      )
+      : null;
+
   return (
     <ChainOfThought
-      label={t("tools:steps", { count: messages.length })}
-      description={activityStatus(t, messages)}
+      label={label}
+      tooltip={tooltip}
+      description={liveDescription}
+      trailing={trailing}
+      divider
       running={running && !awaitingApproval}
-      status={running && !awaitingApproval ? "running" : undefined}
-      indicator={
-        <TraceIcon>
-          <AnimatedIconSwap activeKey={indicatorKey} items={indicatorItems} />
-        </TraceIcon>
-      }
+      status={awaitingApproval ? "warning" : running ? "running" : undefined}
+      indicator={indicator}
     >
-      <ul aria-label={t("tools:records")} className="space-y-0.5">
-        {messages.map((message) => <li key={message.id}><ToolMessage message={message} active={active} /></li>)}
+      <ul aria-label={t("tools:records")} className="space-y-1.5">
+        {messages.map((message) => {
+          if (message.role === "tool") {
+            return <li key={message.id}><ToolMessage message={message} active={active} /></li>;
+          }
+          const text = message.localResult ? presentLocalResult(t, message.localResult) : message.content;
+          const prose = text.trim() ? (
+            <Markdown className="text-[0.8125rem] leading-[1.55] text-muted-foreground">
+              {text}
+            </Markdown>
+          ) : null;
+          return (
+            <li key={message.id} className="py-0.5">
+              {prose && (sessionId
+                ? <LocalFileLinks sessionId={sessionId} replyId={message.sourceId ?? message.id}>{prose}</LocalFileLinks>
+                : prose)}
+              {message.note && (
+                <p className="mt-1 text-xs leading-[1.45] text-muted-foreground/80">
+                  {presentNote(t, message)}
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </ChainOfThought>
   );
+}
+
+export function ToolActivity({ messages, active = false }: { messages: SessionMessage[]; active?: boolean }) {
+  return <TurnProcess messages={messages} active={active} />;
 }
 
 // https://ui.shadcn.com/docs/ai-elements/radix/tool — Trace line + CodeBlock output surfaces.
@@ -154,9 +402,9 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
     : undefined;
   return (
     <details className="tool-details group/tool min-w-0 text-xs">
-      <summary className="tool-summary flex min-h-6 cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
+      <summary className="tool-summary flex min-h-6 cursor-pointer list-none items-center gap-1.5 rounded-sm py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
         <TraceLine className="w-full" status={failed ? "error" : running ? "running" : tool?.status === "queued" ? "pending" : undefined}>
-          <TraceIcon>
+          <TraceIcon className="size-3.5">
             <AnimatedIconSwap
               activeKey={failed ? "error" : awaitingApproval ? "approval" : "tool"}
               items={[
@@ -174,15 +422,15 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
           <TraceTitle className="flex-1" title={label}>{label}</TraceTitle>
           {diff && (diff.added > 0 || diff.removed > 0) && (
             <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[0.6875rem] tabular-nums" aria-label={`+${diff.added} -${diff.removed}`}>
-              {diff.added > 0 && <span className="text-emerald-700 dark:text-emerald-400">+{diff.added}</span>}
-              {diff.removed > 0 && <span className="text-rose-700 dark:text-rose-400">-{diff.removed}</span>}
+              {diff.added > 0 && <span className="text-status-success">+{diff.added}</span>}
+              {diff.removed > 0 && <span className="text-status-danger">-{diff.removed}</span>}
             </span>
           )}
-          {statusText && <TraceDescription className="tabular-nums">{statusText}</TraceDescription>}
+          {statusText && <TraceDescription className="text-xs tabular-nums">{statusText}</TraceDescription>}
         </TraceLine>
-        <ChevronRight className="size-icon shrink-0 transition-transform duration-150 ease-out group-open/tool:rotate-90 rtl:-scale-x-100" aria-hidden="true" />
+        <ChevronRight className="size-3.5 shrink-0 stroke-[1.75] text-muted-foreground/60 transition-transform duration-150 ease-out group-open/tool:rotate-90 rtl:-scale-x-100" aria-hidden="true" />
       </summary>
-      <div className="my-1 ms-[calc(var(--spacing-icon)/2-0.5px)] min-w-0 space-y-1.5 border-s border-border py-1 pe-1 ps-3.5">
+      <div className="my-1 ms-[calc(var(--spacing-icon)/2-0.5px)] min-w-0 space-y-1.5 border-s border-border/70 py-1 pe-1 ps-3.5">
         {tool && (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="secondary" className="font-mono text-[0.6875rem] font-normal tabular-nums">{tool.name}{tool.exitCode !== undefined ? ` · ${t("tools:exit", { code: tool.exitCode })}` : ""}</Badge>
@@ -230,6 +478,21 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
               </>
             )}
             {(tool.cwd || tool.path) && <span className="min-w-0 font-mono text-[0.6875rem] break-all text-muted-foreground">{[tool.cwd, tool.path].filter(Boolean).join(" · ")}</span>}
+            {(tool.name === "edit_file" || tool.name === "create_file") && tool.path && sharedWorkspace && (
+              <button
+                type="button"
+                title={tool.path}
+                onClick={() => {
+                  sharedWorkspace.setBrowserSheetOpen(false);
+                  sharedWorkspace.setDiffSelectedPath(tool.path ?? null);
+                  sharedWorkspace.setDiffSheetOpen(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <FileCode2 className="size-3 text-muted-foreground" aria-hidden="true" />
+                {t("tools:diff.open")}
+              </button>
+            )}
             {isScheduleCommand(tool) && tool.status === "succeeded" && inRouter && (
               <Link
                 to="/schedules"

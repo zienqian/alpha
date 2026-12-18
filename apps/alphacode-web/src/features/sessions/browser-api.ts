@@ -215,3 +215,51 @@ export function detectSessionBrowserActivity(messages: readonly SessionChatMessa
     commandCount,
   };
 }
+
+const LOCAL_URL_REGEX = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})(?:\/[^\s"'`<>)\]}]*)?/gi;
+
+/**
+ * Extracts live local dev-server URLs mentioned in recent tool commands/outputs
+ * so the In-App Browser empty state prioritizes real running services over guessed ports.
+ */
+export function detectSessionDevServerUrls(
+  messages: readonly SessionChatMessage[] | undefined,
+  limit = 4,
+): readonly string[] {
+  if (!messages?.length) return [];
+  const seen = new Set<string>();
+  const found: string[] = [];
+
+  for (let i = messages.length - 1; i >= 0 && found.length < limit; i--) {
+    const tool = messages[i]?.tool;
+    if (!tool) continue;
+    const sources = [tool.output, tool.command, tool.target].filter((value): value is string => Boolean(value));
+    for (const source of sources) {
+      LOCAL_URL_REGEX.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = LOCAL_URL_REGEX.exec(source)) !== null) {
+        const raw = match[0].replace(/[.,;:!?]+$/, "");
+        try {
+          const parsed = new URL(raw);
+          const port = Number(parsed.port);
+          // Skip high ephemeral CDP/stream ports (e.g. 19000+) and non-HTTP ports.
+          if (!Number.isFinite(port) || port < 80 || port >= 19000) continue;
+          const normalizedHost = parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]"
+            ? "localhost"
+            : parsed.hostname;
+          const compact = `${normalizedHost}:${parsed.port}${parsed.pathname === "/" ? "" : parsed.pathname}`;
+          if (!seen.has(compact)) {
+            seen.add(compact);
+            found.push(compact);
+            if (found.length >= limit) break;
+          }
+        } catch {
+          // Ignore malformed URL matches.
+        }
+      }
+      if (found.length >= limit) break;
+    }
+  }
+
+  return found;
+}

@@ -9,6 +9,11 @@ import { preserveReloadDrafts } from "./reload-drafts";
 import { createLocalSession, emptyDraft, useSharedWorkspace, useWorkspaceDrafts } from "./workspace-state";
 import { useSessionGateway } from "./application/session-gateway-provider";
 import { sessionKeys } from "./application/session-cache";
+import {
+  formatAttachmentRefsForDisplay,
+  orderAttachmentsByText,
+  rewriteAttachmentRefIds,
+} from "@/lib/attachment-refs";
 import { useLocation, useNavigate } from "react-router";
 
 export const maxAttachmentBytes = 20 * 1024 * 1024;
@@ -158,9 +163,10 @@ export function useSessionWorkspace(paneId?: string) {
     setDrafts((previous) => ({ ...previous, [id]: { ...(previous[id] ?? emptyDraft), ...patch } }));
   }
 
-  function addFiles(incoming: readonly File[]) {
-    if (!incoming.length) return;
+  function addFiles(incoming: readonly File[]): DraftAttachment[] {
+    if (!incoming.length) return [];
     const id = selectedSessionId;
+    const added: DraftAttachment[] = [];
     let rejectedError: string | undefined;
     setDrafts(previous => {
       const current = previous[id] ?? emptyDraft;
@@ -174,12 +180,15 @@ export function useSessionWorkspace(paneId?: string) {
           rejectedError ??= t("sessions:attachmentTooLarge", { name: file.name });
           continue;
         }
-        next.push({ id: crypto.randomUUID(), file, status: "idle" });
+        const entry: DraftAttachment = { id: crypto.randomUUID(), file, status: "idle" };
+        next.push(entry);
+        added.push(entry);
       }
       if (next.length === current.attachments.length) return previous;
       return { ...previous, [id]: { ...current, attachments: next } };
     });
     setUploadErrors(previous => ({ ...previous, [id]: rejectedError }));
+    return added;
   }
 
   function newSession(requestedFolderId?: string) {
@@ -443,9 +452,10 @@ export function useSessionWorkspace(paneId?: string) {
       void client.invalidateQueries({ queryKey: ["workspace-git"] });
     }
     if (result.rewoundPrompt) {
+      const cleanedPrompt = formatAttachmentRefsForDisplay(result.rewoundPrompt);
       setDrafts(previous => ({
         ...previous,
-        [targetSessionId]: { ...(previous[targetSessionId] ?? emptyDraft), text: result.rewoundPrompt },
+        [targetSessionId]: { ...(previous[targetSessionId] ?? emptyDraft), text: cleanedPrompt },
       }));
     }
     requestFocus(targetSessionId);
@@ -457,11 +467,25 @@ export function useSessionWorkspace(paneId?: string) {
       && Boolean(history.data?.state.canQueue || (!busy && history.data?.state.canSend))
       && !history.data?.state.closing && !history.data?.state.settingsSaving);
 
-  async function uploadDraftAttachments(sessionId: string, attachments: readonly DraftAttachment[]): Promise<string[] | undefined> {
-    if (attachments.length === 0) return [];
+  async function uploadDraftAttachments(
+    sessionId: string,
+    attachments: readonly DraftAttachment[],
+  ): Promise<{ attachmentIds: string[]; idMap: Map<string, string> } | undefined> {
+    if (attachments.length === 0) return { attachmentIds: [], idMap: new Map() };
+    const buildResult = (uploadedByDraftId?: ReadonlyMap<string, ChatAttachment>) => {
+      const idMap = new Map<string, string>();
+      const attachmentIds: string[] = [];
+      for (const item of attachments) {
+        const saved = item.uploaded ?? uploadedByDraftId?.get(item.id);
+        if (!saved) continue;
+        attachmentIds.push(saved.id);
+        if (saved.id !== item.id) idMap.set(item.id, saved.id);
+      }
+      return { attachmentIds, idMap };
+    };
     const pending = attachments.filter(item => !item.uploaded);
     if (pending.length === 0) {
-      return attachments.map(item => item.uploaded?.id).filter((id): id is string => Boolean(id));
+      return buildResult();
     }
     if (uploading.current.has(sessionId)) return undefined;
     const pendingIds = new Set(pending.map(item => item.id));
@@ -503,9 +527,7 @@ export function useSessionWorkspace(paneId?: string) {
           },
         };
       });
-      return attachments
-        .map(item => (item.uploaded ?? uploadedByDraftId.get(item.id))?.id)
-        .filter((id): id is string => Boolean(id));
+      return buildResult(uploadedByDraftId);
     } catch (cause) {
       const message = actionErrorMessage(t, cause);
       setUploadErrors(previous => ({ ...previous, [sessionId]: message }));
@@ -530,7 +552,7 @@ export function useSessionWorkspace(paneId?: string) {
 
   async function send(overrideInput?: string) {
     const input = overrideInput ?? draft.text;
-    const attachments = overrideInput !== undefined ? [] : draft.attachments;
+    const attachments = overrideInput !== undefined ? [] : orderAttachmentsByText(draft.attachments, input);
     const canSubmit = overrideInput !== undefined
       ? Boolean(input.trim()) && !deletedIds.has(selectedSessionId) && !uploadingIds[selectedSessionId] && !actions.pending
         && !actions.controlling && !creatingIds[selectedSessionId] && (isLocal ? !localSession?.folderId || Boolean(selectedFolder) : connected
@@ -586,9 +608,12 @@ export function useSessionWorkspace(paneId?: string) {
           return current ? { ...previous, [id]: { ...current, initialSetup: undefined } } : previous;
         });
       }
-      const attachmentIds = await uploadDraftAttachments(id, attachments);
-      if (!attachmentIds) return;
-      await actions.send(id, input, attachmentIds.length ? attachmentIds : undefined);
+      const uploadResult = await uploadDraftAttachments(id, attachments);
+      if (!uploadResult) return;
+      const resolvedInput = uploadResult.idMap.size > 0
+        ? rewriteAttachmentRefIds(input, uploadResult.idMap)
+        : input;
+      await actions.send(id, resolvedInput, uploadResult.attachmentIds.length ? uploadResult.attachmentIds : undefined);
     } catch (cause) {
       setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal && !(cause instanceof SessionApiError) ? t("errors:create") : actionErrorMessage(t, cause) }));
       void client.invalidateQueries({ queryKey: sessionKeys.list });

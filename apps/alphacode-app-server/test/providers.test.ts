@@ -170,7 +170,7 @@ test("Custom providers: secure auth.json storage, live /models discovery, hot-sw
   } finally {
     await server.close();
     await upstream.stop(true);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });
 
@@ -321,7 +321,7 @@ test("Custom providers: Anthropic Messages max_tokens, /new inherits default, ba
   } finally {
     await server.close();
     await upstream.stop(true);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });
 
@@ -443,7 +443,77 @@ test("Runtime wires stream_options include_usage on completions and session-scop
   } finally {
     await server.close();
     await upstream.stop(true);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+});
+
+test("POST /api/settings/providers/test measures latency and reports model count or upstream errors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-provider-test-"));
+  const dbPath = join(dir, "sessions.db");
+  const configDir = join(dir, "config");
+  const secretKey = "sk-test-probe-42";
+
+  const upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/v1/models") {
+        if (request.headers.get("authorization") !== `Bearer ${secretKey}`) {
+          return new Response("unauthorized", { status: 401 });
+        }
+        return Response.json({ data: [{ id: "model-a" }, { id: "model-b" }] });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: join(dir, "server"),
+    configDirectory: configDir,
+  });
+
+  try {
+    const auth = { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" };
+
+    // Healthy inline probe
+    const okRes = await fetch(`${server.origin}/api/settings/providers/test`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        baseURL: `${upstream.url.origin}/v1`,
+        adapter: "openai-completions",
+        authKind: "stored",
+        apiKey: secretKey,
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json() as { ok: boolean; latencyMs: number; modelCount?: number };
+    expect(okBody.ok).toBe(true);
+    expect(okBody.modelCount).toBe(2);
+    expect(typeof okBody.latencyMs).toBe("number");
+
+    // Wrong API key returns structured failure with ok: false
+    const badRes = await fetch(`${server.origin}/api/settings/providers/test`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        baseURL: `${upstream.url.origin}/v1`,
+        adapter: "openai-completions",
+        authKind: "stored",
+        apiKey: "sk-wrong",
+      }),
+    });
+    expect(badRes.status).toBe(200);
+    const badBody = await badRes.json() as { ok: boolean; latencyMs: number; code?: string };
+    expect(badBody.ok).toBe(false);
+    expect(typeof badBody.latencyMs).toBe("number");
+    expect(badBody.code).toBeTruthy();
+  } finally {
+    await server.close();
+    await upstream.stop(true);
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });
 

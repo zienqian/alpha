@@ -140,4 +140,135 @@ describe("Markdown rich-text composer", () => {
     });
     expect(added).toEqual([picked, dropped, pasted]);
   });
+
+  it("splits prompt actions from session status rail and supports roving-tabindex toolbar navigation", () => {
+    const { container } = render(
+      <Composer
+        onAddFiles={() => undefined}
+        onMentionFile={() => undefined}
+        canChangePermission
+        permissionMode="full"
+        showContextUsage
+        folder={{ name: "alpha", path: "C:\\work\\alpha" }}
+        status="正在重连…"
+      />,
+    );
+
+    const inputGroup = container.querySelector('[data-slot="input-group"]') as HTMLElement;
+    const actionsToolbar = screen.getByRole("toolbar", { name: "消息输入操作" });
+    const statusToolbar = screen.getByRole("toolbar", { name: "会话环境与状态" });
+
+    expect(inputGroup.contains(actionsToolbar)).toBe(true);
+    expect(inputGroup.contains(statusToolbar)).toBe(false);
+    expect(within(statusToolbar).getByText("alpha")).toBeTruthy();
+    expect(within(statusToolbar).getByText("完全访问")).toBeTruthy();
+    expect(within(statusToolbar).getByRole("status").textContent).toBe("正在重连…");
+
+    // Roving tabindex across actions toolbar buttons: one tab stop, ArrowRight/Left/Home/End move focus.
+    const insertMenuBtn = within(actionsToolbar).getByRole("button", { name: "添加附件或引用文件" });
+    const attachBtn = within(actionsToolbar).getByRole("button", { name: "添加附件" });
+    const mentionBtn = within(actionsToolbar).getByRole("button", { name: "引用工作区文件" });
+    expect(insertMenuBtn.tabIndex).toBe(0);
+    expect(attachBtn.tabIndex).toBe(-1);
+    expect(mentionBtn.tabIndex).toBe(-1);
+
+    insertMenuBtn.focus();
+    fireEvent.keyDown(insertMenuBtn, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(attachBtn);
+    expect(attachBtn.tabIndex).toBe(0);
+    expect(insertMenuBtn.tabIndex).toBe(-1);
+
+    fireEvent.keyDown(attachBtn, { key: "End" });
+    expect(document.activeElement).toBe(mentionBtn);
+    fireEvent.keyDown(mentionBtn, { key: "Home" });
+    expect(document.activeElement).toBe(insertMenuBtn);
+  });
+
+  it("inserts pasted images inline at the cursor with numbered order badges, syncs tray order, and supports undo", async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    let seq = 0;
+
+    function InteractiveComposer() {
+      const [draft, setDraft] = useState<SessionDraft>({ text: "", attachments: [] });
+      return (
+        <PromptInput
+          draft={draft}
+          onChange={patch => setDraft(previous => ({ ...previous, ...patch }))}
+          onAddFiles={files => {
+            const added = files.map(file => ({ id: `img-${++seq}`, file, status: "idle" as const }));
+            setDraft(previous => ({ ...previous, attachments: [...previous.attachments, ...added] }));
+            return added;
+          }}
+          onSend={() => undefined}
+          canSend={Boolean(draft.text.trim() || draft.attachments.length)}
+          busy={false}
+          onCancel={() => undefined}
+          canCancel={false}
+          status=""
+          onPermissionChange={() => undefined}
+          canChangePermission={false}
+          permissionSaving={false}
+        />
+      );
+    }
+
+    const { container } = render(<InteractiveComposer />);
+    replaceDraft(input(), "请对比");
+    const firstImg = new File([pngBytes], "image.png", { type: "image/png" });
+    fireEvent.paste(input(), {
+      clipboardData: { files: [firstImg], items: [], getData: () => "" },
+    });
+
+    const secondImg = new File([pngBytes, pngBytes], "image.png", { type: "image/png" });
+    fireEvent.paste(input(), {
+      clipboardData: { files: [secondImg], items: [], getData: () => "" },
+    });
+
+    await waitFor(() => {
+      const inlineChips = Array.from(input().querySelectorAll('[data-attachment-ref]'));
+      expect(inlineChips.map(el => el.getAttribute("data-attachment-ref"))).toEqual(["img-1", "img-2"]);
+      expect(inlineChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    });
+
+    const trayChips = Array.from(container.querySelectorAll('[data-slot="attachment"]'));
+    expect(trayChips).toHaveLength(2);
+    expect(trayChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+
+    // Reordering inline references in the text updates both inline and tray order badges.
+    replaceDraft(input(), "先看 ![image.png](attachment:img-2) 再看 ![image.png](attachment:img-1)");
+    await waitFor(() => {
+      const reorderedInline = Array.from(input().querySelectorAll('[data-attachment-ref]'));
+      expect(reorderedInline.map(el => el.getAttribute("data-attachment-ref"))).toEqual(["img-2", "img-1"]);
+      expect(reorderedInline.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    });
+
+    const reorderedTray = Array.from(container.querySelectorAll('[data-slot="attachment"]'));
+    expect(reorderedTray.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+
+    // Deleting the first inline chip removes the attachment and re-numbers the remaining image to #1.
+    const firstInlineEl = input().querySelector('[data-attachment-ref="img-2"]') as HTMLElement;
+    const firstInlineRemove = within(firstInlineEl).getByRole("button", { name: "移除附件 image.png" });
+    fireEvent.click(firstInlineRemove);
+    await waitFor(() => {
+      expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(1);
+      expect(input().querySelector('[data-attachment-ref]')?.getAttribute("data-attachment-ref")).toBe("img-1");
+      expect(input().querySelector('[data-attachment-ref]')?.getAttribute("data-attachment-order")).toBe("1");
+      expect(container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(1);
+    });
+
+    // Undo restores both the inline chip and its draft attachment.
+    fireEvent.keyDown(input(), { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(2);
+      expect(container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(2);
+    });
+
+    // Removing from the top tray removes the matching inline chip from the editor as well.
+    const trayRemoveButtons = Array.from(container.querySelectorAll('[data-slot="attachment"] button[aria-label="移除附件 image.png"]'));
+    fireEvent.click(trayRemoveButtons[0] as HTMLElement);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(1);
+      expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(1);
+    });
+  });
 });

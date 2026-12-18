@@ -28,5 +28,36 @@
   "uploadTooLarge": "File exceeds size limit (20 MB per file, 200 MB per session).",
   "tooManyAttachments": "You can upload up to 10 attachments per message.",
   "uploadFailed": "Could not upload files. Try again.",
-  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue."
+  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue.",
+  "turn": {
+    "modelTitle": "Model request failed",
+    "modelDescription": "The model provider stopped this turn because of an error. Try again or switch models.",
+    "contextTitle": "Context limit reached",
+    "contextDescription": "This conversation exceeds the model context window. Run /compact or start a new session.",
+    "budgetTitle": "Budget cap reached",
+    "configTitle": "Model configuration unavailable",
+    "configDescription": "The selected model or provider configuration is incomplete ({{code}}). Check provider settings.",
+    "toolInputTitle": "Invalid tool input",
+    "unsavedTitle": "Session not saved",
+    "blockedTitle": "Execution state unconfirmed",
+    "permissionTitle": "Could not save permissions",
+    "disconnectedTitle": "Local server disconnected",
+    "defaultTitle": "Turn failed"
+  },
+  "boundary": {
+    "appTitle": "AlphaCode encountered an unexpected error",
+    "appDescription": "The workspace could not finish rendering. Reload the app to continue; your saved conversations remain intact.",
+    "pageTitle": "This view could not be rendered",
+    "pageDescription": "An unexpected error interrupted this page. You can retry, return home, or switch views from the sidebar.",
+    "panelTitle": "This panel encountered an error",
+    "panelDescription": "The rest of your workspace is still available.",
+    "chunkTitle": "Application update detected",
+    "chunkDescription": "A page module failed to load because the app resources changed or became unavailable. Reload to fetch the latest version.",
+    "retry": "Try again",
+    "reload": "Reload app",
+    "goHome": "Back to home",
+    "details": "Technical details",
+    "copy": "Copy details",
+    "copied": "Copied"
+  }
 }

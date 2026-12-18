@@ -26,6 +26,12 @@ export interface AppConfig {
   maxOutputTokens?: number;
   maxModelCalls?: number;
   maxBudgetUsd?: number;
+  /** Default foreground command execution timeout in ms (`null` disables the deadline; defaults to 120_000 ms, matching Claude Code). */
+  commandTimeoutMs?: number | null;
+  /** Maximum foreground command timeout in ms that the model may request via `timeoutMs` (defaults to 600_000 ms, matching Claude Code). */
+  commandMaxTimeoutMs?: number | null;
+  /** Enable Claude Code-style background commands (auto-background on timeout, runInBackground, task_output, task_stop). Defaults to true. */
+  backgroundCommands?: boolean;
   autoCompact?: boolean;
   baseURL: string;
   apiKeyEnv: string;

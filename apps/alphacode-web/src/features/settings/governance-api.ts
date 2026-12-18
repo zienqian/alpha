@@ -54,6 +54,7 @@ export interface PermissionSimulationInput {
   mode?: "ask" | "auto" | "full";
   interactionMode?: "default" | "plan";
   projectId?: string;
+  scope?: "global";
 }
 
 export interface PermissionSimulationResult {
@@ -128,6 +129,7 @@ export interface InstructionsSettingsView {
     path: string;
     exists: boolean;
     bytes: number;
+    content?: string;
   };
   project?: {
     id: string;
@@ -242,35 +244,41 @@ async function requestJson<T>(
   return await response.json() as T;
 }
 
+function governanceScopeQuery(projectId?: string): string {
+  return projectId
+    ? `?projectId=${encodeURIComponent(projectId)}`
+    : "?scope=global";
+}
+
 export const permissionsSettingsQueryKey = (projectId?: string) =>
-  ["settings", "permissions", projectId ?? ""] as const;
+  ["settings", "permissions", projectId ?? "global"] as const;
 
 export const hooksSettingsQueryKey = (projectId?: string) =>
-  ["settings", "hooks", projectId ?? ""] as const;
+  ["settings", "hooks", projectId ?? "global"] as const;
 
 export const instructionsSettingsQueryKey = (projectId?: string) =>
-  ["settings", "instructions", projectId ?? ""] as const;
+  ["settings", "instructions", projectId ?? "global"] as const;
 
 export const mcpSettingsQueryKey = (projectId?: string) =>
-  ["settings", "mcp", projectId ?? ""] as const;
+  ["settings", "mcp", projectId ?? "global"] as const;
 
 export function getPermissionsSettings(
   signal: AbortSignal,
   projectId?: string,
 ): Promise<PermissionsSettingsView> {
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-  return requestJson<PermissionsSettingsView>(`/api/settings/permissions${query}`, signal);
+  return requestJson<PermissionsSettingsView>(`/api/settings/permissions${governanceScopeQuery(projectId)}`, signal);
 }
 
 export function addPermissionRule(input: {
   bucket: PermissionRuleBucket;
   rule: string;
   projectId?: string;
+  scope?: "global";
 }): Promise<PermissionRuleMutationResponse> {
   return requestJson<PermissionRuleMutationResponse>(
     "/api/settings/permissions/rules",
     AbortSignal.timeout(15_000),
-    input,
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
     "POST",
   );
 }
@@ -279,11 +287,12 @@ export function removePermissionRule(input: {
   bucket: PermissionRuleBucket;
   rule: string;
   projectId?: string;
+  scope?: "global";
 }): Promise<PermissionRuleMutationResponse> {
   return requestJson<PermissionRuleMutationResponse>(
     "/api/settings/permissions/rules",
     AbortSignal.timeout(15_000),
-    input,
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
     "DELETE",
   );
 }
@@ -294,7 +303,7 @@ export function simulatePermissionRule(
   return requestJson<PermissionSimulationResult>(
     "/api/settings/permissions/simulate",
     AbortSignal.timeout(15_000),
-    input,
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
     "POST",
   );
 }
@@ -303,34 +312,105 @@ export function getHooksSettings(
   signal: AbortSignal,
   projectId?: string,
 ): Promise<HooksSettingsView> {
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-  return requestJson<HooksSettingsView>(`/api/settings/hooks${query}`, signal);
+  return requestJson<HooksSettingsView>(`/api/settings/hooks${governanceScopeQuery(projectId)}`, signal);
+}
+
+export function addUserHook(input: {
+  event: LifecycleHookEvent;
+  matcher?: string;
+  command: string;
+  failClosed?: boolean;
+}): Promise<HooksSettingsView> {
+  return requestJson<HooksSettingsView>(
+    "/api/settings/hooks",
+    AbortSignal.timeout(15_000),
+    { ...input, scope: "global" },
+    "POST",
+  );
+}
+
+export function removeUserHook(input: {
+  event: LifecycleHookEvent;
+  matcher?: string;
+  command: string;
+}): Promise<HooksSettingsView> {
+  return requestJson<HooksSettingsView>(
+    "/api/settings/hooks",
+    AbortSignal.timeout(15_000),
+    { ...input, scope: "global" },
+    "DELETE",
+  );
 }
 
 export function getInstructionsSettings(
   signal: AbortSignal,
   projectId?: string,
 ): Promise<InstructionsSettingsView> {
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-  return requestJson<InstructionsSettingsView>(`/api/settings/instructions${query}`, signal);
+  return requestJson<InstructionsSettingsView>(`/api/settings/instructions${governanceScopeQuery(projectId)}`, signal);
+}
+
+export function saveGlobalInstructions(content: string): Promise<InstructionsSettingsView> {
+  return requestJson<InstructionsSettingsView>(
+    "/api/settings/instructions",
+    AbortSignal.timeout(15_000),
+    { content, scope: "global" },
+    "PUT",
+  );
 }
 
 export function getMcpSettings(
   signal: AbortSignal,
   projectId?: string,
 ): Promise<McpSettingsView> {
-  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-  return requestJson<McpSettingsView>(`/api/settings/mcp${query}`, signal);
+  return requestJson<McpSettingsView>(`/api/settings/mcp${governanceScopeQuery(projectId)}`, signal);
+}
+
+export function saveUserMcpServer(input: {
+  name: string;
+  transport: "http" | "stdio";
+  url?: string;
+  command?: string;
+  args?: string[];
+  disabled?: boolean;
+}): Promise<McpSettingsView> {
+  return requestJson<McpSettingsView>(
+    "/api/settings/mcp/servers",
+    AbortSignal.timeout(15_000),
+    { ...input, scope: "global" },
+    "POST",
+  );
+}
+
+export function toggleUserMcpServer(input: {
+  name: string;
+  disabled: boolean;
+}): Promise<McpSettingsView> {
+  return requestJson<McpSettingsView>(
+    "/api/settings/mcp/servers",
+    AbortSignal.timeout(15_000),
+    { ...input, scope: "global" },
+    "PATCH",
+  );
+}
+
+export function removeUserMcpServer(name: string): Promise<McpSettingsView> {
+  return requestJson<McpSettingsView>(
+    "/api/settings/mcp/servers",
+    AbortSignal.timeout(15_000),
+    { name, scope: "global" },
+    "DELETE",
+  );
 }
 
 export function testMcpServerConnection(input: {
   serverName: string;
   projectId?: string;
+  scope?: "global";
 }): Promise<McpTestResponse> {
   return requestJson<McpTestResponse>(
     "/api/settings/mcp/test",
     AbortSignal.timeout(20_000),
-    input,
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
     "POST",
   );
 }

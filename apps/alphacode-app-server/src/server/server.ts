@@ -36,6 +36,7 @@ import { applyWorkspaceGitFileAction, readWorkspaceGitSnapshot } from "./git";
 import { searchWorkspaceFiles } from "./workspace-files";
 import { artifactDocument, artifactForPath, documentWrites } from './artifacts';
 import { documentResponse } from "./document-response";
+import { createEphemeralHtmlPreviewStore, HTML_PREVIEW_EMBED_CSP, HTML_PREVIEW_MAX_BYTES, buildHtmlPreviewDocument } from "./html-preview";
 import {
   createUploadStore,
   maxRequestUploadBytes,
@@ -136,8 +137,8 @@ export async function startServer(options: ServerOptions) {
     configDirectory: options.configDirectory,
     configs: registry.configs,
   });
-  try { usageService.backfill(); } catch { /* Best-effort historical usage backfill. */ }
   const usageRoutes = createUsageRoutes(usageService);
+  const ephemeralHtmlPreviews = createEphemeralHtmlPreviewStore();
   const receipts = join(options.directory, "requests");
   await mkdir(receipts, { recursive: true, mode: 0o700 });
   const creations = createSessionCreationStore(join(options.directory, "session-creations.db"));
@@ -632,6 +633,38 @@ export async function startServer(options: ServerOptions) {
         }
         return fail(405, "METHOD_NOT_ALLOWED");
       }
+      if (path === "/api/html-preview") {
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail(415, "JSON_REQUIRED");
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (bytes.length > HTML_PREVIEW_MAX_BYTES + 16_384) return fail(413, "BODY_TOO_LARGE");
+        let parsed: unknown;
+        try { parsed = JSON.parse(new TextDecoder().decode(bytes)); } catch { return fail(400, "INVALID_JSON"); }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fail(400, "INVALID_BODY");
+        const rawHtml = (parsed as Record<string, unknown>).html;
+        if (typeof rawHtml !== "string" || !rawHtml.trim() || Buffer.byteLength(rawHtml, "utf8") > HTML_PREVIEW_MAX_BYTES) {
+          return fail(400, "INVALID_HTML");
+        }
+        const previewId = ephemeralHtmlPreviews.put(rawHtml);
+        return Response.json({ id: previewId, url: `/api/html-preview/${previewId}` });
+      }
+      const htmlPreviewMatch = /^\/api\/html-preview\/([A-Za-z0-9_-]{8,128})$/.exec(path);
+      if (htmlPreviewMatch?.[1]) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const rawHtml = ephemeralHtmlPreviews.get(htmlPreviewMatch[1]);
+        if (!rawHtml) return fail(404, "PREVIEW_NOT_FOUND");
+        const theme = url.searchParams.get("theme") === "dark" ? "dark" : "light";
+        const frameId = url.searchParams.get("frameId") ?? undefined;
+        const wrapped = buildHtmlPreviewDocument(rawHtml, { theme, frameId });
+        return new Response(wrapped, {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": HTML_PREVIEW_EMBED_CSP,
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+          },
+        });
+      }
       const fileMatch = /^\/api\/sessions\/([^/]+)\/(files|artifacts)$/.exec(path);
       if (fileMatch?.[1]) {
         if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
@@ -758,7 +791,7 @@ export async function startServer(options: ServerOptions) {
       }
       if (path === "/api/usage") return await usageRoutes(request, url) ?? fail(404, "NOT_FOUND");
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
-      if (path === "/api/settings/memory") return memoryRoutes(request, url);
+      if (path === "/api/settings/memory" || path.startsWith("/api/settings/memory/")) return memoryRoutes(request, url);
       if (
         path === "/api/settings/permissions"
         || path.startsWith("/api/settings/permissions/")
@@ -1781,7 +1814,7 @@ export async function startServer(options: ServerOptions) {
         response.headers.set("Cache-Control", "no-store");
         response.headers.set("X-Content-Type-Options", "nosniff");
         response.headers.set("Referrer-Policy", "no-referrer");
-        if (!response.headers.has("Content-Security-Policy")) response.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        if (!response.headers.has("Content-Security-Policy")) response.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         return response;
       } catch (error) {
         const known = error as { status?: number; code?: string };
@@ -1794,6 +1827,18 @@ export async function startServer(options: ServerOptions) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const idleMs = options.idleMs ?? 60000;
+  let usageBackfillTimer: ReturnType<typeof setTimeout> | undefined;
+  let usageBackfillScheduled = false;
+  const scheduleUsageBackfill = () => {
+    if (usageBackfillScheduled) return;
+    usageBackfillScheduled = true;
+    usageBackfillTimer = setTimeout(() => {
+      usageBackfillTimer = undefined;
+      if (closed || stopping || updating) return;
+      try { usageService.backfill(); } catch { /* Best-effort historical usage backfill. */ }
+    }, 150);
+    usageBackfillTimer.unref?.();
+  };
   let eagerWarmupTimer: ReturnType<typeof setTimeout> | undefined;
   let eagerWarmupTriggered = false;
   const triggerEagerVoiceWarmup = () => {
@@ -1813,7 +1858,10 @@ export async function startServer(options: ServerOptions) {
     }, 300);
     eagerWarmupTimer.unref?.();
   };
-  if (!updating) triggerEagerVoiceWarmup();
+  if (!updating) {
+    scheduleUsageBackfill();
+    triggerEagerVoiceWarmup();
+  }
   const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
@@ -1825,6 +1873,10 @@ export async function startServer(options: ServerOptions) {
   }, Math.min(idleMs, 1000));
   async function close() {
     if (closed) return;
+    if (usageBackfillTimer) {
+      clearTimeout(usageBackfillTimer);
+      usageBackfillTimer = undefined;
+    }
     if (eagerWarmupTimer) {
       clearTimeout(eagerWarmupTimer);
       eagerWarmupTimer = undefined;
@@ -1881,6 +1933,7 @@ export async function startServer(options: ServerOptions) {
     canReload: () => !closed && !stopping && !updating && settled(), resume: () => {
       updating = false;
       personalService.scheduler.setSuspended(false);
+      scheduleUsageBackfill();
       triggerEagerVoiceWarmup();
     } };
 }

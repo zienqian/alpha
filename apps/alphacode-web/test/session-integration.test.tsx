@@ -21,7 +21,7 @@ describe("server session integration", () => {
     renderApp();
     await screen.findByRole("button", { name: "搭建前端工作区" });
     // Initial index events may trigger a coalesced refresh before a slow render finishes.
-    expect(new Set(api.fetch.mock.calls.filter(([path]) => !path.endsWith("/events")).map(([path]) => path))).toEqual(new Set(["/api/sessions", "/api/projects"]));
+    expect(new Set(api.fetch.mock.calls.filter(([path]) => !path.endsWith("/events")).map(([path]) => path))).toEqual(new Set(["/api/sessions", "/api/projects", "/api/settings/providers"]));
     expect(api.fetch.mock.calls.every(([, init]) => (init.method ?? "GET") === "GET")).toBe(true);
     expect(api.fetch).toHaveBeenCalledWith("/api/sessions", expect.objectContaining({
       credentials: "omit", redirect: "error", cache: "no-store", signal: expect.any(AbortSignal),
@@ -29,7 +29,7 @@ describe("server session integration", () => {
     expect(api.fetch.mock.calls[0]?.[1].body).toBeUndefined();
   });
 
-  it("opens the /web session URL and renders messages and tool records in server order", async () => {
+  it("opens the /web session URL and renders folded process details and final summary in server order", async () => {
     window.history.replaceState(null, "", "/?session=project-notes");
     api.view("project-notes").state.messages = [
       { id: "user", role: "user", text: "检查构建" },
@@ -43,26 +43,26 @@ describe("server session integration", () => {
     ];
     renderApp();
     expect(screen.queryByRole("heading", { name: "从这里，开始构建。" })).toBeNull();
-    expect(await screen.findByRole("heading", { name: "构建结果" }, { timeout: 5000 })).toBeTruthy();
+    const activity = await screen.findByRole("button", { name: /执行 1 条命令/ }, { timeout: 5000 });
     const messages = within(screen.getByRole("list", { name: "会话消息" })).getAllByRole("article");
-    expect(messages.map((message) => message.getAttribute("aria-label"))).toEqual(["你的消息", "AlphaCode 的回复", "工具活动"]);
+    expect(messages.map((message) => message.getAttribute("aria-label"))).toEqual(["你的消息", "工具活动"]);
     expect(screen.getByRole("button", { name: "项目说明与约定" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
-    const activity = screen.getByRole("button", { name: /执行过程 · 1 步/ });
     expect(activity.getAttribute("aria-expanded")).toBe("false");
-    expect(activity.textContent).toContain("1 项已失败");
+    expect(activity.textContent).not.toContain("已失败");
     expect(screen.queryByText("执行构建")).toBeNull();
     fireEvent.click(activity);
+    expect(screen.getByRole("heading", { name: "构建结果" })).toBeTruthy();
     fireEvent.click(screen.getByText("执行构建"));
     expect(screen.getByText("bun run build")).toBeTruthy();
     expect(screen.getByText("编译失败")).toBeTruthy();
     expect(screen.getByText(/省略 8 行/)).toBeTruthy();
-    expect(messages[2]?.querySelector("script")).toBeNull();
+    expect(messages[1]?.querySelector("script")).toBeNull();
     expect(screen.getByText("Response incomplete")).toBeTruthy();
-    expect([...new Set(api.fetch.mock.calls.filter(([path]) => !path.endsWith("/events")).map(([path]) => path))].sort()).toEqual(["/api/projects", "/api/sessions", "/api/sessions/project-notes"]);
+    expect([...new Set(api.fetch.mock.calls.filter(([path]) => !path.endsWith("/events")).map(([path]) => path))].sort()).toEqual(["/api/projects", "/api/sessions", "/api/sessions/project-notes", "/api/settings/providers"]);
   });
 
-  it("groups consecutive tools around prose, keeps expansion across refresh and omits speaker names", async () => {
+  it("folds all intermediate prose and tool steps of a turn into one process trigger, keeps expansion across refresh and exposes only the final summary", async () => {
     window.history.replaceState(null, "", "/?session=project-notes");
     api.view("project-notes").state.messages = [
       { id: "user", role: "user", text: "检查这个项目" },
@@ -70,32 +70,60 @@ describe("server session integration", () => {
       { id: "read", role: "tool", text: "read_file", tool: { name: "read_file", description: "读取项目配置", status: "succeeded", output: "配置内容" } },
       { id: "empty", role: "assistant", text: "" },
       { id: "build", role: "tool", text: "run_command", tool: { name: "run_command", description: "构建项目", status: "failed", output: "构建失败" } },
-      { id: "summary", role: "assistant", text: "需要修复一处配置。" },
-      { id: "retry", role: "tool", text: "run_command", tool: { name: "run_command", description: "重新构建", status: "queued" } },
+      { id: "mid-note", role: "assistant", text: "需要修复一处配置。" },
+      { id: "retry", role: "tool", text: "run_command", tool: { name: "run_command", description: "重新构建", status: "succeeded" } },
+      { id: "final", role: "assistant", text: "配置已修复，重新构建通过。", turnDurationMs: 12_000 },
     ];
     renderApp();
-    await screen.findByText("需要修复一处配置。");
+    await screen.findByText("配置已修复，重新构建通过。");
     const list = screen.getByRole("list", { name: "会话消息" });
     expect(within(list).queryByText("AlphaCode")).toBeNull();
+    expect(within(list).queryByText("先读取项目配置。")).toBeNull();
+    expect(within(list).queryByText("需要修复一处配置。")).toBeNull();
     expect(within(list).getAllByRole("button", { name: "复制回复" })).toHaveLength(1);
-    expect(within(list).getByRole("button", { name: "复制回复" }).closest("article")?.textContent).toContain("需要修复一处配置。");
-    expect(within(list).getAllByRole("button", { name: /执行过程/ })).toHaveLength(2);
-    const firstGroup = screen.getByRole("button", { name: /执行过程 · 2 步/ });
-    const secondGroup = screen.getByRole("button", { name: /执行过程 · 1 步/ });
-    expect(firstGroup.getAttribute("aria-expanded")).toBe("false");
-    expect(secondGroup.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(firstGroup);
+    expect(within(list).getByRole("button", { name: "复制回复" }).closest("article")?.textContent).toContain("配置已修复，重新构建通过。");
+    const toolGroups = within(list).getAllByRole("article", { name: "工具活动" });
+    expect(toolGroups).toHaveLength(1);
+    const processTrigger = screen.getByRole("button", { name: "工作了 12 秒" });
+    expect(processTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(processTrigger.textContent).not.toContain("已失败");
+    fireEvent.click(processTrigger);
+    expect(screen.getByText("先读取项目配置。")).toBeTruthy();
+    expect(screen.getByText("需要修复一处配置。")).toBeTruthy();
+    // Intermediate prose inside the expanded process does not add copy buttons.
+    expect(within(list).getAllByRole("button", { name: "复制回复" })).toHaveLength(1);
     fireEvent.click(screen.getByText("读取项目配置"));
     expect(screen.getByText("配置内容").closest("details")?.open).toBe(true);
     api.view("project-notes").state.messages = api.view("project-notes").state.messages.map((message) =>
       message.id === "read" ? { ...message, tool: { ...message.tool, name: "read_file", description: "读取项目配置", status: "succeeded", output: "更新后的配置内容" } } : message);
     await act(async () => api.publish("project-notes"));
     expect(await screen.findByText("更新后的配置内容")).toBeTruthy();
-    expect(firstGroup.getAttribute("aria-expanded")).toBe("true");
+    expect(processTrigger.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("更新后的配置内容").closest("details")?.open).toBe(true);
-    expect(secondGroup.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(firstGroup);
+    fireEvent.click(processTrigger);
     expect(screen.queryByText("读取项目配置")).toBeNull();
+  });
+
+  it("shows session turn errors inline inside the message list instead of a top banner", async () => {
+    window.history.replaceState(null, "", "/?session=project-notes");
+    api.view("project-notes").state.messages = [
+      { id: "u1", role: "user", text: "第一轮提问" },
+      { id: "a1", role: "assistant", text: "第一轮回答" },
+      { id: "u2", role: "user", text: "没事" },
+      { id: "empty-fail", role: "assistant", text: "", note: "Incomplete preview", noteCode: "INCOMPLETE_PREVIEW" },
+    ];
+    api.view("project-notes").state.error = "MODEL_FAILED";
+    api.view("project-notes").state.notice = { code: "MODEL_FAILED", params: { detail: "Upstream provider returned 502." } };
+    renderApp();
+
+    const list = await screen.findByRole("list", { name: "会话消息" }, { timeout: 5000 });
+    const alert = await within(list).findByRole("alert");
+    expect(alert.textContent).toContain("模型请求失败");
+    expect(alert.textContent).toContain("Upstream provider returned 502.");
+    expect(screen.queryByText(/不完整预览|回复已中断/)).toBeNull();
+    // Error must appear after the second user turn, not above the first turn.
+    const secondUser = within(list).getByText("没事");
+    expect(secondUser.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("distinguishes loading from empty history and aborts a previous request on switching", async () => {

@@ -6,7 +6,6 @@ import {
   AnimatedIconSwap,
   ReplyPhaseIcon,
   resolveToolIconKey,
-  TraceSummaryIcon,
   type ReplyPhaseIconVariant,
 } from "@/components/ui/animated-tool-icon";
 import {
@@ -24,9 +23,25 @@ const replyPhaseVariants: readonly ReplyPhaseIconVariant[] = [
 ];
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chain-of-thought
-export function ChainOfThought({ label, description, running = false, status, icon: Icon, indicator, children }: {
+export function ChainOfThought({
+  label,
+  tooltip,
+  description,
+  meta,
+  trailing,
+  divider = false,
+  running = false,
+  status,
+  icon: Icon,
+  indicator,
+  children,
+}: {
   label: string;
+  tooltip?: string;
   description?: string;
+  meta?: ReactNode;
+  trailing?: ReactNode;
+  divider?: boolean;
   running?: boolean;
   status?: TraceStatus;
   icon?: LucideIcon;
@@ -34,18 +49,32 @@ export function ChainOfThought({ label, description, running = false, status, ic
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const leading = indicator ?? <TraceIcon>{Icon ? <Icon /> : <TraceSummaryIcon variant="steps" />}</TraceIcon>;
-  const line = <TraceLine status={status ?? (running ? "running" : undefined)}>
-    {leading}
-    <TraceTitle className="shrink-0 font-medium">{label}</TraceTitle>
-    {description && <TraceDescription className="min-w-0 shrink truncate" title={description}>{description}</TraceDescription>}
-  </TraceLine>;
-  return <Trace>
-    {children ? <TraceCollapsible open={open} onOpenChange={setOpen}>
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent><Trace>{children}</Trace></TraceCollapsibleContent>
-    </TraceCollapsible> : <div role="status" aria-live="polite" className="flex min-h-6 items-center py-0.5">{line}</div>}
-  </Trace>;
+  const leading = indicator !== undefined ? indicator : Icon ? <TraceIcon><Icon /></TraceIcon> : null;
+  const line = (
+    <TraceLine status={status ?? (running ? "running" : undefined)} className={divider ? "text-inherit" : undefined}>
+      {leading}
+      <TraceTitle className="min-w-0 truncate font-normal" title={tooltip ?? label}>{label}</TraceTitle>
+      {meta}
+      {description && (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
+          <TraceDescription className="min-w-0 shrink truncate" title={description}>{description}</TraceDescription>
+        </>
+      )}
+    </TraceLine>
+  );
+  return (
+    <Trace data-surface="inline">
+      {children ? (
+        <TraceCollapsible open={open} onOpenChange={setOpen}>
+          <TraceCollapsibleTrigger divider={divider} trailing={trailing}>{line}</TraceCollapsibleTrigger>
+          <TraceCollapsibleContent><Trace>{children}</Trace></TraceCollapsibleContent>
+        </TraceCollapsible>
+      ) : (
+        <div role="status" aria-live="polite" className="flex min-h-6 items-center py-0.5">{line}</div>
+      )}
+    </Trace>
+  );
 }
 
 export function ReplyProgress({ hasContent = false, phase, connected = true, activity }: {

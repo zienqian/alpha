@@ -68,10 +68,10 @@ export function AttachmentTypeIcon({ mediaType, name }: { mediaType?: string; na
   return <FileIcon aria-hidden="true" />;
 }
 
-function useObjectPreviewUrl(file: File, enabled: boolean): string | undefined {
+export function useObjectPreviewUrl(file: File | undefined, enabled: boolean): string | undefined {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (!enabled || typeof URL.createObjectURL !== "function") {
+    if (!enabled || !file || typeof URL.createObjectURL !== "function") {
       setUrl(undefined);
       return;
     }
@@ -84,18 +84,68 @@ function useObjectPreviewUrl(file: File, enabled: boolean): string | undefined {
   return url;
 }
 
-function attachmentModeUrl(url: string, mode: "open" | "download"): string {
+export function attachmentModeUrl(url: string, mode: "open" | "download"): string {
   const separator = url.includes("?") ? "&" : "?";
   return `${url}${separator}mode=${mode}`;
 }
 
+export function DraftImagePreviewDialog({
+  attachment,
+  orderIndex,
+  onOpenChange,
+}: {
+  attachment?: DraftAttachment;
+  orderIndex?: number;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const isImage = Boolean(attachment && isRasterImage(attachment.file.type, attachment.file.name));
+  const previewUrl = useObjectPreviewUrl(attachment?.file, isImage);
+  return (
+    <Dialog open={Boolean(attachment)} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+        {attachment && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 truncate pe-8">
+                {orderIndex !== undefined && (
+                  <span className="inline-flex h-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                    #{orderIndex}
+                  </span>
+                )}
+                <span className="truncate">{attachment.file.name}</span>
+              </DialogTitle>
+              <DialogDescription className="tabular-nums">
+                {formatAttachmentSize(t, attachment.file.size)}
+              </DialogDescription>
+            </DialogHeader>
+            {previewUrl && (
+              <div className="flex items-center justify-center overflow-hidden rounded-xl bg-muted/40 p-2">
+                <img
+                  src={previewUrl}
+                  alt={attachment.file.name}
+                  className="max-h-[60vh] max-w-full rounded-lg object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                />
+              </div>
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function DraftAttachmentChip({
   attachment,
+  orderIndex,
   disabled,
+  onPreview,
   onRemove,
 }: {
   attachment: DraftAttachment;
+  orderIndex?: number;
   disabled?: boolean;
+  onPreview?: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
@@ -103,7 +153,18 @@ function DraftAttachmentChip({
   const previewUrl = useObjectPreviewUrl(attachment.file, isImage);
   const state = attachment.status ?? "idle";
   return (
-    <Attachment size="sm" state={state === "idle" ? "done" : state} className="max-w-56">
+    <Attachment
+      size="sm"
+      state={state === "idle" ? "done" : state}
+      data-attachment-order={orderIndex}
+      className="max-w-60"
+    >
+      {isImage && onPreview && (
+        <AttachmentTrigger
+          aria-label={t("sessions:previewImage", { name: attachment.file.name })}
+          onClick={onPreview}
+        />
+      )}
       <AttachmentMedia variant={previewUrl ? "image" : "icon"}>
         {state === "uploading" ? (
           <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
@@ -117,8 +178,15 @@ function DraftAttachmentChip({
           <AttachmentTypeIcon mediaType={attachment.file.type} name={attachment.file.name} />
         )}
       </AttachmentMedia>
-      <AttachmentContent className="max-w-36">
-        <AttachmentTitle title={attachment.file.name}>{attachment.file.name}</AttachmentTitle>
+      <AttachmentContent className="max-w-40">
+        <div className="flex min-w-0 items-center gap-1">
+          {orderIndex !== undefined && (
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm bg-foreground/8 px-1 font-mono text-[10px] font-semibold tabular-nums text-foreground/80">
+              #{orderIndex}
+            </span>
+          )}
+          <AttachmentTitle title={attachment.file.name}>{attachment.file.name}</AttachmentTitle>
+        </div>
         <AttachmentDescription className="tabular-nums">
           {state === "error"
             ? t("sessions:uploadFailed")
@@ -140,11 +208,15 @@ function DraftAttachmentChip({
 
 export function DraftAttachmentList({
   attachments,
+  imageOrderById,
   disabled,
+  onPreview,
   onRemove,
 }: {
   attachments: readonly DraftAttachment[];
+  imageOrderById?: ReadonlyMap<string, number>;
   disabled?: boolean;
+  onPreview?: (attachment: DraftAttachment) => void;
   onRemove: (id: string) => void;
 }) {
   if (!attachments.length) return null;
@@ -154,7 +226,9 @@ export function DraftAttachmentList({
         <DraftAttachmentChip
           key={attachment.id}
           attachment={attachment}
+          orderIndex={imageOrderById?.get(attachment.id)}
           disabled={disabled}
+          onPreview={onPreview ? () => onPreview(attachment) : undefined}
           onRemove={() => onRemove(attachment.id)}
         />
       ))}
@@ -165,30 +239,44 @@ export function DraftAttachmentList({
 export function MessageAttachments({
   attachments,
   align = "end",
+  imageOrderById,
+  showImageOrderBadges = false,
+  preview: controlledPreview,
+  onPreviewChange,
 }: {
   attachments: readonly ChatAttachment[];
   align?: "start" | "end";
+  imageOrderById?: ReadonlyMap<string, number>;
+  showImageOrderBadges?: boolean;
+  preview?: ChatAttachment;
+  onPreviewChange?: (attachment: ChatAttachment | undefined) => void;
 }) {
   const { t } = useTranslation();
-  const [preview, setPreview] = useState<ChatAttachment>();
+  const [uncontrolledPreview, setUncontrolledPreview] = useState<ChatAttachment>();
+  const preview = onPreviewChange ? controlledPreview : uncontrolledPreview;
+  const setPreview = onPreviewChange ?? setUncontrolledPreview;
 
   if (!attachments.length) return null;
   const images = attachments.filter((item): item is ChatAttachment & { url: string } => Boolean(item.url) && isRasterImage(item.mediaType, item.name));
   const files = attachments.filter(item => !images.includes(item as ChatAttachment & { url: string }));
+  const showBadges = showImageOrderBadges || images.length > 1;
+  const previewOrder = preview ? imageOrderById?.get(preview.id) : undefined;
 
   return (
     <div className={cn("flex max-w-full flex-col gap-2", align === "end" ? "items-end" : "items-start")}>
       {images.length > 0 && (
         <div className={cn("flex max-w-full flex-wrap gap-2", align === "end" && "justify-end")}>
-          {images.map(image => {
+          {images.map((image, index) => {
             const openUrl = attachmentModeUrl(image.url, "open");
+            const orderIndex = imageOrderById?.get(image.id) ?? (index + 1);
             return (
               <button
                 key={image.id}
                 type="button"
                 onClick={() => setPreview(image)}
                 aria-label={t("sessions:previewImage", { name: image.name })}
-                title={image.name}
+                title={showBadges ? `#${orderIndex} ${image.name}` : image.name}
+                data-attachment-order={orderIndex}
                 className="group/img relative overflow-hidden rounded-xl bg-muted transition-opacity duration-150 ease-out hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <img
@@ -197,6 +285,11 @@ export function MessageAttachments({
                   loading="lazy"
                   className="max-h-44 max-w-56 rounded-xl object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
                 />
+                {showBadges && (
+                  <span className="pointer-events-none absolute top-1.5 start-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-black/65 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-white shadow-xs backdrop-blur-[2px]">
+                    #{orderIndex}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -254,7 +347,14 @@ export function MessageAttachments({
           {preview && preview.url && (
             <>
               <DialogHeader>
-                <DialogTitle className="truncate pe-8">{preview.name}</DialogTitle>
+                <DialogTitle className="flex items-center gap-2 truncate pe-8">
+                  {previewOrder !== undefined && showBadges && (
+                    <span className="inline-flex h-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                      #{previewOrder}
+                    </span>
+                  )}
+                  <span className="truncate">{preview.name}</span>
+                </DialogTitle>
                 <DialogDescription className="tabular-nums">
                   {formatAttachmentSize(t, preview.size)}
                 </DialogDescription>

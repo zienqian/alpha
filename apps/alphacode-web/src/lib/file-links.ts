@@ -1,4 +1,5 @@
 import { defaultUrlTransform } from "react-markdown";
+import { isAttachmentRefUrl } from "./attachment-refs";
 
 export function isLocalFileLink(value: string) {
   if (!value || /^[#?]/.test(value) || /^[\\/]{2}/.test(value) || [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return false;
@@ -6,6 +7,7 @@ export function isLocalFileLink(value: string) {
 }
 
 export function markdownURL(value: string, key: string) {
+  if (key === "src" && isAttachmentRefUrl(value)) return value;
   return key === "href" && (isLocalFileLink(value) || isArtifactLink(value)) ? value : defaultUrlTransform(value);
 }
 
@@ -18,4 +20,14 @@ export function sessionDocumentURL(sessionId: string, path: string, mode: "info"
   const query = new URLSearchParams(artifact ? { reference: path.split('#')[0] ?? path, mode } : { path, mode });
   if (!artifact && replyId) query.set('replyId', replyId);
   return `/api/sessions/${encodeURIComponent(sessionId)}/${artifact ? 'artifacts' : 'files'}?${query}${mode === 'open' && path.includes('#') ? path.slice(path.indexOf('#')) : ''}`;
+}
+
+export function sessionHtmlPreviewURL(sessionId: string, artifactRef: string, theme: "light" | "dark", frameId: string) {
+  const query = new URLSearchParams({
+    reference: artifactRef.split('#')[0] ?? artifactRef,
+    mode: "embed",
+    theme,
+    frameId,
+  });
+  return `/api/sessions/${encodeURIComponent(sessionId)}/artifacts?${query}`;
 }

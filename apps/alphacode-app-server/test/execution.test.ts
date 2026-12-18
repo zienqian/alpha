@@ -80,9 +80,9 @@ test("AlphaCode reads, edits, creates, lists and searches outside cwd and throug
   } finally { await app.dispose(); }
 });
 
-test("AlphaCode commands can run past 60 seconds in an external cwd without a deadline", async () => {
+test("AlphaCode commands can run past 60 seconds in an external cwd within the default 180s deadline", async () => {
   const app = await fixture((_body, index) => index === 1
-    ? toolResponse("run_command", { command: "node slow.cjs", cwd: "../outside", timeoutMs: 1 })
+    ? toolResponse("run_command", { command: "node slow.cjs", cwd: "../outside" })
     : index === 2 ? toolResponse("run_command", { command: "echo longer-timeout-accepted", timeoutMs: 90000 })
       : textResponse("done"));
   try {
@@ -97,3 +97,45 @@ test("AlphaCode commands can run past 60 seconds in an external cwd without a de
     expect(JSON.stringify(app.requests.at(-1))).toContain("longer-timeout-accepted");
   } finally { await app.dispose(); }
 }, 90000);
+
+test("AlphaCode auto-backgrounds commands exceeding timeoutMs by default and lets the model stop them", async () => {
+  const app = await fixture((_body, index) => index === 1
+    ? toolResponse("run_command", { command: "node hang.cjs", timeoutMs: 800 })
+    : index === 2
+      ? toolResponse("task_stop", { taskId: "bg_1" })
+      : textResponse("stopped runaway background command"));
+  try {
+    await writeFile(join(app.config.workspaceRoot, "hang.cjs"), "setTimeout(() => console.log('should-not-finish'), 30000);");
+    await app.chat.setPermissionMode("full");
+    await app.chat.send("run hanging command");
+    expect(app.chat.state.status).toBe("Ready");
+    expect(app.chat.state.canSend).toBe(true);
+    const toolResults = app.requests.at(-1)?.messages.filter(m => m.role === "tool").map(m => JSON.parse(m.content)) ?? [];
+    expect(toolResults).toHaveLength(2);
+    expect(toolResults[0].ok).toBe(true);
+    expect(toolResults[0].data.background).toBe(true);
+    expect(toolResults[0].data.autoBackgrounded).toBe(true);
+    expect(toolResults[0].data.taskId).toBe("bg_1");
+    expect(toolResults[1].ok).toBe(true);
+    expect(toolResults[1].data.status).toBe("killed");
+    const runToolMsg = app.chat.state.messages.find(m => m.role === "tool" && m.tool?.name === "run_command");
+    expect(runToolMsg?.tool?.status).toBe("succeeded");
+  } finally { await app.dispose(); }
+}, 15000);
+
+test("AlphaCode terminates runaway commands with COMMAND_TIMEOUT when backgroundCommands is disabled", async () => {
+  const app = await fixture((_body, index) => index === 1
+    ? toolResponse("run_command", { command: "node hang.cjs", timeoutMs: 800 })
+    : textResponse("timed out cleanly"), undefined, { backgroundCommands: false });
+  try {
+    await writeFile(join(app.config.workspaceRoot, "hang.cjs"), "setTimeout(() => console.log('should-not-finish'), 30000);");
+    await app.chat.setPermissionMode("full");
+    await app.chat.send("run hanging command");
+    expect(app.chat.state.status).toBe("Ready");
+    expect(app.chat.state.canSend).toBe(true);
+    const toolResults = app.requests.at(-1)?.messages.filter(m => m.role === "tool").map(m => JSON.parse(m.content)) ?? [];
+    expect(toolResults).toHaveLength(1);
+    expect(toolResults[0].ok).toBe(false);
+    expect(toolResults[0].code).toBe("COMMAND_TIMEOUT");
+  } finally { await app.dispose(); }
+}, 15000);

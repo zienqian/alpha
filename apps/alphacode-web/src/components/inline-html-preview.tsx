@@ -1,0 +1,516 @@
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Code2, ExternalLink, Eye, Maximize2, RotateCw, X } from "lucide-react";
+import { useTranslation } from "@/i18n/react";
+import { useTheme, type ColorMode } from "@/components/theme-provider";
+import { CopyButton } from "@/components/copy-button";
+import { Button } from "@/components/ui/button";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useHighlightedCode } from "@/hooks/use-highlighted-code";
+import { sessionDocumentURL, sessionHtmlPreviewURL } from "@/lib/file-links";
+import { cn } from "@/lib/utils";
+
+const MIN_FRAME_HEIGHT = 80;
+const MAX_INLINE_HEIGHT = 4000;
+const DEFAULT_FRAME_HEIGHT = 320;
+
+const SYNCED_THEME_TOKENS = [
+  "--background",
+  "--foreground",
+  "--card",
+  "--card-foreground",
+  "--popover",
+  "--popover-foreground",
+  "--surface-sunken",
+  "--surface-raised",
+  "--primary",
+  "--primary-foreground",
+  "--secondary",
+  "--secondary-foreground",
+  "--muted",
+  "--muted-foreground",
+  "--accent",
+  "--accent-foreground",
+  "--destructive",
+  "--destructive-foreground",
+  "--border",
+  "--input",
+  "--ring",
+  "--status-danger",
+  "--status-danger-bg",
+  "--status-danger-border",
+  "--status-warning",
+  "--status-warning-bg",
+  "--status-warning-border",
+  "--status-success",
+  "--status-success-bg",
+  "--status-success-border",
+  "--chart-1",
+  "--chart-2",
+  "--chart-3",
+  "--chart-4",
+  "--chart-5",
+  "--radius",
+  "--font-sans",
+  "--font-mono",
+] as const;
+
+function readHostThemeTokens(): Record<string, string> {
+  if (typeof window === "undefined" || typeof document === "undefined") return {};
+  const computed = window.getComputedStyle(document.documentElement);
+  const tokens: Record<string, string> = {};
+  for (const name of SYNCED_THEME_TOKENS) {
+    const value = computed.getPropertyValue(name).trim();
+    if (value) tokens[name] = value;
+  }
+  // Map extra semantic aliases so generic HTML snippets work seamlessly.
+  if (tokens["--status-warning"]) tokens["--warning"] = tokens["--status-warning"];
+  if (tokens["--status-warning-bg"]) tokens["--warning-surface"] = tokens["--status-warning-bg"];
+  if (tokens["--status-success"]) tokens["--success"] = tokens["--status-success"];
+  if (tokens["--status-success-bg"]) tokens["--success-surface"] = tokens["--status-success-bg"];
+  if (tokens["--status-danger-bg"]) tokens["--destructive-surface"] = tokens["--status-danger-bg"];
+  if (tokens["--muted"]) tokens["--code-background"] = tokens["--muted"];
+  return tokens;
+}
+
+function clampInlineHeight(value: number | undefined, fallback = DEFAULT_FRAME_HEIGHT): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(MIN_FRAME_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.round(value)));
+}
+
+function makeFrameId(reactId: string, suffix: string): string {
+  const clean = `${reactId}_${suffix}`.replace(/[^A-Za-z0-9_-]/g, "");
+  return clean.slice(0, 64) || "preview";
+}
+
+function HtmlSourceViewer({ html, onClose }: { html: string; onClose?: () => void }) {
+  const { t } = useTranslation();
+  const lines = useHighlightedCode(html, "html");
+  return (
+    <CodeBlock className="my-0 rounded-lg text-[0.8125rem]">
+      <CodeBlockHeader className="border-b border-border/60 px-3 py-1.5">
+        <CodeBlockTitle className="font-mono text-xs font-normal text-muted-foreground">{t("tools:preview.sourceLabel")}</CodeBlockTitle>
+        <CodeBlockActions className="flex items-center gap-1">
+          <CopyButton value={html} label={t("common:copyCode")} />
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={onClose}
+            >
+              <Eye className="size-3.5" aria-hidden="true" />
+              <span>{t("tools:preview.showPreview")}</span>
+            </Button>
+          )}
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent className="max-h-96 px-3 py-2.5 leading-[1.5]">
+        {lines.map((line, index) => <CodeBlockLine key={index}>{line}</CodeBlockLine>)}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
+
+interface SandboxedPreviewFrameProps {
+  src: string;
+  title: string;
+  frameId: string;
+  resolvedTheme: ColorMode;
+  initialHeight: number;
+  reloadKey: number;
+  fillDialog?: boolean;
+  onRuntimeError?: (message: string) => void;
+}
+
+function SandboxedPreviewFrame({
+  src,
+  title,
+  frameId,
+  resolvedTheme,
+  initialHeight,
+  reloadKey,
+  fillDialog = false,
+  onRuntimeError,
+}: SandboxedPreviewFrameProps) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(() => clampInlineHeight(initialHeight));
+  const [ready, setReady] = useState(false);
+
+  const postTheme = useCallback(() => {
+    const target = iframeRef.current?.contentWindow;
+    if (!target) return;
+    target.postMessage(
+      {
+        type: "alphacode:preview:theme",
+        frameId,
+        mode: resolvedTheme,
+        tokens: readHostThemeTokens(),
+      },
+      "*",
+    );
+  }, [frameId, resolvedTheme]);
+
+  useEffect(() => {
+    setReady(false);
+    setHeight(clampInlineHeight(initialHeight));
+  }, [src, reloadKey, initialHeight]);
+
+  useEffect(() => {
+    postTheme();
+  }, [postTheme]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const targetWindow = iframeRef.current?.contentWindow;
+      if (!targetWindow || event.source !== targetWindow) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") return;
+      if (typeof data.frameId === "string" && data.frameId !== frameId) return;
+
+      if (data.type === "alphacode:preview:ready" || data.type === "alphacode:preview:resize") {
+        if (typeof data.height === "number" && Number.isFinite(data.height)) {
+          setHeight(clampInlineHeight(data.height));
+        }
+        if (data.type === "alphacode:preview:ready") {
+          setReady(true);
+        }
+      } else if (data.type === "alphacode:preview:error" && typeof data.message === "string") {
+        onRuntimeError?.(data.message);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [frameId, onRuntimeError]);
+
+  const handleLoad = useCallback(() => {
+    postTheme();
+    iframeRef.current?.contentWindow?.postMessage({ type: "alphacode:preview:measure", frameId }, "*");
+    // Fallback so a non-script static page never stays masked by the loading skeleton.
+    window.setTimeout(() => setReady(true), 220);
+  }, [frameId, postTheme]);
+
+  return (
+    <div
+      className={cn(
+        "relative",
+        fillDialog ? "h-full min-h-[420px] w-full" : "-mx-2 w-[calc(100%+16px)]",
+      )}
+    >
+      {!ready && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-x-2 inset-y-2 rounded-xl border border-border/50 bg-muted/35 animate-pulse",
+            fillDialog && "inset-0",
+          )}
+        />
+      )}
+      <iframe
+        key={`${src}:${reloadKey}`}
+        ref={iframeRef}
+        src={src}
+        title={title}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onLoad={handleLoad}
+        style={fillDialog ? undefined : { height: `${height}px` }}
+        className={cn(
+          "block w-full border-0 bg-transparent transition-opacity duration-150",
+          fillDialog ? "h-[75vh] min-h-[420px]" : "",
+          ready ? "opacity-100" : "opacity-0",
+        )}
+      />
+    </div>
+  );
+}
+
+export interface InlineHtmlPreviewProps {
+  /** Session-scoped immutable artifact preview (from render_html). */
+  sessionId?: string;
+  artifactRef?: string;
+  /** Direct raw HTML (from Markdown ```html quick preview). */
+  rawHtml?: string;
+  title: string;
+  initialHeight?: number;
+  className?: string;
+}
+
+export const InlineHtmlPreview = memo(function InlineHtmlPreview({
+  sessionId,
+  artifactRef,
+  rawHtml,
+  title,
+  initialHeight = DEFAULT_FRAME_HEIGHT,
+  className,
+}: InlineHtmlPreviewProps) {
+  const { t } = useTranslation();
+  const { resolvedTheme } = useTheme();
+  const reactId = useId();
+  const inlineFrameId = useMemo(() => makeFrameId(reactId, "inline"), [reactId]);
+  const dialogFrameId = useMemo(() => makeFrameId(reactId, "dialog"), [reactId]);
+
+  // Freeze the initial theme in the iframe URL so Light/Dark switches happen live via postMessage
+  // without reloading the iframe or losing user interaction state.
+  const initialThemeRef = useRef<ColorMode>(resolvedTheme);
+
+  const [ephemeralBaseUrl, setEphemeralBaseUrl] = useState<string | null>(null);
+  const [ephemeralError, setEphemeralError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [showSource, setShowSource] = useState(false);
+  const [fetchedSource, setFetchedSource] = useState<string | null>(null);
+  const [loadingSource, setLoadingSource] = useState(false);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (artifactRef || !rawHtml) {
+      setEphemeralBaseUrl(null);
+      setEphemeralError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setEphemeralError(null);
+    void fetch("/api/html-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ html: rawHtml }),
+      signal: controller.signal,
+    })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP_${response.status}`);
+        const body = await response.json() as { url?: string };
+        if (!body.url) throw new Error("INVALID_PREVIEW_RESPONSE");
+        if (!controller.signal.aborted) setEphemeralBaseUrl(body.url);
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setEphemeralError(error instanceof Error ? error.message : "PREVIEW_UNAVAILABLE");
+      });
+    return () => controller.abort();
+  }, [artifactRef, rawHtml]);
+
+  const inlineSrc = useMemo(() => {
+    if (sessionId && artifactRef) {
+      return sessionHtmlPreviewURL(sessionId, artifactRef, initialThemeRef.current, inlineFrameId);
+    }
+    if (ephemeralBaseUrl) {
+      const query = new URLSearchParams({ theme: initialThemeRef.current, frameId: inlineFrameId });
+      return `${ephemeralBaseUrl}?${query}`;
+    }
+    return null;
+  }, [sessionId, artifactRef, ephemeralBaseUrl, inlineFrameId]);
+
+  const dialogSrc = useMemo(() => {
+    if (sessionId && artifactRef) {
+      return sessionHtmlPreviewURL(sessionId, artifactRef, initialThemeRef.current, dialogFrameId);
+    }
+    if (ephemeralBaseUrl) {
+      const query = new URLSearchParams({ theme: initialThemeRef.current, frameId: dialogFrameId });
+      return `${ephemeralBaseUrl}?${query}`;
+    }
+    return null;
+  }, [sessionId, artifactRef, ephemeralBaseUrl, dialogFrameId]);
+
+  const openExternalUrl = useMemo(
+    () => (sessionId && artifactRef ? sessionDocumentURL(sessionId, artifactRef, "open") : undefined),
+    [sessionId, artifactRef],
+  );
+
+  const sourceUrl = useMemo(() => {
+    if (!sessionId || !artifactRef) return undefined;
+    const query = new URLSearchParams({ reference: artifactRef.split("#")[0] ?? artifactRef, mode: "source" });
+    return `/api/sessions/${encodeURIComponent(sessionId)}/artifacts?${query}`;
+  }, [sessionId, artifactRef]);
+
+  const toggleSource = useCallback(async () => {
+    if (showSource) {
+      setShowSource(false);
+      return;
+    }
+    if (rawHtml !== undefined || fetchedSource !== null) {
+      setShowSource(true);
+      return;
+    }
+    if (!sourceUrl) return;
+    setLoadingSource(true);
+    try {
+      const response = await fetch(sourceUrl);
+      if (response.ok) {
+        setFetchedSource(await response.text());
+        setShowSource(true);
+      }
+    } finally {
+      setLoadingSource(false);
+    }
+  }, [showSource, rawHtml, fetchedSource, sourceUrl]);
+
+  const handleRefresh = useCallback(() => {
+    setRuntimeError(null);
+    setReloadKey(prev => prev + 1);
+  }, []);
+
+  const handleRuntimeError = useCallback((message: string) => {
+    setRuntimeError(message);
+  }, []);
+
+  const sourceContent = rawHtml ?? fetchedSource;
+
+  if (ephemeralError) {
+    return (
+      <div role="alert" className={cn("flex items-center gap-2 rounded-xl border border-status-danger-border bg-status-danger-bg px-3 py-2 text-xs text-status-danger", className)}>
+        <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{t("tools:preview.loadError")}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn("group/preview relative w-full", className)}>
+      {showSource && sourceContent !== null ? (
+        <HtmlSourceViewer html={sourceContent} onClose={() => setShowSource(false)} />
+      ) : (
+        <>
+          <div className="pointer-events-none absolute top-1 right-1 z-10 flex items-center gap-0.5 rounded-lg border border-border/80 bg-background/90 p-0.5 opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover/preview:pointer-events-auto group-hover/preview:opacity-100 group-focus-within/preview:pointer-events-auto group-focus-within/preview:opacity-100">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="size-6 text-muted-foreground hover:text-foreground"
+                  aria-label={t("tools:preview.reload")}
+                  onClick={handleRefresh}
+                >
+                  <RotateCw className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("tools:preview.reload")}</TooltipContent>
+            </Tooltip>
+
+            {(rawHtml !== undefined || sourceUrl) && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                    disabled={loadingSource}
+                    aria-label={t("tools:preview.viewSource")}
+                    onClick={() => { void toggleSource(); }}
+                  >
+                    <Code2 className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("tools:preview.viewSource")}</TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="size-6 text-muted-foreground hover:text-foreground"
+                  aria-label={t("tools:preview.expand")}
+                  onClick={() => setExpanded(true)}
+                >
+                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("tools:preview.expand")}</TooltipContent>
+            </Tooltip>
+
+            {openExternalUrl && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                  >
+                    <a
+                      href={openExternalUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label={t("tools:preview.openExternal")}
+                    >
+                      <ExternalLink className="size-3.5" aria-hidden="true" />
+                    </a>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("tools:preview.openExternal")}</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+
+          {inlineSrc ? (
+            <SandboxedPreviewFrame
+              src={inlineSrc}
+              title={title}
+              frameId={inlineFrameId}
+              resolvedTheme={resolvedTheme}
+              initialHeight={initialHeight}
+              reloadKey={reloadKey}
+              onRuntimeError={handleRuntimeError}
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              style={{ height: `${clampInlineHeight(initialHeight)}px` }}
+              className="w-full rounded-xl border border-border/50 bg-muted/35 animate-pulse"
+            />
+          )}
+
+          {runtimeError && (
+            <div
+              role="status"
+              className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-2.5 py-1.5 text-xs text-status-warning"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("tools:preview.scriptError", { message: runtimeError })}</span>
+              </span>
+              <button
+                type="button"
+                className="shrink-0 rounded p-0.5 text-status-warning/80 hover:text-status-warning"
+                aria-label={t("common:close")}
+                onClick={() => setRuntimeError(null)}
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent className="flex max-h-[90vh] flex-col gap-3 p-4 sm:max-w-5xl">
+          <DialogHeader className="pe-8">
+            <DialogTitle className="truncate text-sm font-medium">{title}</DialogTitle>
+            <DialogDescription className="sr-only">{t("tools:preview.dialogDescription")}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/60 bg-background p-2">
+            {expanded && dialogSrc && (
+              <SandboxedPreviewFrame
+                src={dialogSrc}
+                title={title}
+                frameId={dialogFrameId}
+                resolvedTheme={resolvedTheme}
+                initialHeight={initialHeight}
+                reloadKey={reloadKey}
+                fillDialog
+              />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+});

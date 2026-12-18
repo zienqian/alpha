@@ -76,7 +76,7 @@ export function ContextUsageIndicator({
   };
   return <Popover open={open} onOpenChange={changeOpen}>
     <PopoverTrigger asChild>
-      <InputGroupButton ref={trigger} size="sm" className={cn("h-7.5 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground tabular-nums hover:text-foreground",
+      <InputGroupButton ref={trigger} size="sm" className={cn("h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs font-normal text-muted-foreground tabular-nums hover:text-foreground",
         open && "bg-accent text-foreground",
         warning && "bg-status-warning-bg text-status-warning hover:text-status-warning",
         critical && "bg-status-danger-bg text-status-danger hover:text-status-danger")}

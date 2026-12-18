@@ -8,6 +8,7 @@ import { clearReloadDrafts, readReloadDrafts } from "./reload-drafts";
 import { SessionCommands } from "./application/session-commands";
 import { cacheSession, sessionKeys } from "./application/session-cache";
 import { useSessionGateway } from "./application/session-gateway-provider";
+import { resolveDraftAttachmentRefs } from "@/lib/attachment-refs";
 
 export type LocalSession = Session & { folderId?: string };
 export const emptyDraft: SessionDraft = { text: "", attachments: [] };
@@ -67,7 +68,8 @@ function useWorkspaceState() {
   }, (id, input, attachmentIds) => draftStore.set(previous => {
     const current = previous[id];
     if (!current) return previous;
-    const textMatches = current.text === input;
+    const textMatches = current.text === input
+      || resolveDraftAttachmentRefs(current.text, current.attachments) === input;
     const sentSet = attachmentIds?.length ? new Set(attachmentIds) : undefined;
     const remainingAttachments = sentSet
       ? current.attachments.filter(item => !item.uploaded || !sentSet.has(item.uploaded.id))

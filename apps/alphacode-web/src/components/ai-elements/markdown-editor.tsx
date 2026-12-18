@@ -1,13 +1,27 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { Marked, type marked } from "marked";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { Node, mergeAttributes } from "@tiptap/core";
+import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type NodeViewProps } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { closeHistory } from "@tiptap/pm/history";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { Image as ImageIcon, LoaderCircle, X } from "lucide-react";
+import { useTranslation } from "@/i18n/react";
+import { formatAttachmentSize, isRasterImage, useObjectPreviewUrl } from "@/components/ai-elements/attachment-list";
+import type { DraftAttachment } from "@/features/sessions/use-session-workspace";
+import {
+  formatAttachmentRef,
+  hasAttachmentRefs,
+  parseAttachmentRefUrl,
+  sanitizeAttachmentAlt,
+} from "@/lib/attachment-refs";
+import { cn } from "@/lib/utils";
 
 export interface MarkdownEditorCursorContext {
   readonly textBeforeCursor: string;
@@ -17,7 +31,161 @@ export interface MarkdownEditorCursorContext {
 export interface MarkdownEditorApi {
   replaceTextBeforeCursor(charsBack: number, replacement: string): boolean;
   insertMentionTrigger(): boolean;
+  insertAttachmentImages(items: readonly { readonly id: string; readonly name: string }[]): boolean;
+  removeAttachmentRefs(attachmentId: string): boolean;
 }
+
+interface EditorAttachmentContextValue {
+  readonly attachmentsById: ReadonlyMap<string, DraftAttachment>;
+  readonly imageOrderById: ReadonlyMap<string, number>;
+  readonly disabled: boolean;
+  readonly onPreview?: (attachment: DraftAttachment) => void;
+}
+
+const emptyEditorAttachmentContext: EditorAttachmentContextValue = {
+  attachmentsById: new Map(),
+  imageOrderById: new Map(),
+  disabled: false,
+};
+
+const EditorAttachmentContext = createContext<EditorAttachmentContextValue>(emptyEditorAttachmentContext);
+
+function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeViewProps) {
+  const { t } = useTranslation();
+  const ctx = useContext(EditorAttachmentContext);
+  const attachmentId = typeof node.attrs.attachmentId === "string" ? node.attrs.attachmentId : "";
+  const fallbackName = typeof node.attrs.name === "string" && node.attrs.name.trim() ? node.attrs.name : "image";
+  const attachment = attachmentId ? ctx.attachmentsById.get(attachmentId) : undefined;
+  const orderIndex = attachmentId ? ctx.imageOrderById.get(attachmentId) : undefined;
+  const displayName = attachment?.file.name ?? fallbackName;
+  const isImage = Boolean(attachment && isRasterImage(attachment.file.type, attachment.file.name));
+  const previewUrl = useObjectPreviewUrl(attachment?.file, isImage);
+  const state = attachment?.status ?? "idle";
+  const sizeLabel = attachment ? formatAttachmentSize(t, attachment.file.size) : undefined;
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      contentEditable={false}
+      data-attachment-ref={attachmentId}
+      data-attachment-order={orderIndex}
+      className="mx-0.5 inline-flex align-baseline select-none"
+    >
+      <span
+        data-slot="inline-attachment-chip"
+        className={cn(
+          "inline-flex h-[1.375rem] max-w-56 cursor-grab items-center gap-1 rounded-md border border-border/80 bg-muted/75 px-1.5 text-xs leading-none text-foreground align-[-0.2em] transition-colors hover:bg-muted active:cursor-grabbing",
+          selected && "border-ring bg-accent ring-1 ring-ring/50",
+          state === "error" && "border-destructive/40 bg-destructive/10 text-destructive",
+        )}
+        title={orderIndex !== undefined ? `#${orderIndex} ${displayName}` : displayName}
+        onClick={event => {
+          if (!attachment || !ctx.onPreview) return;
+          event.stopPropagation();
+          ctx.onPreview(attachment);
+        }}
+      >
+        {orderIndex !== undefined && (
+          <span className="inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-[3px] bg-foreground/10 px-1 font-mono text-[10px] font-semibold tabular-nums text-foreground/80">
+            #{orderIndex}
+          </span>
+        )}
+        <span className="flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-[3px] bg-background/80 text-muted-foreground">
+          {state === "uploading" ? (
+            <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
+          ) : previewUrl ? (
+            <img
+              src={previewUrl}
+              alt=""
+              draggable={false}
+              data-inline-thumb="true"
+              className="size-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+            />
+          ) : (
+            <ImageIcon className="size-3" aria-hidden="true" />
+          )}
+        </span>
+        <span className="min-w-0 truncate font-medium">{displayName}</span>
+        {sizeLabel && (
+          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {sizeLabel}
+          </span>
+        )}
+        {!ctx.disabled && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t("sessions:removeAttachment", { name: displayName })}
+            className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+            onMouseDown={event => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              const view = getMountedView(editor);
+              if (view) view.dispatch(closeHistory(view.state.tr));
+              deleteNode();
+            }}
+          >
+            <X className="size-2.5" aria-hidden="true" />
+          </button>
+        )}
+      </span>
+    </NodeViewWrapper>
+  );
+}
+
+const AttachmentImage = Node.create({
+  name: "attachmentImage",
+  priority: 200,
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  draggable: true,
+  markdownTokenName: "image",
+  addAttributes() {
+    return {
+      attachmentId: {
+        default: null,
+        parseHTML: element => element.getAttribute("data-attachment-ref"),
+        renderHTML: attributes => (attributes.attachmentId ? { "data-attachment-ref": String(attributes.attachmentId) } : {}),
+      },
+      name: {
+        default: "image",
+        parseHTML: element => element.getAttribute("data-attachment-name") || "image",
+        renderHTML: attributes => (attributes.name ? { "data-attachment-name": String(attributes.name) } : {}),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-attachment-ref]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", mergeAttributes(HTMLAttributes)];
+  },
+  parseMarkdown: (token, helpers) => {
+    const href = typeof token.href === "string" ? token.href : undefined;
+    const attachmentId = parseAttachmentRefUrl(href);
+    if (!attachmentId) return [];
+    const name = typeof token.text === "string" && token.text.trim() ? token.text : "image";
+    return helpers.createNode("attachmentImage", { attachmentId, name });
+  },
+  renderMarkdown: node => {
+    const attachmentId = typeof node.attrs?.attachmentId === "string" ? node.attrs.attachmentId : "";
+    const name = typeof node.attrs?.name === "string" && node.attrs.name.trim() ? node.attrs.name : "image";
+    if (!attachmentId) return "";
+    return formatAttachmentRef(attachmentId, name);
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(AttachmentImageNodeView, {
+      as: "span",
+      className: "inline-flex align-baseline",
+    });
+  },
+});
 
 interface MarkdownEditorProps {
   value: string;
@@ -28,6 +196,10 @@ interface MarkdownEditorProps {
   editorApiRef?: MutableRefObject<MarkdownEditorApi | null>;
   onTogglePlanMode?: () => void;
   onPasteFiles?: (files: File[]) => void;
+  attachments?: readonly DraftAttachment[];
+  imageOrderById?: ReadonlyMap<string, number>;
+  attachmentsDisabled?: boolean;
+  onPreviewAttachment?: (attachment: DraftAttachment) => void;
   canSend: boolean;
   label: string;
   placeholder: string;
@@ -39,6 +211,16 @@ function readCursorContext(editor: Editor): MarkdownEditorCursorContext {
   const textBeforeCursor = $from.parent.textBetween(0, $from.parentOffset, "\n", "\0");
   const inCode = Boolean($from.parent.type.spec.code) || editor.isActive("code") || editor.isActive("codeBlock");
   return { textBeforeCursor, inCode };
+}
+
+function getMountedView(editor: Editor | null): Editor["view"] | null {
+  if (!editor || editor.isDestroyed) return null;
+  try {
+    const view = editor.view;
+    return view && !view.isDestroyed ? view : null;
+  } catch {
+    return null;
+  }
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
@@ -61,6 +243,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       TaskList,
       TaskItem.configure({ nested: true }),
       TableKit.configure({ table: { resizable: false, renderWrapper: true } }),
+      AttachmentImage,
       Image.configure({ inline: true, allowBase64: false }),
       // Tiptap types this option as the global callable, but uses the shared Marked instance API.
       Markdown.configure({ marked: parser as unknown as typeof marked }),
@@ -152,7 +335,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     }
     apiRef.current = {
       replaceTextBeforeCursor(charsBack: number, replacement: string) {
-        const { state, view } = editor;
+        const view = getMountedView(editor);
+        if (!view) return false;
+        const { state } = editor;
         const { from, to } = state.selection;
         const start = Math.max(state.selection.$from.start(), from - Math.max(0, charsBack));
         const tr = state.tr.insertText(replacement, start, to).scrollIntoView();
@@ -161,7 +346,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         return true;
       },
       insertMentionTrigger() {
-        const { state, view } = editor;
+        const view = getMountedView(editor);
+        if (!view) return false;
+        const { state } = editor;
         const { from, to } = state.selection;
         const before = state.selection.$from.parent.textBetween(0, state.selection.$from.parentOffset, "\n", "\0");
         const needsSpace = before.length > 0 && !/[\s([{"']$/.test(before);
@@ -171,6 +358,91 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         view.focus();
         return true;
       },
+      insertAttachmentImages(items) {
+        if (items.length === 0) return false;
+        const view = getMountedView(editor);
+        if (!view) return false;
+        const { state } = editor;
+        const { selection, schema } = state;
+        const nodeType = schema.nodes.attachmentImage;
+        if (!nodeType) return false;
+
+        if (selection.$from.parent.type.spec.code) {
+          const insertPos = selection.$to.after();
+          const children: PMNode[] = [];
+          items.forEach((item, index) => {
+            if (index > 0) children.push(schema.text(" "));
+            children.push(nodeType.create({ attachmentId: item.id, name: sanitizeAttachmentAlt(item.name) }));
+          });
+          children.push(schema.text(" "));
+          const paragraph = schema.nodes.paragraph?.create(null, children);
+          if (!paragraph) return false;
+          const tr = state.tr.insert(insertPos, paragraph);
+          tr.setSelection(TextSelection.create(tr.doc, insertPos + paragraph.nodeSize - 1));
+          view.dispatch(tr.scrollIntoView());
+          view.focus();
+          return true;
+        }
+
+        const { from, to, $from, $to } = selection;
+        const beforeChar = $from.parentOffset > 0
+          ? $from.parent.textBetween($from.parentOffset - 1, $from.parentOffset, "\n", "\0")
+          : "";
+        const afterChar = $to.parentOffset < $to.parent.content.size
+          ? $to.parent.textBetween($to.parentOffset, $to.parentOffset + 1, "\n", "\0")
+          : "";
+        const needsLeadingSpace = beforeChar.length > 0 && !/\s/.test(beforeChar);
+        const needsTrailingSpace = !afterChar || !/\s/.test(afterChar);
+
+        const nodes: PMNode[] = [];
+        if (needsLeadingSpace) nodes.push(schema.text(" "));
+        items.forEach((item, index) => {
+          if (index > 0) nodes.push(schema.text(" "));
+          nodes.push(nodeType.create({ attachmentId: item.id, name: sanitizeAttachmentAlt(item.name) }));
+        });
+        if (needsTrailingSpace) nodes.push(schema.text(" "));
+
+        const tr = closeHistory(state.tr.replaceWith(from, to, nodes).scrollIntoView());
+        view.dispatch(tr);
+        view.focus();
+        return true;
+      },
+      removeAttachmentRefs(attachmentId: string) {
+        if (!attachmentId) return false;
+        const view = getMountedView(editor);
+        if (!view) return false;
+        const { state } = editor;
+        const ranges: Array<{ from: number; to: number }> = [];
+        state.doc.descendants((node, pos) => {
+          if (node.type.name === "attachmentImage" && node.attrs.attachmentId === attachmentId) {
+            ranges.push({ from: pos, to: pos + node.nodeSize });
+          }
+        });
+        if (ranges.length === 0) return false;
+        const tr = state.tr;
+        for (let i = ranges.length - 1; i >= 0; i--) {
+          const range = ranges[i];
+          if (!range) continue;
+          let from = range.from;
+          let to = range.to;
+          const $from = tr.doc.resolve(from);
+          const $to = tr.doc.resolve(to);
+          const prevChar = $from.parentOffset > 0
+            ? $from.parent.textBetween($from.parentOffset - 1, $from.parentOffset, "\n", "\0")
+            : "";
+          const nextChar = $to.parentOffset < $to.parent.content.size
+            ? $to.parent.textBetween($to.parentOffset, $to.parentOffset + 1, "\n", "\0")
+            : "";
+          if (nextChar === " " && (prevChar === "" || prevChar === " ")) {
+            to += 1;
+          } else if (prevChar === " " && nextChar === "") {
+            from -= 1;
+          }
+          tr.delete(from, to);
+        }
+        view.dispatch(tr);
+        return true;
+      },
     };
     return () => {
       apiRef.current = null;
@@ -178,9 +450,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   }, [editor, props.editorApiRef]);
 
   useEffect(() => {
-    if (!editor || props.value === lastValue.current) return;
+    if (!editor || editor.isDestroyed || props.value === lastValue.current) return;
     lastValue.current = props.value;
-    if (props.value.endsWith(" ") && !props.value.includes("\n")) {
+    if (props.value.endsWith(" ") && !props.value.includes("\n") && !hasAttachmentRefs(props.value)) {
       editor.commands.setContent({
         type: "doc",
         content: [{ type: "paragraph", content: [{ type: "text", text: props.value }] }],
@@ -189,29 +461,52 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       editor.commands.setContent(props.value, { contentType: "markdown", emitUpdate: false });
     }
     // Accepted sends and externally restored drafts start a fresh undo history.
-    const doc = editor.state.doc;
-    editor.view.updateState(EditorState.create({
-      schema: editor.schema,
-      doc,
-      selection: TextSelection.atEnd(doc),
-      plugins: editor.state.plugins,
-    }));
+    const view = getMountedView(editor);
+    if (view) {
+      const doc = editor.state.doc;
+      view.updateState(EditorState.create({
+        schema: editor.schema,
+        doc,
+        selection: TextSelection.atEnd(doc),
+        plugins: editor.state.plugins,
+      }));
+    }
     current.current.onCursorContextChange?.(readCursorContext(editor));
   }, [editor, props.value]);
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed) return;
     editor.setOptions({ editorProps: {
       ...editor.options.editorProps,
       attributes: { ...editor.options.editorProps.attributes, "aria-label": props.label },
     } });
     // Refresh placeholder decorations after language or queue-state changes.
-    editor.view.dispatch(editor.state.tr);
+    const view = getMountedView(editor);
+    if (view) view.dispatch(editor.state.tr);
   }, [editor, props.label, props.placeholder]);
 
   useEffect(() => {
-    if (editor && props.focusRequest > 0) editor.view.focus();
+    if (props.focusRequest <= 0) return;
+    getMountedView(editor)?.focus();
   }, [editor, props.focusRequest]);
 
-  return <EditorContent editor={editor} className="w-full min-w-0" />;
+  const attachmentContextValue = useMemo<EditorAttachmentContextValue>(() => {
+    const attachmentsById = new Map<string, DraftAttachment>();
+    for (const item of props.attachments ?? []) {
+      attachmentsById.set(item.id, item);
+      if (item.uploaded?.id) attachmentsById.set(item.uploaded.id, item);
+    }
+    return {
+      attachmentsById,
+      imageOrderById: props.imageOrderById ?? new Map(),
+      disabled: Boolean(props.attachmentsDisabled),
+      onPreview: props.onPreviewAttachment,
+    };
+  }, [props.attachments, props.imageOrderById, props.attachmentsDisabled, props.onPreviewAttachment]);
+
+  return (
+    <EditorAttachmentContext value={attachmentContextValue}>
+      <EditorContent editor={editor} className="w-full min-w-0" />
+    </EditorAttachmentContext>
+  );
 }

@@ -22,7 +22,7 @@ async function makeTempDir(): Promise<string> {
 afterEach(async () => {
   while (tempDirs.length) {
     const dir = tempDirs.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });
 
@@ -567,6 +567,69 @@ describe("Memory global config and server toggle", () => {
       }
     } finally {
       await svc.close();
+    }
+  });
+
+  test("exposes GET/PUT/DELETE /api/settings/memory/files with strict path confinement", async () => {
+    const dir = await makeTempDir();
+    const memoryDir = join(dir, "memory");
+    const server = await startServer({
+      databasePath: join(dir, "sessions.db"),
+      directory: join(dir, "server"),
+      configDirectory: dir,
+      token: "test-token",
+    });
+
+    try {
+      const auth = { Authorization: "Bearer test-token", "Content-Type": "application/json" };
+
+      // Empty directory lists zero files gracefully
+      const emptyRes = await fetch(`${server.origin}/api/settings/memory/files`, { headers: auth });
+      expect(emptyRes.status).toBe(200);
+      expect((await emptyRes.json() as { files: unknown[] }).files).toEqual([]);
+
+      // Seed a markdown file + a non-markdown file (which must be ignored in listings)
+      await Bun.write(join(memoryDir, "user", "preferences.md"), "# User Prefs\n\nPrefer Bun.\n");
+      await Bun.write(join(memoryDir, "user", "secret.txt"), "not markdown");
+
+      const listRes = await fetch(`${server.origin}/api/settings/memory/files`, { headers: auth });
+      expect(listRes.status).toBe(200);
+      const listed = await listRes.json() as { files: Array<{ relativePath: string; sizeBytes: number }> };
+      expect(listed.files.map(f => f.relativePath)).toEqual(["user/preferences.md"]);
+
+      // Read markdown file
+      const readRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, { headers: auth });
+      expect(readRes.status).toBe(200);
+      const readBody = await readRes.json() as { relativePath: string; content: string };
+      expect(readBody.relativePath).toBe("user/preferences.md");
+      expect(readBody.content).toContain("Prefer Bun.");
+
+      // Update markdown file via PUT
+      const putRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, {
+        method: "PUT",
+        headers: auth,
+        body: JSON.stringify({ content: "# User Prefs\n\nPrefer Bun + Vitest.\n" }),
+      });
+      expect(putRes.status).toBe(200);
+      const updatedOnDisk = await readFile(join(memoryDir, "user", "preferences.md"), "utf8");
+      expect(updatedOnDisk).toContain("Prefer Bun + Vitest.");
+
+      // Reject path traversal & non-.md extensions
+      const traversalRes = await fetch(`${server.origin}/api/settings/memory/files/..%2Fconfig.yaml`, { headers: auth });
+      expect(traversalRes.status).toBe(400);
+      const nonMdRes = await fetch(`${server.origin}/api/settings/memory/files/user/secret.txt`, { headers: auth });
+      expect(nonMdRes.status).toBe(400);
+
+      // Delete markdown file
+      const delRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, {
+        method: "DELETE",
+        headers: auth,
+      });
+      expect(delRes.status).toBe(200);
+      const afterDel = await fetch(`${server.origin}/api/settings/memory/files`, { headers: auth });
+      expect((await afterDel.json() as { files: unknown[] }).files).toEqual([]);
+    } finally {
+      await server.close();
     }
   });
 });

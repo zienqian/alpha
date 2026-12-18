@@ -212,6 +212,7 @@ export function SessionModelPicker({
     : undefined;
   const shortActiveModel = effectiveModelId ? formatShortModelName(effectiveModelId) : undefined;
   const displayLabel = effectiveModelId ?? t("sessions:modelPicker.placeholder");
+  const triggerLabel = shortActiveModel ?? t("sessions:modelPicker.placeholder");
   const title = saving
     ? t("sessions:modelPicker.saving")
     : busy
@@ -236,7 +237,7 @@ export function SessionModelPicker({
               aria-label={title}
               aria-busy={saving}
               className={cn(
-                "h-7.5 min-w-0 max-w-56 shrink gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:text-foreground",
+                "h-7.5 min-w-0 max-w-48 shrink gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:text-foreground @[540px]:max-w-64",
                 open && "bg-accent text-foreground",
               )}
             >
@@ -250,10 +251,10 @@ export function SessionModelPicker({
                 />
               ) : null}
               <span className="-translate-y-[0.5px] truncate leading-[1.35] font-normal">
-                {saving ? t("sessions:modelPicker.saving") : displayLabel}
+                {saving ? t("sessions:modelPicker.saving") : triggerLabel}
               </span>
               {!saving && reasoningEffort !== "off" && (
-                <span className="-translate-y-[0.5px] shrink-0 leading-[1.35] opacity-80">· {reasoningEffort}</span>
+                <span className="-translate-y-[0.5px] shrink-0 text-[0.6875rem] leading-[1.35] opacity-75">· {reasoningEffort}</span>
               )}
               <ChevronDown className="size-3.5 shrink-0 translate-y-[0.5px] opacity-60" aria-hidden="true" />
             </InputGroupButton>
@@ -329,7 +330,7 @@ export function SessionModelPicker({
               {railTabs.length > 2 && (
                 <>
                   <div className="my-1.5 h-px w-5 shrink-0 bg-separator/80" role="separator" />
-                  <div className="flex w-full flex-1 flex-col items-center gap-0.5 overscroll-contain [overflow-y:auto] [scrollbar-gutter:auto] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className="flex w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {railTabs.slice(2).map((tab, offset) => {
                       const index = offset + 2;
                       const selected = tab.id === effectiveDisplayTab;
@@ -411,7 +412,7 @@ export function SessionModelPicker({
                 id={panelId}
                 role="tabpanel"
                 aria-labelledby={tabIdFor(effectiveDisplayTab)}
-                className="h-60 overflow-y-auto overscroll-contain p-1.5 [scrollbar-gutter:auto]"
+                className="h-60 overflow-y-auto overscroll-contain p-1.5"
               >
                 {visibleGroups.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">

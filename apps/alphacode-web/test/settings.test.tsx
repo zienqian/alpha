@@ -34,11 +34,13 @@ describe("Workspace settings and navigation", () => {
     window.history.replaceState(null, "", "/settings");
     renderApp();
     const search = await screen.findByRole<HTMLInputElement>("searchbox", { name: "搜索设置" });
-    await waitFor(() => expect(document.activeElement).toBe(search));
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, { key: "/" });
+    expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "  DARK  " } });
     expect(screen.getByRole("radiogroup", { name: "主题" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "语言" })).toBeNull();
-    expect(button("项目说明与约定")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "项目说明与约定" })).toBeTruthy();
     fireEvent.change(search, { target: { value: "missing-setting" } });
     expect(screen.getByText("未找到匹配的设置")).toBeTruthy();
     expect(screen.queryByRole("radiogroup")).toBeNull();
@@ -190,5 +192,74 @@ describe("Workspace settings and navigation", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.querySelector('[data-slot="sidebar"][data-state]')?.getAttribute("data-state")).toBe("expanded");
     expect(await screen.findByRole("radiogroup", { name: "主题" })).toBeTruthy();
+  });
+
+  it("scrolls to section anchors from sidebar navigation and syncs active item on scroll", async () => {
+    window.history.replaceState(null, "", "/settings");
+    renderApp();
+    const generalBtn = await screen.findByRole("button", { name: "常规" });
+    const providersBtn = screen.getByRole("button", { name: "服务商" });
+    const governanceBtn = screen.getByRole("button", { name: "权限" });
+    const container = document.getElementById("settings-content") as HTMLElement;
+
+    expect(screen.getByRole("radiogroup", { name: "主题" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "模型与服务商" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "权限与安全规则" })).toBeTruthy();
+
+    const scrollToSpy = vi.fn();
+    container.scrollTo = scrollToSpy;
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+    const setSectionTops = (tops: Record<string, number>) => {
+      for (const el of container.querySelectorAll<HTMLElement>("[data-settings-section]")) {
+        const key = el.dataset.settingsSection ?? "";
+        vi.spyOn(el, "getBoundingClientRect").mockReturnValue({ top: tops[key] ?? 2400 } as DOMRect);
+      }
+    };
+    setSectionTops({ general: 124, providers: 624, governance: 1224 });
+
+    generalBtn.focus();
+    fireEvent.keyDown(generalBtn, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(providersBtn);
+    expect(providersBtn.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1, name: "服务商" })).toBeTruthy();
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 500, behavior: "smooth" });
+
+    fireEvent.click(governanceBtn);
+    expect(governanceBtn.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1, name: "权限" })).toBeTruthy();
+    expect(scrollToSpy).toHaveBeenLastCalledWith({ top: 1100, behavior: "smooth" });
+
+    // Simulate user wheel + scroll back to Providers section so scroll-spy updates the sidebar highlight.
+    fireEvent.wheel(container);
+    setSectionTops({ general: -480, providers: 120, governance: 720 });
+    fireEvent.scroll(container);
+    await waitFor(() => expect(providersBtn.getAttribute("aria-current")).toBe("page"));
+
+    fireEvent.keyDown(providersBtn, { key: "Home" });
+    expect(document.activeElement).toBe(generalBtn);
+    expect(generalBtn.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens Memory Markdown browser when Auto Memory is enabled and saves edited content", async () => {
+    window.history.replaceState(null, "", "/settings");
+    renderApp();
+
+    const memorySwitch = await screen.findByRole("switch", { name: "长期记忆" });
+    await waitFor(() => expect(memorySwitch.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(memorySwitch);
+
+    const browseBtn = await screen.findByRole("button", { name: /查看与编辑记忆/ });
+    fireEvent.click(browseBtn);
+
+    const [fileBtn] = await screen.findAllByRole("button", { name: /user\/preferences\.md/ });
+    if (!fileBtn) throw new Error("Expected memory file button");
+    fireEvent.click(fileBtn);
+
+    const editor = await screen.findByRole("textbox", { name: "user/preferences.md" });
+    expect((editor as HTMLTextAreaElement).value).toContain("Always run bun test.");
+    fireEvent.change(editor, { target: { value: "# Preferences\n\nAlways run bun test and typecheck.\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    expect(await screen.findByText("已保存")).toBeTruthy();
   });
 });

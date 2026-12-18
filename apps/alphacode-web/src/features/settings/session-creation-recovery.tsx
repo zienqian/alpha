@@ -120,19 +120,27 @@ export function SessionCreationRecoverySection() {
   });
   const rows = [...new Map(query.data?.pages.flatMap(page => page.creations).map(row => [row.requestId, row])).values()];
   const unavailable = query.error instanceof SessionApiError && (query.error.status === 404 || query.error.code === "API_UNAVAILABLE");
-  return <section aria-labelledby={headingId} className="mt-8 min-w-0">
-    <h2 id={headingId} className="text-sm font-semibold">{t("settings:creationRecovery.title")}</h2>
-    <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">{t("settings:creationRecovery.description")}</p>
-    <Button variant="outline" size="sm" className="mt-3" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-      {expanded ? t("settings:creationRecovery.hide") : t("settings:creationRecovery.show")}
-    </Button>
-    {expanded && <div className="mt-4 min-w-0 border-t border-border">
-      <div className="py-3"><Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("settings:creationRecovery.refresh")}</Button></div>
-      {query.isFetching && <p role="status" className="text-sm text-muted-foreground">{t("settings:creationRecovery.loading")}</p>}
-      {query.isError && <p role="alert" className="text-sm text-status-danger">{t(unavailable ? "settings:creationRecovery.unavailable" : "settings:creationRecovery.loadFailed")}</p>}
-      {query.isSuccess && rows.length === 0 && <p role="status" className="text-sm text-muted-foreground">{t("settings:creationRecovery.empty")}</p>}
-      <ul className="divide-y divide-border">{rows.map(receipt => <CreationRow key={receipt.requestId} receipt={receipt} />)}</ul>
-      {query.hasNextPage && <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>{t("settings:creationRecovery.more")}</Button>}
-    </div>}
+  return <section aria-labelledby={headingId} className="min-w-0">
+    <h2 id={headingId} className="mb-2.5 text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground">{t("settings:creationRecovery.title")}</h2>
+    <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
+      <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
+        <p className="min-w-0 text-xs leading-[1.5] text-muted-foreground">{t("settings:creationRecovery.description")}</p>
+        <Button variant="outline" size="sm" className="h-8 shrink-0 rounded-lg px-3 text-xs font-medium" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? t("settings:creationRecovery.hide") : t("settings:creationRecovery.show")}
+        </Button>
+      </div>
+      {expanded && <div className="min-w-0">
+        <div className="flex items-center justify-end border-b border-separator px-4 py-2.5 sm:px-5">
+          <Button variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-xs" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("settings:creationRecovery.refresh")}</Button>
+        </div>
+        <div className="px-4 py-2 sm:px-5">
+          {query.isFetching && <p role="status" className="py-2 text-xs text-muted-foreground">{t("settings:creationRecovery.loading")}</p>}
+          {query.isError && <p role="alert" className="py-2 text-xs text-status-danger">{t(unavailable ? "settings:creationRecovery.unavailable" : "settings:creationRecovery.loadFailed")}</p>}
+          {query.isSuccess && rows.length === 0 && <p role="status" className="py-2 text-xs text-muted-foreground">{t("settings:creationRecovery.empty")}</p>}
+          <ul className="divide-y divide-separator">{rows.map(receipt => <CreationRow key={receipt.requestId} receipt={receipt} />)}</ul>
+          {query.hasNextPage && <div className="py-3"><Button variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-xs" disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>{t("settings:creationRecovery.more")}</Button></div>}
+        </div>
+      </div>}
+    </div>
   </section>;
 }

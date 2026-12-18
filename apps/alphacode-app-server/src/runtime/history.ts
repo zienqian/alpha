@@ -38,10 +38,18 @@ export function restoreMessages(data: SessionData, urlForAttachment?: (id: strin
       }
     }
     const last = messages.at(-1);
-    if (latest && messages.length > turnStart && last && turn.durationMs !== undefined) {
-      messages[messages.length - 1] = { ...last, completion: {
-        durationMs: turn.durationMs, completedAt: Date.parse(turn.committedAt), status: turn.run.status,
-      } };
+    if (messages.length > turnStart && last && turn.durationMs !== undefined) {
+      const completedAt = Date.parse(turn.committedAt);
+      messages[messages.length - 1] = {
+        ...last,
+        turnDurationMs: turn.durationMs,
+        ...(Number.isFinite(completedAt) ? { turnCompletedAt: completedAt } : {}),
+        ...(latest ? {
+          completion: {
+            durationMs: turn.durationMs, completedAt, status: turn.run.status,
+          },
+        } : {}),
+      };
     }
   }
   return messages;

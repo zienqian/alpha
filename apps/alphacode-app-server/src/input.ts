@@ -14,6 +14,71 @@ export function parseInput(input: string): ParsedInput {
 export const skillInputPrefix = "Alpha skill input v1. The selected instructions do not grant tool permissions.\n";
 export const attachmentInputPrefix = "Alpha attachment input v1. User-attached files are listed below.\n";
 
+const inlineAttachmentRefRe = /!\[([^\]]*)\]\(attachment:([a-zA-Z0-9-]{1,64})\)/g;
+
+export function extractInlineAttachmentRefIds(text: string): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  inlineAttachmentRefRe.lastIndex = 0;
+  for (const match of text.matchAll(inlineAttachmentRefRe)) {
+    const id = match[2];
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(id);
+    }
+  }
+  return ordered;
+}
+
+export function orderAttachmentsByInlineRefs<T extends { readonly id: string }>(
+  attachments: readonly T[],
+  text: string,
+): T[] {
+  if (attachments.length <= 1 || !text) return [...attachments];
+  const refIds = extractInlineAttachmentRefIds(text);
+  if (refIds.length === 0) return [...attachments];
+  const byId = new Map(attachments.map(item => [item.id, item] as const));
+  const ordered: T[] = [];
+  const added = new Set<T>();
+  for (const refId of refIds) {
+    const match = byId.get(refId);
+    if (match && !added.has(match)) {
+      added.add(match);
+      ordered.push(match);
+    }
+  }
+  for (const item of attachments) {
+    if (!added.has(item)) {
+      added.add(item);
+      ordered.push(item);
+    }
+  }
+  return ordered;
+}
+
+export function stripInlineAttachmentRefsForTitle(text: string): string {
+  inlineAttachmentRefRe.lastIndex = 0;
+  if (!inlineAttachmentRefRe.test(text)) return text.trim();
+  inlineAttachmentRefRe.lastIndex = 0;
+  const withoutRefs = text.replace(inlineAttachmentRefRe, "").trim();
+  if (!withoutRefs) return "";
+  inlineAttachmentRefRe.lastIndex = 0;
+  return text
+    .replace(inlineAttachmentRefRe, (_full, alt: string) => alt.trim() || "image")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function replaceInlineAttachmentRefs(
+  text: string,
+  format: (id: string, alt: string) => string | undefined,
+): string {
+  inlineAttachmentRefRe.lastIndex = 0;
+  if (!inlineAttachmentRefRe.test(text)) return text;
+  inlineAttachmentRefRe.lastIndex = 0;
+  return text.replace(inlineAttachmentRefRe, (full, alt: string, id: string) => format(id, alt) ?? full);
+}
+
 export interface AttachmentEnvelope {
   readonly text: string;
   readonly attachments: readonly ChatAttachment[];

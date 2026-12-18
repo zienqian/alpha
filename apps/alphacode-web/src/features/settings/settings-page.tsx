@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, Check, Globe, Monitor, Moon, Search, Sun, SunMoon, X } from "lucide-react";
+import { Check, Cloud, Cpu, FileText, History, Monitor, Moon, Plug, Search, ShieldCheck, SlidersHorizontal, Sun, Webhook, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,7 @@ import { isLanguagePreference } from "@/i18n/locale";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 import { getMemorySettings, memorySettingsQueryKey, updateMemorySettings, type MemorySettingsPatch } from "./memory-api";
+import { MemoryBrowser } from "./memory-browser";
 import { HooksSettingsSection } from "./hooks-settings";
 import { InstructionsSettingsSection } from "./instructions-settings";
 import { McpSettingsSection } from "./mcp-settings";
@@ -20,8 +22,9 @@ import { PermissionsSettingsSection } from "./permissions-settings";
 import { ProvidersSettingsSection } from "./providers-settings";
 import { SessionCreationRecoverySection } from "./session-creation-recovery";
 import { CloudSettingsSection } from "@/features/cloud/cloud-settings-section";
+import { isCloudMode } from "@/features/cloud/cloud-auth";
 
-const selectClass = "h-8 w-full shrink-0 rounded-lg text-base font-medium text-foreground sm:w-40 md:text-xs";
+const selectClass = "h-8 w-full shrink-0 rounded-lg border-border/85 bg-background text-base font-medium text-foreground sm:w-44 md:text-xs";
 
 // Mirrors the frosted glass sidebar + crisp white canvas workbench palettes.
 const previewPalette = {
@@ -78,7 +81,7 @@ function WorkbenchPreview({ variant }: { variant: "light" | "dark" }) {
 }
 
 function AppearancePreview({ mode }: { mode: ThemeMode }) {
-  return <div aria-hidden="true" className="relative h-[76px] w-full overflow-hidden rounded-[8px] border border-border">
+  return <div aria-hidden="true" className="relative h-[74px] w-full overflow-hidden rounded-[6px] border border-border/80">
     {mode === "system" ? <div className="relative h-full w-full">
       <div className="absolute inset-0" style={{ clipPath: "inset(0 50% 0 0)" }}>
         <WorkbenchPreview variant="light" />
@@ -97,12 +100,39 @@ const themeChoices = [
   { value: "system" as const, Icon: Monitor, labelKey: "settings:system" as const },
 ];
 
+// All categories render in one continuous pane; the sidebar navigates by anchor and tracks scroll position.
+const settingsCategories = [
+  { id: "general", labelKey: "settings:nav.general", Icon: SlidersHorizontal },
+  { id: "providers", labelKey: "settings:nav.providers", Icon: Cpu },
+  { id: "governance", labelKey: "settings:nav.governance", Icon: ShieldCheck },
+  { id: "hooks", labelKey: "settings:nav.hooks", Icon: Webhook },
+  { id: "instructions", labelKey: "settings:nav.instructions", Icon: FileText },
+  { id: "mcp", labelKey: "settings:nav.mcp", Icon: Plug },
+  { id: "cloud", labelKey: "settings:nav.cloud", Icon: Cloud },
+  { id: "recovery", labelKey: "settings:nav.recovery", Icon: History },
+] as const;
+
+type SettingsCategory = (typeof settingsCategories)[number]["id"];
+
+const settingsNavGroups = [
+  { headingKey: null, items: ["general"] },
+  { headingKey: "settings:nav.groups.agent", items: ["providers", "governance", "hooks", "instructions", "mcp"] },
+  { headingKey: "settings:nav.groups.connection", items: ["cloud"] },
+  { headingKey: "settings:nav.groups.diagnostics", items: ["recovery"] },
+] as const;
+
 export function SettingsPage() {
   const { t } = useTranslation();
   const client = useQueryClient();
   const { theme, setTheme } = useTheme();
   const { preference, setPreference } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState("");
+  const requestedSection = searchParams.get("section");
+  const initialCategory: SettingsCategory = settingsCategories.some(item => item.id === requestedSection)
+    ? (requestedSection as SettingsCategory)
+    : "general";
+  const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [memorySaving, setMemorySaving] = useState(false);
   const [memoryError, setMemoryError] = useState(false);
   const memoryQuery = useQuery({
@@ -111,9 +141,95 @@ export function SettingsPage() {
     retry: false,
   });
   const searchRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
+  const contentRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const sectionRefs = useRef<Partial<Record<SettingsCategory, HTMLDivElement | null>>>({});
+  const scrollLockUntilRef = useRef(0);
+  const pendingScrollRef = useRef<{ id: SettingsCategory; behavior: ScrollBehavior } | null>(null);
+  const cloudEnabled = isCloudMode();
+  const enabledCategories = settingsCategories.filter(item => item.id !== "cloud" || cloudEnabled);
+  const navOrder = enabledCategories.map(item => item.id);
+
+  function resolveScrollBehavior(requested: ScrollBehavior): ScrollBehavior {
+    if (
+      requested === "smooth"
+      && typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return "auto";
+    }
+    return requested;
+  }
+
+  function scrollToCategory(id: SettingsCategory, behavior: ScrollBehavior = "smooth") {
+    const container = contentRef.current;
+    const target = sectionRefs.current[id];
+    if (!container || !target) return false;
+    const effectiveBehavior = resolveScrollBehavior(behavior);
+    scrollLockUntilRef.current = performance.now() + (effectiveBehavior === "smooth" ? 700 : 120);
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = Math.max(0, targetRect.top - containerRect.top + container.scrollTop - 24);
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({ top, behavior: effectiveBehavior });
+    } else {
+      target.scrollIntoView?.({ behavior: effectiveBehavior, block: "start" });
+    }
+    return true;
+  }
+
+  useEffect(() => {
+    if (requestedSection && settingsCategories.some(item => item.id === requestedSection)) {
+      const nextId = requestedSection as SettingsCategory;
+      setCategory(nextId);
+      pendingScrollRef.current = { id: nextId, behavior: "auto" };
+    }
+  }, [requestedSection]);
+
+  function handleNavKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const buttons = Array.from(navRef.current?.querySelectorAll<HTMLButtonElement>("button[data-settings-category]") ?? []);
+    if (buttons.length <= 1) return;
+    const target = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("button[data-settings-category]") : null;
+    const currentIndex = target ? buttons.indexOf(target) : -1;
+    if (currentIndex < 0) return;
+
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIndex = (currentIndex + 1) % buttons.length;
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = buttons.length - 1;
+
+    if (nextIndex === currentIndex) return;
+    event.preventDefault();
+    const nextButton = buttons[nextIndex];
+    const nextId = navOrder[nextIndex];
+    if (nextButton) nextButton.focus();
+    if (nextId) selectCategory(nextId);
+  }
+
+  useEffect(() => {
+    function handleSlashShortcut(event: globalThis.KeyboardEvent) {
+      if (event.key !== "/" || event.altKey || event.ctrlKey || event.metaKey) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement
+        || active instanceof HTMLTextAreaElement
+        || active instanceof HTMLSelectElement
+        || (active instanceof HTMLElement && active.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener("keydown", handleSlashShortcut);
+    return () => window.removeEventListener("keydown", handleSlashShortcut);
+  }, []);
+
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: "theme" | "language" | "memory" | "providers" | "governance" | "hooks" | "instructions" | "mcp" | "recovery") => {
+  const matches = (field: SettingsCategory | "theme" | "language" | "memory") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
@@ -127,11 +243,11 @@ export function SettingsPage() {
         t("settings:providers.syncHint", { lng }),
       ] : field === "governance" ? [
         t("settings:governance.sectionTitle", { lng }),
-        t("settings:governance.sectionSubtitle", { lng }),
         t("settings:governance.bucketDeny", { lng }),
         t("settings:governance.bucketAsk", { lng }),
         t("settings:governance.bucketAllow", { lng }),
         t("settings:governance.simulatorToggle", { lng }),
+        "permissions", "deny", "ask", "allow",
       ] : field === "hooks" ? [
         t("settings:hooks.sectionTitle", { lng }),
         t("settings:hooks.sectionSubtitle", { lng }),
@@ -145,16 +261,29 @@ export function SettingsPage() {
         t("settings:mcp.sectionTitle", { lng }),
         t("settings:mcp.sectionSubtitle", { lng }),
         "MCP", "mcp.json", "stdio", "http",
+      ] : field === "cloud" ? [
+        "Cloud Control Plane & Nodes", "cloud", "云端", "节点", "node", "handsd", "API key", "密钥",
+      ] : field === "theme" ? [
+        t("settings:colorTheme", { lng }), t("settings:appearance", { lng }),
+        t("settings:light", { lng }), t("settings:dark", { lng }),
+      ] : field === "language" ? [
+        t("settings:language", { lng }), t("settings:chinese", { lng }), t("settings:english", { lng }),
       ] : field === "memory" ? [
-        t("settings:preferences", { lng }),
+        t("settings:memory.sectionTitle", { lng }),
         t("settings:memory.label", { lng }),
         t("settings:memory.description", { lng }),
         t("settings:memory.autoExtractLabel", { lng }),
         t("settings:memory.autoDreamLabel", { lng }),
       ] : [
         t("settings:preferences", { lng }), t("settings:system", { lng }),
-        ...(field === "theme" ? [t("settings:colorTheme", { lng }), t("settings:appearance", { lng }), t("settings:light", { lng }), t("settings:dark", { lng })] :
-          [t("settings:language", { lng }), t("settings:chinese", { lng }), t("settings:english", { lng })]),
+        t("settings:colorTheme", { lng }), t("settings:appearance", { lng }),
+        t("settings:light", { lng }), t("settings:dark", { lng }),
+        t("settings:language", { lng }), t("settings:chinese", { lng }), t("settings:english", { lng }),
+        t("settings:memory.sectionTitle", { lng }),
+        t("settings:memory.label", { lng }),
+        t("settings:memory.description", { lng }),
+        t("settings:memory.autoExtractLabel", { lng }),
+        t("settings:memory.autoDreamLabel", { lng }),
       ]),
     ]).join(" ").toLocaleLowerCase();
     return terms.every(term => text.includes(term));
@@ -167,8 +296,108 @@ export function SettingsPage() {
   const showHooks = matches("hooks");
   const showInstructions = matches("instructions");
   const showMcp = matches("mcp");
+  const showCloud = cloudEnabled && matches("cloud");
   const showRecovery = matches("recovery");
-  const resultCount = Number(showTheme) + Number(showLanguage) + Number(showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions) + Number(showMcp) + Number(showRecovery);
+  const resultCount = Number(showTheme || showLanguage || showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions) + Number(showMcp) + Number(showCloud) + Number(showRecovery);
+
+  const searching = terms.length > 0;
+  const matched: Record<SettingsCategory, boolean> = {
+    general: showTheme || showLanguage || showMemory,
+    providers: showProviders,
+    governance: showGovernance,
+    hooks: showHooks,
+    instructions: showInstructions,
+    mcp: showMcp,
+    cloud: showCloud,
+    recovery: showRecovery,
+  };
+  const activeCategory = enabledCategories.find(item => item.id === category) ?? settingsCategories[0];
+  const visibleCategories = enabledCategories
+    .filter(item => !searching || matched[item.id])
+    .map(item => item.id);
+  const headingLabel = searching ? t("settings:searchTitle") : t(activeCategory.labelKey);
+
+  useEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending || searching) return;
+    pendingScrollRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      scrollToCategory(pending.id, pending.behavior);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [searching, category, requestedSection]);
+
+  useEffect(() => {
+    const container = contentRef.current;
+    if (!container || searching) return;
+
+    const ids = settingsCategories
+      .filter(item => item.id !== "cloud" || cloudEnabled)
+      .map(item => item.id);
+
+    let frame = 0;
+    const syncActiveSection = () => {
+      frame = 0;
+      if (performance.now() < scrollLockUntilRef.current) return;
+      if (ids.length === 0) return;
+
+      const atBottom =
+        container.scrollHeight > container.clientHeight + 8
+        && container.scrollTop + container.clientHeight >= container.scrollHeight - 8;
+      if (atBottom) {
+        const lastId = ids[ids.length - 1];
+        if (lastId) setCategory(prev => (prev === lastId ? prev : lastId));
+        return;
+      }
+
+      const containerTop = container.getBoundingClientRect().top;
+      let nextActive: SettingsCategory = ids[0] ?? "general";
+      for (const id of ids) {
+        const el = sectionRefs.current[id];
+        if (!el) continue;
+        if (el.getBoundingClientRect().top - containerTop <= 96) {
+          nextActive = id;
+        }
+      }
+      setCategory(prev => (prev === nextActive ? prev : nextActive));
+    };
+
+    const onScroll = () => {
+      if (frame !== 0) return;
+      frame = window.requestAnimationFrame(syncActiveSection);
+    };
+
+    const clearLock = () => {
+      scrollLockUntilRef.current = 0;
+    };
+
+    container.addEventListener("scroll", onScroll, { passive: true });
+    container.addEventListener("scrollend", clearLock);
+    container.addEventListener("wheel", clearLock, { passive: true });
+    container.addEventListener("touchstart", clearLock, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("scrollend", clearLock);
+      container.removeEventListener("wheel", clearLock);
+      container.removeEventListener("touchstart", clearLock);
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+    };
+  }, [searching, cloudEnabled]);
+
+  function selectCategory(id: SettingsCategory) {
+    setCategory(id);
+    if (searchParams.has("section")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("section");
+      setSearchParams(next, { replace: true });
+    }
+    if (query) {
+      pendingScrollRef.current = { id, behavior: "smooth" };
+      setQuery("");
+      return;
+    }
+    scrollToCategory(id, "smooth");
+  }
 
   async function handleMemoryPatch(patch: MemorySettingsPatch) {
     if (memorySaving) return;
@@ -189,168 +418,358 @@ export function SettingsPage() {
     searchRef.current?.focus();
   }
 
-  return <section id="settings-content" tabIndex={-1} aria-labelledby="settings-title" className="min-h-0 flex-1 scroll-pt-6 overflow-y-auto outline-none">
-    <div className="mx-auto w-full max-w-[740px] px-5 py-7 sm:px-8 sm:py-10">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div className="min-w-0">
-          <h1 id="settings-title" tabIndex={-1} className="text-[1.375rem] leading-[1.28] font-semibold tracking-[-0.022em] text-balance outline-none">{t("settings:general")}</h1>
-        </div>
-        <div role="search" aria-label={t("settings:search")} className="relative w-full shrink-0 sm:w-56">
-          <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 start-2.5 size-icon -translate-y-1/2 text-muted-foreground" />
-          <Input ref={searchRef} type="search" aria-label={t("settings:search")} placeholder={t("settings:search")} value={query}
-            className="h-9 rounded-lg pe-8 ps-8 sm:h-8 md:text-xs [&::-webkit-search-cancel-button]:appearance-none"
-            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); clearSearch(); } }} />
-          {query && <Button variant="ghost" size="icon-xs" className="absolute top-1/2 end-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            aria-label={t("settings:clearSearch")} title={t("settings:clearSearch")} onClick={clearSearch}><X aria-hidden="true" /></Button>}
+  return <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row">
+    <aside className="flex shrink-0 flex-col border-b border-separator md:w-56 md:border-e md:border-b-0 md:bg-surface-sunken/70 dark:md:bg-surface-sunken/35">
+      <div className="flex h-12 shrink-0 items-center px-3 md:px-2.5">
+        <div role="search" aria-label={t("settings:search")} className="relative flex w-full items-center">
+          <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground/80" />
+          <Input
+            ref={searchRef}
+            type="search"
+            aria-label={t("settings:search")}
+            placeholder={t("settings:search")}
+            value={query}
+            className="h-8 rounded-lg border-transparent bg-transparent pe-8 ps-8 text-[0.8125rem] shadow-none placeholder:text-muted-foreground/80 hover:bg-(--sidebar-hover) focus-visible:border-border focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-ring/30 [&::-webkit-search-cancel-button]:appearance-none dark:focus-visible:bg-card"
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); clearSearch(); } }}
+          />
+          {query ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute end-1 text-muted-foreground hover:text-foreground"
+              aria-label={t("settings:clearSearch")}
+              title={t("settings:clearSearch")}
+              onClick={clearSearch}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute end-2 hidden rounded border border-border/80 bg-background/85 px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-muted-foreground/90 shadow-2xs md:inline-flex dark:bg-card/80"
+            >
+              /
+            </kbd>
+          )}
         </div>
       </div>
 
-      <p role="status" className="sr-only">{terms.length > 0 ? t("settings:searchResults", { count: resultCount }) : ""}</p>
-
-      {(showTheme || showLanguage || showMemory) && <section aria-labelledby="settings-preferences" className="mt-8">
-        <h2 id="settings-preferences" className="mb-2.5 px-0.5 text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase">{t("settings:preferences")}</h2>
-        <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
-          {showTheme && <div className="p-4 sm:p-5">
-            <div className="flex items-center gap-3">
-              <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-                <SunMoon />
-              </span>
-              <span id="settings-theme-label" className="min-w-0 text-[0.8125rem] leading-[1.4] font-medium text-foreground">{t("settings:colorTheme")}</span>
-            </div>
-            <RadioGroup value={theme} onValueChange={value => { if (isThemeMode(value)) setTheme(value); }}
-              aria-labelledby="settings-theme-label"
-              className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {themeChoices.map(({ value, Icon, labelKey }) => {
-                const selected = theme === value;
-                const label = t(labelKey);
-                return <label key={value} htmlFor={`settings-theme-${value}`}
+      <nav
+        ref={navRef}
+        aria-label={t("settings:navigation")}
+        onKeyDown={handleNavKeyDown}
+        className="flex gap-1 overflow-x-auto px-3 pb-2.5 md:min-h-0 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-2.5 md:pt-0.5 md:pb-4"
+      >
+        {settingsNavGroups.map(group => {
+          const items = group.items.filter(id => id !== "cloud" || cloudEnabled);
+          if (items.length === 0) return null;
+          return <div key={group.headingKey ?? "general"} className="flex shrink-0 gap-1 md:block md:shrink">
+            {group.headingKey && (
+              <p className="hidden px-2.5 pt-4 pb-1.5 text-[0.6875rem] leading-4 font-medium text-muted-foreground/80 md:block">
+                {t(group.headingKey)}
+              </p>
+            )}
+            <div className="flex gap-1 md:flex-col md:gap-0.5">
+              {items.map(id => {
+                const item = settingsCategories.find(candidate => candidate.id === id);
+                if (!item) return null;
+                const Icon: LucideIcon = item.Icon;
+                const active = !searching && activeCategory.id === id;
+                return <button
+                  key={id}
+                  type="button"
+                  data-settings-category={id}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => selectCategory(id)}
                   className={cn(
-                    "group relative flex cursor-pointer flex-col rounded-[14px] border p-2 transition-[background-color,border-color,box-shadow] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none",
-                    selected
-                      ? "border-foreground bg-background ring-1 ring-foreground/10 shadow-xs dark:bg-card"
-                      : "border-border bg-background hover:border-input hover:bg-surface-sunken dark:bg-card dark:hover:bg-muted/40",
-                  )}>
-                  <RadioGroupItem id={`settings-theme-${value}`} value={value} aria-label={label} className="sr-only" />
-                  <AppearancePreview mode={value} />
-                  <span className="mt-2 flex items-center justify-between gap-2 px-1 pb-0.5">
-                    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs leading-[1.35]", selected ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground")}>
-                      <Icon aria-hidden="true" className="size-3.5!" />
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-out",
-                      selected ? "bg-primary text-primary-foreground" : "border border-input bg-background")}>
-                      {selected && <Check className="size-2.5!" strokeWidth={2.5} />}
-                    </span>
-                  </span>
-                </label>;
-              })}
-            </RadioGroup>
-          </div>}
-
-          {showLanguage && <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-            <div className="flex min-w-0 items-center gap-3">
-              <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-                <Globe />
-              </span>
-              <label htmlFor="settings-language" className="min-w-0 text-[0.8125rem] leading-[1.4] font-medium text-foreground">{t("settings:language")}</label>
-            </div>
-            <Select value={preference} onValueChange={value => { if (isLanguagePreference(value)) setPreference(value); }}>
-              <SelectTrigger id="settings-language" className={selectClass} size="sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="system">{t("settings:system")}</SelectItem>
-                <SelectItem value="zh-CN" lang="zh-CN">{t("settings:chinese")}</SelectItem>
-                <SelectItem value="en" lang="en">{t("settings:english")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>}
-
-          {showMemory && <div className="space-y-4 p-4 sm:p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-3">
-                <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card">
-                  <Brain className="size-4" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <label htmlFor="settings-memory-enabled" className="block text-[0.8125rem] leading-[1.4] font-medium text-foreground">
-                    {t("settings:memory.label")}
-                  </label>
-                  <p className="text-xs leading-[1.5] text-muted-foreground">
-                    {t("settings:memory.description")}
-                  </p>
-                  {memoryError && (
-                    <p role="alert" className="text-xs text-status-danger">{t("settings:memory.saveFailed")}</p>
+                    "flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] leading-5 whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:w-full",
+                    active
+                      ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/75 dark:bg-card dark:ring-border"
+                      : "text-muted-foreground hover:bg-(--sidebar-hover) hover:text-foreground",
                   )}
-                </div>
-              </div>
-              <Switch
-                id="settings-memory-enabled"
-                checked={Boolean(memoryQuery.data?.enabled)}
-                disabled={memoryQuery.isPending || memorySaving}
-                onCheckedChange={checked => { void handleMemoryPatch({ enabled: checked }); }}
-              />
+                >
+                  <Icon aria-hidden="true" className={cn("size-4 shrink-0 stroke-[1.75]", active ? "text-foreground" : "text-muted-foreground/80")} />
+                  <span className="truncate">{t(item.labelKey)}</span>
+                </button>;
+              })}
             </div>
+          </div>;
+        })}
+      </nav>
+    </aside>
 
-            {memoryQuery.data?.enabled && (
-              <div className="ms-0 space-y-3 rounded-xl border border-border/70 bg-background/70 p-3 sm:ms-11 dark:bg-muted/15">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <label htmlFor="settings-memory-extract" className="block text-xs font-medium text-foreground">
-                      {t("settings:memory.autoExtractLabel")}
-                    </label>
-                    <p className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
-                      {t("settings:memory.autoExtractDescription")}
-                    </p>
-                  </div>
-                  <Switch
-                    id="settings-memory-extract"
-                    checked={Boolean(memoryQuery.data.autoExtract)}
-                    disabled={memorySaving}
-                    onCheckedChange={checked => { void handleMemoryPatch({ autoExtract: checked }); }}
-                  />
-                </div>
-                <div className="h-px bg-separator" />
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <label htmlFor="settings-memory-dream" className="block text-xs font-medium text-foreground">
-                      {t("settings:memory.autoDreamLabel")}
-                    </label>
-                    <p className="text-[0.6875rem] leading-[1.45] text-muted-foreground">
-                      {t("settings:memory.autoDreamDescription")}
-                    </p>
-                  </div>
-                  <Switch
-                    id="settings-memory-dream"
-                    checked={Boolean(memoryQuery.data.autoDream)}
-                    disabled={memorySaving}
-                    onCheckedChange={checked => { void handleMemoryPatch({ autoDream: checked }); }}
-                  />
-                </div>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-separator bg-background/95 px-5 backdrop-blur-xs sm:px-8">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-[0.8125rem] text-muted-foreground">{t("settings:title")}</span>
+          <span aria-hidden="true" className="shrink-0 text-[0.8125rem] text-muted-foreground/45">/</span>
+          <h1
+            id="settings-title"
+            tabIndex={-1}
+            className="truncate text-[0.8125rem] font-medium text-foreground outline-none"
+          >
+            {headingLabel}
+          </h1>
+        </div>
+        {searching && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {t("settings:searchResults", { count: resultCount })}
+          </span>
+        )}
+      </header>
+
+      <section
+        id="settings-content"
+        ref={contentRef}
+        tabIndex={-1}
+        aria-labelledby="settings-title"
+        className="min-h-0 flex-1 overflow-y-auto outline-none"
+      >
+        <div className="mx-auto w-full max-w-[740px] px-5 pt-6 pb-28 sm:px-8 sm:pt-7">
+          <p role="status" className="sr-only">{terms.length > 0 ? t("settings:searchResults", { count: resultCount }) : ""}</p>
+
+          <div className="space-y-9">
+            {visibleCategories.includes("general") && (
+              <div
+                id="settings-section-general"
+                data-settings-section="general"
+                ref={node => { sectionRefs.current.general = node; }}
+                className="space-y-7 scroll-mt-6"
+              >
+                {(showTheme || showLanguage) && (
+                  <section aria-labelledby="settings-preferences" className="min-w-0">
+                    <h2 id="settings-preferences" className="mb-2.5 text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground">
+                      {t("settings:preferences")}
+                    </h2>
+                    <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
+                      {showTheme && <div className="px-4 py-4 sm:px-5">
+                        <div className="min-w-0 space-y-0.5">
+                          <span id="settings-theme-label" className="block text-[0.875rem] leading-5 font-medium text-foreground">
+                            {t("settings:colorTheme")}
+                          </span>
+                          <p className="text-xs leading-[1.5] text-muted-foreground">{t("settings:themeDescription")}</p>
+                        </div>
+                        <RadioGroup
+                          value={theme}
+                          onValueChange={value => { if (isThemeMode(value)) setTheme(value); }}
+                          aria-labelledby="settings-theme-label"
+                          className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+                        >
+                          {themeChoices.map(({ value, Icon, labelKey }) => {
+                            const selected = theme === value;
+                            const label = t(labelKey);
+                            return <label
+                              key={value}
+                              htmlFor={`settings-theme-${value}`}
+                              className={cn(
+                                "group relative flex cursor-pointer flex-col rounded-xl border p-2 transition-[background-color,border-color,box-shadow] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none",
+                                selected
+                                  ? "border-foreground bg-background ring-1 ring-foreground/10 shadow-xs dark:bg-card"
+                                  : "border-border/85 bg-background hover:border-input hover:bg-surface-sunken dark:bg-card dark:hover:bg-muted/40",
+                              )}
+                            >
+                              <RadioGroupItem id={`settings-theme-${value}`} value={value} aria-label={label} className="sr-only" />
+                              <AppearancePreview mode={value} />
+                              <span className="mt-2 flex items-center justify-between gap-2 px-1 pb-0.5">
+                                <span className={cn("flex min-w-0 items-center gap-1.5 text-xs leading-[1.35]", selected ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground")}>
+                                  <Icon aria-hidden="true" className="size-3.5!" />
+                                  <span className="truncate">{label}</span>
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "flex size-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-out",
+                                    selected ? "bg-primary text-primary-foreground" : "border border-input bg-background",
+                                  )}
+                                >
+                                  {selected && <Check className="size-2.5!" strokeWidth={2.5} />}
+                                </span>
+                              </span>
+                            </label>;
+                          })}
+                        </RadioGroup>
+                      </div>}
+
+                      {showLanguage && <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
+                        <div className="min-w-0 space-y-0.5">
+                          <label htmlFor="settings-language" className="block text-[0.875rem] leading-5 font-medium text-foreground">
+                            {t("settings:language")}
+                          </label>
+                          <p className="text-xs leading-[1.5] text-muted-foreground">{t("settings:languageDescription")}</p>
+                        </div>
+                        <Select value={preference} onValueChange={value => { if (isLanguagePreference(value)) setPreference(value); }}>
+                          <SelectTrigger id="settings-language" className={selectClass} size="sm"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="system">{t("settings:system")}</SelectItem>
+                            <SelectItem value="zh-CN" lang="zh-CN">{t("settings:chinese")}</SelectItem>
+                            <SelectItem value="en" lang="en">{t("settings:english")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>}
+                    </div>
+                  </section>
+                )}
+
+                {showMemory && (
+                  <section aria-labelledby="settings-memory-section" className="min-w-0">
+                    <h2 id="settings-memory-section" className="mb-2.5 text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground">
+                      {t("settings:memory.sectionTitle")}
+                    </h2>
+                    <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
+                      <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:gap-6 sm:px-5 sm:py-4">
+                        <div className="min-w-0 space-y-0.5">
+                          <label htmlFor="settings-memory-enabled" className="block text-[0.875rem] leading-5 font-medium text-foreground">
+                            {t("settings:memory.label")}
+                          </label>
+                          <p className="text-xs leading-[1.5] text-muted-foreground">
+                            {t("settings:memory.description")}
+                          </p>
+                          {memoryError && (
+                            <p role="alert" className="pt-0.5 text-xs text-status-danger">{t("settings:memory.saveFailed")}</p>
+                          )}
+                        </div>
+                        <Switch
+                          id="settings-memory-enabled"
+                          checked={Boolean(memoryQuery.data?.enabled)}
+                          disabled={memoryQuery.isPending || memorySaving}
+                          onCheckedChange={checked => { void handleMemoryPatch({ enabled: checked }); }}
+                        />
+                      </div>
+
+                      {memoryQuery.data?.enabled && <>
+                        <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:gap-6 sm:px-5 sm:py-4">
+                          <div className="min-w-0 space-y-0.5">
+                            <label htmlFor="settings-memory-extract" className="block text-[0.875rem] leading-5 font-medium text-foreground">
+                              {t("settings:memory.autoExtractLabel")}
+                            </label>
+                            <p className="text-xs leading-[1.5] text-muted-foreground">
+                              {t("settings:memory.autoExtractDescription")}
+                            </p>
+                          </div>
+                          <Switch
+                            id="settings-memory-extract"
+                            checked={Boolean(memoryQuery.data.autoExtract)}
+                            disabled={memorySaving}
+                            onCheckedChange={checked => { void handleMemoryPatch({ autoExtract: checked }); }}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:gap-6 sm:px-5 sm:py-4">
+                          <div className="min-w-0 space-y-0.5">
+                            <label htmlFor="settings-memory-dream" className="block text-[0.875rem] leading-5 font-medium text-foreground">
+                              {t("settings:memory.autoDreamLabel")}
+                            </label>
+                            <p className="text-xs leading-[1.5] text-muted-foreground">
+                              {t("settings:memory.autoDreamDescription")}
+                            </p>
+                          </div>
+                          <Switch
+                            id="settings-memory-dream"
+                            checked={Boolean(memoryQuery.data.autoDream)}
+                            disabled={memorySaving}
+                            onCheckedChange={checked => { void handleMemoryPatch({ autoDream: checked }); }}
+                          />
+                        </div>
+
+                        <div className="px-4 py-3.5 sm:px-5 sm:py-4">
+                          <MemoryBrowser memoryDir={memoryQuery.data.memoryDir} />
+                        </div>
+                      </>}
+                    </div>
+                  </section>
+                )}
               </div>
             )}
-          </div>}
+
+            {visibleCategories.includes("providers") && (
+              <div
+                id="settings-section-providers"
+                data-settings-section="providers"
+                ref={node => { sectionRefs.current.providers = node; }}
+                className="scroll-mt-6"
+              >
+                <ProvidersSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("governance") && (
+              <div
+                id="settings-section-governance"
+                data-settings-section="governance"
+                ref={node => { sectionRefs.current.governance = node; }}
+                className="scroll-mt-6"
+              >
+                <PermissionsSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("hooks") && (
+              <div
+                id="settings-section-hooks"
+                data-settings-section="hooks"
+                ref={node => { sectionRefs.current.hooks = node; }}
+                className="scroll-mt-6"
+              >
+                <HooksSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("instructions") && (
+              <div
+                id="settings-section-instructions"
+                data-settings-section="instructions"
+                ref={node => { sectionRefs.current.instructions = node; }}
+                className="scroll-mt-6"
+              >
+                <InstructionsSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("mcp") && (
+              <div
+                id="settings-section-mcp"
+                data-settings-section="mcp"
+                ref={node => { sectionRefs.current.mcp = node; }}
+                className="scroll-mt-6"
+              >
+                <McpSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("cloud") && (
+              <div
+                id="settings-section-cloud"
+                data-settings-section="cloud"
+                ref={node => { sectionRefs.current.cloud = node; }}
+                className="scroll-mt-6"
+              >
+                <CloudSettingsSection />
+              </div>
+            )}
+
+            {visibleCategories.includes("recovery") && (
+              <div
+                id="settings-section-recovery"
+                data-settings-section="recovery"
+                ref={node => { sectionRefs.current.recovery = node; }}
+                className="scroll-mt-6"
+              >
+                <SessionCreationRecoverySection />
+              </div>
+            )}
+
+            {searching && resultCount === 0 && (
+              <Empty className="mt-8 rounded-xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon" className="size-10 rounded-xl"><Search aria-hidden="true" /></EmptyMedia>
+                  <EmptyTitle>{t("settings:noResults")}</EmptyTitle>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </div>
         </div>
-      </section>}
-
-      <CloudSettingsSection />
-
-      {showProviders && <ProvidersSettingsSection />}
-
-      {showGovernance && <PermissionsSettingsSection />}
-
-      {showHooks && <HooksSettingsSection />}
-
-      {showInstructions && <InstructionsSettingsSection />}
-
-      {showMcp && <McpSettingsSection />}
-
-      {showRecovery && <SessionCreationRecoverySection />}
-
-      {resultCount === 0 && <Empty className="mt-8 rounded-2xl border border-dashed border-border bg-background py-12 dark:bg-card/40">
-        <EmptyHeader>
-          <EmptyMedia variant="icon" className="size-10 rounded-xl"><Search aria-hidden="true" /></EmptyMedia>
-          <EmptyTitle>{t("settings:noResults")}</EmptyTitle>
-        </EmptyHeader>
-      </Empty>}
+      </section>
     </div>
-  </section>;
+  </div>;
 }

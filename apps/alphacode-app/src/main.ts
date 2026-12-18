@@ -5,12 +5,12 @@ import { readFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createBackend } from "./backend";
+import { createBackend, type BackendStatus } from "./backend";
 import { withBundledCommands } from "./cli-command";
 import type { DesktopCommand } from "./commands";
 import { installCliCommand } from "./install-cli";
 import { buildApplicationMenuTemplate } from "./menu";
-import { applicationContentSecurityPolicy, applicationURL, assetPath, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
+import { applicationContentSecurityPolicy, applicationURL, assetPath, createRendererCrashGuard, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -28,9 +28,40 @@ protocol.registerSchemesAsPrivileged([{ scheme: "alphacode-app", privileges: {
 let window: BrowserWindow | undefined;
 let opening: Promise<void> | undefined;
 let backend: ReturnType<typeof createBackend> | undefined;
+let backendStatus: BackendStatus = rendererURL ? { state: "ready" } : { state: "starting" };
+let backendConnecting: Promise<void> | undefined;
+let savedTheme: "light" | "dark" | "system" | undefined;
 const chinese = () => app.getLocale().startsWith("zh");
 const label = (zh: string, en: string) => chinese() ? zh : en;
 const focus = () => { if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); };
+
+function setBackendStatus(next: BackendStatus) {
+  backendStatus = next;
+  if (window && !window.isDestroyed()) {
+    window.webContents.send("backend:status", next);
+  }
+}
+
+function ensureBackend(): Promise<void> {
+  if (rendererURL || !backend) {
+    setBackendStatus({ state: "ready" });
+    return Promise.resolve();
+  }
+  if (backendStatus.state === "ready") return Promise.resolve();
+  return backendConnecting ??= (async () => {
+    setBackendStatus({ state: "starting" });
+    try {
+      await backend.connect();
+      setBackendStatus({ state: "ready" });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "SERVER_START_FAILED";
+      setBackendStatus({ state: "error", code });
+      if (window && !window.isDestroyed() && !window.isVisible()) window.show();
+    } finally {
+      backendConnecting = undefined;
+    }
+  })();
+}
 
 function sendDesktopCommand(command: DesktopCommand) {
   if (window && !window.isDestroyed()) {
@@ -83,8 +114,12 @@ function installMenu() {
 async function createWindow() {
   if (window && !window.isDestroyed()) { focus(); return; }
   const stateFile = join(app.getPath("userData"), "window.json");
-  let saved: { x?: number; y?: number; width?: number; height?: number; maximized?: boolean } = {};
+  let saved: { x?: number; y?: number; width?: number; height?: number; maximized?: boolean; theme?: unknown } = {};
   try { saved = JSON.parse(await readFile(stateFile, "utf8")) ?? {}; } catch { /* First launch uses centered defaults. */ }
+  if (saved.theme === "light" || saved.theme === "dark" || saved.theme === "system") {
+    savedTheme = saved.theme;
+    nativeTheme.themeSource = saved.theme;
+  }
   const { x, y } = saved;
   const width = typeof saved.width === "number" && Number.isFinite(saved.width) ? Math.max(680, Math.min(saved.width, 2560)) : 1200;
   const height = typeof saved.height === "number" && Number.isFinite(saved.height) ? Math.max(520, Math.min(saved.height, 1600)) : 820;
@@ -92,7 +127,7 @@ async function createWindow() {
     x + width > workArea.x + 100 && x < workArea.x + workArea.width - 100
     && y >= workArea.y && y < workArea.y + workArea.height - 100) ? { x, y } : {};
   const translucent = supportsNativeGlass(process.platform, release());
-  const backgroundColor = translucent ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#141414" : "#ffffff";
+  const backgroundColor = translucent ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#141414" : "#f5f5f5";
   const created = new BrowserWindow({ ...position, width, height, minWidth: 680, minHeight: 520,
     title: applicationName, icon: applicationIcon, show: false, autoHideMenuBar: true,
     backgroundColor, titleBarStyle: "hidden",
@@ -122,12 +157,28 @@ async function createWindow() {
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
+  created.webContents.ipc.handle("backend:status", event => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) throw new Error("UNTRUSTED_RENDERER");
+    return backendStatus;
+  });
+  created.webContents.ipc.handle("backend:retry", async event => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) throw new Error("UNTRUSTED_RENDERER");
+    await ensureBackend();
+    return backendStatus;
+  });
+  created.webContents.ipc.on("app:quit", event => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) return;
+    app.quit();
+  });
   created.webContents.ipc.on("window:appearance", (event, appearance: unknown) => {
     if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) return;
     if (!appearance || typeof appearance !== "object" || !("color" in appearance) || !("symbolColor" in appearance)) return;
     const { color, symbolColor, theme } = appearance as { color: unknown; symbolColor: unknown; theme?: unknown };
     if (typeof color !== "string" || typeof symbolColor !== "string" || !/^#[\da-f]{6}$/i.test(color) || !/^#[\da-f]{6}$/i.test(symbolColor)) return;
-    if (theme === "light" || theme === "dark" || theme === "system") nativeTheme.themeSource = theme;
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      savedTheme = theme;
+      nativeTheme.themeSource = theme;
+    }
     if (!translucent) created.setBackgroundColor(color);
     if (process.platform !== "darwin") created.setTitleBarOverlay({ color: "#00000000", symbolColor });
   });
@@ -162,7 +213,7 @@ async function createWindow() {
   created.once("ready-to-show", () => { if (saved.maximized) created.maximize(); created.show(); });
   created.on("page-title-updated", event => { event.preventDefault(); created.setTitle(applicationName); });
   created.on("close", () => {
-    const state = { ...created.getNormalBounds(), maximized: created.isMaximized() };
+    const state = { ...created.getNormalBounds(), maximized: created.isMaximized(), ...(savedTheme ? { theme: savedTheme } : {}) };
     try { mkdirSync(app.getPath("userData"), { recursive: true }); writeFileSync(stateFile, JSON.stringify(state)); } catch { /* Closing must not depend on preference storage. */ }
   });
   created.on("closed", () => { if (window === created) window = undefined; });
@@ -181,6 +232,13 @@ async function createWindow() {
   created.webContents.on("will-navigate", (event, url) => {
     if (documentPath(url, rendererURL) || !trustedRenderer(url)) { event.preventDefault(); openExternal(url); }
   });
+  created.webContents.on("will-frame-navigate", event => {
+    if (event.isMainFrame) return;
+    if (!isAllowedSubframeURL(event.url, rendererURL)) {
+      event.preventDefault();
+      if (externalURL(event.url)) openExternal(event.url);
+    }
+  });
   created.webContents.on("will-redirect", (event, url) => { if (!trustedRenderer(url)) event.preventDefault(); });
   created.webContents.on("will-attach-webview", event => event.preventDefault());
   created.webContents.on("context-menu", (_event, params) => {
@@ -190,7 +248,62 @@ async function createWindow() {
     if (params.linkURL && (documentPath(params.linkURL, rendererURL) || externalURL(params.linkURL))) items.push({ label: label("在浏览器中打开链接", "Open link in browser"), click: () => openExternal(params.linkURL) });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: created });
   });
-  await created.loadURL(rendererURL ?? applicationURL);
+  const entryURL = rendererURL ?? applicationURL;
+  const checkCrash = createRendererCrashGuard();
+  let handlingLoadError = false;
+  const reloadWorkspace = () => {
+    if (created.isDestroyed()) return;
+    void created.loadURL(entryURL).catch(() => undefined);
+  };
+  created.webContents.on("render-process-gone", (_event, details) => {
+    const decision = checkCrash(details.reason);
+    if (decision === "ignore") return;
+    console.error(`[alphacode-app] Renderer process gone: ${details.reason} (exitCode=${details.exitCode})`);
+    if (decision === "reload") {
+      reloadWorkspace();
+      return;
+    }
+    if (created.isDestroyed()) return;
+    void dialog.showMessageBox(created, {
+      type: "error",
+      title: applicationName,
+      message: label("页面渲染进程意外退出", "The workspace renderer exited unexpectedly"),
+      detail: label(
+        `原因：${details.reason}。已保存的会话不会丢失，可以重新加载页面继续使用。`,
+        `Reason: ${details.reason}. Your saved sessions remain intact. Reload to continue.`,
+      ),
+      buttons: [label("重新加载", "Reload"), label("退出", "Quit")],
+      defaultId: 0,
+      cancelId: 1,
+    }).then(choice => {
+      if (choice.response === 0) reloadWorkspace();
+      else app.quit();
+    }).catch(() => undefined);
+  });
+  created.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    // ERR_ABORTED (-3) occurs during normal redirects or superseded navigations.
+    if (!isMainFrame || errorCode === -3 || handlingLoadError || created.isDestroyed()) return;
+    handlingLoadError = true;
+    console.error(`[alphacode-app] Main frame failed to load (${errorCode}): ${errorDescription} [${validatedURL}]`);
+    if (!created.isVisible()) created.show();
+    void dialog.showMessageBox(created, {
+      type: "error",
+      title: applicationName,
+      message: label("无法加载工作区页面", "Could not load the workspace"),
+      detail: label(
+        `页面加载失败（${errorDescription || errorCode}）。你可以重试加载工作区。`,
+        `Failed to load the page (${errorDescription || errorCode}). You can retry loading the workspace.`,
+      ),
+      buttons: [label("重新加载", "Reload"), label("退出", "Quit")],
+      defaultId: 0,
+      cancelId: 1,
+    }).then(choice => {
+      handlingLoadError = false;
+      if (choice.response === 0) reloadWorkspace();
+      else app.quit();
+    }).catch(() => { handlingLoadError = false; });
+  });
+  await created.loadURL(entryURL);
 }
 
 async function start() {
@@ -212,7 +325,12 @@ async function start() {
   protocol.handle("alphacode-app", async request => {
     if (!isApplicationURL(request.url)) return new Response("Forbidden", { status: 403 });
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) return connection.forward(request);
+    if (url.pathname.startsWith("/api/")) {
+      if (backendStatus.state === "error") {
+        return Response.json({ code: backendStatus.code ?? "SERVER_UNAVAILABLE" }, { status: 503 });
+      }
+      return connection.forward(request);
+    }
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     try {
       const response = await net.fetch(pathToFileURL(assetPath(web, url.pathname)).toString());
@@ -233,17 +351,10 @@ async function start() {
   });
   installMenu();
   if (process.platform === "darwin") app.dock?.setIcon(applicationIcon);
-  for (;;) {
-    try { if (!rendererURL) await connection.connect(); await createWindow(); break; }
-    catch {
-      const choice = await dialog.showMessageBox({ type: "error", title: applicationName,
-        message: label("无法启动本地工作区", "Could not start the local workspace"),
-        detail: label("请确认 Bun 和应用资源可用，然后重试。现有会话数据保留在原位置。", "Check that Bun and the application resources are available, then retry. Existing sessions remain in their original location."),
-        buttons: [label("重试", "Retry"), label("退出", "Quit")], defaultId: 0, cancelId: 1,
-      });
-      if (choice.response === 1) { app.quit(); break; }
-    }
-  }
+  // Window-first startup: kick off local daemon discovery/boot in parallel
+  // while the window paints its lightweight splash frame immediately.
+  if (!rendererURL) void ensureBackend();
+  await createWindow();
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -252,7 +363,10 @@ else {
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   app.on("activate", () => {
     if (window) focus();
-    else if (!opening) opening = createWindow().finally(() => { opening = undefined; });
+    else if (!opening) {
+      if (!rendererURL && backendStatus.state === "error") void ensureBackend();
+      opening = createWindow().finally(() => { opening = undefined; });
+    }
   });
   app.whenReady().then(() => { opening = start().finally(() => { opening = undefined; }); return opening; }).catch(() => {
     dialog.showErrorBox(applicationName, label("应用启动失败，请重新启动。", "The application could not start. Please relaunch.")); app.quit();
