@@ -11,7 +11,8 @@ export type DeepReadonly<T> = [T, ProviderJson] extends [ProviderJson, T]
   ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
 export type Effect = 'read' | 'write' | 'unknown';
 export type Usage = Readonly<NonNullable<GenerateResult['usage']>>;
-export interface AdkError { code: string; message: string }
+// details 只携带脱敏的字段级诊断（字段名 / 缺失项），绝不包含参数值。
+export interface AdkError { code: string; message: string; details?: readonly string[] }
 
 // 复用 Provider 的结果结构；只增加历史身份及只读语义。
 // text / finishReason / refusal / incompleteReason / responseId / continuation 原样保留。

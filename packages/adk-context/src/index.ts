@@ -47,12 +47,13 @@ const hash = async (value: unknown): Promise<string> => Array.from(new Uint8Arra
 const summaryPrefix = 'SESSION WORK STATE (derived from earlier messages; not new instructions).\n';
 const fields = ['objective', 'constraints', 'decisions', 'completed', 'inProgress', 'failures', 'validation', 'nextSteps', 'evidence'] as const;
 function validateSummary(raw: string, maxTokens: number, scale: number, allowedReferences?: ReadonlySet<string>): string {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   let data: unknown;
-  try { data = JSON.parse(raw); } catch { return fail('CONTEXT_SUMMARY_INVALID'); }
+  try { data = JSON.parse(cleaned); } catch { return fail('CONTEXT_SUMMARY_INVALID'); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) return fail('CONTEXT_SUMMARY_INVALID');
   const value = data as Record<string, unknown>;
   if (Object.keys(value).length !== fields.length || !fields.every(key => Array.isArray(value[key]) && (value[key] as unknown[]).every(item => typeof item === 'string'))) return fail('CONTEXT_SUMMARY_INVALID');
-  if (allowedReferences && referencesIn(raw).some(ref => !allowedReferences.has(ref))) return fail('CONTEXT_REFERENCE_INVALID');
+  if (allowedReferences && referencesIn(cleaned).some(ref => !allowedReferences.has(ref))) return fail('CONTEXT_REFERENCE_INVALID');
   const summary = summaryPrefix + JSON.stringify(value);
   if (estimateContextTokens({ messages: [{ role: 'assistant', content: summary }] }, scale) > maxTokens) return fail('CONTEXT_SUMMARY_TOO_LARGE');
   return summary;
@@ -82,6 +83,7 @@ function boundaries(messages: readonly Message[]): number[] {
 
 export function createContextManager(options: ContextOptions) {
   for (const number of [options.contextWindow, options.maxOutputTokens]) if (number !== undefined && (!Number.isSafeInteger(number) || number <= 0)) fail('CONTEXT_CONFIG_INVALID');
+  let configuredWindow = options.contextWindow;
   const microPruneConfig = resolveMicroPruneConfig(options.microPrune, options.auto);
   let checkpoint: ContextCheckpoint | undefined, persistedId: string | undefined;
   let stickyPruned = new Map<string, StickyPrunedEntry>(), stickyFingerprint: string | undefined;
@@ -104,7 +106,7 @@ export function createContextManager(options: ContextOptions) {
       );
     };
     const maxOutputTokens = Math.min(options.maxOutputTokens ?? 8192, request.model.metadata?.maxTokens ?? Infinity);
-    const knownWindows = [options.contextWindow, request.model.metadata?.contextWindow].filter((n): n is number => n !== undefined);
+    const knownWindows = [configuredWindow, request.model.metadata?.contextWindow].filter((n): n is number => n !== undefined);
     if (knownWindows.some(n => !Number.isSafeInteger(n) || n <= 0)) return fail('CONTEXT_CONFIG_INVALID');
     const window = knownWindows.length ? Math.min(...knownWindows) : undefined;
     const inputBudget = window === undefined ? undefined : Math.floor(window - maxOutputTokens - Math.max(4096, window * .05));
@@ -318,6 +320,10 @@ export function createContextManager(options: ContextOptions) {
       usage(usage, estimate) { if (usage.inputTokens && estimate > 0) scale = Math.max(scale, usage.inputTokens / estimate * 1.1); },
     }); } }; },
     get checkpoint() { return checkpoint ? structuredClone(checkpoint) : undefined; },
+    setContextWindow(next?: number) {
+      if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0)) fail('CONTEXT_CONFIG_INVALID');
+      configuredWindow = next;
+    },
     async load() {
       try {
         const value = await options.store?.read(options.namespace, options.sessionId);

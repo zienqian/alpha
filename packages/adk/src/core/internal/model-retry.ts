@@ -6,7 +6,9 @@ export const maxRetryDelayMs = 60_000;
 const retryableStatuses = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524, 529]);
 
 export function retryableModelError(cause: unknown): cause is { code: string; status?: number; retryAfterMs?: number } {
-  return record(cause) && cause.code === 'REQUEST_FAILED'
+  if (!record(cause)) return false;
+  if (cause.code === 'RESPONSE_FAILED') return true;
+  return cause.code === 'REQUEST_FAILED'
     && (cause.status === undefined || (typeof cause.status === 'number' && retryableStatuses.has(cause.status)));
 }
 

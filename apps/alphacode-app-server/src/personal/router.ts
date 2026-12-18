@@ -18,6 +18,7 @@ import { sessionNamespace } from "../runtime/create-runtime";
 import { subscribeToAgent } from "../runtime/events";
 import { restoreMessages } from "../runtime/history";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
+import { USAGE_SCOPE_PERSONAL, type UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
 import type { TeamsService } from "../teams/coordinator";
 import {
@@ -308,6 +309,7 @@ export function createPersonalService(options: {
   readonly registry: Awaited<ReturnType<typeof createRegistry>>;
   readonly memoryService?: MemoryService;
   readonly trace?: RuntimeTrace;
+  readonly usage?: UsageRecorder;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly connectorFetch?: typeof fetch;
   readonly teamsService?: () => TeamsService | undefined;
@@ -611,6 +613,7 @@ export function createPersonalService(options: {
     resolveBaseConfig,
     providerOverride: options.providerOverride,
     trace: options.trace,
+    usage: options.usage,
     memoryService: options.memoryService,
     onEvent(notice) {
       const scheduleOutcome = schedulerRef.current?.handleTaskEvent(notice);
@@ -974,6 +977,16 @@ export function createPersonalService(options: {
         });
         memoryHandle = memPlugin;
         plugins.push(memPlugin.plugin);
+      }
+
+      if (options.usage) {
+        plugins.push(options.usage.createPlugin({
+          source: "personal",
+          projectId: USAGE_SCOPE_PERSONAL,
+          sessionId: session.id,
+          getProviderId: () => resolved.config.providerId,
+          getModelId: () => resolved.config.modelId,
+        }));
       }
 
       if (options.trace) {
@@ -1467,6 +1480,21 @@ export function createPersonalService(options: {
           model,
           adapter,
           userText: trimmed,
+          onUsage: usage => {
+            options.usage?.record({
+              id: `voice:${randomUUID()}`,
+              timestampMs: Date.now(),
+              source: "voice",
+              projectId: USAGE_SCOPE_PERSONAL,
+              sessionId: session?.id,
+              providerId: model.provider,
+              modelId: model.modelId,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cacheReadTokens: usage.cacheReadTokens,
+              cacheWriteTokens: usage.cacheWriteTokens,
+            });
+          },
           context: {
             recentMessages: priorMessages,
             projects,

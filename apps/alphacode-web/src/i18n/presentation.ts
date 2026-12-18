@@ -62,6 +62,9 @@ export function presentNotice(t: Translate, notice?: Notice, fallback = "") {
     case "OPEN_BROWSER": return t("errors:openBrowser", { url: notice.params?.url ?? "" });
     case "SERVER_DISCONNECTED": case "SERVER_UNAVAILABLE": return t("errors:disconnected");
     case "BUDGET_EXCEEDED": return t("errors:budgetExceeded");
+    case "TOOL_INPUT_INVALID": return notice.params?.detail
+      ? t("errors:toolInput", { detail: String(notice.params.detail) })
+      : t("errors:generic", { code: notice.code });
     default: return t("errors:generic", { code: notice.code });
   }
 }

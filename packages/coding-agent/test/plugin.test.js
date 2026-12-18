@@ -126,9 +126,10 @@ for (const [content, read, oldText, expected] of [['a', false, 'a', 'FILE_NOT_RE
 
 test('search is not an edit observation; invalid schema is not executed', async () => {
   await using f = await fixture({ a: 'hello' });
-  const agent = await createCodingAgent({ cwd: f.cwd, model: fakeModel(request(call('search', { query: 'hello' })), request(call('edit_file', { path: 'a', oldText: 'hello', newText: 'hi' })), answer(), request(call('edit_file', { path: 'a', oldText: '', newText: 'hi' }))) });
+  const agent = await createCodingAgent({ cwd: f.cwd, model: fakeModel(request(call('search', { query: 'hello' })), request(call('edit_file', { path: 'a', oldText: 'hello', newText: 'hi' })), answer(), request(call('edit_file', { path: 'a', oldText: '', newText: 'hi' })), answer('noted')) });
   await agent.prompt('search/edit'); assert.equal(results(agent).at(-1).data.code, 'FILE_NOT_READ');
-  assert.equal((await agent.prompt('invalid')).status, 'failed'); assert.equal(results(agent).at(-1).execution, 'not_executed');
+  assert.equal((await agent.prompt('invalid')).status, 'completed'); assert.equal(results(agent).at(-1).execution, 'failed');
+  assert.match(results(agent).at(-1).content, /Tool input rejected for edit_file/);
   assert.equal(await f.read('a'), 'hello'); await agent.close();
 });
 
@@ -181,11 +182,26 @@ test('nonzero output is bounded; async observers cannot rewrite command facts', 
   assert.equal(r.data.detail.truncated, true); assert.ok(Buffer.byteLength(r.content) <= 4096); assert.equal(agent.state.historyStatus, 'ready'); await agent.close();
 });
 
-test('started timeout is outcome_unknown and blocks replay', async () => {
+test('command timeout returns COMMAND_TIMEOUT without blocking session replay', async () => {
   await using f = await fixture({ 'slow.cjs': 'setInterval(() => {}, 1000)' });
-  const agent = await createCodingAgent({ cwd: f.cwd, model: fakeModel(request(call('run_command', { command: scriptCommand('slow.cjs'), timeoutMs: 800 }))), approve: () => 'allow' });
-  assert.equal((await agent.prompt('run')).status, 'failed'); assert.equal(results(agent)[0].execution, 'outcome_unknown'); assert.equal(agent.state.historyStatus, 'blocked');
-  await assert.rejects(agent.prompt('retry'), { code: 'HISTORY_BLOCKED' }); await agent.close();
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    model: fakeModel(
+      request(call('run_command', { command: scriptCommand('slow.cjs'), timeoutMs: 800 })),
+      answer('recovered after timeout'),
+      answer('continued cleanly'),
+    ),
+    approve: () => 'allow',
+  });
+  const first = await agent.prompt('run');
+  assert.equal(first.status, 'completed');
+  assert.equal(results(agent)[0].execution, 'succeeded');
+  assert.equal(results(agent)[0].data.ok, false);
+  assert.equal(results(agent)[0].data.code, 'COMMAND_TIMEOUT');
+  assert.equal(agent.state.historyStatus, 'ready');
+  const second = await agent.prompt('continue');
+  assert.equal(second.status, 'completed');
+  await agent.close();
 });
 
 test('oversized exact reads return an error and do not authorize edits', async () => {

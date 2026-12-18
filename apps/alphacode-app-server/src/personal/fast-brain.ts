@@ -1,4 +1,4 @@
-import type { LanguageModel, Message, ThinkingLevel } from "@alpha/provider";
+import type { GenerateResult, LanguageModel, Message, ThinkingLevel } from "@alpha/provider";
 import type { AlfiMessage, PersonalPendingConfirm } from "./contracts";
 
 export const VOICE_HANDOFF_OPEN = "[[HANDOFF:";
@@ -166,6 +166,7 @@ export async function* streamFastBrainTurn(options: {
   readonly userText: string;
   readonly context: FastBrainContextSnapshot;
   readonly signal?: AbortSignal;
+  readonly onUsage?: (usage: NonNullable<GenerateResult["usage"]>) => void;
 }): AsyncIterable<FastBrainStreamEvent> {
   const messages = buildFastBrainMessages(options.userText, options.context);
   const filter = createHandoffTagFilter();
@@ -191,6 +192,8 @@ export async function* streamFastBrainTurn(options: {
         spokenText += visible;
         yield { type: "text-delta", text: visible };
       }
+    } else if (event.type === "finish" && event.result.usage) {
+      options.onUsage?.(event.result.usage);
     }
   }
 

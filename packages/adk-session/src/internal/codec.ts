@@ -18,8 +18,11 @@ export function validateRun(value: unknown): asserts value is RunResult {
   ensure(text(value.runId) && typeof value.text === 'string' && ['completed', 'refused', 'incomplete', 'unknown', 'failed', 'cancelled', 'limited'].includes(value.status as string), F);
   usage(value.usage);
   if (value.status === 'failed') {
-    keys(value.error, ['code', 'message'], F);
+    keys(value.error, ['code', 'message', 'details'], F);
     ensure(text(value.error.code) && typeof value.error.message === 'string' && value.reason === undefined, F);
+    const details = value.error.details;
+    ensure(details === undefined || (Array.isArray(details) && details.length <= 8 &&
+      details.every(detail => typeof detail === 'string' && detail.length <= 200)), F);
   } else ensure(value.error === undefined && (value.reason === undefined || typeof value.reason === 'string'), F);
 }
 /** Checks archive pairing, including blocked outcomes which core correctly refuses to import. */

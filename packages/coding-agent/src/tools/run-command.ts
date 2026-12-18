@@ -33,7 +33,20 @@ export const runCommandTool = createTool({
       onOutput: (channel, text) => emitCodingEvent(ctx.app, { type: 'command.output', runId: ctx.runId, callId: ctx.callId, channel, text }),
     });
     const evidence = await artifacts.save(outcome);
-    if (outcome.status === 'unknown') throw failure(outcome.code);
+    if (outcome.status === 'unknown') {
+      if (!ctx.signal.aborted && (outcome.code === 'COMMAND_TIMEOUT' || outcome.code === 'COMMAND_SIGNALLED')) {
+        return rejected(ctx, outcome.code, {
+          ...(outcome.code === 'COMMAND_TIMEOUT'
+            ? { timedOut: true, timeoutMs: (plan.args.timeoutMs as number | undefined) ?? ctx.app.commandTimeoutMs ?? 60000 }
+            : { signalled: true }),
+          hint: outcome.code === 'COMMAND_TIMEOUT'
+            ? 'Command timed out and was terminated. Inspect partial artifacts if available, or re-run with a narrower command or larger timeoutMs.'
+            : 'Command was terminated by a signal before exiting cleanly. Inspect partial artifacts if available before retrying.',
+          ...evidence,
+        });
+      }
+      throw failure(outcome.code);
+    }
     if (outcome.status === 'not_started') return rejected(ctx, outcome.code);
     const detail = { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, truncated: outcome.truncated, outputIncomplete: outcome.outputIncomplete, ...evidence };
     return result(ctx, outcome.exitCode === 0 ? { ok: true, data: detail } : { ok: false, code: 'COMMAND_EXIT_NONZERO', detail }, 'compact');

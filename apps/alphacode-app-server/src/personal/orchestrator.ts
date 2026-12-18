@@ -6,6 +6,7 @@ import type { AppConfig } from "../config";
 import type { MemoryService } from "../memory/service";
 import { createRuntime } from "../runtime/create-runtime";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
+import type { UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
 import type {
   PersonalPendingConfirm,
@@ -98,6 +99,7 @@ export function createPersonalOrchestrator(options: {
   readonly resolveBaseConfig: (projectId?: string) => Promise<{ projectId: string; config: AppConfig; credential?: string }>;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly trace?: RuntimeTrace;
+  readonly usage?: UsageRecorder;
   readonly memoryService?: MemoryService;
   readonly createWorkerRuntime?: typeof createRuntime;
   readonly mergeWorktree?: typeof mergeTaskWorktree;
@@ -257,6 +259,8 @@ export function createPersonalOrchestrator(options: {
         provider: providerOptions,
         draftSessionId: initialTask.workerSessionId,
         trace: executionConfig.traceEnabled === false ? undefined : options.trace,
+        usage: options.usage,
+        usageSource: "personal",
         memory: options.memoryService ? { service: options.memoryService, writeMode: "readonly" } : undefined,
       });
       worker.runtime = runtime;

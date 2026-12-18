@@ -475,6 +475,7 @@ export default interface Resources {
     "generic": "An error occurred ({{code}}).",
     "openBrowser": "Open this URL in your browser: {{url}}",
     "permissionSave": "Could not save permissions: {{code}}. Previous permissions remain active.",
+    "toolInput": "The tool rejected its arguments: {{detail}}. Retry, or let the assistant fix the call.",
     "unsaved": "Session not saved. Saving will be retried on exit."
   },
   "permissions": {

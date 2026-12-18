@@ -7,11 +7,13 @@ import { createRuntime, type RuntimeBrowserOptions, type RuntimeMemoryOptions, t
 import type { SessionHandoff } from "./server/handoff";
 import type { RuntimeTrace } from "./runtime/trace-bridge";
 import type { UploadStore } from "./uploads";
+import type { UsageRecorder } from "./usage/contracts";
 
 export async function createApplication(config: AppConfig, options: {
   provider?: CreateProviderOptions;
   restore?: SessionHandoff;
   trace?: RuntimeTrace;
+  usage?: UsageRecorder;
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
   schedules?: RuntimeScheduleOptions;
@@ -22,6 +24,7 @@ export async function createApplication(config: AppConfig, options: {
     approve: approvals.request,
     provider: options.provider,
     trace: options.trace,
+    usage: options.usage,
     memory: options.memory,
     uploads: options.uploads,
     schedules: options.schedules,

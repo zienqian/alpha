@@ -20,6 +20,7 @@ import {
   readGlobalDefaults,
   removeProviderModelConfig,
   setDefaultModelConfig,
+  setOnboardingDismissed,
   upsertCustomProviderConfig,
   upsertProviderModelConfig,
   type CustomProviderConfig,
@@ -231,6 +232,13 @@ export function createProviderRoutes(options: {
   return async (request: Request, url: URL): Promise<Response> => {
     const dir = resolveDir();
     const path = url.pathname;
+
+    if (path === "/api/settings/onboarding/dismiss") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      await setOnboardingDismissed(dir, true);
+      options.onChanged?.();
+      return Response.json(await buildProviderCatalog(dir));
+    }
 
     if (path === "/api/settings/default-model") {
       if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");

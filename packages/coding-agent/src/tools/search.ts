@@ -18,7 +18,7 @@ export const searchTool = createTool({
     glob: z.string().max(1024).optional(),
     limit: z.int().positive().max(1000).optional(),
     regex: z.boolean().optional(),
-    contextLines: z.int().min(0).max(10).optional(),
+    contextLines: z.int().min(0).max(100).optional(),
     filesOnly: z.boolean().optional(),
   }),
   execute: (args, ctx: ToolContext<CodingContext>) => readResult(
@@ -29,7 +29,11 @@ export const searchTool = createTool({
           ...(args.glob !== undefined ? { glob: args.glob } : {}),
           ...(args.limit !== undefined ? { limit: args.limit } : {}),
         }, ctx.signal)
-      : ctx.app.hands.searchFiles({ ...args, query: args.query }, ctx.signal),
+      : ctx.app.hands.searchFiles({
+          ...args,
+          ...(args.contextLines !== undefined ? { contextLines: Math.min(10, args.contextLines) } : {}),
+          query: args.query,
+        }, ctx.signal),
     'compact',
   ),
 });

@@ -61,6 +61,7 @@ input 同时提供 Standard Schema 校验和 Standard JSON Schema 输入描述�
 - 工具准备和 authorizeTool 按调用顺序执行，至多一个待审批调用。并行 read 的 execute / mapToolResult 可能交错，结果及 tool.end 按完成顺序提交；消费者应使用 assistantId + callId 关联。声明 read 的工具及结果钩子须支持并发调用；存在依赖的读取应分轮请求，或配置串行。
 - 任一工具失败、达到预算或取消后不再启动新调用；等待所有已启动工作结束并记录执行事实，再补齐未执行调用、保存快照或释放资源。
 - 已返回的工具即使后处理失败，也保留 succeeded 事实；内核不重试工具。
+- 工具参数被 schema 拒绝是可纠正的：内核写入 `execution: 'failed'` 的结果，列出违规字段名与允许字段，让模型修正后重发；同一 run 连续 3 次被拒（中途出现成功结果即清零）后以 TOOL_INPUT_INVALID 结束。校验通过之后的工具缺陷仍立即失败。`AdkError.details` 与结果正文只含字段名，不含参数值。
 - abort / timeout / close 请求协作停止，等待受理中的工作结束；不合作的扩展可能一直等待。
 - 初始化 signal 成功创建后解除关联；prompt.signal 仅影响当前 run。
 - waitForIdle 等待整个 prompt，包括边界准备和保存尝试；close 还会逆序等待插件释放。重复 close 返回同一 Promise。

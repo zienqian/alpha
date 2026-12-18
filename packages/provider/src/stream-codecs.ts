@@ -8,7 +8,10 @@ import type { GenerateResult, StreamActivity } from './types';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Obj = Record<string, any>;
 export type ProtocolName = 'completions' | 'responses' | 'anthropic';
-export interface StreamCodec { push(data: string): { text?: string; activity?: StreamActivity[]; result?: GenerateResult } }
+export interface StreamCodec {
+  push(data: string): { text?: string; activity?: StreamActivity[]; result?: GenerateResult };
+  flush?(): { result?: GenerateResult };
+}
 const encoder = new TextEncoder();
 const activity = (kind: StreamActivity['kind'], delta: string, toolName?: string): StreamActivity => ({
   kind, bytes: encoder.encode(delta).byteLength,
@@ -26,44 +29,75 @@ function completions(): StreamCodec {
   let text = '', refusal = '', reason: string | null = null;
   let usage: unknown;
   const calls = new Map<number, { id: string; name: string; arguments: string }>();
-  return { push(data) {
-    if (data === '[DONE]') {
-      if (reason === null) return responseError();
-      return { result: completionsProtocol.decode({ choices: [{ finish_reason: reason, message: { content: text, ...(refusal ? { refusal } : {}), tool_calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => ({ type: 'function', id: call.id, function: { name: call.name, arguments: call.arguments } })) } }], usage }) };
-    }
-    const event = json(data);
-    if (event.error) return responseFailed();
-    if (event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) usage = event.usage;
-    if (event.choices == null && event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) return {};
-    if (!Array.isArray(event.choices)) return responseError();
-    const choice = event.choices[0];
-    if (!choice) return {};
-    if (!choice.delta || typeof choice.delta !== 'object') return responseError();
-    if (choice.finish_reason != null) { if (typeof choice.finish_reason !== 'string') return responseError(); reason = choice.finish_reason; }
-    const delta = choice.delta;
-    const progress: StreamActivity[] = [];
-    // Common OpenAI-compatible reasoning extensions; retain metadata only.
-    const reasoning = delta.reasoning_content ?? delta.reasoning;
-    if (typeof reasoning === 'string' && reasoning) progress.push(activity('reasoning', reasoning));
-    if (delta.content != null && typeof delta.content !== 'string') return responseError();
-    if (delta.refusal != null && typeof delta.refusal !== 'string') return responseError();
-    if (delta.refusal) refusal += delta.refusal;
-    if (delta.tool_calls != null) {
-      if (!Array.isArray(delta.tool_calls)) return responseError();
-      for (const part of delta.tool_calls) {
-        if (!Number.isInteger(part.index) || part.index < 0) return responseError();
-        const call = calls.get(part.index) ?? { id: '', name: '', arguments: '' };
-        if (part.id != null) { if (typeof part.id !== 'string') return responseError(); call.id += part.id; }
-        if (part.type != null && part.type !== 'function') return responseError();
-        if (part.function?.name != null) { if (typeof part.function.name !== 'string') return responseError(); call.name += part.function.name; }
-        if (part.function?.arguments != null) { if (typeof part.function.arguments !== 'string') return responseError(); call.arguments += part.function.arguments; }
-        calls.set(part.index, call);
-        progress.push(activity('tool-input', part.function?.arguments ?? '', call.name));
+  const finalize = () => completionsProtocol.decode({
+    choices: [{
+      finish_reason: reason,
+      message: {
+        content: text,
+        ...(refusal ? { refusal } : {}),
+        tool_calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => ({
+          type: 'function',
+          id: call.id,
+          function: { name: call.name, arguments: call.arguments },
+        })),
+      },
+    }],
+    usage,
+  });
+  return {
+    push(data) {
+      if (data === '[DONE]') {
+        if (reason === null) return responseError();
+        return { result: finalize() };
       }
-    }
-    if (delta.content) text += delta.content;
-    return { ...(delta.content ? { text: delta.content } : {}), ...(progress.length ? { activity: progress } : {}) };
-  } };
+      const event = json(data);
+      if (event.error) return responseFailed();
+      if (event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) usage = event.usage;
+      if (event.choices == null && event.usage && typeof event.usage === 'object' && !Array.isArray(event.usage)) return {};
+      if (!Array.isArray(event.choices)) return responseError();
+      const choice = event.choices[0];
+      if (!choice) return {};
+      if (choice.finish_reason != null) { if (typeof choice.finish_reason !== 'string') return responseError(); reason = choice.finish_reason; }
+      if (choice.delta == null) {
+        if (choice.finish_reason != null) return {};
+        return responseError();
+      }
+      if (typeof choice.delta !== 'object') return responseError();
+      const delta = choice.delta;
+      const progress: StreamActivity[] = [];
+      // Common OpenAI-compatible reasoning extensions; retain metadata only.
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      if (typeof reasoning === 'string' && reasoning) progress.push(activity('reasoning', reasoning));
+      if (delta.content != null && typeof delta.content !== 'string') return responseError();
+      if (delta.refusal != null && typeof delta.refusal !== 'string') return responseError();
+      if (delta.refusal) refusal += delta.refusal;
+      if (delta.tool_calls != null) {
+        if (!Array.isArray(delta.tool_calls)) return responseError();
+        for (const part of delta.tool_calls) {
+          if (!Number.isInteger(part.index) || part.index < 0) return responseError();
+          const call = calls.get(part.index) ?? { id: '', name: '', arguments: '' };
+          if (part.id != null) {
+            if (typeof part.id !== 'string') return responseError();
+            if (part.id && part.id !== call.id) call.id += part.id;
+          }
+          if (part.type != null && part.type !== 'function') return responseError();
+          if (part.function?.name != null) {
+            if (typeof part.function.name !== 'string') return responseError();
+            if (part.function.name && part.function.name !== call.name) call.name += part.function.name;
+          }
+          if (part.function?.arguments != null) { if (typeof part.function.arguments !== 'string') return responseError(); call.arguments += part.function.arguments; }
+          calls.set(part.index, call);
+          progress.push(activity('tool-input', part.function?.arguments ?? '', call.name));
+        }
+      }
+      if (delta.content) text += delta.content;
+      return { ...(delta.content ? { text: delta.content } : {}), ...(progress.length ? { activity: progress } : {}) };
+    },
+    flush() {
+      if (reason === null) return {};
+      return { result: finalize() };
+    },
+  };
 }
 
 function responses(): StreamCodec {

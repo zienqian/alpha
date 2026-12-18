@@ -44,7 +44,7 @@ export function ChainOfThought({ label, description, running = false, status, ic
     {children ? <TraceCollapsible open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent><Trace>{children}</Trace></TraceCollapsibleContent>
-    </TraceCollapsible> : <div role="status" aria-live="polite" className="flex min-h-8 items-center">{line}</div>}
+    </TraceCollapsible> : <div role="status" aria-live="polite" className="flex min-h-6 items-center py-0.5">{line}</div>}
   </Trace>;
 }
 
@@ -101,8 +101,8 @@ export function ReplyProgress({ hasContent = false, phase, connected = true, act
   );
   return <div className="min-w-0">
     <ChainOfThought label={label} running={active} indicator={indicator} />
-    {detail && <p className="mt-1 break-words text-xs leading-[1.45] text-muted-foreground tabular-nums" aria-live="off">{detail}</p>}
-    {active && activity && quietSeconds >= 30 && <p className="mt-1 text-xs leading-[1.45] text-muted-foreground tabular-nums">
+    {detail && <p className="mt-0.5 break-words text-xs leading-[1.4] text-muted-foreground tabular-nums" aria-live="off">{detail}</p>}
+    {active && activity && quietSeconds >= 30 && <p className="mt-0.5 text-xs leading-[1.4] text-muted-foreground tabular-nums">
       {t("sessions:modelQuiet", { seconds: quietSeconds })}
     </p>}
   </div>;

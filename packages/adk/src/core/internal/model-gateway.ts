@@ -2,12 +2,27 @@ import type { LanguageModel } from '@alpha/provider';
 import type { AssistantMessage, Hooks, ModelContextProvider, Tool } from '../contracts';
 import type { Run } from './run-controller';
 import { Stop } from './run-controller';
-import { ensure } from './errors';
+import { Failure, ensure, error } from './errors';
 import { bytes, createId, record, textBytes } from './json';
 import { createAssistant } from './messages';
 import { prepareContext } from './prepare-context';
 import { estimateContextTokens } from '../model-context';
 import { computeRetryDelayMs, maxModelRetries, retryableModelError, waitForRetry } from './model-retry';
+
+const safeProviderCode = /^[A-Z][A-Z0-9_]{0,63}$/;
+const safeRequestId = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Safe machine diagnostics only: never echo raw provider messages or response bodies. */
+function modelFailureDetails(cause: unknown): readonly string[] | undefined {
+  if (!record(cause)) return undefined;
+  const details: string[] = [];
+  if (typeof cause.code === 'string' && safeProviderCode.test(cause.code)) details.push(cause.code);
+  if (typeof cause.status === 'number' && Number.isInteger(cause.status) && cause.status >= 100 && cause.status <= 599) {
+    details.push(`HTTP ${cause.status}`);
+  }
+  if (typeof cause.requestId === 'string' && safeRequestId.test(cause.requestId)) details.push(`requestId=${cause.requestId}`);
+  return details.length ? Object.freeze(details) : undefined;
+}
 
 export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: string, tools: readonly Tool<C>[], hooks: Hooks<C>, steeringSignal: AbortSignal, provider?: ModelContextProvider): Promise<AssistantMessage | undefined> {
   return run.operate(async () => {
@@ -35,7 +50,7 @@ export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: st
       const prepare = (mode: 'auto' | 'emergency') => prepareContext({ history: run.history.messages, instructions, tools, hooks, model, provider,
         context, limits: run.limits, mode, protectedIds: run.userIds, reserve: () => run.reserveModel(), usage: run.recordUsage });
       let input = await prepare('auto');
-      let retried = false, transientRetries = 0;
+      let retried = false, transientRetries = 0, malformedRetries = 0, emptyRetries = 0;
       while (true) {
         let observed = false;
         try {
@@ -81,6 +96,20 @@ export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: st
           }
           check();
           ensure(candidate, 'MODEL_PROTOCOL');
+          // Some reasoning models occasionally finish after thinking with no visible text and no tool calls.
+          if (candidate.outcome === 'unknown' && !candidate.text.trim() && candidate.toolCalls.length === 0 && emptyRetries < 1 && modelCallId) {
+            emptyRetries++;
+            candidate = undefined;
+            ended = true;
+            run.emit({ type: 'model.end', modelCallId, outcome: 'failed' }, { errorCode: 'EMPTY_RESPONSE' });
+            run.emit({ type: 'model.retry', modelCallId, attempt: emptyRetries, maxAttempts: 1, delayMs: 500, errorCode: 'EMPTY_RESPONSE' });
+            chunks.length = 0;
+            deltaBytes = 0;
+            activityBytes.reasoning = activityBytes['tool-input'] = 0;
+            activityKey = ''; activityAt = -Infinity;
+            await waitForRetry(500, context.signal);
+            continue;
+          }
           if (candidate.usage) { try { provider?.usage?.(candidate.usage, estimateContextTokens(input)); } catch { /* Observation only. */ } }
           return commit(candidate);
         } catch (cause) {
@@ -97,6 +126,19 @@ export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: st
             activityBytes.reasoning = activityBytes['tool-input'] = 0;
             activityKey = ''; activityAt = -Infinity;
             await waitForRetry(delayMs, context.signal);
+            continue;
+          }
+          // One-shot retry for malformed provider/tool JSON responses before failing the run.
+          if (!candidate && record(cause) && cause.code === 'INVALID_RESPONSE' && malformedRetries < 1 && modelCallId) {
+            malformedRetries++;
+            ended = true;
+            run.emit({ type: 'model.end', modelCallId, outcome: 'failed' }, { errorCode: 'INVALID_RESPONSE' });
+            run.emit({ type: 'model.retry', modelCallId, attempt: malformedRetries, maxAttempts: 1, delayMs: 500, errorCode: 'INVALID_RESPONSE' });
+            chunks.length = 0;
+            deltaBytes = 0;
+            activityBytes.reasoning = activityBytes['tool-input'] = 0;
+            activityKey = ''; activityAt = -Infinity;
+            await waitForRetry(500, context.signal);
             continue;
           }
           if (!provider || retried || observed || (cause as { code?: string })?.code !== 'CONTEXT_LENGTH_EXCEEDED') throw cause;
@@ -128,7 +170,10 @@ export function callModel<C>(run: Run<C>, model: LanguageModel, instructions: st
           return undefined;
         } catch (failure) { failureCause = failure; }
       }
-      run.fail(failureCause, 'MODEL_FAILED');
+      const modelError = failureCause instanceof Failure
+        ? failureCause
+        : error('MODEL_FAILED', modelFailureDetails(failureCause));
+      run.fail(modelError, 'MODEL_FAILED');
       if (modelCallId && !ended) run.emit({ type: 'model.end', modelCallId, outcome: run.intent?.status === 'cancelled' ? 'cancelled' : 'failed' }, {
         errorCode: run.intent?.status === 'failed' ? run.intent.error.code : undefined,
       });

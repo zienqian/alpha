@@ -375,6 +375,7 @@ export function createVoiceService(options: {
   let gpuTtsChain: Promise<unknown> = Promise.resolve();
   let idleUnloadTimer: ReturnType<typeof setTimeout> | undefined;
   let activeOps = 0;
+  let closed = false;
 
   async function unloadQwen3Tts() {
     if (!loadedQwen3Tts) return;
@@ -426,7 +427,7 @@ export function createVoiceService(options: {
     return instance;
   }
 
-  async function ensureQwen3TtsHandle(modelId: string): Promise<Qwen3CustomTtsHandle> {
+  async function ensureQwen3TtsHandle(modelId: string, opts?: { readonly background?: boolean }): Promise<Qwen3CustomTtsHandle> {
     const spec = findVoiceModelSpec(modelId);
     if (!spec || spec.kind !== "tts" || spec.engine !== "qwen3-custom") {
       throw Object.assign(new Error("VOICE_MODEL_NOT_FOUND"), { status: 404, code: "VOICE_MODEL_NOT_FOUND" });
@@ -443,16 +444,21 @@ export function createVoiceService(options: {
     await unloadQwen3Tts();
     const createQwen3 = runtime.createQwen3Tts
       ?? ((_s: VoiceModelSpec, dir: string) => createQwen3CustomTtsHandle({ configDirectory: options.configDirectory, modelDir: dir }));
+    const trackOp = !opts?.background;
     let loadingPromise: Promise<Qwen3CustomTtsHandle> | undefined;
     loadingPromise = (async () => {
-      activeOps++;
+      if (trackOp) activeOps++;
       try {
         const handle = await createQwen3(spec, manager.modelDir(spec.id));
+        if (closed) {
+          await handle.close().catch(() => undefined);
+          throw Object.assign(new Error("VOICE_CLOSED"), { status: 503, code: "VOICE_CLOSED" });
+        }
         loadedQwen3Tts = { modelId: spec.id, handle };
         options.onChanged();
         return handle;
       } finally {
-        activeOps = Math.max(0, activeOps - 1);
+        if (trackOp) activeOps = Math.max(0, activeOps - 1);
         scheduleIdleUnload();
         if (qwen3Loading?.promise === loadingPromise) {
           qwen3Loading = undefined;
@@ -464,9 +470,9 @@ export function createVoiceService(options: {
   }
 
   function kickOffQwen3Warmup(modelId: string) {
-    if (loadedQwen3Tts?.modelId === modelId || qwen3Loading?.modelId === modelId) return;
+    if (closed || loadedQwen3Tts?.modelId === modelId || qwen3Loading?.modelId === modelId) return;
     if (!manager.isInstalled(modelId)) return;
-    void ensureQwen3TtsHandle(modelId).catch(() => undefined);
+    void ensureQwen3TtsHandle(modelId, { background: true }).catch(() => undefined);
   }
 
   function findCpuFallbackModelId(): string | undefined {
@@ -1002,11 +1008,9 @@ export function createVoiceService(options: {
         const asrId = settings.asrModelId;
         tasks.push(
           enqueueAsr(async () => {
-            activeOps++;
             try {
               await ensureAsrInstance(asrId);
             } finally {
-              activeOps = Math.max(0, activeOps - 1);
               scheduleIdleUnload();
             }
           }).catch(() => undefined),
@@ -1024,11 +1028,9 @@ export function createVoiceService(options: {
             if (fallbackId) {
               tasks.push(
                 enqueueCpuTts(async () => {
-                  activeOps++;
                   try {
                     await ensureTtsInstance(fallbackId, { keepQwen3: true });
                   } finally {
-                    activeOps = Math.max(0, activeOps - 1);
                     scheduleIdleUnload();
                   }
                 }).catch(() => undefined),
@@ -1041,11 +1043,9 @@ export function createVoiceService(options: {
         } else {
           tasks.push(
             enqueueCpuTts(async () => {
-              activeOps++;
               try {
                 await ensureTtsInstance(ttsId);
               } finally {
-                activeOps = Math.max(0, activeOps - 1);
                 scheduleIdleUnload();
               }
             }).catch(() => undefined),
@@ -1062,6 +1062,7 @@ export function createVoiceService(options: {
     },
 
     async close() {
+      closed = true;
       if (idleUnloadTimer) {
         clearTimeout(idleUnloadTimer);
         idleUnloadTimer = undefined;
@@ -1071,7 +1072,6 @@ export function createVoiceService(options: {
         asrChain,
         cpuTtsChain,
         gpuTtsChain,
-        ...(qwen3Loading ? [qwen3Loading.promise.catch(() => undefined)] : []),
       ]);
       await unloadQwen3Tts();
       loadedTts = undefined;

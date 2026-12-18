@@ -29,8 +29,8 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
               }
             }}>
             <span className="icon-swap-stack" aria-hidden="true">
-              <span className="icon-swap-layer" data-visible={!copied}><Copy /></span>
-              <span className="icon-swap-layer text-status-success" data-visible={copied}><Check /></span>
+              <span className="icon-swap-layer" data-visible={!copied}><Copy className="size-3.5" /></span>
+              <span className="icon-swap-layer text-status-success" data-visible={copied}><Check className="size-3.5" /></span>
             </span>
           </Button>
         </TooltipTrigger>

@@ -18,6 +18,7 @@
   "createDeleted": "The original session or project was removed. Start a new draft to continue.",
   "createInterrupted": "The worktree creation result is unconfirmed. Check the project's Git worktrees first. Repeated creation is paused and existing files are preserved.",
   "generic": "An error occurred ({{code}}).",
+  "toolInput": "The tool rejected its arguments: {{detail}}. Retry, or let the assistant fix the call.",
   "unsaved": "Session not saved. Saving will be retried on exit.",
   "blocked": "Execution state could not be confirmed. Exit and start a new session.",
   "permissionSave": "Could not save permissions: {{code}}. Previous permissions remain active.",

@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { MergeCheckpoint } from "../personal/worktree";
 import type {
+  TeamActorToolStep,
+  TeamChannelBlackboard,
   TeamChannelMode,
   TeamDeliverMeta,
   TeamEmployeeRecord,
@@ -19,6 +21,7 @@ import type {
   TeamRoomOrigin,
   TeamRoomRecord,
   TeamRoomStatus,
+  TeamRoutineRecord,
   TeamToolPolicy,
   TeamWorklogEntry,
 } from "./contracts";
@@ -65,6 +68,7 @@ interface RoomRow {
   status: string;
   member_ids_json: string;
   artifacts_json: string;
+  blackboard_json?: string | null;
   write_lock_owner: string | null;
   turns_used: number;
   max_turns: number;
@@ -83,7 +87,25 @@ interface MessageRow {
   side_chat_room_id: string | null;
   deliver_meta_json: string | null;
   trace_summary: string | null;
+  trace_steps_json?: string | null;
+  handoff_to_json?: string | null;
   created_at: string;
+}
+
+interface RoutineRow {
+  id: string;
+  name: string;
+  goal: string;
+  project_id: string | null;
+  mode: string;
+  member_ids_json: string;
+  schedule: string;
+  enabled: number;
+  source_room_id: string | null;
+  last_run_at: string | null;
+  last_room_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 interface PrSyncRow {
@@ -148,6 +170,7 @@ function toRoom(row: RoomRow): TeamRoomRecord {
     status: row.status as TeamRoomStatus,
     memberIds: parseJson<string[]>(row.member_ids_json, []),
     artifacts: parseJson<TeamRoomArtifact[]>(row.artifacts_json, []),
+    ...(row.blackboard_json ? { blackboard: parseJson<TeamChannelBlackboard | undefined>(row.blackboard_json, undefined) } : {}),
     ...(row.write_lock_owner ? { writeLockOwner: row.write_lock_owner } : {}),
     turnsUsed: row.turns_used,
     maxTurns: row.max_turns,
@@ -157,6 +180,8 @@ function toRoom(row: RoomRow): TeamRoomRecord {
 }
 
 function toMessage(row: MessageRow): TeamMessageRecord {
+  const traceSteps = row.trace_steps_json ? parseJson<TeamActorToolStep[] | undefined>(row.trace_steps_json, undefined) : undefined;
+  const handoffTo = row.handoff_to_json ? parseJson<string[] | undefined>(row.handoff_to_json, undefined) : undefined;
   return {
     id: row.id,
     roomId: row.room_id,
@@ -168,7 +193,27 @@ function toMessage(row: MessageRow): TeamMessageRecord {
     ...(row.side_chat_room_id ? { sideChatRoomId: row.side_chat_room_id } : {}),
     ...(row.deliver_meta_json ? { deliverMeta: parseJson<TeamDeliverMeta | undefined>(row.deliver_meta_json, undefined) } : {}),
     ...(row.trace_summary ? { traceSummary: row.trace_summary } : {}),
+    ...(traceSteps && traceSteps.length > 0 ? { traceSteps } : {}),
+    ...(handoffTo && handoffTo.length > 0 ? { handoffTo } : {}),
     createdAt: row.created_at,
+  };
+}
+
+function toRoutine(row: RoutineRow): TeamRoutineRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    goal: row.goal,
+    ...(row.project_id ? { projectId: row.project_id } : {}),
+    mode: row.mode === "race" ? "race" : "standard",
+    memberIds: parseJson<string[]>(row.member_ids_json, []),
+    schedule: row.schedule || "manual",
+    enabled: row.enabled !== 0,
+    ...(row.source_room_id ? { sourceRoomId: row.source_room_id } : {}),
+    ...(row.last_run_at ? { lastRunAt: row.last_run_at } : {}),
+    ...(row.last_room_id ? { lastRoomId: row.last_room_id } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -303,10 +348,15 @@ export interface TeamsStore {
 
   appendMessage(message: TeamMessageRecord): TeamMessageRecord;
   listMessages(roomId: string, limit?: number): TeamMessageRecord[];
+  getLatestMessage(roomId: string): TeamMessageRecord | undefined;
   getMessage(messageId: string): TeamMessageRecord | undefined;
 
   getPrSyncState(roomId: string): TeamPrSyncState | undefined;
   upsertPrSyncState(state: TeamPrSyncState): void;
+  listRoutines(): TeamRoutineRecord[];
+  getRoutine(id: string): TeamRoutineRecord | undefined;
+  upsertRoutine(routine: TeamRoutineRecord): TeamRoutineRecord;
+  deleteRoutine(id: string): boolean;
   getMeta(key: string): string | undefined;
   setMeta(key: string, value: string): void;
   close(): void;
@@ -430,13 +480,36 @@ export function createTeamsStore(options: {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS team_routines (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      project_id TEXT,
+      mode TEXT NOT NULL DEFAULT 'standard',
+      member_ids_json TEXT NOT NULL DEFAULT '[]',
+      schedule TEXT NOT NULL DEFAULT 'manual',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      source_room_id TEXT,
+      last_run_at TEXT,
+      last_room_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
-  // Backward-compatible schema migration for existing teams.db files.
-  try {
-    db.run("ALTER TABLE team_rooms ADD COLUMN mode TEXT NOT NULL DEFAULT 'standard'");
-  } catch {
-    // Column already exists.
+  // Backward-compatible schema migrations for existing teams.db files.
+  for (const ddl of [
+    "ALTER TABLE team_rooms ADD COLUMN mode TEXT NOT NULL DEFAULT 'standard'",
+    "ALTER TABLE team_rooms ADD COLUMN blackboard_json TEXT",
+    "ALTER TABLE team_messages ADD COLUMN trace_steps_json TEXT",
+    "ALTER TABLE team_messages ADD COLUMN handoff_to_json TEXT",
+  ]) {
+    try {
+      db.run(ddl);
+    } catch {
+      // Column already exists.
+    }
   }
 
   function employeeDir(employeeId: string): string {
@@ -515,8 +588,8 @@ export function createTeamsStore(options: {
         id, kind, parent_room_id, title, goal, mode, origin, proposer_id,
         project_id, project_name, workspace_root, worktree_path, worktree_branch, base_commit,
         gh_repo, gh_issue_number, gh_issue_url, gh_pr_number, gh_pr_url, gh_pr_state,
-        status, member_ids_json, artifacts_json, write_lock_owner, turns_used, max_turns, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        status, member_ids_json, artifacts_json, blackboard_json, write_lock_owner, turns_used, max_turns, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         room.id,
         room.kind,
@@ -541,6 +614,7 @@ export function createTeamsStore(options: {
         room.status,
         JSON.stringify(room.memberIds),
         JSON.stringify(room.artifacts),
+        room.blackboard ? JSON.stringify(room.blackboard) : null,
         room.writeLockOwner ?? null,
         room.turnsUsed,
         room.maxTurns,
@@ -560,8 +634,8 @@ export function createTeamsStore(options: {
     db.run(
       `INSERT INTO team_messages (
         id, room_id, author_kind, author_id, content, kind,
-        reply_to_message_id, side_chat_room_id, deliver_meta_json, trace_summary, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        reply_to_message_id, side_chat_room_id, deliver_meta_json, trace_summary, trace_steps_json, handoff_to_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         message.id,
         message.roomId,
@@ -573,6 +647,8 @@ export function createTeamsStore(options: {
         message.sideChatRoomId ?? null,
         message.deliverMeta ? JSON.stringify(message.deliverMeta) : null,
         message.traceSummary ?? null,
+        message.traceSteps && message.traceSteps.length > 0 ? JSON.stringify(message.traceSteps) : null,
+        message.handoffTo && message.handoffTo.length > 0 ? JSON.stringify(message.handoffTo) : null,
         message.createdAt,
       ],
     );
@@ -956,7 +1032,7 @@ export function createTeamsStore(options: {
           workspace_root = ?, worktree_path = ?, worktree_branch = ?, base_commit = ?,
           gh_repo = ?, gh_issue_number = ?, gh_issue_url = ?,
           gh_pr_number = ?, gh_pr_url = ?, gh_pr_state = ?,
-          status = ?, member_ids_json = ?, artifacts_json = ?,
+          status = ?, member_ids_json = ?, artifacts_json = ?, blackboard_json = ?,
           write_lock_owner = ?, turns_used = ?, max_turns = ?, updated_at = ?
         WHERE id = ?`,
         [
@@ -978,6 +1054,7 @@ export function createTeamsStore(options: {
           next.status,
           JSON.stringify(next.memberIds),
           JSON.stringify(next.artifacts),
+          next.blackboard ? JSON.stringify(next.blackboard) : null,
           next.writeLockOwner ?? null,
           next.turnsUsed,
           next.maxTurns,
@@ -1024,6 +1101,13 @@ export function createTeamsStore(options: {
       return rows.map(toMessage);
     },
 
+    getLatestMessage(roomId) {
+      const row = db.query<MessageRow, [string]>(
+        "SELECT * FROM team_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      ).get(roomId);
+      return row ? toMessage(row) : undefined;
+    },
+
     getMessage(messageId) {
       const row = db.query<MessageRow, [string]>("SELECT * FROM team_messages WHERE id = ?").get(messageId);
       return row ? toMessage(row) : undefined;
@@ -1058,6 +1142,57 @@ export function createTeamsStore(options: {
           sync.lastSyncedAt,
         ],
       );
+    },
+
+    listRoutines() {
+      const rows = db.query<RoutineRow, []>("SELECT * FROM team_routines ORDER BY updated_at DESC").all();
+      return rows.map(toRoutine);
+    },
+
+    getRoutine(id) {
+      const row = db.query<RoutineRow, [string]>("SELECT * FROM team_routines WHERE id = ?").get(id);
+      return row ? toRoutine(row) : undefined;
+    },
+
+    upsertRoutine(routine) {
+      db.run(
+        `INSERT INTO team_routines (
+          id, name, goal, project_id, mode, member_ids_json, schedule, enabled,
+          source_room_id, last_run_at, last_room_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          goal = excluded.goal,
+          project_id = excluded.project_id,
+          mode = excluded.mode,
+          member_ids_json = excluded.member_ids_json,
+          schedule = excluded.schedule,
+          enabled = excluded.enabled,
+          source_room_id = excluded.source_room_id,
+          last_run_at = excluded.last_run_at,
+          last_room_id = excluded.last_room_id,
+          updated_at = excluded.updated_at`,
+        [
+          routine.id,
+          routine.name,
+          routine.goal,
+          routine.projectId ?? null,
+          routine.mode,
+          JSON.stringify(routine.memberIds),
+          routine.schedule,
+          routine.enabled ? 1 : 0,
+          routine.sourceRoomId ?? null,
+          routine.lastRunAt ?? null,
+          routine.lastRoomId ?? null,
+          routine.createdAt,
+          routine.updatedAt,
+        ],
+      );
+      return routine;
+    },
+
+    deleteRoutine(id) {
+      return db.query("DELETE FROM team_routines WHERE id = ?").run(id).changes > 0;
     },
 
     getMeta(key) {

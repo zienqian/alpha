@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -10,10 +11,10 @@ import {
   PanelRight,
   Play,
   RefreshCw,
-  Reply,
+  Repeat,
   Square,
   Trash2,
-  Wrench,
+  UserPlus,
   X,
 } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
@@ -21,18 +22,28 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
 import {
+  addTeamChannelMember,
   cancelTeamChannel,
+  createTeamRoutine,
   deleteTeamChannel,
+  deleteTeamRoutine,
   fetchTeamChannelArtifact,
   fetchTeamRoom,
-  resumeTeamChannel,
+  fetchTeamsState,
+  isRoomActivityDelta,
+  mergeRoomStreamPayload,
   recoverTeamChannel,
-  TeamApiError,
+  removeTeamChannelMember,
+  resolveTeamApproval,
+  resumeTeamChannel,
+  runTeamRoutine,
   sendTeamRoomMessage,
   settleTeamChannel,
   subscribeTeamRoom,
   syncChannelGh,
-  type TeamChannelStage,
+  TeamApiError,
+  updateTeamRoutine,
+  type TeamEmployeeRecord,
   type TeamMessageView,
   type TeamRoomView,
 } from "./api";
@@ -42,17 +53,16 @@ import {
   classifyChannelTurnTier,
   extractMentionQuery,
   filterMentionMembers,
-  formatElapsedCompact,
+  matchesEveryoneMention,
 } from "./channel-helpers";
 import { TeamAvatar } from "./team-avatar";
+import { ChannelApprovalCard } from "./channel-approval-card";
+import { ChannelBlackboard } from "./channel-blackboard";
+import { ChannelLiveStream } from "./channel-live-stream";
+import { ChannelMessageRow } from "./channel-message-item";
 import { ChannelRecovery } from "./channel-recovery";
 import { DeleteChannelDialog } from "./delete-channel-dialog";
-
-function formatClock(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
-}
+import { deleteCachedTeamRoom, getCachedTeamRoom, markTeamRoomRead, setCachedTeamRoom } from "./room-cache";
 
 export function ChannelPage() {
   const { t } = useTranslation();
@@ -60,8 +70,8 @@ export function ChannelPage() {
   const { roomId: rawRoomId } = useParams<{ roomId: string }>();
   const roomId = rawRoomId ? decodeURIComponent(rawRoomId) : "";
 
-  const [view, setView] = useState<TeamRoomView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));
+  const [loading, setLoading] = useState(() => !(roomId && getCachedTeamRoom(roomId)));
   const [notFound, setNotFound] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<"artifacts" | "github">("artifacts");
@@ -69,7 +79,9 @@ export function ChannelPage() {
   const [draft, setDraft] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
-  const [expandedSideChats, setExpandedSideChats] = useState<Record<string, boolean>>({});
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [optimisticMsg, setOptimisticMsg] = useState<TeamMessageView | null>(null);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -86,50 +98,80 @@ export function ChannelPage() {
   const [expandedArtifacts, setExpandedArtifacts] = useState<Record<string, string>>({});
   const [artifactErrors, setArtifactErrors] = useState<Record<string, boolean>>({});
   const [loadingArtifactId, setLoadingArtifactId] = useState<string | null>(null);
+  const [savingRoutine, setSavingRoutine] = useState(false);
+  const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
+  const [routineSchedule, setRoutineSchedule] = useState<"manual" | "hourly" | "daily" | "weekly">("manual");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [rosterCandidates, setRosterCandidates] = useState<readonly TeamEmployeeRecord[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [pinnedToBottom, setPinnedToBottom] = useState(true);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingAction = useRef(false);
   const activeRoom = useRef<string | undefined>(roomId);
+  const pinnedRef = useRef(true);
   const actionBusy = syncing || settling || cancelling || resuming || deleting || recovering;
+
+  const applySnapshot = useCallback((next: TeamRoomView) => {
+    setCachedTeamRoom(next.room.id, next);
+    markTeamRoomRead(next.room.id, next.room.updatedAt);
+    setView(prev => mergeRoomStreamPayload(prev, next));
+  }, []);
 
   useEffect(() => {
     if (!roomId) return;
     let active = true;
     activeRoom.current = roomId;
-    setLoading(true);
+    const cached = getCachedTeamRoom(roomId);
+    setView(cached ?? null);
+    setLoading(!cached);
     setNotFound(false);
     setReplyToId(null);
     setMentionIndex(0);
     setMentionDismissed(false);
+    setSlashIndex(0);
+    setSlashDismissed(false);
+    setOptimisticMsg(null);
     setConfirmDelete(false);
     setActionError(null);
     setStatusAnnouncement("");
     setExpandedArtifacts({});
     setArtifactErrors({});
+    setInviteOpen(false);
 
     void fetchTeamRoom(roomId)
       .then(data => {
         if (!active) return;
-        setView(data);
+        applySnapshot(data);
         setLoading(false);
       })
       .catch(() => {
         if (!active) return;
-        setNotFound(true);
-        setLoading(false);
+        if (!cached) {
+          setNotFound(true);
+          setLoading(false);
+        }
       });
 
-    const unsub = subscribeTeamRoom(roomId, snapshot => {
+    const unsub = subscribeTeamRoom(roomId, payload => {
       if (!active) return;
-      if (!snapshot) {
+      if (!payload) {
+        deleteCachedTeamRoom(roomId);
         setView(null);
         setNotFound(true);
         setLoading(false);
         return;
       }
-      setView(snapshot);
+      if (isRoomActivityDelta(payload)) {
+        setView(prev => {
+          const merged = mergeRoomStreamPayload(prev, payload);
+          if (merged && merged !== prev) setCachedTeamRoom(merged.room.id, merged);
+          return merged;
+        });
+        return;
+      }
+      applySnapshot(payload);
       setLoading(false);
       setNotFound(false);
     });
@@ -139,59 +181,125 @@ export function ChannelPage() {
       activeRoom.current = undefined;
       unsub();
     };
-  }, [roomId]);
+  }, [roomId, applySnapshot]);
+
+  const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
+  const hasMentionQuery = mentionQuery !== null;
+
+  useEffect(() => {
+    if (!inviteOpen && !hasMentionQuery) return;
+    let active = true;
+    void fetchTeamsState()
+      .then(state => {
+        if (active) setRosterCandidates(state.employees.filter(e => !e.isHr && e.status === "active"));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [inviteOpen, hasMentionQuery]);
+
+  // Auto-resize multi-line composer textarea cleanly up to 160px.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
+
+  const streamFingerprint = view?.activeActivities?.map(a => `${a.runId ?? a.employeeId}:${a.streamText?.length ?? 0}:${a.toolCount}`).join("|")
+    ?? (view?.activeActivity ? `${view.activeActivity.employeeId}:${view.activeActivity.streamText?.length ?? 0}:${view.activeActivity.toolCount}` : "");
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [view?.messages.length]);
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [view?.messages.length, optimisticMsg?.id, streamFingerprint, view?.pendingApprovals?.length]);
 
   useEffect(() => {
-    if (!view?.busy || !view.activeActivity?.startedAt) return;
+    const hasRunning = Boolean(view?.busy && (view.activeActivities?.length || view.activeActivity?.startedAt));
+    if (!hasRunning) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [view?.busy, view?.activeActivity?.startedAt]);
+  }, [view?.busy, view?.activeActivities?.length, view?.activeActivity?.startedAt]);
 
   const membersList = view?.members ?? [];
-  const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
-  const mentionCandidates = useMemo(
-    () => (mentionQuery === null ? [] : filterMentionMembers(membersList, mentionQuery)),
-    [membersList, mentionQuery],
-  );
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const memberIds = new Set(membersList.map(m => m.id));
+    const matched = filterMentionMembers(membersList, mentionQuery).map(m => ({
+      id: m.id,
+      name: m.name,
+      role: m.role,
+      initial: m.initial,
+      tone: m.avatarTone,
+      isEveryone: false,
+      autoInvite: false,
+    }));
+    const nonMembers = rosterCandidates.filter(e => !memberIds.has(e.id));
+    for (const m of filterMentionMembers(nonMembers, mentionQuery)) {
+      matched.push({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        initial: m.initial,
+        tone: m.avatarTone,
+        isEveryone: false,
+        autoInvite: true,
+      });
+    }
+    const matchesEveryone = membersList.length > 1 && matchesEveryoneMention(mentionQuery);
+    if (matchesEveryone) {
+      matched.push({
+        id: "__everyone__",
+        name: "everyone",
+        role: t("workspace:teamsChannelMentionEveryoneDesc"),
+        initial: "@",
+        tone: "violet",
+        isEveryone: true,
+        autoInvite: false,
+      });
+    }
+    return matched;
+  }, [membersList, rosterCandidates, mentionQuery, t]);
   const mentionOpen = mentionQuery !== null && !mentionDismissed && mentionCandidates.length > 0;
   const activeMentionIndex = mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
 
-  function renderStageLabel(stage?: TeamChannelStage): string | undefined {
-    switch (stage) {
-      case "survey": return t("workspace:teamsStageSurvey");
-      case "discuss": return t("workspace:teamsStageDiscuss");
-      case "implement": return t("workspace:teamsStageImplement");
-      case "qa": return t("workspace:teamsStageQa");
-      case "fix": return t("workspace:teamsStageFix");
-      case "race": return t("workspace:teamsStageRace");
-      case "deliver": return t("workspace:teamsStageDeliver");
-      case "reply": return t("workspace:teamsStageReply");
-      case "conflict_fix": return t("workspace:teamsStageConflictFix");
-      case "pr_review": return t("workspace:teamsStagePrReview");
-      default: return undefined;
-    }
+  const slashQuery = useMemo(() => {
+    if (!draft.startsWith("/") || /\s/.test(draft)) return null;
+    return draft.slice(1).toLowerCase();
+  }, [draft]);
+
+  const slashCommands = useMemo(() => {
+    if (slashQuery === null) return [];
+    const items = [
+      { id: "everyone", cmd: "/everyone", desc: t("workspace:teamsSlashEveryone") },
+      { id: "assets", cmd: "/assets", desc: t("workspace:teamsSlashAssets") },
+      { id: "routine", cmd: "/routine", desc: t("workspace:teamsSlashRoutine") },
+      ...(view?.busy ? [{ id: "pause", cmd: "/pause", desc: t("workspace:teamsSlashPause") }] : []),
+      ...(view && canResumeChannel(view) ? [{ id: "resume", cmd: "/resume", desc: t("workspace:teamsSlashResume") }] : []),
+      ...(view?.room.ghPrNumber ? [{ id: "sync", cmd: "/sync", desc: t("workspace:teamsSlashSync") }] : []),
+    ];
+    return items.filter(item => item.id.includes(slashQuery) || item.cmd.includes(`/${slashQuery}`));
+  }, [slashQuery, t, view]);
+  const slashOpen = slashQuery !== null && !slashDismissed && slashCommands.length > 0 && !mentionOpen;
+  const activeSlashIndex = slashCommands.length > 0 ? Math.min(slashIndex, slashCommands.length - 1) : 0;
+
+  function handleScrollFeed() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    pinnedRef.current = nearBottom;
+    setPinnedToBottom(nearBottom);
+  }
+
+  function scrollToBottom() {
+    const el = scrollRef.current;
+    if (!el) return;
+    pinnedRef.current = true;
+    setPinnedToBottom(true);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }
 
   const replyTarget = replyToId ? view?.messages.find(m => m.id === replyToId) : undefined;
-
-  function jumpToMessage(targetId: string) {
-    const el = document.getElementById(`team-msg-${targetId}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setFlashedMsgId(targetId);
-    window.setTimeout(() => setFlashedMsgId(prev => (prev === targetId ? null : prev)), 950);
-  }
-
-  function startReply(messageId: string) {
-    setReplyToId(messageId);
-    window.setTimeout(() => inputRef.current?.focus(), 10);
-  }
 
   async function handleCopyCmd(cmd: string) {
     try {
@@ -243,7 +351,7 @@ export function ChannelPage() {
     try {
       await runAction(async () => {
         const res = await resumeTeamChannel(roomId);
-        if (activeRoom.current === roomId && res.room) setView(res.room);
+        if (activeRoom.current === roomId && res.room) applySnapshot(res.room);
         return { ...res, message: t("workspace:teamsChannelResumed") };
       }, false);
     } finally {
@@ -257,6 +365,7 @@ export function ChannelPage() {
     setDeleting(true);
     try {
       await deleteTeamChannel(roomId);
+      deleteCachedTeamRoom(roomId);
       if (activeRoom.current === roomId) void navigate("/alfi");
     } catch (error) {
       await refreshRoom();
@@ -270,7 +379,7 @@ export function ChannelPage() {
   async function refreshRoom() {
     try {
       const latest = await fetchTeamRoom(roomId);
-      if (activeRoom.current === roomId) setView(latest);
+      if (activeRoom.current === roomId) applySnapshot(latest);
     } catch {
       // Preserve the last known evidence; SSE or the next explicit action can refresh it.
     }
@@ -307,6 +416,98 @@ export function ChannelPage() {
     finally { setRecovering(false); }
   }
 
+  async function handleResolveApproval(approvalId: string, decision: "approve" | "deny", note?: string) {
+    if (!roomId) return;
+    await runAction(async () => {
+      const res = await resolveTeamApproval(roomId, approvalId, decision, note);
+      if (activeRoom.current === roomId && res.room) applySnapshot(res.room);
+      return { message: res.message };
+    }, false);
+  }
+
+  async function handleSaveRoutine() {
+    if (!view || savingRoutine) return;
+    setSavingRoutine(true);
+    try {
+      await runAction(async () => {
+        await createTeamRoutine({
+          name: view.room.title,
+          goal: view.room.goal ?? view.room.title,
+          ...(view.room.projectId ? { projectId: view.room.projectId } : {}),
+          mode: view.room.mode ?? "standard",
+          memberIds: view.room.memberIds,
+          schedule: routineSchedule,
+          sourceRoomId: view.room.id,
+        });
+        return { message: t("workspace:teamsRoutineSaved") };
+      });
+    } finally {
+      setSavingRoutine(false);
+    }
+  }
+
+  async function handleRunRoutine(routineId: string) {
+    if (runningRoutineId) return;
+    setRunningRoutineId(routineId);
+    try {
+      const res = await runTeamRoutine(routineId);
+      if (res.room) void navigate(`/teams/channels/${encodeURIComponent(res.room.id)}`);
+    } finally {
+      setRunningRoutineId(null);
+    }
+  }
+
+  async function handleAddMember(employeeId: string) {
+    if (!roomId) return;
+    setInviteOpen(false);
+    await runAction(async () => {
+      const res = await addTeamChannelMember(roomId, employeeId);
+      if (activeRoom.current === roomId && res.room) applySnapshot(res.room);
+      return { message: res.message };
+    }, false);
+  }
+
+  async function handleRemoveMember(employeeId: string) {
+    if (!roomId) return;
+    await runAction(async () => {
+      const res = await removeTeamChannelMember(roomId, employeeId);
+      if (activeRoom.current === roomId && res.room) applySnapshot(res.room);
+      return { message: res.message };
+    }, false);
+  }
+
+  async function executeSlashCommand(id: string) {
+    setDraft("");
+    setSlashIndex(0);
+    setSlashDismissed(false);
+    if (id === "everyone") {
+      setDraft("@everyone ");
+      window.setTimeout(() => inputRef.current?.focus(), 10);
+      return;
+    }
+    if (id === "assets") {
+      setDrawerOpen(prev => !prev);
+      return;
+    }
+    if (id === "routine") {
+      setDrawerTab("artifacts");
+      setDrawerOpen(true);
+      await handleSaveRoutine();
+      return;
+    }
+    if (id === "pause") {
+      await handleStopRun();
+      return;
+    }
+    if (id === "resume") {
+      await handleResumeRun();
+      return;
+    }
+    if (id === "sync") {
+      await handleSyncGh();
+    }
+  }
+
   function selectMention(memberName: string) {
     setDraft(prev => applyMentionSelection(prev, memberName));
     setMentionIndex(0);
@@ -314,21 +515,44 @@ export function ChannelPage() {
     inputRef.current?.focus();
   }
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function submitDraft() {
     const content = draft.trim();
     if (!content || !roomId || sending || pendingAction.current || view?.recovery) return;
+    if (content.startsWith("/") && !content.includes("\n") && !content.includes(" ")) {
+      const cmdId = content.slice(1).toLowerCase();
+      const matched = slashCommands.find(c => c.id === cmdId);
+      if (matched) {
+        await executeSlashCommand(matched.id);
+        return;
+      }
+    }
     setSending(true);
     setSendError(null);
     setDraft("");
     setMentionIndex(0);
     setMentionDismissed(false);
+    setSlashIndex(0);
+    setSlashDismissed(false);
     const currentReply = replyToId ?? undefined;
     setReplyToId(null);
+    pinnedRef.current = true;
+    setPinnedToBottom(true);
+    setOptimisticMsg({
+      id: `opt-${Date.now()}`,
+      roomId,
+      authorKind: "user",
+      authorId: "user",
+      authorName: "我",
+      content,
+      ...(currentReply ? { replyToMessageId: currentReply } : {}),
+      createdAt: new Date().toISOString(),
+    });
     try {
       const res = await sendTeamRoomMessage(roomId, content, currentReply);
-      setView(res.room);
+      setOptimisticMsg(null);
+      applySnapshot(res.room);
     } catch {
+      setOptimisticMsg(null);
       setDraft(content);
       if (currentReply) setReplyToId(currentReply);
       setSendError(t("workspace:teamsSendFailed"));
@@ -336,6 +560,39 @@ export function ChannelPage() {
       setSending(false);
     }
   }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    void submitDraft();
+  }
+
+  const handleJumpToMessage = useCallback((targetId: string) => {
+    const el = document.getElementById(`team-msg-${targetId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlashedMsgId(targetId);
+    window.setTimeout(() => setFlashedMsgId(prev => (prev === targetId ? null : prev)), 950);
+  }, []);
+
+  const handleStartReply = useCallback((messageId: string) => {
+    setReplyToId(messageId);
+    window.setTimeout(() => inputRef.current?.focus(), 10);
+  }, []);
+
+  const handleOpenEmployee = useCallback((employeeId: string) => {
+    void navigate(`/teams/employees/${encodeURIComponent(employeeId)}`);
+  }, [navigate]);
+
+  const handleOpenDeliverDrawer = useCallback((tab: "artifacts" | "github") => {
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  }, []);
+
+  const messageById = useMemo(() => {
+    const map = new Map<string, TeamMessageView>();
+    for (const item of view?.messages ?? []) map.set(item.id, item);
+    return map;
+  }, [view?.messages]);
 
   if (loading) {
     return (
@@ -354,40 +611,26 @@ export function ChannelPage() {
   }
 
   const { room, members, messages, artifacts, ghLinks } = view;
-  const hasAssets = artifacts.length > 0 || ghLinks.length > 0 || Boolean(room.worktreeBranch);
+  const blackboard = view.blackboard ?? room.blackboard;
+  const pendingApprovals = view.pendingApprovals ?? [];
+  const roomRoutines = view.routines ?? [];
+  const liveActivities = view.activeActivities && view.activeActivities.length > 0
+    ? view.activeActivities
+    : view.activeActivity
+      ? [view.activeActivity]
+      : [];
+  const hasAssets = artifacts.length > 0 || ghLinks.length > 0 || Boolean(room.worktreeBranch) || roomRoutines.length > 0;
   const proposer = room.proposerId ? members.find(m => m.id === room.proposerId) : undefined;
-  const activeActorId = view.activeActivity?.employeeId ?? view.activeActorId;
+  const activeActorId = liveActivities[0]?.employeeId ?? view.activeActorId;
   const activeActor = activeActorId ? members.find(m => m.id === activeActorId) : undefined;
   const turnTier = classifyChannelTurnTier(room.turnsUsed, room.maxTurns);
   const hasTurnCounter = typeof room.turnsUsed === "number" && typeof room.maxTurns === "number" && room.maxTurns > 0;
   const showResumeAction = canResumeChannel(view);
-  const stageText = renderStageLabel(view.activeActivity?.stage);
-  const elapsedText = view.activeActivity?.startedAt ? formatElapsedCompact(view.activeActivity.startedAt, nowMs) : "";
-
-  function renderQuoteChip(msg: TeamMessageView, onSky: boolean) {
-    if (!msg.replyToMessageId) return null;
-    const target = messages.find(item => item.id === msg.replyToMessageId);
-    if (!target) return null;
-    return (
-      <button
-        type="button"
-        onClick={() => jumpToMessage(target.id)}
-        title={t("workspace:teamsChannelJumpSource")}
-        className={cn(
-          "mb-1.5 flex w-full items-center gap-1.5 overflow-hidden rounded-[10px] px-2.5 py-1 text-left text-[11.5px] leading-snug transition-colors",
-          onSky
-            ? "bg-white/16 text-white/90 hover:bg-white/24"
-            : "bg-background text-muted-foreground hover:bg-muted/80",
-        )}
-      >
-        <span className={cn("w-0.5 self-stretch rounded-full shrink-0", onSky ? "bg-white/80" : "bg-muted-foreground/60")} />
-        <span className="min-w-0 truncate">
-          <span className={cn("mr-1 font-semibold", onSky ? "text-white" : "text-foreground")}>{target.authorName}</span>
-          {target.content.replace(/`/g, "")}
-        </span>
-      </button>
-    );
-  }
+  const showOptimistic = Boolean(
+    optimisticMsg
+    && !messages.some(m => m.authorKind === "user" && m.content === optimisticMsg.content && Date.parse(m.createdAt) >= Date.parse(optimisticMsg.createdAt) - 5000),
+  );
+  const invitableRoster = rosterCandidates.filter(emp => !members.some(m => m.id === emp.id));
 
   return (
     <div id="channel-content" tabIndex={-1} className="flex min-h-0 flex-1 overflow-hidden bg-background">
@@ -427,17 +670,23 @@ export function ChannelPage() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <div className="flex items-center -space-x-1.5">
-              {members.slice(0, 4).map(member => (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => void navigate(`/teams/employees/${encodeURIComponent(member.id)}`)}
-                  title={`${member.name} · ${member.role}`}
-                  className="rounded-full ring-[1.5px] ring-background transition-transform hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
-                </button>
-              ))}
+              {members.slice(0, 4).map(member => {
+                const isWorking = liveActivities.some(a => a.employeeId === member.id);
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => void navigate(`/teams/employees/${encodeURIComponent(member.id)}`)}
+                    title={`${member.name} · ${member.role}`}
+                    className={cn(
+                      "rounded-full ring-[1.5px] transition-transform hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring",
+                      isWorking ? "ring-status-success" : "ring-background",
+                    )}
+                  >
+                    <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
+                  </button>
+                );
+              })}
             </div>
             {view.busy && (
               <Button
@@ -484,6 +733,7 @@ export function ChannelPage() {
           </div>
         </header>
 
+        {blackboard && <ChannelBlackboard blackboard={blackboard} members={members} />}
         {view.recovery && <ChannelRecovery recovery={view.recovery} busy={actionBusy || view.busy}
           onRecover={() => void handleRecover()} onClose={() => void handleSettleLocal("closed")}
           onDelete={() => setConfirmDelete(true)} />}
@@ -492,7 +742,8 @@ export function ChannelPage() {
         </div>}
         {statusAnnouncement && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{statusAnnouncement}</p>}
         {/* Alfi-Native Bubble Group Chat Stream */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scrollRef} onScroll={handleScrollFeed} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
           <div className="mx-auto flex w-full max-w-[580px] flex-col gap-3">
             {(room.origin !== "user" || room.mode === "race") && (
               <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
@@ -513,185 +764,49 @@ export function ChannelPage() {
                 )}
               </div>
             )}
-            {messages.map(msg => {
-              const flashed = flashedMsgId === msg.id;
-
-              if (msg.authorKind === "system") {
-                const isFailure = /失败|错误|异常|已停止|failed|error/i.test(msg.content);
-                return (
-                  <div key={msg.id} id={`team-msg-${msg.id}`} className="my-0.5 flex justify-center">
-                    <div
-                      className={cn(
-                        "max-w-[90%] rounded-full px-3 py-1 text-center text-[11.5px] leading-relaxed",
-                        isFailure ? "bg-destructive/10 text-destructive" : "bg-muted/55 text-muted-foreground",
-                      )}
-                    >
-                      {msg.content}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (msg.authorKind === "user") {
-                return (
-                  <div
-                    key={msg.id}
-                    id={`team-msg-${msg.id}`}
-                    onDoubleClick={() => startReply(msg.id)}
-                    className={cn(
-                      "group/msg flex max-w-[78%] flex-col items-end self-end rounded-xl transition-colors",
-                      flashed && "bg-accent ring-4 ring-accent",
-                    )}
-                  >
-                    <div className="flex max-w-full flex-row-reverse items-center gap-1.5">
-                      <div className="min-w-0 max-w-full rounded-[18px] rounded-br-[6px] bg-primary px-3.5 py-2 text-[13px] leading-[1.52] text-primary-foreground">
-                        {renderQuoteChip(msg, true)}
-                        <div className="break-words whitespace-pre-wrap">{msg.content}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => startReply(msg.id)}
-                        aria-label={t("workspace:teamsChannelQuoteAction")}
-                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/msg:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Reply className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-
-              const sideOpen = Boolean(expandedSideChats[msg.id]);
-
-              return (
-                <div key={msg.id} className="flex flex-col gap-2">
-                  {msg.sideChat && (
-                    <div className="my-0.5 flex flex-col items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedSideChats(prev => ({ ...prev, [msg.id]: !prev[msg.id] }))}
-                        className="rounded-full px-2.5 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-                      >
-                        {sideOpen ? "▾" : "▸"} {msg.sideChat.label} · {sideOpen ? t("workspace:teamsChannelSideChatCollapse") : t("workspace:teamsChannelSideChatListen")}
-                      </button>
-                      {sideOpen && (
-                        <div className="w-full max-w-[470px] space-y-1.5 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                          {msg.sideChat.messages.map((sm, idx) => (
-                            <div key={idx} className="flex gap-1.5 leading-relaxed">
-                              <span className="shrink-0 font-semibold text-foreground">{sm.authorName}</span>
-                              <span>{sm.content}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div
-                    id={`team-msg-${msg.id}`}
-                    onDoubleClick={() => startReply(msg.id)}
-                    className={cn(
-                      "group/msg flex items-end gap-2.5 rounded-xl transition-colors",
-                      flashed && "bg-accent ring-4 ring-accent",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => msg.authorKind === "employee" && void navigate(`/teams/employees/${encodeURIComponent(msg.authorId)}`)}
-                      className="shrink-0"
-                    >
-                      <TeamAvatar
-                        initial={msg.authorInitial ?? msg.authorName.slice(0, 1)}
-                        tone={msg.authorTone ?? "sky"}
-                        size="md"
-                      />
-                    </button>
-
-                    <div className="flex min-w-0 max-w-[82%] flex-col items-start gap-1">
-                      <div className="flex flex-wrap items-baseline gap-1.5 pl-1">
-                        <span className="text-[11.5px] font-medium text-foreground/85">{msg.authorName}</span>
-                        {msg.authorRole && <span className="text-[10.5px] text-muted-foreground/80">{msg.authorRole}</span>}
-                        <span className="text-[10px] tabular-nums text-muted-foreground/70">{formatClock(msg.createdAt)}</span>
-                        {msg.traceSummary && (
-                          <span className="rounded bg-muted/70 px-1.5 py-px font-mono text-[10px] tabular-nums text-muted-foreground/80">
-                            {msg.traceSummary}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex max-w-full items-center gap-1.5">
-                        <div
-                          className={cn(
-                            "relative min-w-0 max-w-full rounded-[18px] rounded-bl-[6px] bg-muted/75 px-3.5 py-2.5 text-[13px] leading-[1.56] text-foreground dark:bg-muted/60",
-                            msg.kind === "bug" && "pl-4 before:absolute before:bottom-2.5 before:left-1.5 before:top-2.5 before:w-[2.5px] before:rounded-full before:bg-status-warning/70",
-                          )}
-                        >
-                          {renderQuoteChip(msg, false)}
-                          <div className="prose-sm break-words">
-                            <Markdown>{msg.content}</Markdown>
-                          </div>
-                          {msg.deliverMeta && (
-                            <div className="mt-2 space-y-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const isPrCard = msg.deliverMeta?.title.startsWith("PR #") || (ghLinks.length > 0 && !msg.deliverMeta?.raceCandidates && msg.deliverMeta?.tag !== "方案交付");
-                                  setDrawerTab(isPrCard ? "github" : "artifacts");
-                                  setDrawerOpen(true);
-                                }}
-                                className="flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-border/80 bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:border-input"
-                              >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <span className="size-1.5 shrink-0 rounded-full bg-status-success" />
-                                  <span className="truncate font-medium text-foreground">{msg.deliverMeta.title}</span>
-                                  <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">{msg.deliverMeta.meta}</span>
-                                </span>
-                                <span className="shrink-0 rounded-md border border-status-success-border bg-status-success-bg px-1.5 py-0.5 font-mono text-[10.5px] text-status-success">
-                                  {msg.deliverMeta.tag}
-                                </span>
-                              </button>
-                              {msg.deliverMeta.raceCandidates && msg.deliverMeta.raceCandidates.length > 0 && (
-                                <div className="grid grid-cols-2 gap-1.5">
-                                  {msg.deliverMeta.raceCandidates.map(cand => (
-                                    <div
-                                      key={cand.label}
-                                      className={cn(
-                                        "rounded-[10px] border px-2.5 py-1.5 text-[11px]",
-                                        cand.winner
-                                          ? "border-status-success-border bg-status-success-bg text-foreground"
-                                          : "border-border/70 bg-background/70 text-muted-foreground",
-                                      )}
-                                    >
-                                      <div className="flex items-center justify-between gap-1 font-medium">
-                                        <span>{cand.label} · {cand.employeeName}</span>
-                                        <span className="font-mono tabular-nums">
-                                          {t("workspace:teamsRaceScore", { score: cand.score })}
-                                          {cand.winner ? ` · ${t("workspace:teamsRaceWinner")}` : ""}
-                                        </span>
-                                      </div>
-                                      <p className="mt-0.5 line-clamp-2 text-[10.5px] opacity-85">{cand.summary}</p>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => startReply(msg.id)}
-                          aria-label={t("workspace:teamsChannelQuoteAction")}
-                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/msg:opacity-100 focus-visible:opacity-100"
-                        >
-                          <Reply className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {view.busy && (
+            {messages.map(msg => (
+              <ChannelMessageRow
+                key={msg.id}
+                msg={msg}
+                quotedTarget={msg.replyToMessageId ? messageById.get(msg.replyToMessageId) : undefined}
+                members={members}
+                ghLinksCount={ghLinks.length}
+                flashed={flashedMsgId === msg.id}
+                onReply={handleStartReply}
+                onJumpToMessage={handleJumpToMessage}
+                onOpenEmployee={handleOpenEmployee}
+                onOpenDeliverDrawer={handleOpenDeliverDrawer}
+              />
+            ))}
+            {showOptimistic && optimisticMsg && (
+              <ChannelMessageRow
+                msg={optimisticMsg}
+                quotedTarget={optimisticMsg.replyToMessageId ? messageById.get(optimisticMsg.replyToMessageId) : undefined}
+                members={members}
+                ghLinksCount={ghLinks.length}
+                flashed={false}
+                optimistic
+                onReply={handleStartReply}
+                onJumpToMessage={handleJumpToMessage}
+                onOpenEmployee={handleOpenEmployee}
+                onOpenDeliverDrawer={handleOpenDeliverDrawer}
+              />
+            )}
+            {pendingApprovals.map(approval => (
+              <ChannelApprovalCard
+                key={approval.id}
+                approval={approval}
+                onResolve={handleResolveApproval}
+              />
+            ))}
+            {liveActivities.length > 0 ? (
+              <ChannelLiveStream
+                activities={liveActivities}
+                members={members}
+                nowMs={nowMs}
+                onOpenEmployee={handleOpenEmployee}
+              />
+            ) : (view.busy || showOptimistic) ? (
               <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                 {activeActor && (
                   <TeamAvatar initial={activeActor.initial} tone={activeActor.avatarTone} size="xs" />
@@ -700,33 +815,21 @@ export function ChannelPage() {
                 <span className="font-medium text-foreground/90">
                   {t("workspace:teamsChannelActorWorking", { name: activeActor?.name ?? members[0]?.name ?? "Team" })}
                 </span>
-                {stageText && (
-                  <span className="rounded-md bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground/80 ring-1 ring-border/70">
-                    {stageText}
-                  </span>
-                )}
-                {view.activeActivity?.toolName && (
-                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border/80 bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
-                    <Wrench className="size-2.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate">
-                      {view.activeActivity.toolName}
-                      {view.activeActivity.toolDetail ? `: ${view.activeActivity.toolDetail}` : ""}
-                    </span>
-                  </span>
-                )}
-                {view.activeActivity && view.activeActivity.toolCount > 0 && (
-                  <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
-                    {t("workspace:teamsChannelToolCount", { count: view.activeActivity.toolCount })}
-                  </span>
-                )}
-                {elapsedText && (
-                  <span className="ml-auto font-mono text-[10.5px] tabular-nums text-muted-foreground">
-                    {elapsedText}
-                  </span>
-                )}
               </div>
-            )}
+            ) : null}
           </div>
+        </div>
+        {!pinnedToBottom && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            aria-label={t("workspace:teamsChannelJumpLatest")}
+            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-background/95 px-3 py-1 text-[11.5px] font-medium text-foreground shadow-md backdrop-blur-xs transition-colors hover:bg-muted"
+          >
+            <ArrowDown className="size-3" aria-hidden="true" />
+            <span>{t("workspace:teamsChannelJumpLatest")}</span>
+          </button>
+        )}
         </div>
 
         {/* Full-Pill Composer with Quote Bar & @mention Palette */}
@@ -756,10 +859,45 @@ export function ChannelPage() {
                       )}
                     >
                       <span className="flex items-center gap-2">
-                        <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
-                        <span>{member.name}</span>
+                        <TeamAvatar initial={member.initial} tone={member.tone} size="xs" />
+                        <span>{member.isEveryone ? t("workspace:teamsChannelMentionEveryone") : member.name}</span>
+                        {member.autoInvite && (
+                          <span className="rounded bg-muted px-1 py-px text-[9.5px] text-muted-foreground">
+                            {t("workspace:teamsChannelMentionInviteBadge")}
+                          </span>
+                        )}
                       </span>
                       <span className="text-[11px] text-muted-foreground">{member.role}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {slashOpen && (
+              <div
+                id="team-slash-listbox"
+                role="listbox"
+                aria-label={t("workspace:teamsSlashLabel")}
+                className="absolute bottom-full left-2 z-20 mb-2 flex w-64 flex-col gap-0.5 rounded-xl border border-border/80 bg-popover p-1 shadow-lg"
+              >
+                {slashCommands.map((item, idx) => {
+                  const selected = idx === activeSlashIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onMouseEnter={() => setSlashIndex(idx)}
+                      onClick={() => void executeSlashCommand(item.id)}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors",
+                        selected ? "bg-muted font-medium" : "hover:bg-muted/70",
+                      )}
+                    >
+                      <span className="font-mono font-semibold text-foreground">{item.cmd}</span>
+                      <span className="truncate text-[11px] text-muted-foreground">{item.desc}</span>
                     </button>
                   );
                 })}
@@ -791,18 +929,18 @@ export function ChannelPage() {
             )}
 
             <form
-              onSubmit={e => void handleSubmit(e)}
-              className="flex h-10 items-center gap-1.5 rounded-full border border-border bg-background ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
+              onSubmit={handleSubmit}
+              className="flex min-h-10 items-end gap-1.5 rounded-[22px] border border-border bg-background py-1.5 ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
             >
-              <input
+              <textarea
+                rows={1}
                 disabled={actionBusy || Boolean(view.recovery)}
                 ref={inputRef}
-                type="text"
                 value={draft}
-                role={mentionOpen ? "combobox" : undefined}
-                aria-autocomplete={mentionOpen ? "list" : undefined}
-                aria-expanded={mentionOpen ? true : undefined}
-                aria-controls={mentionOpen ? "team-mention-listbox" : undefined}
+                role={mentionOpen || slashOpen ? "combobox" : undefined}
+                aria-autocomplete={mentionOpen || slashOpen ? "list" : undefined}
+                aria-expanded={mentionOpen || slashOpen ? true : undefined}
+                aria-controls={mentionOpen ? "team-mention-listbox" : slashOpen ? "team-slash-listbox" : undefined}
                 aria-activedescendant={mentionOpen && mentionCandidates[activeMentionIndex]
                   ? `team-mention-option-${mentionCandidates[activeMentionIndex].id}`
                   : undefined}
@@ -811,10 +949,12 @@ export function ChannelPage() {
                   setDraft(val);
                   setMentionIndex(0);
                   setMentionDismissed(false);
+                  setSlashIndex(0);
+                  setSlashDismissed(false);
                 }}
                 onKeyDown={event => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                    if (event.key === "Enter") event.preventDefault();
+                    if (event.key === "Enter" && !event.shiftKey) event.preventDefault();
                     return;
                   }
                   if (mentionOpen) {
@@ -841,13 +981,41 @@ export function ChannelPage() {
                       setMentionDismissed(true);
                       return;
                     }
+                  } else if (slashOpen) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setSlashIndex(prev => (prev + 1) % slashCommands.length);
+                      return;
+                    }
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setSlashIndex(prev => (prev - 1 + slashCommands.length) % slashCommands.length);
+                      return;
+                    }
+                    if (event.key === "Enter" || event.key === "Tab") {
+                      const chosen = slashCommands[activeSlashIndex];
+                      if (chosen) {
+                        event.preventDefault();
+                        void executeSlashCommand(chosen.id);
+                        return;
+                      }
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setSlashDismissed(true);
+                      return;
+                    }
+                  } else if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void submitDraft();
+                    return;
                   } else if (event.key === "Escape" && replyToId) {
                     event.preventDefault();
                     setReplyToId(null);
                   }
                 }}
                 placeholder={t("workspace:teamsChannelPlaceholder")}
-                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/80"
+                className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-[13px] leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground/80"
               />
               <button
                 type="submit"
@@ -976,8 +1144,31 @@ export function ChannelPage() {
                           </p>
                         )}
                         {isOpen && (
-                          <div className="max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-border/70 bg-muted/35 p-2 text-[11.5px] leading-relaxed text-foreground">
-                            <Markdown>{preview}</Markdown>
+                          <div className="space-y-1">
+                            {artifact.kind === "preview" && (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={loadingArtifactId === artifact.id}
+                                  onClick={async () => {
+                                    setLoadingArtifactId(artifact.id);
+                                    try {
+                                      const refreshed = await fetchTeamChannelArtifact(roomId, artifact.id);
+                                      setExpandedArtifacts(prev => ({ ...prev, [artifact.id]: refreshed.content }));
+                                    } finally {
+                                      setLoadingArtifactId(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  <RefreshCw className={cn("size-2.5", loadingArtifactId === artifact.id && "animate-spin")} aria-hidden="true" />
+                                  <span>{t("workspace:teamsArtifactRefresh")}</span>
+                                </button>
+                              </div>
+                            )}
+                            <div className="max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-border/70 bg-muted/35 p-2 text-[11.5px] leading-relaxed text-foreground">
+                              <Markdown>{preview}</Markdown>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -986,27 +1177,159 @@ export function ChannelPage() {
                 )}
 
                 <div className="pt-1">
-                  <div className="mb-1.5 px-1 text-[11px] font-semibold text-muted-foreground">{t("workspace:teamsChannelMembers")}</div>
+                  <div className="mb-1.5 flex items-center justify-between px-1">
+                    <span className="text-[11px] font-semibold text-muted-foreground">{t("workspace:teamsChannelMembers")}</span>
+                    <button
+                      type="button"
+                      onClick={() => setInviteOpen(prev => !prev)}
+                      aria-expanded={inviteOpen}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <UserPlus className="size-3" aria-hidden="true" />
+                      <span>{t("workspace:teamsChannelInviteMember")}</span>
+                    </button>
+                  </div>
+                  {inviteOpen && (
+                    <div className="mb-1.5 space-y-1 rounded-[10px] border border-border/80 bg-background p-2 text-xs">
+                      {invitableRoster.length === 0 ? (
+                        <p className="px-1 py-0.5 text-[11px] text-muted-foreground">{t("workspace:teamsChannelNoMoreMembers")}</p>
+                      ) : (
+                        invitableRoster.map(candidate => (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            onClick={() => void handleAddMember(candidate.id)}
+                            className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted"
+                          >
+                            <span className="flex items-center gap-2">
+                              <TeamAvatar initial={candidate.initial} tone={candidate.avatarTone} size="xs" />
+                              <span className="font-medium text-foreground">{candidate.name}</span>
+                            </span>
+                            <span className="text-[10.5px] text-muted-foreground">{candidate.role}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
                   <div className="space-y-1 rounded-[10px] border border-border/80 bg-background p-2">
                     {members.map(member => (
-                      <button
-                        key={member.id}
-                        type="button"
-                        onClick={() => void navigate(`/teams/employees/${encodeURIComponent(member.id)}`)}
-                        className="flex w-full items-center justify-between rounded-md px-1 py-1 text-left text-xs transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <span className="flex items-center gap-2">
-                          <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
-                          <span className="font-medium text-foreground">{member.name}</span>
-                          {room.writeLockOwner === member.id && (
-                            <span className="rounded border border-border bg-muted px-1 py-px text-[10px] font-medium text-foreground">
-                              {t("workspace:teamsChannelWriteLock")}
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">{member.role}</span>
-                      </button>
+                      <div key={member.id} className="group/member flex items-center justify-between gap-1 rounded-md px-1 py-1 hover:bg-muted/70">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEmployee(member.id)}
+                          className="flex min-w-0 flex-1 items-center justify-between text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <TeamAvatar initial={member.initial} tone={member.avatarTone} size="xs" />
+                            <span className="truncate font-medium text-foreground">{member.name}</span>
+                            {room.writeLockOwner === member.id && (
+                              <span className="rounded border border-border bg-muted px-1 py-px text-[10px] font-medium text-foreground">
+                                {t("workspace:teamsChannelWriteLock")}
+                              </span>
+                            )}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">{member.role}</span>
+                        </button>
+                        {members.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`${t("workspace:teamsChannelRemoveMember")} ${member.name}`}
+                            onClick={() => void handleRemoveMember(member.id)}
+                            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-destructive group-hover/member:opacity-100 focus-visible:opacity-100"
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     ))}
+                  </div>
+                </div>
+
+                <div className="pt-1">
+                  <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-semibold text-muted-foreground">
+                    <span>{t("workspace:teamsRoutineSection")}</span>
+                  </div>
+                  <div className="space-y-2 rounded-[10px] border border-border/80 bg-background p-2.5 text-xs">
+                    {roomRoutines.length > 0 && (
+                      <div className="space-y-1.5">
+                        {roomRoutines.map(rt => (
+                          <div key={rt.id} className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-foreground">{rt.name}</div>
+                              <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                                <span>{rt.schedule}</span>
+                                {rt.schedule !== "manual" && (
+                                  <button
+                                    type="button"
+                                    aria-label={t("workspace:teamsRoutineToggleEnabled")}
+                                    onClick={() => void runAction(async () => {
+                                      await updateTeamRoutine(rt.id, { enabled: !rt.enabled });
+                                      return {};
+                                    })}
+                                    className={cn(
+                                      "rounded px-1 py-px text-[9.5px] transition-colors",
+                                      rt.enabled
+                                        ? "bg-status-success-bg text-status-success"
+                                        : "bg-muted text-muted-foreground",
+                                    )}
+                                  >
+                                    {rt.enabled ? "ON" : t("workspace:teamsRoutinePaused")}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={runningRoutineId === rt.id}
+                                onClick={() => void handleRunRoutine(rt.id)}
+                                className="h-6 gap-1 px-2 text-[10.5px]"
+                              >
+                                <Play className="size-2.5 fill-current" aria-hidden="true" />
+                                <span>{t("workspace:teamsRoutineRunNow")}</span>
+                              </Button>
+                              <button
+                                type="button"
+                                aria-label={t("workspace:teamsChannelDelete")}
+                                onClick={() => void runAction(async () => {
+                                  await deleteTeamRoutine(rt.id);
+                                  return {};
+                                })}
+                                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive"
+                              >
+                                <Trash2 className="size-3" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label={t("workspace:teamsRoutineSchedule")}
+                        value={routineSchedule}
+                        onChange={e => setRoutineSchedule(e.target.value as "manual" | "hourly" | "daily" | "weekly")}
+                        className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-[11px] text-foreground outline-none"
+                      >
+                        <option value="manual">{t("workspace:teamsRoutineManual")}</option>
+                        <option value="hourly">{t("workspace:teamsRoutineHourly")}</option>
+                        <option value="daily">{t("workspace:teamsRoutineDaily")}</option>
+                        <option value="weekly">{t("workspace:teamsRoutineWeekly")}</option>
+                      </select>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={savingRoutine}
+                        onClick={() => void handleSaveRoutine()}
+                        className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+                      >
+                        <Repeat className="size-3" aria-hidden="true" />
+                        <span>{t("workspace:teamsRoutineSave")}</span>
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </>

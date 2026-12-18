@@ -46,14 +46,16 @@ const messages: Record<string, string> = {
 export class Failure extends Error implements AdkError {
   readonly code: string;
   readonly cleanupErrors?: readonly AdkError[];
-  constructor(code: string, cleanupErrors?: readonly AdkError[]) {
+  readonly details?: readonly string[];
+  constructor(code: string, cleanupErrors?: readonly AdkError[], details?: readonly string[]) {
     super(messages[code] ?? 'Agent operation failed.');
     this.name = 'AdkError';
     this.code = code;
     if (cleanupErrors?.length) this.cleanupErrors = Object.freeze([...cleanupErrors]);
+    if (details) this.details = Object.freeze(details.slice(0, 8).map(detail => detail.slice(0, 200)));
   }
 }
-export function error(code: string): Failure { return new Failure(code); }
+export function error(code: string, details?: readonly string[]): Failure { return new Failure(code, undefined, details); }
 export function ensure(condition: unknown, code: string): asserts condition {
   if (!condition) throw error(code);
 }
@@ -70,5 +72,6 @@ export function boundaryError(value: unknown): Failure {
   return error('RUN_BOUNDARY_FAILED');
 }
 export function errorData(value: Failure): AdkError {
-  return Object.freeze({ code: value.code, message: value.message });
+  return Object.freeze({ code: value.code, message: value.message,
+    ...(value.details?.length ? { details: Object.freeze([...value.details]) } : {}) });
 }

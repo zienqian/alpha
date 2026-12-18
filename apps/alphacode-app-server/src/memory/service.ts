@@ -1,5 +1,7 @@
 /** Host-owned Memory service coordinating ~/.alphacode/memory/ + sessions.db.memory.db + background Stage 1/2. */
+import { randomUUID } from "node:crypto";
 import type { Message } from "@alpha/adk/core";
+import { USAGE_SCOPE_SYSTEM, type UsageRecorder } from "../usage/contracts";
 import { createProvider, type CreateProviderOptions, type LanguageModel } from "@alpha/provider";
 import {
   runStage1Extraction,
@@ -41,6 +43,7 @@ export interface MemoryServiceOptions {
   readonly instanceId: string;
   readonly databasePath: string;
   readonly configDirectory?: string;
+  readonly usage?: UsageRecorder;
 }
 
 export interface MemoryService {
@@ -70,7 +73,7 @@ export interface MemoryService {
   close(): Promise<void>;
 }
 
-function modelToRunner(model: LanguageModel, maxOutputTokensCap?: number): MemoryModelRunner {
+function modelToRunner(model: LanguageModel, maxOutputTokensCap?: number, usage?: UsageRecorder): MemoryModelRunner {
   return async (prompt, { maxOutputTokens, signal }) => {
     const effectiveMaxTokens = maxOutputTokensCap !== undefined
       ? Math.min(maxOutputTokens, maxOutputTokensCap)
@@ -85,7 +88,23 @@ function modelToRunner(model: LanguageModel, maxOutputTokensCap?: number): Memor
       signal,
     })) {
       if (event.type === "text-delta") text += event.text;
-      else if (event.type === "finish" && event.result.text) text = event.result.text;
+      else if (event.type === "finish") {
+        if (event.result.text) text = event.result.text;
+        if (usage && event.result.usage) {
+          usage.record({
+            id: `memory:${randomUUID()}`,
+            timestampMs: Date.now(),
+            source: "memory",
+            projectId: USAGE_SCOPE_SYSTEM,
+            providerId: model.provider,
+            modelId: model.modelId,
+            inputTokens: event.result.usage.inputTokens,
+            outputTokens: event.result.usage.outputTokens,
+            cacheReadTokens: event.result.usage.cacheReadTokens,
+            cacheWriteTokens: event.result.usage.cacheWriteTokens,
+          });
+        }
+      }
     }
     return text;
   };
@@ -124,7 +143,7 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
     );
     const modelId = envModel || override?.modelId;
     if (!modelId && !hasCustomProvider) {
-      return modelToRunner(fallbackModel, override?.maxOutputTokens);
+      return modelToRunner(fallbackModel, override?.maxOutputTokens, options.usage);
     }
 
     const resolvedModelId = modelId ?? fallbackModel.modelId;
@@ -160,9 +179,9 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
           },
         },
       }, connection?.providerOptions).use("memory", "background");
-      return modelToRunner(dedicatedModel, override?.maxOutputTokens);
+      return modelToRunner(dedicatedModel, override?.maxOutputTokens, options.usage);
     } catch {
-      return modelToRunner(fallbackModel, override?.maxOutputTokens);
+      return modelToRunner(fallbackModel, override?.maxOutputTokens, options.usage);
     }
   }
 

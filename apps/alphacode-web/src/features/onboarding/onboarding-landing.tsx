@@ -8,9 +8,8 @@ import { useTheme, type ThemeMode } from "@/components/theme-provider";
 import { useLanguage } from "@/i18n/provider";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
-import { dismissOnboarding } from "@/features/settings/magpie-api";
-import { MagpiePanel } from "@/features/settings/magpie-panel";
 import {
+  dismissOnboarding,
   providerCatalogQueryKey,
   saveCustomProvider,
   type ProviderAdapterKind,
@@ -202,7 +201,7 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
         </Button>
       </div>
 
-      <div className="w-full max-w-4xl space-y-6">
+      <div className="w-full max-w-xl space-y-6">
         <header className="space-y-2 text-center">
           <img
             src="/icons/alphacode-180.png"
@@ -218,10 +217,7 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
           </p>
         </header>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <MagpiePanel mode="onboarding" onConnected={onFinished} />
-
-          <section className="flex h-full flex-col divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
+        <section className="flex flex-col divide-y divide-separator overflow-hidden rounded-2xl border border-border bg-card">
             <div className="flex items-start gap-3 p-4 sm:p-5">
               <span
                 aria-hidden="true"
@@ -329,15 +325,14 @@ export function OnboardingLanding({ onFinished }: { onFinished?: (catalog: Provi
               )}
 
               <div className="mt-auto flex items-center justify-end pt-2">
-                <Button type="submit" size="sm" variant="outline" disabled={saving} className="h-8 gap-1.5 rounded-full px-3.5 text-xs">
+                <Button type="submit" size="sm" disabled={saving} className="h-8 gap-1.5 rounded-full px-3.5 text-xs">
                   {saving && <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
                   {t("settings:onboarding.saveAndContinue")}
                   {!saving && <ArrowRight className="size-3.5" aria-hidden="true" />}
                 </Button>
               </div>
             </form>
-          </section>
-        </div>
+        </section>
 
         <footer className="flex justify-center">
           <Button

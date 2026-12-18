@@ -1089,15 +1089,6 @@ func (h *WebCompatHandler) OnboardingDismiss(c *gin.Context) {
 	c.JSON(http.StatusOK, cat)
 }
 
-func (h *WebCompatHandler) MagpieStatus(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"state":            "not_installed",
-		"managedByApp":     false,
-		"alreadyConnected": false,
-		"installCommand":   "Cloud mode uses PostgreSQL-backed custom providers",
-	})
-}
-
 func (h *WebCompatHandler) MemoryGet(c *gin.Context) {
 	p, _ := middleware.GetPrincipal(c)
 	v, _ := h.settings.GetMemorySettings(c.Request.Context(), p.UserID)

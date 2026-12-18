@@ -9,7 +9,7 @@ export function Trace({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="trace"
-      className={cn("flex w-full min-w-0 flex-col gap-2", className)}
+      className={cn("flex w-full min-w-0 flex-col gap-1", className)}
       {...props}
     />
   );
@@ -23,7 +23,7 @@ export function TraceLine({ className, status, ...props }: ComponentProps<"span"
       data-slot="trace-line"
       data-status={status}
       className={cn(
-        "flex w-fit max-w-full min-w-0 items-center gap-2 text-[0.8125rem] leading-[1.4] text-muted-foreground transition-colors duration-100 ease-out in-[a,button]:cursor-pointer in-[a:hover,button:hover]:text-foreground data-[status=error]:text-status-danger data-[status=error]:in-[a:hover,button:hover]:text-status-danger data-[status=pending]:opacity-60 data-[status=running]:*:data-[slot=trace-title]:shimmer",
+        "flex w-fit max-w-full min-w-0 items-center gap-1.5 text-[0.8125rem] leading-[1.35] text-muted-foreground transition-colors duration-100 ease-out in-[a,button]:cursor-pointer in-[a:hover,button:hover]:text-foreground data-[status=error]:text-status-danger data-[status=error]:in-[a:hover,button:hover]:text-status-danger data-[status=pending]:opacity-60 data-[status=running]:*:data-[slot=trace-title]:shimmer",
         className,
       )}
       {...props}
@@ -76,7 +76,7 @@ export function TraceCollapsibleTrigger({ className, children, ...props }: Omit<
     <CollapsibleTrigger
       data-slot="trace-collapsible-trigger"
       className={cn(
-        "group/trace-collapsible-trigger flex min-h-8 w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-lg text-start text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 has-[[data-status=error]]:text-status-danger",
+        "group/trace-collapsible-trigger flex min-h-6 w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md py-0.5 text-start text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 has-[[data-status=error]]:text-status-danger",
         className,
       )}
       {...props}
@@ -99,7 +99,7 @@ export function TraceCollapsibleContent({ className, children, ...props }: Omit<
       <div
         data-slot="trace-collapsible-content-inner"
         className={cn(
-          "mt-1.5 mb-1 ms-[calc(var(--spacing-icon)/2-0.5px)] min-w-0 border-s border-border pe-1 ps-4 text-xs leading-[1.55] wrap-break-word text-muted-foreground",
+          "mt-1 mb-0.5 ms-[calc(var(--spacing-icon)/2-0.5px)] min-w-0 border-s border-border pe-1 ps-3.5 text-xs leading-[1.5] wrap-break-word text-muted-foreground",
           className,
         )}
       >

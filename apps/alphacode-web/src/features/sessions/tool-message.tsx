@@ -83,7 +83,6 @@ export function ToolActivity({ messages, active = false }: { messages: SessionMe
     ? ([...messages].reverse().find((message) => message.tool?.status === "running")
       ?? messages.find((message) => message.tool?.status === "queued"))
     : undefined;
-  const failed = messages.some((message) => message.tool?.status === "failed" || message.tool?.status === "outcome_unknown");
   const allSucceeded = messages.length > 0 && messages.every((message) => message.tool?.status === "succeeded");
   const toolKinds = Array.from(new Set(messages.map((message) =>
     resolveToolIconKey(message.tool?.name, message.tool?.subagent, message.tool?.command),
@@ -95,11 +94,9 @@ export function ToolActivity({ messages, active = false }: { messages: SessionMe
     ? "approval"
     : activeToolKey
       ? `tool:${activeToolKey}`
-      : failed
-        ? "error"
-        : allSucceeded
-          ? "completed"
-          : "steps";
+      : allSucceeded
+        ? "completed"
+        : "steps";
   const indicatorItems = [
     ...toolKinds.map((kind) => ({
       key: `tool:${kind}`,
@@ -108,21 +105,20 @@ export function ToolActivity({ messages, active = false }: { messages: SessionMe
     { key: "approval", node: <TraceSummaryIcon variant="approval" /> },
     { key: "completed", node: <TraceSummaryIcon variant="completed" /> },
     { key: "steps", node: <TraceSummaryIcon variant="steps" /> },
-    { key: "error", node: <TraceSummaryIcon variant="error" /> },
   ];
   return (
     <ChainOfThought
       label={t("tools:steps", { count: messages.length })}
       description={activityStatus(t, messages)}
       running={running && !awaitingApproval}
-      status={running && !awaitingApproval ? "running" : failed ? "error" : undefined}
+      status={running && !awaitingApproval ? "running" : undefined}
       indicator={
         <TraceIcon>
           <AnimatedIconSwap activeKey={indicatorKey} items={indicatorItems} />
         </TraceIcon>
       }
     >
-      <ul aria-label={t("tools:records")} className="space-y-1">
+      <ul aria-label={t("tools:records")} className="space-y-0.5">
         {messages.map((message) => <li key={message.id}><ToolMessage message={message} active={active} /></li>)}
       </ul>
     </ChainOfThought>
@@ -158,7 +154,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
     : undefined;
   return (
     <details className="tool-details group/tool min-w-0 text-xs">
-      <summary className="tool-summary flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
+      <summary className="tool-summary flex min-h-6 cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-muted-foreground transition-colors duration-100 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
         <TraceLine className="w-full" status={failed ? "error" : running ? "running" : tool?.status === "queued" ? "pending" : undefined}>
           <TraceIcon>
             <AnimatedIconSwap
@@ -186,7 +182,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
         </TraceLine>
         <ChevronRight className="size-icon shrink-0 transition-transform duration-150 ease-out group-open/tool:rotate-90 rtl:-scale-x-100" aria-hidden="true" />
       </summary>
-      <div className="my-1.5 ms-2.5 min-w-0 space-y-2 border-s border-border py-1.5 pe-1 ps-4">
+      <div className="my-1 ms-[calc(var(--spacing-icon)/2-0.5px)] min-w-0 space-y-1.5 border-s border-border py-1 pe-1 ps-3.5">
         {tool && (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="secondary" className="font-mono text-[0.6875rem] font-normal tabular-nums">{tool.name}{tool.exitCode !== undefined ? ` · ${t("tools:exit", { code: tool.exitCode })}` : ""}</Badge>

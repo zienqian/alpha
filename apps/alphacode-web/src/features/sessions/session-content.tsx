@@ -21,12 +21,30 @@ import {
 import type { Session } from "@/features/sessions/types";
 import { presentNote, presentLocalResult } from "@/i18n/presentation";
 import { ToolActivity } from "@/features/sessions/tool-message";
-import { buildSessionHistory } from "@/features/sessions/domain/history";
+import { buildSessionHistory, type HistoryItem } from "@/features/sessions/domain/history";
 import { buildSessionOutline } from "@/features/sessions/domain/outline";
 import { SessionOutline } from "@/features/sessions/session-outline";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
 import type { CheckpointPreview, ModelActivity, RewindMode, RewindSessionResult, SessionCheckpointsSummary } from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
+
+function getHistoryItemSpacing(
+  current: HistoryItem,
+  previous: HistoryItem | undefined,
+  prevHasFooter: boolean,
+): string | undefined {
+  if (!previous) return undefined;
+  const currentIsUser = current.type === "message" && current.message.role === "user";
+  const prevIsUser = previous.type === "message" && previous.message.role === "user";
+  if (currentIsUser) {
+    if (prevIsUser) return prevHasFooter ? "mt-1" : "mt-2.5";
+    return prevHasFooter ? "mt-3" : "mt-5";
+  }
+  if (prevIsUser) return prevHasFooter ? "mt-1" : "mt-3";
+  if (current.type === "tools" && previous.type === "tools") return "mt-1";
+  if (current.type === "tools" || previous.type === "tools") return "mt-1.5";
+  return prevHasFooter ? "mt-1.5" : "mt-2";
+}
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chat
 export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, canMutateHistory = false, onForkAtMessage, onLoadRewindPreview, onRewindAtMessage }: {
@@ -158,13 +176,36 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
     }
   }
 
+  const hasFooterByItemId = new Map<string, boolean>();
+  for (const item of items) {
+    if (item.type !== "message" || (busy && item.message.streaming)) {
+      hasFooterByItemId.set(item.id, false);
+      continue;
+    }
+    const text = item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content;
+    const hasContent = Boolean(text.trim());
+    const isAssistantFinal = item.message.role === "assistant" && finalReplyIds.has(item.id);
+    const hasActions = isAssistantFinal
+      ? !item.message.localResult && !session.local
+      : item.message.role === "user" && !session.local && userTurnIndexById.has(item.message.id) && Boolean(onForkAtMessage || onRewindAtMessage);
+    const showCopy = item.message.role === "user" || isAssistantFinal;
+    hasFooterByItemId.set(item.id, showCopy && (hasContent || hasActions));
+  }
+  const lastHasFooter = last ? Boolean(hasFooterByItemId.get(last.id)) : false;
+
   return (
     <>
     <MessageScrollerProvider autoScroll>
       <MessageScroller>
         <MessageScrollerViewport ref={viewportRef} tabIndex={0} aria-label={t("sessions:history")} className="scroll-pt-4">
-          <MessageScrollerContent role="list" aria-label={t("sessions:messages")} className="mx-auto w-full max-w-[744px] gap-6 px-5 py-7 sm:px-8">
-            {items.map((item) => {
+          <MessageScrollerContent role="list" aria-label={t("sessions:messages")} className="mx-auto w-full max-w-[744px] gap-0 px-4 py-4 sm:px-8 sm:py-5">
+            {items.map((item, index) => {
+              const previous = index > 0 ? items[index - 1] : undefined;
+              const spacingClass = getHistoryItemSpacing(
+                item,
+                previous,
+                previous ? Boolean(hasFooterByItemId.get(previous.id)) : false,
+              );
               const userTurnIndex = item.type === "message" && item.message.role === "user"
                 ? userTurnIndexById.get(item.message.id)
                 : undefined;
@@ -185,7 +226,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
                             aria-label={t("sessions:forkFromHere")}
                             onClick={() => { void runFork(userMessageId, userTurnIndex); }}
                           >
-                            <GitFork aria-hidden="true" />
+                            <GitFork className="size-3.5" aria-hidden="true" />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent>{t("sessions:forkFromHere")}</TooltipContent>
@@ -203,7 +244,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
                             aria-label={t("sessions:rewindToHere")}
                             onClick={() => { setMutateError(null); setRewindTarget({ messageId: userMessageId, turnIndex: userTurnIndex }); }}
                           >
-                            <RotateCcw aria-hidden="true" />
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent>{t("sessions:rewindToHere")}</TooltipContent>
@@ -213,24 +254,24 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
                   : undefined;
 
               return (
-                <MessageScrollerItem key={item.id} messageId={item.id} role="listitem">
+                <MessageScrollerItem key={item.id} messageId={item.id} role="listitem" className={spacingClass}>
                   <article aria-label={item.type === "tools" ? t("tools:activity") : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
                     {item.type === "tools" ? <ToolActivity messages={item.messages} active={busy && connected && phase !== "stopping" && item === last} /> : <>
                       <LocalFileLinks sessionId={session.id} replyId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}><ChatMessage role={item.message.role} content={item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content} attachments={item.message.attachments} streaming={busy && item.message.streaming}
                         actions={messageActions}
                         showCopy={item.message.role === "user" || finalReplyIds.has(item.id)} /></LocalFileLinks>
-                      {item.message.note && <p className="mt-2 text-xs leading-[1.45] text-muted-foreground">{presentNote(t, item.message)}</p>}
+                      {item.message.note && <p className="mt-1.5 text-xs leading-[1.45] text-muted-foreground">{presentNote(t, item.message)}</p>}
                     </>}
                   </article>
                 </MessageScrollerItem>
               );
             })}
             {/* Keep every reply phase in the same trailing row, after prose and notes. */}
-            {showProgress && <MessageScrollerItem key="reply-progress" messageId={`${session.id}-progress`} role="listitem">
+            {showProgress && <MessageScrollerItem key="reply-progress" messageId={`${session.id}-progress`} role="listitem" className={items.length === 0 ? undefined : lastHasFooter ? "mt-1" : "mt-1.5"}>
               <ReplyProgress hasContent={streamingReply} phase={phase} connected={connected} activity={modelActivity} />
             </MessageScrollerItem>}
             {mutateError && !rewindTarget && (
-              <div role="alert" className="rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger">
+              <div role="alert" className="mt-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger">
                 {mutateError}
               </div>
             )}

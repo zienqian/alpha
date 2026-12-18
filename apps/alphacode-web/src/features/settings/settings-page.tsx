@@ -125,9 +125,6 @@ export function SettingsPage() {
         t("settings:providers.defaultModelLabel", { lng }),
         t("settings:providers.addProvider", { lng }),
         t("settings:providers.syncHint", { lng }),
-        t("settings:magpie.title", { lng }),
-        t("settings:magpie.description", { lng }),
-        "Magpie", "quota",
       ] : field === "governance" ? [
         t("settings:governance.sectionTitle", { lng }),
         t("settings:governance.sectionSubtitle", { lng }),

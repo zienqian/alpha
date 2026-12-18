@@ -34,8 +34,14 @@ export async function serverLayout(start = import.meta.dir) {
 // No workspace files, credentials or user configuration are inspected.
 export async function codeRevision(layout: Awaited<ReturnType<typeof serverLayout>>) {
   const files: string[] = [];
-  async function walk(directory: string) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+  async function walk(directory: string, optional = false) {
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); }
+    catch (error) {
+      if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    for (const entry of entries) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile() && /\.(?:tsx?|jsx?|json)$/.test(entry.name)) files.push(path);
@@ -44,7 +50,7 @@ export async function codeRevision(layout: Awaited<ReturnType<typeof serverLayou
   await walk(join(layout.app, layout.development ? "src" : "dist"));
   for (const entry of await readdir(join(layout.root, "packages"), { withFileTypes: true })) {
     if (entry.isDirectory() && await Bun.file(join(layout.root, "packages", entry.name, "package.json")).exists()) {
-      await walk(join(layout.root, "packages", entry.name, "src"));
+      await walk(join(layout.root, "packages", entry.name, "src"), true);
       files.push(join(layout.root, "packages", entry.name, "package.json"));
     }
   }

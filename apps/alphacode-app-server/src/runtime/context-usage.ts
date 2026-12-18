@@ -11,6 +11,16 @@ export function modelContext(modelId: string, configured?: number): ContextUsage
   if (modelId === "gpt-6.1-sol" || modelId === "openai/gpt-6.1-sol") {
     return { modelId, contextWindow: 1_050_000, windowSource: "model" };
   }
+  const normalized = modelId.trim().toLowerCase();
+  const base = normalized.includes("/") ? normalized.slice(normalized.lastIndexOf("/") + 1) : normalized;
+  if (normalized.startsWith("codex/") || /^gpt-(?:5|6)/.test(base)) {
+    return { modelId, contextWindow: 272_000, windowSource: normalized.startsWith("codex/") ? "codex" : "model" };
+  }
+  if (base.startsWith("deepseek-") || /^hy[34]/.test(base) || base.startsWith("gpt-4o")) {
+    return { modelId, contextWindow: 128_000, windowSource: "model" };
+  }
+  if (base.startsWith("claude-")) return { modelId, contextWindow: 200_000, windowSource: "model" };
+  if (base.startsWith("gemini-")) return { modelId, contextWindow: 1_000_000, windowSource: "model" };
   return { modelId, windowSource: "unknown" };
 }
 

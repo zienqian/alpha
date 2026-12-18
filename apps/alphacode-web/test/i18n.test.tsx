@@ -7,7 +7,7 @@ import { AppProviders } from "@/components/providers";
 import { LanguageProvider, languageStorageKey, useLanguage } from "@/i18n/provider";
 import { createI18n, namespaces } from "@/i18n/instance";
 import { resolveLocale } from "@/i18n/locale";
-import { presentNote, presentToolDescription, presentToolOutput } from "@/i18n/presentation";
+import { presentNote, presentNotice, presentToolDescription, presentToolOutput } from "@/i18n/presentation";
 import { mockSessionApi } from "./fixtures/session-api";
 
 describe("internationalization", () => {
@@ -16,6 +16,16 @@ describe("internationalization", () => {
     expect(resolveLocale("system", ["invalid", "zh_SG.UTF-8"])).toEqual({ language: "zh-CN", formatLocale: "zh-SG" });
     expect(resolveLocale("system", ["zh-Hant", "fr"])).toEqual({ language: "en", formatLocale: "en-US" });
     expect(resolveLocale("zh-CN", ["en"])).toEqual({ language: "zh-CN", formatLocale: "zh-CN" });
+  });
+
+  it("reports which tool fields were rejected instead of an opaque error code", () => {
+    const en = createI18n("en"), zh = createI18n("zh-CN");
+    const english = en.getFixedT(null, namespaces), chinese = zh.getFixedT(null, namespaces);
+    expect(presentNotice(english, { code: "TOOL_INPUT_INVALID", params: { detail: 'unknown argument "pattern"' } }))
+      .toBe('The tool rejected its arguments: unknown argument "pattern". Retry, or let the assistant fix the call.');
+    expect(presentNotice(chinese, { code: "TOOL_INPUT_INVALID", params: { detail: 'invalid field "query"' } }))
+      .toContain('invalid field "query"');
+    expect(presentNotice(english, { code: "TOOL_INPUT_INVALID" })).toBe("An error occurred (TOOL_INPUT_INVALID).");
   });
 
   it("isolates instances, chooses locale plural forms, and preserves external content", async () => {

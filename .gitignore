@@ -8,3 +8,5 @@ skills-lock.json
 .env.*
 *.tsbuildinfo
 .eval-results/
+__pycache__/
+*.pyc

@@ -1,7 +1,7 @@
-import type { Hooks, PreparedTool, Tool, ToolExecution, ToolResultMessage } from '../contracts';
+import type { Hooks, JsonObject, PreparedTool, Tool, ToolExecution, ToolInfo, ToolResultMessage } from '../contracts';
 import type { Run } from './run-controller';
 import { Stop } from './run-controller';
-import { ensure, error, safeError } from './errors';
+import { Failure, ensure, error, safeError } from './errors';
 import { freezeArguments, record, textBytes } from './json';
 import { callKey, createToolResult } from './messages';
 import { placeholder } from './history';
@@ -9,6 +9,64 @@ import { placeholder } from './history';
 interface ToolSteering {
   hasSteering(): boolean;
   prepare<T>(operation: (signal: AbortSignal, release: () => void) => Promise<T>): Promise<T>;
+}
+
+/** Consecutive rejected inputs the model may correct before the run fails. */
+const maxInvalidInputRetries = 3, maxNamedFields = 16;
+
+function schemaNames(info: ToolInfo, key: 'properties' | 'required'): string[] {
+  const value = info.inputSchema[key];
+  const names: unknown[] = key === 'properties'
+    ? (record(value) ? Object.keys(value) : [])
+    : (Array.isArray(value) ? value : []);
+  return names.filter((name): name is string => typeof name === 'string' && name.length <= 64).slice(0, maxNamedFields);
+}
+
+/** Static JSON Schema constraint summary for one field; never inspects argument values. */
+function describeFieldConstraint(info: ToolInfo, field: string): string | undefined {
+  const properties = record(info.inputSchema.properties) ? info.inputSchema.properties : undefined;
+  const schema = properties && record(properties[field]) ? properties[field] : undefined;
+  if (!schema) return undefined;
+  const parts: string[] = [];
+  if (typeof schema.type === 'string' && schema.type.length <= 32) parts.push(`expected ${schema.type}`);
+  if (typeof schema.minimum === 'number' && typeof schema.maximum === 'number') parts.push(`${schema.minimum}..${schema.maximum}`);
+  else if (typeof schema.minimum === 'number') parts.push(`>= ${schema.minimum}`);
+  else if (typeof schema.maximum === 'number') parts.push(`<= ${schema.maximum}`);
+  if (typeof schema.minLength === 'number' && typeof schema.maxLength === 'number') parts.push(`length ${schema.minLength}..${schema.maxLength}`);
+  else if (typeof schema.minLength === 'number') parts.push(`minLength ${schema.minLength}`);
+  else if (typeof schema.maxLength === 'number') parts.push(`maxLength ${schema.maxLength}`);
+  if (Array.isArray(schema.enum) && schema.enum.length > 0 && schema.enum.length <= 8) {
+    const values = schema.enum.filter(v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
+    if (values.length === schema.enum.length) parts.push(`one of ${values.map(v => JSON.stringify(v)).join(', ')}`);
+  }
+  return parts.length ? parts.join(', ') : undefined;
+}
+
+/** Field names only: a rejected call never echoes argument values back. */
+function describeInputRejection(info: ToolInfo, args: JsonObject, issues: readonly string[])
+  : { details: readonly string[]; advice: string } {
+  const allowed = schemaNames(info, 'properties'), required = schemaNames(info, 'required');
+  const unknown = allowed.length ? Object.keys(args).filter(key => !allowed.includes(key)).slice(0, 8) : [];
+  const missing = required.filter(name => !Object.hasOwn(args, name));
+  const listed = (names: readonly string[]) => names.map(name => `"${name}"`).join(', ');
+  const details: string[] = [];
+  if (unknown.length) details.push(`unknown argument${unknown.length > 1 ? 's' : ''} ${listed(unknown)}`);
+  if (missing.length) details.push(`missing required argument${missing.length > 1 ? 's' : ''} ${listed(missing)}`);
+  for (const issue of issues) {
+    const fieldMatch = /^invalid field "([^"]+)"$/.exec(issue);
+    const constraint = fieldMatch?.[1] ? describeFieldConstraint(info, fieldMatch[1]) : undefined;
+    const formatted = constraint ? `${issue} (${constraint})` : issue;
+    if (!details.includes(formatted)) details.push(formatted);
+  }
+  return {
+    details: details.length ? Object.freeze(details.slice(0, 8)) : Object.freeze(['input does not match the tool schema']),
+    advice: allowed.length ? ` Allowed arguments: ${allowed.join(', ')}.` : '',
+  };
+}
+
+function rejectedInputContent(name: string, details: readonly string[], advice: string): string {
+  const text = `[Tool input rejected for ${name}: ${details.join('; ')}.${advice} Call the tool again with corrected arguments.]`;
+  return text.length > 900 ? `${text.slice(0, 897)}...` : text;
 }
 
 /** One tracked operation owns the whole batch, including all work draining after a stop. */
@@ -64,10 +122,28 @@ async function executeTool<C>(run: Run<C>, tools: ReadonlyMap<string, Tool<C>>, 
   const tool = tools.get(pending.call.name);
   try {
     checkPreparation();
-    ensure(tool, 'TOOL_NOT_FOUND');
+    if (!tool) {
+      const requested = pending.call.name.slice(0, 64);
+      const available = [...tools.keys()].slice(0, maxNamedFields);
+      const details = Object.freeze([`unknown tool "${requested}"`]);
+      const advice = available.length ? ` Available tools: ${available.join(', ')}.` : '';
+      if (run.noteInvalidInput(assistantId) > maxInvalidInputRetries) throw error('TOOL_NOT_FOUND', details);
+      return run.toolResult(assistantId, callId,
+        `[Tool "${requested}" is not registered.${advice} Call one of the available tools instead.]`, 'failed');
+    }
     let prepared: PreparedTool<C>;
     try { prepared = await tool.prepare(pending.call.arguments, preparationContext.signal); }
-    catch { throw error('TOOL_INPUT_INVALID'); }
+    catch (cause) {
+      // Only schema-reported field issues are the model's mistake to fix. A tool
+      // that fails without them stays a defect and ends the run as before.
+      const issues = cause instanceof Failure && cause.code === 'TOOL_INPUT_INVALID' ? cause.details : undefined;
+      if (!issues) throw error('TOOL_INPUT_INVALID');
+      checkPreparation();
+      const rejection = describeInputRejection(tool.info, pending.call.arguments, issues);
+      if (run.noteInvalidInput(assistantId) > maxInvalidInputRetries) throw error('TOOL_INPUT_INVALID', rejection.details);
+      return run.toolResult(assistantId, callId,
+        rejectedInputContent(pending.call.name, rejection.details, rejection.advice), 'failed');
+    }
     checkPreparation();
     ensure(record(prepared) && typeof prepared.execute === 'function', 'TOOL_INPUT_INVALID');
     const args = freezeArguments(prepared.arguments);

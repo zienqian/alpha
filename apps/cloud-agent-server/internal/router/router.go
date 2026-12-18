@@ -326,7 +326,6 @@ func New(cfg *config.Config, log *slog.Logger, deps Dependencies, h Handlers) *g
 			api.POST("/settings/providers/discover", h.WebCompat.ProvidersDiscover)
 			api.POST("/settings/default-model", h.WebCompat.DefaultModelSet)
 			api.POST("/settings/onboarding/dismiss", h.WebCompat.OnboardingDismiss)
-			api.GET("/settings/magpie/status", h.WebCompat.MagpieStatus)
 			api.GET("/settings/memory", h.WebCompat.MemoryGet)
 			api.PATCH("/settings/memory", h.WebCompat.MemoryPatch)
 			api.GET("/settings/permissions", h.WebCompat.PermissionsGet)

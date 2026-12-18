@@ -1,13 +1,15 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { CalendarClock, Folder, Hash, Keyboard, Plus, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { BarChart3, CalendarClock, Folder, Hash, Keyboard, Play, Plus, Repeat, Search, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
-import type { TeamsStateView } from "@/features/teams/api";
+import { runTeamRoutine, type TeamsStateView } from "@/features/teams/api";
 import { TeamAvatar } from "@/features/teams/team-avatar";
 import { DeleteChannelDialog } from "@/features/teams/delete-channel-dialog";
+import { NewChannelDialog } from "@/features/teams/new-channel-dialog";
+import { isTeamRoomUnread, markTeamRoomRead, subscribeTeamUnread } from "@/features/teams/room-cache";
 import { cn } from "@/lib/utils";
 import { useSessionCompletions } from "./use-session-completions";
 import { sessionErrorMessage } from "@/features/sessions/api";
@@ -53,6 +55,8 @@ interface SessionSidebarProps {
   skillsActive?: boolean;
   onOpenSettings: () => void;
   settingsActive: boolean;
+  onOpenUsage?: () => void;
+  usageOpen?: boolean;
   onAddToCanvas?: (id: string) => void;
   teamsState?: TeamsStateView | null;
   activeChannelId?: string;
@@ -71,11 +75,14 @@ interface SessionSidebarProps {
   themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
   const [deleteChannel, setDeleteChannel] = useState<{ id: string; title: string }>();
+  const [newChannelOpen, setNewChannelOpen] = useState(false);
+  const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
+  const [, setUnreadTick] = useState(0);
   const searchOpen = controlledSearchOpen ?? uncontrolledSearchOpen;
   const setSearchOpen = (next: boolean | ((previous: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(searchOpen) : next;
@@ -106,6 +113,24 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   useEffect(() => {
     if (activeChannelId || activeEmployeeId) setSidebarTab("channels");
   }, [activeChannelId, activeEmployeeId]);
+
+  useEffect(() => subscribeTeamUnread(() => setUnreadTick(v => v + 1)), []);
+
+  async function handleQuickRunRoutine(routineId: string) {
+    if (runningRoutineId || !onOpenChannel) return;
+    setRunningRoutineId(routineId);
+    try {
+      const res = await runTeamRoutine(routineId);
+      if (res.room) {
+        onOpenChannel(res.room.id);
+        setOpenMobile(false);
+      }
+    } catch {
+      // Ignore transient failure; user can retry from sidebar or channel drawer.
+    } finally {
+      setRunningRoutineId(null);
+    }
+  }
 
   useEffect(() => {
     if (!activeFolderId) return;
@@ -215,6 +240,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:shortcuts.title")} aria-haspopup="dialog" aria-expanded={Boolean(shortcutsOpen)} onClick={onOpenShortcuts}><Keyboard aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("workspace:shortcuts.title")}</TooltipContent></Tooltip>}
+          {onOpenUsage && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:usage.title")} aria-haspopup="dialog" aria-expanded={Boolean(usageOpen)} data-active={Boolean(usageOpen)} onClick={onOpenUsage}><BarChart3 aria-hidden="true" /></Button>
+          </TooltipTrigger><TooltipContent side="right">{t("workspace:usage.title")}</TooltipContent></Tooltip>}
           <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("settings:title")} aria-current={settingsActive ? "page" : undefined} onClick={onOpenSettings}><Settings aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("settings:title")}</TooltipContent></Tooltip>
@@ -299,19 +327,35 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         <ScrollArea type="auto" className="sidebar-scroll-fade min-h-0 flex-1" viewportClassName="[&>div]:block!" scrollbarClassName="w-1.5 border-0">
         {sidebarTab === "channels" && onOpenChannel ? (
           <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <SidebarGroupLabel className="h-7 px-2.5 text-[0.75rem] font-medium text-(--sidebar-muted)">{t("workspace:teamsTabChannels")}</SidebarGroupLabel>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+                aria-label={t("workspace:teamsNewChannelAction")}
+                title={t("workspace:teamsNewChannelAction")}
+                onClick={() => setNewChannelOpen(true)}
+              >
+                <Plus aria-hidden="true" />
+              </Button>
+            </div>
             <SidebarGroupContent className="space-y-3">
               {teamsState && teamsState.channelGroups.length > 0 ? (
                 teamsState.channelGroups.map(group => (
                   <div key={group.projectId ?? group.name} className="space-y-0.5">
                     <div className="px-2.5 py-1 text-[11px] font-medium text-(--sidebar-muted)">{group.name}</div>
-                    {group.channels.map(ch => (
+                    {group.channels.map(ch => {
+                      const unread = isTeamRoomUnread(ch.id, ch.updatedAt, activeChannelId);
+                      return (
                       <div key={ch.id} className="group/channel relative flex items-center">
                         <button
                           type="button"
-                          onClick={() => { onOpenChannel(ch.id); setOpenMobile(false); }}
+                          onClick={() => { markTeamRoomRead(ch.id, ch.updatedAt); onOpenChannel(ch.id); setOpenMobile(false); }}
                           aria-current={activeChannelId === ch.id ? "page" : undefined}
                           className={cn(
                             "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground",
+                            unread && "font-medium text-sidebar-accent-foreground",
                             onDeleteChannel && "pe-8",
                           )}
                         >
@@ -319,8 +363,30 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                             <span className="text-(--sidebar-muted)">#</span>
                             <span className="truncate">{ch.title}</span>
                           </span>
-                          {ch.status === "running" ? (
-                            <LoaderCircle aria-hidden="true" className="size-3 shrink-0 text-(--sidebar-muted) motion-safe:animate-spin group-hover/channel:opacity-0" />
+                          {(ch.pendingApprovalCount ?? 0) > 0 ? (
+                            <span
+                              title={t("workspace:teamsSidebarPendingApproval")}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-warning-bg px-1.5 py-px font-mono text-[10px] font-medium text-status-warning group-hover/channel:opacity-0"
+                            >
+                              <span className="size-1.5 rounded-full bg-status-warning motion-safe:animate-pulse" aria-hidden="true" />
+                              <span>{ch.pendingApprovalCount}</span>
+                            </span>
+                          ) : (ch.activeActorCount ?? 0) > 0 || ch.status === "running" ? (
+                            <span
+                              title={ch.activeActorNames?.length ? ch.activeActorNames.join(" · ") : undefined}
+                              className="inline-flex shrink-0 items-center gap-1 text-(--sidebar-muted) group-hover/channel:opacity-0"
+                            >
+                              {(ch.activeActorCount ?? 0) > 1 && (
+                                <span className="font-mono text-[10px] tabular-nums">{ch.activeActorCount}</span>
+                              )}
+                              <LoaderCircle aria-hidden="true" className="size-3 shrink-0 motion-safe:animate-spin" />
+                            </span>
+                          ) : unread ? (
+                            <span
+                              title={t("workspace:teamsSidebarUnread")}
+                              aria-label={t("workspace:teamsSidebarUnread")}
+                              className="size-1.5 shrink-0 rounded-full bg-primary group-hover/channel:opacity-0"
+                            />
                           ) : ch.ghPrNumber ? (
                             <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-status-success group-hover/channel:opacity-0">
                               #{ch.ghPrNumber}
@@ -343,7 +409,8 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                           </button>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ))
               ) : (
@@ -358,21 +425,81 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                     <span>{t("workspace:teamsSectionLabel")}</span>
                     <span className="tabular-nums opacity-75">{teamsState.employees.length}</span>
                   </div>
-                  {teamsState.employees.map(emp => (
-                    <button
-                      key={emp.id}
-                      type="button"
-                      onClick={() => { onOpenEmployee(emp.id); setOpenMobile(false); }}
-                      aria-current={activeEmployeeId === emp.id ? "page" : undefined}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
-                    >
-                      <span className="flex min-w-0 flex-1 items-center gap-2">
-                        <TeamAvatar initial={emp.initial} tone={emp.avatarTone} size="xs" />
-                        <span className="truncate">{emp.name}</span>
-                      </span>
-                      <span className="shrink-0 text-[11px] text-(--sidebar-muted)">{emp.role}</span>
-                    </button>
-                  ))}
+                  {teamsState.employees.map(emp => {
+                    const isBusy = Boolean(teamsState.busyEmployeeIds?.includes(emp.id));
+                    return (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => { onOpenEmployee(emp.id); setOpenMobile(false); }}
+                        aria-current={activeEmployeeId === emp.id ? "page" : undefined}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
+                      >
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="relative shrink-0">
+                            <TeamAvatar initial={emp.initial} tone={emp.avatarTone} size="xs" />
+                            {isBusy && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-status-success ring-1 ring-sidebar motion-safe:animate-pulse"
+                              />
+                            )}
+                          </span>
+                          <span className="truncate">{emp.name}</span>
+                        </span>
+                        <span className={cn("shrink-0 text-[11px]", isBusy ? "font-medium text-status-success" : "text-(--sidebar-muted)")}>
+                          {isBusy ? t("workspace:teamsSidebarEmployeeBusy") : emp.role}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {teamsState?.routines && teamsState.routines.length > 0 && (
+                <div className="space-y-0.5 pt-1">
+                  <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-(--sidebar-muted)">
+                    <span className="inline-flex items-center gap-1">
+                      <Repeat className="size-3" aria-hidden="true" />
+                      <span>{t("workspace:teamsSidebarRoutines")}</span>
+                    </span>
+                    <span className="tabular-nums opacity-75">{teamsState.routines.length}</span>
+                  </div>
+                  {teamsState.routines.map(rt => {
+                    const isRunning = runningRoutineId === rt.id;
+                    const scheduleLabel = rt.schedule === "hourly"
+                      ? t("workspace:teamsRoutineHourly")
+                      : rt.schedule === "daily"
+                        ? t("workspace:teamsRoutineDaily")
+                        : rt.schedule === "weekly"
+                          ? t("workspace:teamsRoutineWeekly")
+                          : t("workspace:teamsRoutineManual");
+                    return (
+                      <div
+                        key={rt.id}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-[0.78rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover)"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium">{rt.name}</div>
+                          <div className="truncate text-[10.5px] text-(--sidebar-muted)">
+                            {scheduleLabel}{rt.schedule !== "manual" && !rt.enabled ? ` · ${t("workspace:teamsRoutinePaused")}` : ""}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(runningRoutineId)}
+                          onClick={() => void handleQuickRunRoutine(rt.id)}
+                          aria-label={`${t("workspace:teamsRoutineRunNow")} ${rt.name}`}
+                          title={t("workspace:teamsRoutineRunNow")}
+                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--sidebar-muted) transition-colors hover:bg-background hover:text-foreground disabled:opacity-40"
+                        >
+                          {isRunning
+                            ? <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+                            : <Play className="size-3 fill-current" aria-hidden="true" />}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </SidebarGroupContent>
@@ -453,14 +580,31 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       </SidebarContent>
       <SidebarFooter className="px-(--sidebar-inset) py-2">
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm"
-            className="sidebar-nav-link h-8.5 min-w-0 flex-1 justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
-            aria-current={settingsActive ? "page" : undefined} onClick={() => { onOpenSettings(); setOpenMobile(false); }}>
-            <Settings className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span className="truncate">{t("settings:title")}</span>
-          </Button>
+          <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm"
+              className={cn(
+                "shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground",
+                settingsActive && "bg-(--sidebar-hover) text-sidebar-accent-foreground",
+              )}
+              aria-label={t("settings:title")} aria-current={settingsActive ? "page" : undefined}
+              onClick={() => { onOpenSettings(); setOpenMobile(false); }}>
+              <Settings className="size-icon" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="top">{t("settings:title")}</TooltipContent></Tooltip>
+          {onOpenUsage && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm"
+              className={cn(
+                "shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground",
+                usageOpen && "bg-(--sidebar-hover) text-sidebar-accent-foreground",
+              )}
+              aria-label={t("workspace:usage.title")} aria-haspopup="dialog" aria-expanded={Boolean(usageOpen)}
+              onClick={() => { onOpenUsage(); setOpenMobile(false); }}>
+              <BarChart3 className="size-icon" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="top">{t("workspace:usage.title")}</TooltipContent></Tooltip>}
           {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm"
-              className="shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+              className="ms-auto shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
               aria-label={t("workspace:shortcuts.title")} aria-haspopup="dialog" aria-expanded={Boolean(shortcutsOpen)}
               onClick={() => { onOpenShortcuts(); setOpenMobile(false); }}>
               <Keyboard className="size-icon" aria-hidden="true" />
@@ -472,6 +616,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     </Sidebar>
     {deleteChannel && onDeleteChannel && <DeleteChannelDialog title={deleteChannel.title}
       onDelete={() => onDeleteChannel(deleteChannel.id)} onClose={() => setDeleteChannel(undefined)} />}
+    {newChannelOpen && onOpenChannel && <NewChannelDialog
+      projects={folders.map(f => ({ id: f.id, name: f.name }))}
+      employees={teamsState?.employees ?? []}
+      onCreated={room => {
+        setNewChannelOpen(false);
+        onOpenChannel(room.id);
+        setOpenMobile(false);
+      }}
+      onClose={() => setNewChannelOpen(false)}
+    />}
     <SessionSearch open={searchOpen} onOpenChange={setSearchOpen} folders={folders}
       onNewSession={() => startSession()} onOpenFolder={openProjectDialog}
       onNewWorktreeSession={onNewWorktreeSession && activeFolderId ? () => {

@@ -15,6 +15,7 @@ import type {
   McpToolDefinition,
   McpToolImage,
 } from './contracts';
+import { encode } from '../internal';
 import { formatMcpQualifiedToolName } from './config';
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
@@ -633,14 +634,15 @@ function createMcpAdkTool<C>(
       return Object.freeze({
         arguments: args,
         async execute(ctx: ToolContext<CodingContext<C>>): Promise<string> {
+          const budget = ctx.app?.state?.budget ?? MAX_TOOL_OUTPUT_BYTES;
           try {
             const callResult = await handle.callTool(def.name, args, ctx.signal);
             if (callResult.isError) {
-              return JSON.stringify({
+              return encode({
                 ok: false,
                 code: 'MCP_TOOL_ERROR',
                 detail: { server: def.serverName, tool: def.name, output: callResult.content },
-              });
+              }, budget, 'compact');
             }
             const storedImages: Array<{
               kind: 'alpha.tool-image';
@@ -671,7 +673,7 @@ function createMcpAdkTool<C>(
                 }
               }
             }
-            return JSON.stringify({
+            return encode({
               ok: true,
               data: {
                 server: def.serverName,
@@ -679,9 +681,9 @@ function createMcpAdkTool<C>(
                 output: callResult.content,
                 ...(storedImages.length > 0 ? { images: storedImages } : {}),
               },
-            });
+            }, budget, 'compact');
           } catch (error) {
-            return JSON.stringify({
+            return encode({
               ok: false,
               code: 'MCP_CALL_FAILED',
               detail: {
@@ -689,7 +691,7 @@ function createMcpAdkTool<C>(
                 tool: def.name,
                 message: error instanceof Error ? error.message : 'MCP tool invocation failed.',
               },
-            });
+            }, budget, 'compact');
           }
         },
       });

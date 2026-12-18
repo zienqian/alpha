@@ -216,28 +216,6 @@ export function mockSessionApi() {
     if (override) return override(init);
     const parsedUrl = new URL(path, "http://localhost");
     const pathname = parsedUrl.pathname;
-    if (pathname === "/api/settings/magpie/status") {
-      return Response.json({
-        state: "not_installed",
-        managedByApp: false,
-        alreadyConnected: providerCatalog.providers.some(item => item.id === "magpie"),
-        installCommand: "curl -fsSL https://usemagpie.ai/install.sh | sh",
-      });
-    }
-    if (pathname === "/api/settings/magpie/overview") {
-      return Response.json({
-        status: {
-          state: "running",
-          baseURL: "http://127.0.0.1:3425/v1",
-          managedByApp: false,
-          alreadyConnected: providerCatalog.providers.some(item => item.id === "magpie"),
-          installCommand: "curl -fsSL https://usemagpie.ai/install.sh | sh",
-        },
-        providers: [],
-        models: [],
-        fetchedAt: new Date().toISOString(),
-      });
-    }
     if (pathname === "/api/settings/onboarding/dismiss" && init.method === "POST") {
       providerCatalog = {
         ...providerCatalog,

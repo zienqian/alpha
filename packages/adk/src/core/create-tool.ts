@@ -1,6 +1,22 @@
 import type { Awaitable, Effect, Infer, InputSchema, Tool, ToolContext } from './contracts';
-import { ensure, error } from './internal/errors';
+import { Failure, ensure, error } from './internal/errors';
 import { copyObject, record, text } from './internal/json';
+
+/** Schema issues become field names only, so no argument value can leak. */
+function describeIssues(issues: unknown): readonly string[] {
+  if (!Array.isArray(issues)) return Object.freeze([]);
+  const fields: string[] = [];
+  for (const issue of issues.slice(0, 8)) {
+    const path = record(issue) ? issue.path : undefined;
+    if (!Array.isArray(path) || !path.length) continue;
+    const name = path.map(step => typeof step === 'object' && step !== null
+      ? (step as { key?: unknown }).key : step)
+      .filter(step => typeof step === 'string' || typeof step === 'number').map(String).join('.');
+    const detail = `invalid field "${name}"`;
+    if (name && !fields.includes(detail)) fields.push(detail);
+  }
+  return Object.freeze(fields);
+}
 
 export function createTool<S extends InputSchema, C = unknown>(spec: {
   name: string;
@@ -26,13 +42,18 @@ export function createTool<S extends InputSchema, C = unknown>(spec: {
         if (signal.aborted) throw error('TOOL_INPUT_INVALID');
         try {
           const validated = await validate(copyObject(raw, 'TOOL_INPUT_INVALID'));
-          ensure(record(validated) && validated.issues === undefined && Object.hasOwn(validated, 'value'), 'TOOL_INPUT_INVALID');
+          // A schema-reported issue is the model's mistake and stays correctable:
+          // details mark it as such for the tool gateway.
+          if (record(validated) && validated.issues !== undefined) {
+            throw error('TOOL_INPUT_INVALID', describeIssues(validated.issues));
+          }
+          ensure(record(validated) && Object.hasOwn(validated, 'value'), 'TOOL_INPUT_INVALID');
           const args = copyObject(validated.value, 'TOOL_INPUT_INVALID');
           return Object.freeze({
             arguments: args,
             execute: (ctx: ToolContext<C>) => execute(args as Infer<S>, ctx),
           });
-        } catch { throw error('TOOL_INPUT_INVALID'); }
+        } catch (cause) { throw cause instanceof Failure ? cause : error('TOOL_INPUT_INVALID'); }
       },
     } satisfies Tool<C>);
   } catch { throw error('TOOL_SCHEMA_INVALID'); }

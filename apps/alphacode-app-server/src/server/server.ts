@@ -52,10 +52,11 @@ import { createSqliteContextStore } from "@alpha/adk-context/sqlite";
 import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
 import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
+import { createUsageRoutes } from "./usage";
+import { createUsageService } from "../usage/service";
 import { createMemoryRoutes } from "./memory";
 import { createGovernanceRoutes } from "./governance";
 import { createProviderRoutes } from "./providers";
-import { createMagpieRoutes, createMagpieService, type MagpieService } from "./magpie";
 import { BrowserStreamManager, parseBrowserAction, parseBrowserInput } from "./browser-stream";
 import { createPersonalRoutes } from "./personal";
 import { createPersonalService } from "../personal/router";
@@ -114,8 +115,6 @@ export interface ServerOptions {
   personalConnectorFetch?: typeof fetch;
   /** Optional gh CLI bridge override for Agent Teams offline testing. */
   teamsGhBridge?: GhBridge;
-  /** Optional Magpie service override for offline testing. */
-  magpieService?: MagpieService;
   /** Optional Voice service override for offline testing. */
   voiceService?: VoiceService;
   /** Proactively pre-warm installed local ASR/TTS models in the background on daemon startup. */
@@ -130,6 +129,15 @@ export async function startServer(options: ServerOptions) {
   const searchIndex = createSessionSearchIndex(registry.store);
   const traces = options.traces ?? createTraceService({ store: await createSqliteTraceStore({ filename: join(options.directory, 'traces.db') }).catch(() => createMemoryTraceStore()) });
   const trace = createRuntimeTrace(traces);
+  const usageService = createUsageService({
+    usageDatabasePath: join(options.directory, "usage.db"),
+    databasePath: options.databasePath,
+    tracesPath: join(options.directory, "traces.db"),
+    configDirectory: options.configDirectory,
+    configs: registry.configs,
+  });
+  try { usageService.backfill(); } catch { /* Best-effort historical usage backfill. */ }
+  const usageRoutes = createUsageRoutes(usageService);
   const receipts = join(options.directory, "requests");
   await mkdir(receipts, { recursive: true, mode: 0o700 });
   const creations = createSessionCreationStore(join(options.directory, "session-creations.db"));
@@ -164,6 +172,7 @@ export async function startServer(options: ServerOptions) {
     instanceId,
     databasePath: options.databasePath,
     configDirectory: options.configDirectory,
+    usage: usageService,
   });
   const uploads = createUploadStore(join(options.directory, "uploads"));
   const browserStreams = options.browserStreams ?? new BrowserStreamManager();
@@ -188,6 +197,7 @@ export async function startServer(options: ServerOptions) {
     registry,
     memoryService,
     trace,
+    usage: usageService,
     providerOverride: options.personalProvider,
     connectorFetch: options.personalConnectorFetch,
     teamsService: () => teamsServiceRef.current,
@@ -204,6 +214,7 @@ export async function startServer(options: ServerOptions) {
   };
   const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {
     restore, trace: config.traceEnabled === false ? undefined : trace,
+    usage: usageService,
     memory: { service: memoryService },
     uploads,
     browser: browserStreams,
@@ -215,6 +226,7 @@ export async function startServer(options: ServerOptions) {
     },
     provider: { getEnv: name => name === config.apiKeyEnv && credential !== undefined ? credential : process.env[name] },
   }));
+  const openTeamRoomClosers = new Set<() => void>();
   const teamsService = createTeamsService({
     instanceId,
     databasePath: options.databasePath,
@@ -223,6 +235,7 @@ export async function startServer(options: ServerOptions) {
     registry,
     memoryService,
     trace,
+    usage: usageService,
     providerOverride: options.personalProvider,
     ghBridge: options.teamsGhBridge,
     onChannelNotice: notice => {
@@ -231,12 +244,31 @@ export async function startServer(options: ServerOptions) {
         `团队频道「${notice.room.title}」(roomId=${notice.room.id}, kind=${notice.kind}${notice.room.ghPrNumber ? `, pr=#${notice.room.ghPrNumber}` : ""})`,
       );
     },
-    onChanged: () => changed("teams"),
+    onChanged: scope => {
+      if (scope?.activityOnly) {
+        lastActivity = Date.now();
+        return;
+      }
+      if (scope?.roomId) {
+        if (scope.stateChanged !== false) changed("teams:state");
+        return;
+      }
+      changed("teams:state");
+    },
   });
   teamsServiceRef.current = teamsService;
   const teamRoutes = createTeamRoutes({
     service: teamsService,
-    stream: (read, signal) => stream(read, signal, undefined, "teams"),
+    onActivity: () => { lastActivity = Date.now(); },
+    registerRoomStream: close => {
+      openTeamRoomClosers.add(close);
+      lastActivity = Date.now();
+      return () => {
+        openTeamRoomClosers.delete(close);
+        lastActivity = Date.now();
+      };
+    },
+    stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "teams:state"),
   });
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
@@ -249,20 +281,6 @@ export async function startServer(options: ServerOptions) {
       await registry.clearDeletedProvider(...args);
       personalService.invalidateModel();
     },
-  });
-  const ownsMagpieService = !options.magpieService;
-  const magpieService = options.magpieService ?? createMagpieService({
-    configDirectory: options.configDirectory,
-    onChanged: changed,
-    onDefaultModelChanged: async (...args) => {
-      await registry.updateDefaultModel(...args);
-      personalService.invalidateModel();
-    },
-  });
-  const magpieRoutes = createMagpieRoutes({
-    service: magpieService,
-    configDirectory: options.configDirectory,
-    onChanged: changed,
   });
   const personalRoutes = createPersonalRoutes({
     service: personalService,
@@ -738,6 +756,7 @@ export async function startServer(options: ServerOptions) {
         if (path.endsWith('/traces/events')) server.timeout(request, 0);
         return await traceRoutes(request, url) ?? fail(404, 'NOT_FOUND');
       }
+      if (path === "/api/usage") return await usageRoutes(request, url) ?? fail(404, "NOT_FOUND");
       if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
       if (path === "/api/settings/memory") return memoryRoutes(request, url);
       if (
@@ -750,11 +769,13 @@ export async function startServer(options: ServerOptions) {
       ) {
         return governanceRoutes(request, url);
       }
-      if (path === "/api/settings/default-model" || path === "/api/settings/providers" || path.startsWith("/api/settings/providers/")) {
+      if (
+        path === "/api/settings/default-model"
+        || path === "/api/settings/onboarding/dismiss"
+        || path === "/api/settings/providers"
+        || path.startsWith("/api/settings/providers/")
+      ) {
         return providerRoutes(request, url);
-      }
-      if (path.startsWith("/api/settings/magpie/") || path === "/api/settings/onboarding/dismiss") {
-        return magpieRoutes(request, url);
       }
       if (path.startsWith("/api/personal/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
@@ -1798,7 +1819,7 @@ export async function startServer(options: ServerOptions) {
     return !entry.admission && !entry.queue.length && !entry.requestId && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
   const idle = setInterval(() => {
-    if (!closed && !stopping && !updating && !streams.size && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
+    if (!closed && !stopping && !updating && !streams.size && !openTeamRoomClosers.size && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
       void close().then(() => options.onIdle?.()).catch(() => { console.error("SERVER_IDLE_CLOSE_FAILED"); });
     }
   }, Math.min(idleMs, 1000));
@@ -1821,15 +1842,17 @@ export async function startServer(options: ServerOptions) {
       await personalService.close();
       if (ownsVoiceService) await voiceService.close();
       await memoryService.close();
-      if (ownsMagpieService) await magpieService.close();
       if (ownsBrowserStreams) browserStreams.closeAll();
       for (const entry of entries.values()) entry.unsubscribe();
       detachTrace();
       if (!options.traces) await traces.close();
       searchIndex.clear();
       await registry.close();
+      usageService.close();
       creations.close();
       clearInterval(idle);
+      for (const closeRoomStream of [...openTeamRoomClosers]) closeRoomStream();
+      openTeamRoomClosers.clear();
       streams.close();
       await server.stop(true);
       closed = true;

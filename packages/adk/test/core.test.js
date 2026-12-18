@@ -78,20 +78,115 @@ test('deny short-circuits authorization and returns fixed text without consuming
   await agent.close();
 });
 
-describe('unknown tools and invalid inputs fail without effects, and finalize the whole batch', () => {
-  for (const first of [call('c1', 'missing'), call('c1', 'lookup', { id: 12 })]) {
-    test(first.name + JSON.stringify(first.arguments), async () => {
-      let executions = 0;
-      const agent = await createAgent({ ...options(fakeModel(request(first, call('c2')))), tools: [tool(() => { executions++; return ''; })] });
-      const result = await agent.prompt('go');
-      assert.equal(result.status, 'failed');
-      assert.equal(result.error.code, first.name === 'missing' ? 'TOOL_NOT_FOUND' : 'TOOL_INPUT_INVALID');
-      assert.equal(executions, 0);
-      assert.deepEqual(agent.state.messages.filter(m => m.role === 'toolResult').map(m => m.execution), ['not_executed', 'not_executed']);
-      assert.equal(agent.state.historyStatus, 'ready');
-      await agent.close();
-    });
-  }
+test('an unknown tool name returns a corrective result and only fails after repeated misses', async () => {
+  let executions = 0;
+  const recoveringModel = fakeModel(
+    request(call('c1', 'missing')),
+    request(call('c2', 'lookup', { id: 'A' })),
+    answer(),
+  );
+  const recovering = await createAgent({ ...options(recoveringModel), tools: [tool(() => { executions++; return 'A'; })] });
+  const ok = await recovering.prompt('go');
+  assert.equal(ok.status, 'completed');
+  assert.equal(executions, 1);
+  const results = recovering.state.messages.filter(m => m.role === 'toolResult');
+  assert.equal(results[0].execution, 'failed');
+  assert.match(results[0].content, /Tool "missing" is not registered/);
+  assert.match(results[0].content, /Available tools: lookup/);
+  await recovering.close();
+
+  const failingSteps = ['c1', 'c2', 'c3', 'c4'].map(id => request(call(id, 'missing')));
+  const failing = await createAgent({ ...options(fakeModel(...failingSteps)), tools: [tool(() => { executions++; return ''; })] });
+  const result = await failing.prompt('go');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.code, 'TOOL_NOT_FOUND');
+  assert.deepEqual(result.error.details, ['unknown tool "missing"']);
+  assert.equal(executions, 1);
+  assert.deepEqual(failing.state.messages.filter(m => m.role === 'toolResult').map(m => m.execution),
+    ['failed', 'failed', 'failed', 'not_executed']);
+  assert.equal(failing.state.historyStatus, 'ready');
+  await failing.close();
+});
+
+test('rejected tool input returns a corrective result the model can fix before anything executes', async () => {
+  let executions = 0;
+  const model = fakeModel(
+    request(call('c1', 'lookup', { identity: 'A' })),
+    request(call('c2', 'lookup', { id: 'A' })),
+    answer(),
+  );
+  const agent = await createAgent({ ...options(model), tools: [tool(() => { executions++; return 'A'; })] });
+  const result = await agent.prompt('go');
+  assert.equal(result.status, 'completed');
+  assert.equal(executions, 1);
+  const results = agent.state.messages.filter(m => m.role === 'toolResult');
+  assert.equal(results.length, 2);
+  assert.equal(results[0].execution, 'failed');
+  assert.match(results[0].content, /unknown argument "identity"/);
+  assert.match(results[0].content, /missing required argument "id"/);
+  assert.match(results[0].content, /Allowed arguments: id/);
+  assert.equal(results[1].execution, 'succeeded');
+  assert.ok(model.inputs[1].messages.at(-1).content.includes('unknown argument "identity"'));
+  assert.equal(agent.state.historyStatus, 'ready');
+  await agent.close();
+});
+
+test('repeated rejected input fails the run after the correction budget and reports the fields', async () => {
+  let executions = 0;
+  const steps = ['c1', 'c2', 'c3', 'c4'].map(id => request(call(id, 'lookup', { identity: 'A' })));
+  const agent = await createAgent({ ...options(fakeModel(...steps)), tools: [tool(() => { executions++; return ''; })] });
+  const result = await agent.prompt('go');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.code, 'TOOL_INPUT_INVALID');
+  assert.ok(result.error.details.some(detail => detail.includes('unknown argument "identity"')));
+  assert.equal(executions, 0);
+  assert.deepEqual(agent.state.messages.filter(m => m.role === 'toolResult').map(m => m.execution),
+    ['failed', 'failed', 'failed', 'not_executed']);
+  assert.equal(agent.state.historyStatus, 'ready');
+  await agent.close();
+});
+
+test('parallel invalid tool calls in one turn share one retry budget and include static schema constraints', async () => {
+  let executions = 0;
+  const ranged = createTool({
+    name: 'search',
+    effect: 'read',
+    description: 'ranged search',
+    input: z.strictObject({ query: z.string().min(1), contextLines: z.number().int().min(0).max(10).optional() }),
+    execute: () => { executions++; return 'ok'; },
+  });
+  const model = fakeModel(
+    request(
+      call('c1', 'search', { query: 'a', contextLines: 12 }),
+      call('c2', 'search', { query: 'b', contextLines: 15 }),
+      call('c3', 'search', { query: 'c', contextLines: 20 }),
+      call('c4', 'search', { query: 'd', contextLines: 99 }),
+    ),
+    request(call('c5', 'search', { query: 'a', contextLines: 5 })),
+    answer(),
+  );
+  const agent = await createAgent({ ...options(model), tools: [ranged] });
+  const result = await agent.prompt('go');
+  assert.equal(result.status, 'completed');
+  assert.equal(executions, 1);
+  const results = agent.state.messages.filter(m => m.role === 'toolResult');
+  assert.equal(results.length, 5);
+  assert.deepEqual(results.slice(0, 4).map(r => r.execution), ['failed', 'failed', 'failed', 'failed']);
+  assert.match(results[0].content, /invalid field "contextLines" \(expected integer, 0\.\.10\)/);
+  assert.ok(!results[0].content.includes('12'));
+  assert.equal(results[4].execution, 'succeeded');
+  await agent.close();
+});
+
+test('MODEL_FAILED preserves safe provider status/code diagnostics without leaking raw error text', async () => {
+  const err = Object.assign(new Error('secret upstream body'), { code: 'REQUEST_FAILED', status: 400, requestId: 'req_123' });
+  const agent = await createAgent(options(fakeModel(() => { throw err; })));
+  const result = await agent.prompt('go');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.code, 'MODEL_FAILED');
+  assert.deepEqual(result.error.details, ['REQUEST_FAILED', 'HTTP 400', 'requestId=req_123']);
+  assert.ok(!JSON.stringify(result).includes('secret'));
+  await agent.close();
 });
 
 describe('failed read/write tools preserve distinct execution facts; confirmed history can unblock', () => {

@@ -10,6 +10,16 @@ Use the built-in `alphacode team` command to coordinate across Agent Teams. Run 
 
 ## Channel & DM Employee Collaboration
 
+Prefer the first-class native tools directly when available:
+- `team_blackboard_update` — update shared channel summary, tasks, decisions, and key files
+- `team_handoff` — formally hand off next steps to 1 or more colleagues (supports parallel fan-out)
+- `team_ask_colleague` — ask a peer a focused question (recorded as a folded side-chat)
+- `team_invite_colleague` — invite a specialist from the roster into the current channel
+- `team_publish_artifact` — publish a structured Markdown spec/report to the right Artifacts drawer
+- `team_request_approval` — display an inline Approval Card in the channel for high-risk or irreversible actions
+- `team_propose_channel` (in non-HR DMs) — launch a new project channel directly
+
+CLI fallback (`alphacode team ...`):
 - **Ask a colleague privately** (in a team channel; up to 2 side-chats per turn, keeps main channel uncluttered):
   ```bash
   alphacode team ask <employeeId> "<specific question>"

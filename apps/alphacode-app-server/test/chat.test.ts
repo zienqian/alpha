@@ -255,3 +255,19 @@ test("a failed SQLite save blocks sending; shutdown retries only persistence", a
     await app.dispose();
   }
 });
+
+test("a rejected tool argument is fed back to the model instead of ending the turn", async () => {
+  const app = await fixture((_body, index) => index === 1
+    ? toolResponse("search", { pattern: "Settings", glob: "**/*.ts" })
+    : index === 2 ? toolResponse("search", { query: "Settings", glob: "**/*.ts" }) : textResponse("recovered"));
+  try {
+    await app.chat.setPermissionMode("full");
+    await app.chat.send("找出设置页");
+    expect(app.chat.state.lastRunStatus).toBe("completed");
+    expect(app.chat.state.error).toBeUndefined();
+    expect(app.chat.state.notice).toBeUndefined();
+    const state = JSON.stringify(app.chat.state.messages);
+    expect(state).toContain("unknown argument");
+    expect(state).toContain("pattern");    expect(app.requests[1] && JSON.stringify(app.requests[1])).toContain("unknown argument");
+  } finally { await app.dispose(); }
+});

@@ -34,6 +34,7 @@ const ChannelPage = lazy(() => import("@/features/teams/channel-page").then(modu
 const EmployeeDmPage = lazy(() => import("@/features/teams/employee-dm-page").then(module => ({ default: module.EmployeeDmPage })));
 const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
+const UsageDialog = lazy(() => import("@/features/usage/usage-dialog").then(module => ({ default: module.UsageDialog })));
 
 function SkillsPage() {
   const workspace = useOutletContext<SessionWorkspace>();
@@ -122,6 +123,7 @@ function WorkspaceLayout() {
   const [schedulesSubscribed, setSchedulesSubscribed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const providerCatalogQuery = useQuery({
     queryKey: providerCatalogQueryKey,
@@ -321,6 +323,8 @@ function WorkspaceLayout() {
       onOpenEmployee={employeeId => void navigate(`/teams/employees/${encodeURIComponent(employeeId)}`)}
       onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
       onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
+      onOpenUsage={() => { setSearchOpen(false); setShortcutsOpen(false); setUsageOpen(true); }}
+      usageOpen={usageOpen}
       searchOpen={searchOpen}
       onSearchOpenChange={open => { if (open) setShortcutsOpen(false); setSearchOpen(open); }}
       shortcutsOpen={shortcutsOpen}
@@ -334,6 +338,14 @@ function WorkspaceLayout() {
       onRefresh={() => { void workspace.index.refetch(); void workspace.projects.refetch(); }} />
     <CreateProjectDialog open={workspace.projectDialogOpen} onOpenChange={workspace.setProjectDialogOpen} onCreate={workspace.addProject} />
     <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+    {usageOpen && (
+      <Suspense fallback={null}>
+        <UsageDialog
+          open={usageOpen}
+          onOpenChange={setUsageOpen}
+        />
+      </Suspense>
+    )}
     <SessionExportDialog
       sessionId={workspace.exportSessionId}
       sessionTitle={folders.flatMap(folder => folder.sessions).find(session => session.id === workspace.exportSessionId)?.title}

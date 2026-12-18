@@ -74,69 +74,6 @@ export interface ProviderCatalog {
   readonly needsOnboarding?: boolean;
 }
 
-export type MagpieState = "running" | "installed_stopped" | "not_installed";
-export type MagpieSource = "user" | "managed" | "http_only";
-export type MagpieInstallPhase = "idle" | "fetching_release" | "downloading" | "verifying" | "installing" | "done" | "failed" | "cancelled";
-
-export interface MagpieStatus {
-  readonly state: MagpieState;
-  readonly binaryPath?: string;
-  readonly source?: MagpieSource;
-  readonly version?: string;
-  readonly baseURL?: string;
-  readonly managedByApp: boolean;
-  readonly alreadyConnected: boolean;
-  readonly installCommand: string;
-}
-
-export interface MagpieInstallJob {
-  readonly phase: MagpieInstallPhase;
-  readonly version?: string;
-  readonly downloadedBytes: number;
-  readonly totalBytes?: number;
-  readonly binaryPath?: string;
-  readonly errorCode?: string;
-  readonly errorDetail?: string;
-  readonly installCommand: string;
-}
-
-export interface MagpieQuotaWindow {
-  readonly label?: string;
-  readonly used?: number;
-  readonly limit?: number;
-  readonly remaining?: number;
-  readonly remainingPercent?: number;
-  readonly unit?: string;
-  readonly resetsAt?: string;
-  readonly runsOutAt?: string;
-}
-
-export interface MagpieQuotaProvider {
-  readonly provider: string;
-  readonly name: string;
-  readonly kind?: string;
-  readonly account?: string;
-  readonly status: "ok" | "limited" | "error";
-  readonly error?: string;
-  readonly readAt?: string;
-  readonly windows: readonly MagpieQuotaWindow[];
-}
-
-export interface MagpieOverview {
-  readonly status: MagpieStatus;
-  readonly providers: readonly MagpieQuotaProvider[];
-  readonly models: readonly string[];
-  readonly fetchedAt: string;
-  readonly quotaError?: string;
-}
-
-export interface MagpieConnectInput {
-  readonly baseURL?: string;
-  readonly adapter?: ProviderAdapterKind;
-  readonly models?: readonly ProviderModelSummary[];
-  readonly defaultModelId?: string;
-}
-
 export interface SaveCustomProviderInput {
   readonly id: string;
   readonly name?: string;
@@ -487,13 +424,6 @@ export interface SessionManager {
   removeProviderModel?(providerId: string, modelId: string): Promise<ProviderCatalog>;
   setDefaultModel?(modelId: string, providerId?: string): Promise<ProviderCatalog>;
   discoverProviderModels?(input: DiscoverModelsInput): Promise<readonly string[]>;
-  getMagpieStatus?(): Promise<MagpieStatus>;
-  startMagpieInstall?(): Promise<MagpieInstallJob>;
-  getMagpieInstallStatus?(): Promise<MagpieInstallJob>;
-  cancelMagpieInstall?(): Promise<MagpieInstallJob>;
-  startMagpieGateway?(): Promise<MagpieStatus>;
-  getMagpieOverview?(): Promise<MagpieOverview>;
-  connectMagpie?(input?: MagpieConnectInput): Promise<ProviderCatalog>;
   dismissOnboarding?(): Promise<ProviderCatalog>;
 }
 
@@ -542,7 +472,7 @@ export interface ChatRuntime {
   setModelId?(modelId: string, providerId?: string): Promise<void>;
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
-  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
+  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; errorDetail?: string; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
   cancel(): void;
   /** Drain execution and persist before resolving; a failed close may be retried. */
   close(): Promise<void>;

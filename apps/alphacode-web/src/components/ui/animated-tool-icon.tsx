@@ -103,7 +103,7 @@ function IconSvg({
   );
 }
 
-/** Semantic Lucide-geometry tool icons with CSS sub-path micro-animations while active or hovered. */
+/** Semantic Lucide-geometry tool icons with CSS sub-path micro-animations while active. */
 export function AnimatedToolIcon({
   kind,
   active = false,

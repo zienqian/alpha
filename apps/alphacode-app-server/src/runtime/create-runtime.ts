@@ -1,7 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import type { Agent, Plugin } from "@alpha/adk/core";
+import type { Agent, Plugin, Tool } from "@alpha/adk/core";
 import { createMemoryPlugin, type MemoryPluginHandle, type MemoryScope, type MemoryWriteMode } from "@alpha/adk-memory";
 import { createTracePlugin } from "@alpha/adk-trace";
 import { createContextManager, createContextReader } from "@alpha/adk-context";
@@ -54,6 +54,7 @@ import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } 
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
+import type { UsageRecorder, UsageSource } from "../usage/contracts";
 
 export type { RuntimeScheduleOptions } from "../schedule-cli";
 
@@ -115,6 +116,7 @@ export interface RuntimeTeamOptions {
   readonly extraInstructions?: string;
   readonly policyGuard?: (action: CodingAction) => CodingDecision | undefined;
   readonly commandInterceptor?: CommandInterceptor;
+  readonly extraTools?: readonly Tool<CodingContext<undefined>>[];
   readonly extraPlugins?: readonly Plugin<CodingContext<undefined>>[];
 }
 
@@ -138,6 +140,8 @@ export async function createRuntime(config: AppConfig, options: {
   provider?: CreateProviderOptions;
   draftSessionId?: string;
   trace?: RuntimeTrace;
+  usage?: UsageRecorder;
+  usageSource?: UsageSource;
   memory?: RuntimeMemoryOptions;
   uploads?: UploadStore;
   team?: RuntimeTeamOptions;
@@ -170,6 +174,7 @@ export async function createRuntime(config: AppConfig, options: {
     apiKey: Credential,
     maxOutputTokens?: number,
   ): LanguageModel => {
+    const defaultHeaders = { "User-Agent": "AlphaCode" } as const;
     if (adapter === "anthropic-messages") {
       if ("none" in apiKey) throw settingsError("CREDENTIAL_REQUIRED");
       return createProvider({
@@ -179,6 +184,7 @@ export async function createRuntime(config: AppConfig, options: {
             options: {
               baseURL,
               apiKey,
+              headers: defaultHeaders,
               maxOutputTokens: maxOutputTokens ?? config.maxOutputTokens ?? 8192,
               streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
             },
@@ -195,6 +201,7 @@ export async function createRuntime(config: AppConfig, options: {
             options: {
               baseURL,
               apiKey,
+              headers: defaultHeaders,
               promptCacheKey: sessionPromptCacheKey,
               streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
             },
@@ -210,6 +217,7 @@ export async function createRuntime(config: AppConfig, options: {
           options: {
             baseURL,
             apiKey,
+            headers: defaultHeaders,
             ...(isOfficialOpenAiBaseUrl(baseURL) ? { promptCacheKey: sessionPromptCacheKey } : {}),
             streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
           },
@@ -311,17 +319,52 @@ export async function createRuntime(config: AppConfig, options: {
     const readContext = createContextReader({ scope: { namespace, sessionId }, artifacts,
       messages: () => agent?.state.messages ?? [],
     });
-    const saved = config.sessionId ? await store.read({ namespace, id: config.sessionId }) : undefined;
+    let saved = config.sessionId ? await store.read({ namespace, id: config.sessionId }) : undefined;
     if (config.sessionId && !saved) throw settingsError("SESSION_NOT_FOUND");
+    // Self-heal an orphaned pending turn or blocked outcome_unknown history left behind by a prior crash/kill.
+    if (saved) {
+      const hasBlockedTurn = saved.data.turns.some(turn => turn.historyStatus === "blocked");
+      if (saved.data.pending || hasBlockedTurn) {
+        const healedTurns = hasBlockedTurn
+          ? saved.data.turns.map(turn => turn.historyStatus !== "blocked" ? turn : {
+              ...turn,
+              historyStatus: "ready" as const,
+              messages: turn.messages.map(message => message.role === "toolResult" && message.execution === "outcome_unknown"
+                ? { ...message, execution: "failed" as const, content: "[Previous tool outcome could not be confirmed after interruption; verify workspace state before retrying.]" }
+                : message),
+            })
+          : saved.data.turns;
+        const cas = await store.compareAndSet(
+          { namespace, id: saved.data.id },
+          saved.revision,
+          { ...saved.data, pending: null, turns: healedTurns, updatedAt: new Date().toISOString() },
+        ).catch(() => ({ applied: false as const }));
+        if (cas.applied) {
+          saved = await store.read({ namespace, id: saved.data.id });
+        }
+      }
+    }
     sessionWorktree = config.worktree ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
     if (saved) settings = readSessionSettings(saved.data);
+    const resolveContextWindow = async (modelId: string, providerId?: string): Promise<number | undefined> => {
+      if (providerId) {
+        const defaults = await readGlobalDefaults(configDir).catch(() => undefined);
+        const providerModel = defaults?.providers?.[providerId]?.models.find(item => item.id === modelId);
+        if (providerModel?.contextWindow) return providerModel.contextWindow;
+      }
+      if (modelId === config.modelId && config.contextWindow !== undefined) return config.contextWindow;
+      return undefined;
+    };
+    const initialContextWindow = await resolveContextWindow(settings.modelId, settings.providerId);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
-      modelContext(settings.modelId, settings.modelId === config.modelId ? config.contextWindow : undefined));
+      modelContext(settings.modelId, initialContextWindow));
     sessionPlan = restoreSessionPlan(saved?.data.metadata.alphacodePlan)
       ?? (saved ? extractPlanFromTurns(saved.data.turns) : undefined);
     try { contextStore = createSqliteContextStore(`${config.databasePath}.context.db`); } catch { /* Derived checkpoints may remain in memory. */ }
+    const effectiveMaxOutputTokens = config.maxOutputTokens
+      ?? (contextUsage.contextWindow && contextUsage.contextWindow >= 128_000 ? 16_384 : undefined);
     contextManager = createContextManager({ namespace, sessionId, contextWindow: contextUsage.contextWindow,
-      maxOutputTokens: config.maxOutputTokens, auto: config.autoCompact, store: contextStore,
+      maxOutputTokens: effectiveMaxOutputTokens, auto: config.autoCompact, store: contextStore,
       toolInputReferences: fileInputReferences(artifacts, { namespace, sessionId }),
       onBeforeCompact(event) {
         if (options.memory?.service && memoryHandle && memoryWriteMode === "direct" && memoryPrimaryScope && activeModel) {
@@ -564,6 +607,10 @@ export async function createRuntime(config: AppConfig, options: {
           return undefined;
         }
         : undefined;
+      const mergedExtraTools = [
+        ...(mcpSession ? mcpSession.tools : []),
+        ...(options.team?.extraTools ?? []),
+      ];
       agent = await createCodingAgent({
         // The first model call happens after the Session plugin has persisted
         // admission. Title generation must not run for rejected/local prompts.
@@ -573,7 +620,7 @@ export async function createRuntime(config: AppConfig, options: {
           onStreamStart: () => startTitle(model),
         }), cwd,
         skills: loadedSkills.skills,
-        ...(mcpSession && mcpSession.tools.length > 0 ? { extraTools: mcpSession.tools } : {}),
+        ...(mergedExtraTools.length > 0 ? { extraTools: mergedExtraTools } : {}),
         ...(commandInterceptor ? { commandInterceptor } : {}),
         ...(browserCommandEnv ? { commandEnv: browserCommandEnv } : {}),
         projectInstructions: {
@@ -628,6 +675,21 @@ export async function createRuntime(config: AppConfig, options: {
             return;
           }
           if (event.type === "subagent.end") {
+            if (options.usage && event.stats.usage) {
+              options.usage.record({
+                id: `subagent:${sessionId}:${event.assistantId}:${event.callId}`,
+                timestampMs: Date.now(),
+                source: "subagent",
+                projectId: namespace,
+                sessionId,
+                providerId: settings.providerId,
+                modelId: settings.modelId,
+                inputTokens: event.stats.usage.inputTokens,
+                outputTokens: event.stats.usage.outputTokens,
+                cacheReadTokens: event.stats.usage.cacheReadTokens,
+                cacheWriteTokens: event.stats.usage.cacheWriteTokens,
+              });
+            }
             const toolId = `${event.assistantId}:${event.callId}`;
             for (const listener of subscriptions.keys()) {
               listener({
@@ -664,7 +726,7 @@ export async function createRuntime(config: AppConfig, options: {
         },
         limits: {
           timeoutMs: undefined,
-          maxModelCalls: config.maxModelCalls ?? null,
+          maxModelCalls: config.maxModelCalls ?? 80,
           maxToolCalls: null,
           maxHistoryMessages: null, maxHistoryBytes: null,
         },
@@ -757,6 +819,13 @@ export async function createRuntime(config: AppConfig, options: {
           createSessionPlugin({ session }),
           contextManager.plugin<CodingContext<undefined>>(),
           ...(options.team?.extraPlugins ?? []),
+          ...(options.usage ? [options.usage.createPlugin<CodingContext<undefined>>({
+            source: options.usageSource ?? (options.team ? "team" : "chat"),
+            projectId: namespace,
+            sessionId,
+            getProviderId: () => settings.providerId,
+            getModelId: () => settings.modelId,
+          })] : []),
           ...(options.trace ? [createTracePlugin<CodingContext<undefined>>({ service: options.trace.service, scope: { namespace, sessionId } })] : []),
         ],
       });
@@ -799,7 +868,24 @@ export async function createRuntime(config: AppConfig, options: {
     // Race the abort as well as passing its signal, so a stalled transport
     // cannot leave the sidebar loading or prevent shutdown indefinitely.
     const aborted = new Promise<undefined>(resolve => abort.signal.addEventListener("abort", () => resolve(undefined), { once: true }));
-    titleWork = Promise.race([generateSessionTitle(model, titleInput, abort.signal).catch(() => undefined), aborted])
+    titleWork = Promise.race([
+      generateSessionTitle(model, titleInput, abort.signal, usage => {
+        options.usage?.record({
+          id: `title:${sessionId}`,
+          timestampMs: Date.now(),
+          source: "title",
+          projectId: namespace,
+          sessionId,
+          providerId: settings.providerId,
+          modelId: settings.modelId,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cacheReadTokens: usage.cacheReadTokens,
+          cacheWriteTokens: usage.cacheWriteTokens,
+        });
+      }).catch(() => undefined),
+      aborted,
+    ])
       .then(generated => {
         if (generated) { title = generated; titleDirty = title !== initialTitle; }
         emitTitle("ready");
@@ -1008,11 +1094,22 @@ export async function createRuntime(config: AppConfig, options: {
         activeModel = rebuilt;
         sessionUsage = enrichSessionUsageWithCost(sessionUsage, settings.modelId, customPricing);
         for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
-        const updatedBase = modelContext(cleaned, cleaned === config.modelId && !resolvedProviderId ? config.contextWindow : undefined);
+        const configuredNextWindow = await (async () => {
+          if (resolvedProviderId) {
+            const defaults = await readGlobalDefaults(configDir).catch(() => undefined);
+            const providerModel = defaults?.providers?.[resolvedProviderId]?.models.find(item => item.id === cleaned);
+            if (providerModel?.contextWindow) return providerModel.contextWindow;
+          }
+          if (cleaned === config.modelId && config.contextWindow !== undefined) return config.contextWindow;
+          return undefined;
+        })();
+        const updatedBase = modelContext(cleaned, configuredNextWindow);
+        contextManager.setContextWindow(updatedBase.contextWindow);
+        const windowChanged = updatedBase.contextWindow !== contextUsage.contextWindow;
         contextUsage = {
           ...updatedBase,
           tokens: contextUsage.tokens,
-          inputBudget: contextUsage.inputBudget,
+          ...(windowChanged ? {} : { inputBudget: contextUsage.inputBudget }),
           maxOutputTokens: contextUsage.maxOutputTokens,
           automatic: contextUsage.automatic,
         };
@@ -1565,7 +1662,9 @@ export async function createRuntime(config: AppConfig, options: {
         if (activeBudgetExceeded) {
           return { status: "limited", error: "BUDGET_EXCEEDED", completion };
         }
-        return { status: result.status, error: result.status === "failed" ? result.error.code : undefined, completion };
+        return { status: result.status, completion,
+          ...(result.status === "failed" ? { error: result.error.code,
+            ...(result.error.details?.length ? { errorDetail: result.error.details.join("; ").slice(0, 200) } : {}) } : {}) };
       } catch (error) {
         if (activeBudgetExceeded) return { status: "limited", error: "BUDGET_EXCEEDED" };
         if (cancelled || closing) return { status: "cancelled" };

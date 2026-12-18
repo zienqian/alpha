@@ -137,3 +137,12 @@ export async function discoverProviderModels(input: DiscoverModelsInput): Promis
   );
   return result.models ?? [];
 }
+
+export function dismissOnboarding(): Promise<ProviderCatalog> {
+  return requestJson<ProviderCatalog>(
+    "/api/settings/onboarding/dismiss",
+    AbortSignal.timeout(10_000),
+    {},
+    "POST",
+  );
+}

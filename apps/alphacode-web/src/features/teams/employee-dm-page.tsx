@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ArrowUp, X } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
@@ -8,11 +8,15 @@ import { cn } from "@/lib/utils";
 import {
   fetchEmployeeProfile,
   fetchTeamRoom,
+  isRoomActivityDelta,
+  mergeRoomStreamPayload,
   sendTeamRoomMessage,
   subscribeTeamRoom,
   type TeamEmployeeProfileView,
   type TeamRoomView,
 } from "./api";
+import { ChannelLiveStream, ToolStepList } from "./channel-live-stream";
+import { getCachedTeamRoom, markTeamRoomRead, setCachedTeamRoom } from "./room-cache";
 import { TeamAvatar } from "./team-avatar";
 
 export function EmployeeDmPage() {
@@ -22,25 +26,46 @@ export function EmployeeDmPage() {
   const employeeId = rawId ? decodeURIComponent(rawId) : "";
   const roomId = employeeId ? `dm:${employeeId}` : "";
 
-  const [view, setView] = useState<TeamRoomView | null>(null);
+  const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));
   const [profile, setProfile] = useState<TeamEmployeeProfileView | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [optimisticText, setOptimisticText] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  function applySnapshot(next: TeamRoomView) {
+    setCachedTeamRoom(next.room.id, next);
+    markTeamRoomRead(next.room.id, next.room.updatedAt);
+    setView(prev => mergeRoomStreamPayload(prev, next));
+  }
 
   useEffect(() => {
     if (!roomId || !employeeId) return;
     let active = true;
-    setView(null);
+    setView(getCachedTeamRoom(roomId) ?? null);
     setProfile(null);
     setSendError(null);
+    setOptimisticText(null);
     setProfileOpen(false);
-    void fetchTeamRoom(roomId).then(data => { if (active) setView(data); }).catch(() => undefined);
+    setExpandedTraces({});
+    void fetchTeamRoom(roomId).then(data => { if (active) applySnapshot(data); }).catch(() => undefined);
     void fetchEmployeeProfile(employeeId).then(data => { if (active) setProfile(data); }).catch(() => undefined);
-    const unsub = subscribeTeamRoom(roomId, snapshot => {
-      if (active) setView(snapshot);
+    const unsub = subscribeTeamRoom(roomId, payload => {
+      if (!active || !payload) return;
+      if (isRoomActivityDelta(payload)) {
+        setView(prev => {
+          const merged = mergeRoomStreamPayload(prev, payload);
+          if (merged && merged !== prev) setCachedTeamRoom(merged.room.id, merged);
+          return merged;
+        });
+        return;
+      }
+      applySnapshot(payload);
     });
     return () => {
       active = false;
@@ -49,32 +74,56 @@ export function EmployeeDmPage() {
   }, [roomId, employeeId]);
 
   useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
+
+  useEffect(() => {
     if (profileOpen && employeeId) {
       void fetchEmployeeProfile(employeeId).then(setProfile).catch(() => undefined);
     }
   }, [profileOpen, employeeId, view?.sequence]);
 
+  const liveFingerprint = view?.activeActivities?.map(a => `${a.streamText?.length ?? 0}:${a.toolCount}`).join("|")
+    ?? (view?.activeActivity ? `${view.activeActivity.streamText?.length ?? 0}:${view.activeActivity.toolCount}` : "");
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [view?.messages.length]);
+  }, [view?.messages.length, liveFingerprint]);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
+  useEffect(() => {
+    if (!view?.busy) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [view?.busy]);
+
+  async function submitDm() {
     const content = draft.trim();
     if (!content || !roomId || sending) return;
     setSending(true);
     setSendError(null);
     setDraft("");
+    setOptimisticText(content);
     try {
       const res = await sendTeamRoomMessage(roomId, content);
-      setView(res.room);
+      setOptimisticText(null);
+      applySnapshot(res.room);
     } catch {
+      setOptimisticText(null);
       setDraft(content);
       setSendError(t("workspace:teamsSendFailed"));
     } finally {
       setSending(false);
     }
+  }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    void submitDm();
   }
 
   const employee = profile?.employee ?? view?.members[0];
@@ -127,6 +176,28 @@ export function EmployeeDmPage() {
             ) : (
               <div key={msg.id} className="max-w-[82%] self-start rounded-[18px] rounded-bl-[6px] bg-muted/75 px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground dark:bg-muted/60">
                 <Markdown>{msg.content}</Markdown>
+                {msg.traceSummary && (
+                  <div className="mt-1.5">
+                    {msg.traceSteps && msg.traceSteps.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedTraces(prev => ({ ...prev, [msg.id]: !prev[msg.id] }))}
+                        aria-expanded={Boolean(expandedTraces[msg.id])}
+                        className="inline-flex items-center gap-0.5 rounded bg-background/70 px-1.5 py-px font-mono text-[10px] tabular-nums text-muted-foreground hover:text-foreground"
+                      >
+                        {expandedTraces[msg.id]
+                          ? <ChevronDown className="size-2.5 shrink-0" aria-hidden="true" />
+                          : <ChevronRight className="size-2.5 shrink-0" aria-hidden="true" />}
+                        <span>{msg.traceSummary}</span>
+                      </button>
+                    ) : (
+                      <span className="rounded bg-background/70 px-1.5 py-px font-mono text-[10px] tabular-nums text-muted-foreground">
+                        {msg.traceSummary}
+                      </span>
+                    )}
+                    {expandedTraces[msg.id] && msg.traceSteps && <ToolStepList steps={msg.traceSteps} />}
+                  </div>
+                )}
                 {msg.deliverMeta?.channelId && (
                   <button
                     type="button"
@@ -148,12 +219,26 @@ export function EmployeeDmPage() {
                 )}
               </div>
             ))}
-            {view.busy && (
+            {optimisticText && (
+              <div className="max-w-[78%] self-end rounded-[18px] rounded-br-[6px] bg-primary px-3.5 py-2 text-[13px] leading-[1.52] text-primary-foreground opacity-80 whitespace-pre-wrap break-words">
+                {optimisticText}
+              </div>
+            )}
+            {((view.activeActivities && view.activeActivities.length > 0) || view.activeActivity) ? (
+              <ChannelLiveStream
+                compact
+                activities={view.activeActivities && view.activeActivities.length > 0
+                  ? view.activeActivities
+                  : view.activeActivity ? [view.activeActivity] : []}
+                members={view.members}
+                nowMs={nowMs}
+              />
+            ) : (view.busy || optimisticText) ? (
               <div role="status" className="flex items-center gap-2 self-start rounded-[18px] rounded-bl-[6px] bg-muted/60 px-3.5 py-2 text-xs text-muted-foreground">
                 <span className="size-1.5 rounded-full bg-foreground/70 motion-safe:animate-pulse" aria-hidden="true" />
                 <span>{t("workspace:teamsDmThinking", { name: employee.name })}</span>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -162,20 +247,26 @@ export function EmployeeDmPage() {
             <p role="alert" className="mx-auto mb-1.5 w-full max-w-[580px] px-3 text-xs text-status-danger">{sendError}</p>
           )}
           <form
-            onSubmit={e => void handleSubmit(e)}
-            className="mx-auto flex h-10 w-full max-w-[580px] items-center gap-1.5 rounded-full border border-border bg-background ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
+            onSubmit={handleSubmit}
+            className="mx-auto flex min-h-10 w-full max-w-[580px] items-end gap-1.5 rounded-[22px] border border-border bg-background py-1.5 ps-3.5 pe-1.5 shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-input focus-within:shadow-(--shadow-composer-focus)"
           >
-            <input
-              type="text"
+            <textarea
+              ref={inputRef}
+              rows={1}
               value={draft}
               onChange={event => setDraft(event.target.value)}
               onKeyDown={event => {
-                if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  if (event.key === "Enter" && !event.shiftKey) event.preventDefault();
+                  return;
+                }
+                if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
+                  void submitDm();
                 }
               }}
               placeholder={t("workspace:teamsDmPlaceholder", { name: employee.name })}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/80"
+              className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-[13px] leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground/80"
             />
             <button
               type="submit"

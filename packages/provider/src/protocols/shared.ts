@@ -23,7 +23,15 @@ export function responseFailed(): never {
 export function parseArguments(value: unknown): JsonObject {
   let parsed: unknown = value;
   if (typeof value === 'string') {
-    try { parsed = JSON.parse(value); } catch { return responseError(); }
+    const trimmed = value.trim();
+    if (!trimmed) return {};
+    try { parsed = JSON.parse(trimmed); }
+    catch {
+      // Tolerate minor OpenAI-compatible model glitches: fenced JSON blocks or trailing commas.
+      const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const repaired = unfenced.replace(/,\s*([}\]])/g, '$1');
+      try { parsed = JSON.parse(repaired); } catch { return responseError(); }
+    }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return responseError();
   return parsed as JsonObject;

@@ -23,14 +23,14 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
   const isUser = role === "user";
   return (
     <Message align={isUser ? "end" : "start"} className="group/message">
-      <MessageContent className="gap-1.5">
+      <MessageContent className="gap-0.5">
         {hasAttachments && attachments && (
           <MessageAttachments attachments={attachments} align={isUser ? "end" : "start"} />
         )}
         {hasContent && (isUser ? (
           <Bubble align="end" variant="muted" className="min-w-0 max-w-[90%] sm:max-w-[82%]">
-            <BubbleContent className="rounded-2xl px-4 py-2.5 text-foreground">
-              <Markdown className="text-[0.875rem] leading-[1.55]">{content}</Markdown>
+            <BubbleContent className="rounded-2xl px-3.5 py-2 text-foreground">
+              <Markdown className="text-[0.875rem] leading-[1.5]">{content}</Markdown>
             </BubbleContent>
           </Bubble>
         ) : <Markdown>{content}</Markdown>)}

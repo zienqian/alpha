@@ -111,7 +111,7 @@ function decode(data: unknown): GenerateResult {
   // Truncated or refused tool-call arguments must never be offered for execution.
   const canUseTools = !incomplete && !refused && (reason === 'tool_calls' || reason === 'stop');
   const toolCalls: ToolCall[] = (canUseTools ? choice.message.tool_calls ?? [] : []).map((call) => {
-    if (call.type !== 'function' || typeof call.id !== 'string' || !call.id.trim() || typeof call.function?.name !== 'string' || !call.function.name.trim()) return responseError();
+    if ((call.type != null && call.type !== 'function') || typeof call.id !== 'string' || !call.id.trim() || typeof call.function?.name !== 'string' || !call.function.name.trim()) return responseError();
     return { id: call.id, name: call.function.name, arguments: parseArguments(call.function.arguments) };
   });
   const textValue = text.join('');

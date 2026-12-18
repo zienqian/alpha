@@ -204,7 +204,7 @@ describe("reply activity", () => {
     expect(progress().getByRole("status").textContent).toBe("正在思考");
   });
 
-  it("follows the running tool semantic icon on ToolActivity and settles to the completed or error summary icon", () => {
+  it("follows the running tool semantic icon on ToolActivity and keeps failed summaries neutral while marking failed steps inside", () => {
     const view = render(<SessionContent session={session(user, tool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
     const trigger = screen.getByRole("button", { name: /执行过程 · 1 步/ });
     expect(trigger.querySelector('[data-swap-key="tool:run_command"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("true");
@@ -218,7 +218,8 @@ describe("reply activity", () => {
     expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("false");
 
     view.rerender(<SessionContent session={session(user, tool("failed"))} busy={false} phase="idle" />);
-    expect(trigger.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
+    expect(trigger.querySelector('[data-status="error"]')).toBeNull();
+    expect(trigger.querySelector('[data-swap-key="steps"][data-visible="true"] [data-variant="steps"]')).toBeTruthy();
     expect(toolRow?.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
   });
 

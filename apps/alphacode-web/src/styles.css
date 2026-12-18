@@ -152,7 +152,7 @@
 
   /* Typography */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: ui-monospace, monospace;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Cascadia Code", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --font-serif: ui-serif, serif;
   --app-font-sans: var(--font-sans);
   --app-font-mono: var(--font-mono);
@@ -215,6 +215,12 @@
   --chart-3: var(--neutral-400);
   --chart-4: var(--neutral-500);
   --chart-5: var(--danger-600);
+  --usage-series-1: #7c6fe6;
+  --usage-series-2: #18181b;
+  --usage-series-3: #0f9d76;
+  --usage-series-4: #d97706;
+  --usage-series-5: #0284c7;
+  --usage-series-6: #e11d48;
 
   /* Frosted glass sidebar tokens — native OS Acrylic/Vibrancy does the heavy blur,
    * so the desktop overlay stays light and airy while browser fallback provides a soft glass wash. */
@@ -319,6 +325,12 @@
   --chart-3: oklch(0.55 0 0);
   --chart-4: oklch(0.64 0 0);
   --chart-5: var(--danger-400);
+  --usage-series-1: #9589ff;
+  --usage-series-2: #e4e4e7;
+  --usage-series-3: #34d399;
+  --usage-series-4: #fbbf24;
+  --usage-series-5: #38bdf8;
+  --usage-series-6: #fb7185;
 
   --sidebar: oklch(0.145 0 0 / 0.88);
   --sidebar-glass: linear-gradient(180deg, oklch(0.14 0 0 / 0.26) 0%, oklch(0.1 0 0 / 0.3) 100%);
@@ -659,30 +671,8 @@
       animation: tool-sparkle-breathe 1.6s ease-in-out infinite;
     }
 
-    @media (hover: hover) {
-      .tool-summary:hover .anim-tool-browser .anim-globe-meridian { transform-origin: 12px 12px; animation: tool-globe-meridian 0.85s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-mcp .anim-mcp-plug { transform-origin: 12px 12px; animation: tool-mcp-connect 0.7s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-terminal .anim-term-cursor { animation: tool-cursor-blink 0.95s steps(2, jump-none) 1; }
-      .tool-summary:hover .anim-tool-terminal .anim-term-prompt { animation: tool-prompt-nudge 0.65s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-search .anim-search-lens { transform-origin: 12px 12px; animation: tool-search-scan 0.9s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-file-text .anim-scan-l1,
-      .tool-summary:hover .anim-tool-todo .anim-scan-l1 { animation: tool-line-scan 0.7s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-file-text .anim-scan-l2,
-      .tool-summary:hover .anim-tool-todo .anim-scan-l2 { animation: tool-line-scan 0.7s ease-in-out 0.12s 1; }
-      .tool-summary:hover .anim-tool-file-text .anim-scan-l3,
-      .tool-summary:hover .anim-tool-todo .anim-scan-l3 { animation: tool-line-scan 0.7s ease-in-out 0.24s 1; }
-      .tool-summary:hover .anim-tool-file-pen .anim-pen-nib { transform-origin: 14px 18px; animation: tool-pen-write 0.7s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-file-plus .anim-file-plus { transform-origin: 6px 15px; animation: tool-plus-pop 0.75s cubic-bezier(0.2, 0, 0, 1) 1; }
-      .tool-summary:hover .anim-tool-folder .anim-folder-flap { transform-origin: 4px 20px; animation: tool-folder-tilt 0.75s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-compass .anim-compass-needle { transform-origin: 12px 12px; animation: tool-compass-seek 0.9s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-bot .anim-bot-antenna { transform-origin: 12px 8px; animation: tool-bot-antenna 0.7s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-book .anim-book-left { transform-origin: 12px 18px; animation: tool-book-left 0.75s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-book .anim-book-right { transform-origin: 12px 18px; animation: tool-book-right 0.75s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-brain .anim-brain-left { animation: tool-soft-pulse 0.75s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-brain .anim-brain-right { animation: tool-soft-pulse 0.75s ease-in-out 0.2s 1; }
-      .tool-summary:hover .anim-tool-clock .anim-clock-hand { transform-origin: 16px 16px; animation: tool-clock-sweep 0.9s cubic-bezier(0.2, 0, 0, 1) 1; }
-      .tool-summary:hover .anim-tool-users .anim-users-main { animation: tool-users-float 0.75s ease-in-out 1; }
-      .tool-summary:hover .anim-tool-wrench .anim-wrench-body { transform-origin: 16px 8px; animation: tool-wrench-turn 0.7s ease-in-out 1; }
+    .icon-swap-layer[data-visible="false"] .animated-tool-svg * {
+      animation: none;
     }
   }
 
@@ -899,47 +889,63 @@
   }
 
   .markdown h1 {
-    @apply mt-6 mb-2.5 text-[1.1875rem] leading-[1.28] font-semibold tracking-[-0.02em];
+    @apply mt-4 mb-1.5 text-[1.125rem] leading-[1.3] font-semibold tracking-[-0.02em];
     text-wrap: balance;
   }
 
   .markdown h2 {
-    @apply mt-5 mb-2 text-[1.0625rem] leading-[1.3] font-semibold tracking-[-0.015em];
+    @apply mt-3.5 mb-1.5 text-[1rem] leading-[1.32] font-semibold tracking-[-0.015em];
     text-wrap: balance;
   }
 
   .markdown h3 {
-    @apply mt-5 mb-1.5 text-[0.9375rem] leading-[1.35] font-semibold tracking-[-0.01em];
+    @apply mt-3 mb-1 text-[0.9375rem] leading-[1.35] font-semibold tracking-[-0.01em];
     text-wrap: balance;
   }
 
   .markdown h4, .markdown h5, .markdown h6 {
-    @apply mt-4 mb-1.5 text-[0.875rem] leading-[1.4] font-semibold;
+    @apply mt-2.5 mb-1 text-[0.875rem] leading-[1.4] font-semibold;
   }
 
   .markdown p {
-    @apply my-3;
+    @apply my-2;
     text-wrap: pretty;
   }
 
   .markdown ul {
-    @apply my-3 list-disc ps-5;
+    @apply my-1.5 list-disc ps-5;
   }
 
   .markdown ol {
-    @apply my-3 list-decimal ps-5;
+    @apply my-1.5 list-decimal ps-5;
   }
 
   .markdown li {
-    @apply mt-1.5 ps-1;
+    @apply mt-0.5 ps-0.5;
+  }
+
+  .markdown li:first-child {
+    margin-top: 0;
+  }
+
+  .markdown li > p {
+    @apply my-1;
+  }
+
+  .markdown li > p:first-child {
+    margin-top: 0;
+  }
+
+  .markdown li > p:last-child {
+    margin-bottom: 0;
   }
 
   .markdown li > ul, .markdown li > ol {
-    @apply my-2;
+    @apply my-1;
   }
 
   .markdown blockquote {
-    @apply my-4 border-s-2 border-border ps-4 text-muted-foreground;
+    @apply my-2.5 border-s-2 border-border ps-3.5 text-muted-foreground;
   }
 
   .markdown a {
@@ -954,7 +960,7 @@
   }
 
   .markdown :not(pre) > code {
-    @apply rounded-[5px] bg-muted px-1.5 py-0.5 font-mono text-[0.84em] font-normal;
+    @apply rounded-[5px] border border-border/65 bg-muted/80 px-1.5 py-[0.0625rem] font-mono text-[0.82em] font-normal;
   }
 
   .markdown pre {
@@ -962,7 +968,7 @@
   }
 
   .markdown table {
-    @apply w-full text-start text-[0.875rem] leading-[1.5];
+    @apply w-full text-start text-[0.8125rem] leading-[1.45];
   }
 
   .markdown th {
@@ -970,7 +976,7 @@
   }
 
   .markdown th, .markdown td {
-    @apply border-b border-separator px-3 py-2;
+    @apply border-b border-separator px-2.5 py-1.5;
   }
 
   .markdown tr:last-child td {
@@ -978,12 +984,12 @@
   }
 
   .markdown hr {
-    @apply my-6 border-separator;
+    @apply my-4 border-separator;
   }
 
   /* Pure neutral inset outline on content images (better-ui/surfaces.md) */
   .markdown img {
-    @apply my-4 h-auto max-w-full rounded-lg;
+    @apply my-2.5 h-auto max-w-full rounded-lg;
     outline: 1px solid var(--image-outline);
     outline-offset: -1px;
   }

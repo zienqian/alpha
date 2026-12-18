@@ -124,10 +124,22 @@ export function createHttpModel(options: HttpOptions): LanguageModel {
     headers.set('content-type', 'application/json');
     for (const [key, value] of Object.entries(protocol.headers(options.apiKey))) headers.set(key, value);
     let response: Response;
-    try { response = await options.fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: input.signal }); }
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const headerAbort = options.streamIdleTimeoutMs !== undefined ? new AbortController() : undefined;
+    const fetchSignal = headerAbort
+      ? (input.signal ? AbortSignal.any([input.signal, headerAbort.signal]) : headerAbort.signal)
+      : input.signal;
+    if (headerAbort && options.streamIdleTimeoutMs !== undefined) {
+      headerTimer = setTimeout(() => { timedOut = true; headerAbort.abort(); }, options.streamIdleTimeoutMs);
+    }
+    try { response = await options.fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: fetchSignal }); }
     catch (error) {
       if (input.signal?.aborted) throw input.signal.reason ?? error;
+      if (timedOut) throw new ProviderError('REQUEST_FAILED', 'Provider request timed out.');
       throw new ProviderError('REQUEST_FAILED', 'Provider request failed.');
+    } finally {
+      if (headerTimer !== undefined) clearTimeout(headerTimer);
     }
     if (!response.ok) {
       const retryAfterMs = parseRetryAfterMs(response.headers);
@@ -179,6 +191,18 @@ export function createHttpModel(options: HttpOptions): LanguageModel {
           yield { type: 'finish', result: event.result };
           return;
         }
+      }
+      let flushed: ReturnType<NonNullable<typeof codec.flush>> | undefined;
+      try { flushed = codec.flush?.(); }
+      catch (error) { if (error instanceof ProviderError) throw error; return responseError(); }
+      if (flushed?.result) {
+        for (const toolCall of flushed.result.toolCalls) {
+          if (input.signal?.aborted) throw input.signal.reason;
+          yield { type: 'tool-call', toolCall };
+        }
+        if (input.signal?.aborted) throw input.signal.reason;
+        yield { type: 'finish', result: flushed.result };
+        return;
       }
       return responseError();
     },

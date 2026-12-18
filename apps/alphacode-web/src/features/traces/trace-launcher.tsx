@@ -37,7 +37,7 @@ export function TraceLauncher({
             className="shrink-0 text-muted-foreground hover:text-foreground"
             onClick={() => setOpen(true)}
           >
-            <Activity aria-hidden="true" />
+            <Activity className="size-3.5" aria-hidden="true" />
           </Button>
         </TooltipTrigger>
         <TooltipContent>{t("traces:open")}</TooltipContent>

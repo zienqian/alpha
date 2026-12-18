@@ -18,15 +18,92 @@ export type TeamChannelStage =
   | "deliver"
   | "reply"
   | "conflict_fix"
-  | "pr_review";
+  | "pr_review"
+  | "route"
+  | "handoff";
+
+export type TeamActorPhase = "thinking" | "tool" | "streaming" | "waiting_approval";
+
+export interface TeamActorToolStep {
+  readonly id: string;
+  readonly name: string;
+  readonly detail?: string;
+  readonly status: "running" | "succeeded" | "failed";
+  readonly startedAt: string;
+  readonly finishedAt?: string;
+  readonly durationMs?: number;
+}
 
 export interface TeamActiveActivity {
+  readonly runId?: string;
   readonly employeeId: string;
+  readonly employeeName?: string;
+  readonly employeeRole?: string;
+  readonly employeeInitial?: string;
+  readonly employeeTone?: TeamEmployeeRecord["avatarTone"];
   readonly stage?: TeamChannelStage;
+  readonly phase?: TeamActorPhase;
+  readonly streamText?: string;
+  readonly thinkingText?: string;
+  readonly thinkingBytes?: number;
   readonly toolName?: string;
   readonly toolDetail?: string;
   readonly toolCount: number;
+  readonly recentTools?: readonly TeamActorToolStep[];
+  readonly retryInfo?: { readonly attempt: number; readonly maxAttempts: number; readonly errorCode: string };
+  readonly lastSteerNote?: string;
   readonly startedAt: string;
+}
+
+export type TeamBlackboardTaskStatus = "pending" | "in_progress" | "done" | "blocked";
+
+export interface TeamBlackboardTask {
+  readonly id: string;
+  readonly title: string;
+  readonly ownerId?: string;
+  readonly status: TeamBlackboardTaskStatus;
+  readonly note?: string;
+}
+
+export interface TeamChannelBlackboard {
+  readonly summary?: string;
+  readonly tasks: readonly TeamBlackboardTask[];
+  readonly decisions: readonly string[];
+  readonly keyFiles: readonly string[];
+  readonly updatedAt: string;
+}
+
+export type TeamApprovalActionKind = "command" | "git_push" | "pr_merge" | "external" | "decision";
+export type TeamApprovalStatus = "pending" | "approved" | "denied";
+
+export interface TeamApprovalRequest {
+  readonly id: string;
+  readonly roomId: string;
+  readonly employeeId: string;
+  readonly employeeName: string;
+  readonly actionKind: TeamApprovalActionKind;
+  readonly title: string;
+  readonly detail: string;
+  readonly command?: string;
+  readonly status: TeamApprovalStatus;
+  readonly createdAt: string;
+  readonly resolvedAt?: string;
+}
+
+export interface TeamRoutineRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly goal: string;
+  readonly projectId?: string;
+  readonly mode: TeamChannelMode;
+  readonly memberIds: readonly string[];
+  readonly schedule: string;
+  readonly enabled: boolean;
+  readonly sourceRoomId?: string;
+  readonly lastRunAt?: string;
+  readonly lastRoomId?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface TeamAutonomyConfig {
@@ -135,6 +212,7 @@ export interface TeamRoomRecord {
   readonly status: TeamRoomStatus;
   readonly memberIds: readonly string[];
   readonly artifacts: readonly TeamRoomArtifact[];
+  readonly blackboard?: TeamChannelBlackboard;
   readonly writeLockOwner?: string;
   readonly turnsUsed: number;
   readonly maxTurns: number;
@@ -161,6 +239,8 @@ export interface TeamMessageRecord {
   readonly sideChatRoomId?: string;
   readonly deliverMeta?: TeamDeliverMeta;
   readonly traceSummary?: string;
+  readonly traceSteps?: readonly TeamActorToolStep[];
+  readonly handoffTo?: readonly string[];
   readonly createdAt: string;
 }
 
@@ -201,6 +281,10 @@ export interface TeamChannelSummary {
   readonly ghIssueNumber?: number;
   readonly ghPrNumber?: number;
   readonly ghPrState?: TeamGhPrState;
+  readonly activeActorCount?: number;
+  readonly activeActorNames?: readonly string[];
+  readonly pendingApprovalCount?: number;
+  readonly lastMessagePreview?: string;
   readonly updatedAt: string;
 }
 
@@ -218,8 +302,10 @@ export interface TeamsStateView {
   readonly channelGroups: readonly TeamSidebarGroup[];
   readonly archivedChannelCount: number;
   readonly employees: readonly TeamEmployeeRecord[];
+  readonly busyEmployeeIds?: readonly string[];
   readonly dormantCount: number;
   readonly autonomy?: TeamAutonomyConfig;
+  readonly routines?: readonly TeamRoutineRecord[];
 }
 
 export interface TeamRoomView {
@@ -231,10 +317,25 @@ export interface TeamRoomView {
   readonly messages: readonly TeamMessageView[];
   readonly artifacts: readonly TeamRoomArtifact[];
   readonly ghLinks: readonly TeamGhLink[];
+  readonly blackboard?: TeamChannelBlackboard;
+  readonly pendingApprovals?: readonly TeamApprovalRequest[];
+  readonly routines?: readonly TeamRoutineRecord[];
   readonly busy: boolean;
   readonly activeActorId?: string;
   readonly activeActivity?: TeamActiveActivity;
+  readonly activeActivities?: readonly TeamActiveActivity[];
   readonly lastMergeable?: string;
+}
+
+export interface TeamRoomActivityDelta {
+  readonly kind: "activity";
+  readonly roomId: string;
+  readonly instanceId: string;
+  readonly sequence: number;
+  readonly busy: boolean;
+  readonly activeActorId?: string;
+  readonly activeActivity?: TeamActiveActivity;
+  readonly activeActivities?: readonly TeamActiveActivity[];
 }
 
 export interface TeamChannelRecovery {

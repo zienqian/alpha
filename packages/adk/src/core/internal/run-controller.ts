@@ -15,7 +15,7 @@ export function createRun<C>(agentId: string, app: C, history: History, events: 
   const context: RunContext<C> = Object.freeze({ agentId, runId, app, signal: controller.signal });
   const completed = new Map<string, ToolResultMessage>(), assistants = new Set<string>();
   let intent: StopIntent | undefined, active: Promise<unknown> | undefined, accepting = true;
-  let seq = 0, modelCalls = 0, toolCalls = 0, last: AssistantMessage | undefined;
+  let seq = 0, modelCalls = 0, toolCalls = 0, invalidInputs = 0, lastInvalidAssistantId: string | undefined, last: AssistantMessage | undefined;
   const usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } = {};
   const userIds: string[] = [];
   function recordUsage(value?: Usage) {
@@ -45,6 +45,9 @@ export function createRun<C>(agentId: string, app: C, history: History, events: 
   function check() { if (intent || !accepting) throw new Stop(); }
   function commit(message: Message) { if (message.role === 'user') userIds.push(message.id); emit({ type: 'message.commit', messageId: message.id, role: message.role }); }
   function toolResult(assistantId: string, callId: string, content: string, execution: ToolResultMessage['execution']) {
+    // A real success proves the model can form valid input again; only
+    // consecutive rejected turns count toward the self-correction budget.
+    if (execution === 'succeeded') { invalidInputs = 0; lastInvalidAssistantId = undefined; }
     const { message, limited } = history.commitTool(assistantId, callId, content, execution);
     completed.set(callKey(assistantId, callId), message);
     // Capture the capacity failure before observers can request another stop.
@@ -82,6 +85,14 @@ export function createRun<C>(agentId: string, app: C, history: History, events: 
       check();
       if (limits.maxToolCalls !== null && toolCalls >= limits.maxToolCalls) { stop({ status: 'limited', reason: 'max_tool_calls' }); check(); }
       toolCalls++;
+    },
+    /** Counts consecutive assistant turns with rejected tool inputs; parallel calls in one turn share one count. */
+    noteInvalidInput(assistantId: string) {
+      if (lastInvalidAssistantId !== assistantId) {
+        lastInvalidAssistantId = assistantId;
+        invalidInputs++;
+      }
+      return invalidInputs;
     },
     operate<T>(operation: () => Promise<T>): Promise<T> {
       check();

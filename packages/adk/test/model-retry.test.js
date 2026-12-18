@@ -76,6 +76,47 @@ for (const status of [529, 520, 522, 524]) test(`retries transient HTTP ${status
   } finally { await agent.close(); }
 });
 
+test('retries in-stream RESPONSE_FAILED gateway errors before failing', async () => {
+  const model = fakeModel(() => { throw new ProviderError('RESPONSE_FAILED', 'Provider reported a failed response.'); }, answer('recovered'));
+  const agent = await createAgent(options(model));
+  const retries = [];
+  agent.subscribe(event => { if (event.type === 'model.retry') retries.push(event); });
+  try {
+    const result = await agent.prompt('go');
+    assert.equal(result.status, 'completed');
+    assert.equal(result.text, 'recovered');
+    assert.equal(model.inputs.length, 2);
+    assert.equal(retries.length, 1);
+    assert.equal(retries[0].errorCode, 'RESPONSE_FAILED');
+  } finally { await agent.close(); }
+});
+
+test('retries once on INVALID_RESPONSE or empty unknown reasoning-only turns', async () => {
+  const malformedModel = fakeModel(
+    () => { throw new ProviderError('INVALID_RESPONSE', 'Malformed JSON'); },
+    answer('recovered-json'),
+  );
+  const agent1 = await createAgent(options(malformedModel));
+  try {
+    const res1 = await agent1.prompt('go');
+    assert.equal(res1.status, 'completed');
+    assert.equal(res1.text, 'recovered-json');
+    assert.equal(malformedModel.inputs.length, 2);
+  } finally { await agent1.close(); }
+
+  const emptyUnknownModel = fakeModel(
+    { ...answer(''), outcome: 'unknown', finishReason: null },
+    answer('recovered-empty'),
+  );
+  const agent2 = await createAgent(options(emptyUnknownModel));
+  try {
+    const res2 = await agent2.prompt('go');
+    assert.equal(res2.status, 'completed');
+    assert.equal(res2.text, 'recovered-empty');
+    assert.equal(emptyUnknownModel.inputs.length, 2);
+  } finally { await agent2.close(); }
+});
+
 test('honors Retry-After delay when larger than base backoff and clamps excessive Retry-After values', async () => {
   const cases = [
     [2500, 2500],

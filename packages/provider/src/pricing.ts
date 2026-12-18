@@ -46,8 +46,10 @@ interface CatalogEntry {
 const KNOWN_PROVIDER_PREFIXES = [
   'openrouter/',
   'anthropic/',
+  'claude/',
   'openai/',
   'codex/',
+  'antigravity/',
   'google/',
   'gemini/',
   'deepseek/',
@@ -59,6 +61,10 @@ const KNOWN_PROVIDER_PREFIXES = [
   'qwen/',
   'moonshot/',
   'zhipu/',
+  'magpie/',
+  'copilot/',
+  'github-copilot/',
+  'cursor/',
 ] as const;
 
 // Published list prices (USD per 1M tokens). Ordered longest/most-specific prefix first within families.

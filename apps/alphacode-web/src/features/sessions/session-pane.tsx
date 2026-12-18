@@ -304,7 +304,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
             onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
         )}
       </div>
-      <HistoryColumn className="pt-2.5 pb-5">{composer}</HistoryColumn>
+      <HistoryColumn className="pt-2 pb-4">{composer}</HistoryColumn>
     </>
   )}
   </>;

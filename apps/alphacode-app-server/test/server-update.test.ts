@@ -166,7 +166,8 @@ test("code revisions are stable and include local source plus the built web entr
   const app = join(root, "apps/alphacode-app-server");
   const web = join(root, "apps/alphacode-web/dist");
   await mkdir(join(app, "src"), { recursive: true });
-  await mkdir(join(root, "packages"), { recursive: true });
+  await mkdir(join(root, "packages/plugin-no-src"), { recursive: true });
+  await writeFile(join(root, "packages/plugin-no-src/package.json"), "{}");
   await mkdir(web, { recursive: true });
   await writeFile(join(app, "src/main.ts"), "first");
   for (const file of [join(app, "package.json"), join(root, "bun.lock"), join(root, "bunfig.toml"), join(web, "index.html")]) await writeFile(file, "initial");

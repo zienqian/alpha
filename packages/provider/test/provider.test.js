@@ -910,3 +910,49 @@ test('multimodal tool results encode natively for Anthropic and OpenAI Responses
     { code: 'INVALID_INPUT' },
   );
 });
+
+test('completions tolerates empty tool arguments, EOF after finish_reason without [DONE], and header-wait timeouts', async () => {
+  const emptyArgsWire = [
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"list","arguments":""}}]}}]}\n\n',
+    'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n',
+  ].join('');
+  const noDoneModel = createProvider(config(), {
+    getEnv: () => 'key',
+    fetch: async () => new Response(emptyArgsWire),
+  }).use('local', 'chat');
+  const events = await collect(noDoneModel.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(events.at(-1).type, 'finish');
+  assert.equal(events.at(-1).result.outcome, 'tool_calls');
+  assert.deepEqual(events.at(-1).result.toolCalls, [{ id: 'c1', name: 'list', arguments: {} }]);
+
+  const stalledFetchModel = createProvider({
+    providers: {
+      local: {
+        adapter: 'openai-completions',
+        options: { baseURL: 'https://example.invalid/v1', apiKey: { value: 'k' }, streamIdleTimeoutMs: 40 },
+        models: { chat: { id: 'm' } },
+      },
+    },
+  }, {
+    fetch: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true });
+    }),
+  }).use('local', 'chat');
+  await assert.rejects(
+    () => collect(stalledFetchModel.stream({ messages: [{ role: 'user', content: 'hi' }] })),
+    { code: 'REQUEST_FAILED' },
+  );
+
+  // Deduplicates repeated id/name across streaming deltas, allows omitted type, and repairs trailing commas / fenced JSON.
+  const repeatedDeltaWire = [
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"search","arguments":"```json\\n{\\"query\\":\\"foo\\",}"}}]}}]}\n\n',
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"search","arguments":"\\n```"}}]},"finish_reason":"tool_calls"}]}\n\n',
+    'data: [DONE]\n\n',
+  ].join('');
+  const compatModel = createProvider(config(), {
+    getEnv: () => 'key',
+    fetch: async () => new Response(repeatedDeltaWire),
+  }).use('local', 'chat');
+  const compatEvents = await collect(compatModel.stream({ messages: [{ role: 'user', content: 'hi' }] }));
+  assert.deepEqual(compatEvents.at(-1).result.toolCalls, [{ id: 'call_1', name: 'search', arguments: { query: 'foo' } }]);
+});
