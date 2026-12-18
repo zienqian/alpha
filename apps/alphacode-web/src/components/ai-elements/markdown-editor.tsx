@@ -21,6 +21,7 @@ import {
   parseAttachmentRefUrl,
   sanitizeAttachmentAlt,
 } from "@/lib/attachment-refs";
+import { parseRichClipboardHtml, type ParsedRichClipboard } from "@/lib/message-clipboard";
 import { cn } from "@/lib/utils";
 
 export interface MarkdownEditorCursorContext {
@@ -32,19 +33,22 @@ export interface MarkdownEditorApi {
   replaceTextBeforeCursor(charsBack: number, replacement: string): boolean;
   insertMentionTrigger(): boolean;
   insertAttachmentImages(items: readonly { readonly id: string; readonly name: string }[]): boolean;
+  insertMarkdownContent(markdown: string): boolean;
   removeAttachmentRefs(attachmentId: string): boolean;
 }
 
 interface EditorAttachmentContextValue {
   readonly attachmentsById: ReadonlyMap<string, DraftAttachment>;
-  readonly imageOrderById: ReadonlyMap<string, number>;
+  readonly imageOrderById?: ReadonlyMap<string, number>;
+  readonly hoveredAttachmentId: string | null;
   readonly disabled: boolean;
+  readonly onHover?: (id: string | null) => void;
   readonly onPreview?: (attachment: DraftAttachment) => void;
 }
 
 const emptyEditorAttachmentContext: EditorAttachmentContextValue = {
   attachmentsById: new Map(),
-  imageOrderById: new Map(),
+  hoveredAttachmentId: null,
   disabled: false,
 };
 
@@ -56,12 +60,16 @@ function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeVie
   const attachmentId = typeof node.attrs.attachmentId === "string" ? node.attrs.attachmentId : "";
   const fallbackName = typeof node.attrs.name === "string" && node.attrs.name.trim() ? node.attrs.name : "image";
   const attachment = attachmentId ? ctx.attachmentsById.get(attachmentId) : undefined;
-  const orderIndex = attachmentId ? ctx.imageOrderById.get(attachmentId) : undefined;
+  const orderIndex = attachmentId ? ctx.imageOrderById?.get(attachmentId) : undefined;
   const displayName = attachment?.file.name ?? fallbackName;
   const isImage = Boolean(attachment && isRasterImage(attachment.file.type, attachment.file.name));
   const previewUrl = useObjectPreviewUrl(attachment?.file, isImage);
   const state = attachment?.status ?? "idle";
   const sizeLabel = attachment ? formatAttachmentSize(t, attachment.file.size) : undefined;
+  const isHovered = Boolean(
+    ctx.hoveredAttachmentId
+    && (ctx.hoveredAttachmentId === attachmentId || ctx.hoveredAttachmentId === attachment?.id),
+  );
 
   return (
     <NodeViewWrapper
@@ -69,16 +77,19 @@ function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeVie
       contentEditable={false}
       data-attachment-ref={attachmentId}
       data-attachment-order={orderIndex}
-      className="mx-0.5 inline-flex align-baseline select-none"
+      className="mx-0.5 inline align-baseline select-none"
     >
       <span
         data-slot="inline-attachment-chip"
+        data-hovered={isHovered ? "true" : undefined}
         className={cn(
-          "inline-flex h-[1.375rem] max-w-56 cursor-grab items-center gap-1 rounded-md border border-border/80 bg-muted/75 px-1.5 text-xs leading-none text-foreground align-[-0.2em] transition-colors hover:bg-muted active:cursor-grabbing",
-          selected && "border-ring bg-accent ring-1 ring-ring/50",
+          "inline-flex max-w-56 cursor-grab items-center gap-1.5 rounded-md border border-border/75 bg-muted/65 px-1.5 py-0.5 text-xs leading-[1.35] text-foreground align-[-0.18em] transition-colors hover:border-border hover:bg-muted active:cursor-grabbing",
+          (selected || isHovered) && "border-ring/70 bg-accent ring-1 ring-ring/40",
           state === "error" && "border-destructive/40 bg-destructive/10 text-destructive",
         )}
-        title={orderIndex !== undefined ? `#${orderIndex} ${displayName}` : displayName}
+        title={displayName}
+        onMouseEnter={() => ctx.onHover?.(attachment?.id ?? attachmentId)}
+        onMouseLeave={() => ctx.onHover?.(null)}
         onClick={event => {
           if (!attachment || !ctx.onPreview) return;
           event.stopPropagation();
@@ -86,11 +97,14 @@ function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeVie
         }}
       >
         {orderIndex !== undefined && (
-          <span className="inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-[3px] bg-foreground/10 px-1 font-mono text-[10px] font-semibold tabular-nums text-foreground/80">
-            #{orderIndex}
+          <span
+            data-slot="attachment-order-badge"
+            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground/10 px-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-foreground/80"
+          >
+            {orderIndex}
           </span>
         )}
-        <span className="flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-[3px] bg-background/80 text-muted-foreground">
+        <span className="flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-muted/60 text-muted-foreground outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10">
           {state === "uploading" ? (
             <LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" />
           ) : previewUrl ? (
@@ -99,15 +113,15 @@ function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeVie
               alt=""
               draggable={false}
               data-inline-thumb="true"
-              className="size-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+              className="size-full object-contain"
             />
           ) : (
             <ImageIcon className="size-3" aria-hidden="true" />
           )}
         </span>
-        <span className="min-w-0 truncate font-medium">{displayName}</span>
+        <span className="min-w-0 max-w-36 truncate font-medium leading-[1.35]">{displayName}</span>
         {sizeLabel && (
-          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-[11px] leading-[1.35] tabular-nums text-muted-foreground">
             {sizeLabel}
           </span>
         )}
@@ -124,6 +138,7 @@ function AttachmentImageNodeView({ editor, node, selected, deleteNode }: NodeVie
             onClick={event => {
               event.preventDefault();
               event.stopPropagation();
+              ctx.onHover?.(null);
               const view = getMountedView(editor);
               if (view) view.dispatch(closeHistory(view.state.tr));
               deleteNode();
@@ -182,7 +197,7 @@ const AttachmentImage = Node.create({
   addNodeView() {
     return ReactNodeViewRenderer(AttachmentImageNodeView, {
       as: "span",
-      className: "inline-flex align-baseline",
+      className: "inline align-baseline",
     });
   },
 });
@@ -196,8 +211,11 @@ interface MarkdownEditorProps {
   editorApiRef?: MutableRefObject<MarkdownEditorApi | null>;
   onTogglePlanMode?: () => void;
   onPasteFiles?: (files: File[]) => void;
+  onPasteRichContent?: (payload: ParsedRichClipboard, plainText: string) => void;
   attachments?: readonly DraftAttachment[];
   imageOrderById?: ReadonlyMap<string, number>;
+  hoveredAttachmentId?: string | null;
+  onHoverAttachment?: (id: string | null) => void;
   attachmentsDisabled?: boolean;
   onPreviewAttachment?: (attachment: DraftAttachment) => void;
   canSend: boolean;
@@ -221,6 +239,38 @@ function getMountedView(editor: Editor | null): Editor["view"] | null {
   } catch {
     return null;
   }
+}
+
+function insertParsedMarkdown(active: Editor, view: Editor["view"], text: string): boolean {
+  if (!text) return false;
+  if (!text.trim() || (view.state.selection.$from.parent.type.spec.code && !hasAttachmentRefs(text))) {
+    view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+    return true;
+  }
+  // Unwrap single-paragraph Markdown pastes so pasting text after an inline image
+  // or mid-sentence stays on the same line instead of inserting a paragraph break.
+  const parsed = active.markdown?.parse(text);
+  const blocks = parsed?.type === "doc" && Array.isArray(parsed.content) ? parsed.content : undefined;
+  if (blocks && blocks.length === 1 && blocks[0]?.type === "paragraph") {
+    const inlineContent = blocks[0].content ?? [];
+    if (inlineContent.length > 0) {
+      active.commands.insertContent(inlineContent);
+    }
+  } else if (
+    blocks
+    && blocks.length > 1
+    && blocks[0]?.type === "paragraph"
+    && view.state.selection.$from.parent.content.size > 0
+  ) {
+    const firstInline = blocks[0].content ?? [];
+    if (firstInline.length > 0) {
+      active.commands.insertContent(firstInline);
+    }
+    active.commands.insertContent(blocks.slice(1));
+  } else {
+    active.commands.insertContent(text, { contentType: "markdown" });
+  }
+  return true;
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
@@ -289,6 +339,20 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       },
       handlePaste(view, event) {
         const clipboard = event.clipboardData;
+        const html = clipboard?.getData("text/html") ?? "";
+        const text = clipboard?.getData("text/plain") ?? "";
+
+        // Prefer structured AlphaCode rich clipboard HTML so copied messages restore
+        // both text, inline image positions, original filenames, and file attachments.
+        if (html && current.current.onPasteRichContent) {
+          const richPayload = parseRichClipboardHtml(html);
+          if (richPayload && richPayload.kind === "alphacode-message") {
+            event.preventDefault();
+            current.current.onPasteRichContent(richPayload, text);
+            return true;
+          }
+        }
+
         const pastedFiles = clipboard?.files?.length
           ? Array.from(clipboard.files)
           : Array.from(clipboard?.items ?? [])
@@ -300,16 +364,25 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
           current.current.onPasteFiles(pastedFiles);
           return true;
         }
-        const text = clipboard?.getData("text/plain");
+
+        if (html && current.current.onPasteRichContent) {
+          const externalRich = parseRichClipboardHtml(html);
+          if (externalRich && externalRich.kind === "external-html-images") {
+            event.preventDefault();
+            current.current.onPasteRichContent(externalRich, text);
+            return true;
+          }
+        }
+
         const active = editorRef.current;
         if (!text || !active) return false;
         if (!text.trim() || view.state.selection.$from.parent.type.spec.code) {
           view.dispatch(view.state.tr.insertText(text).scrollIntoView());
-        } else if (clipboard?.getData("text/html").includes("data-pm-slice")) {
+        } else if (html.includes("data-pm-slice")) {
           // Preserve formatted selections copied from this editor using ProseMirror's slice.
           return false;
         } else {
-          active.commands.insertContent(text, { contentType: "markdown" });
+          insertParsedMarkdown(active, view, text);
         }
         return true;
       },
@@ -407,6 +480,13 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         view.focus();
         return true;
       },
+      insertMarkdownContent(markdown: string) {
+        const view = getMountedView(editor);
+        if (!view || !markdown) return false;
+        const ok = insertParsedMarkdown(editor, view, markdown);
+        if (ok) view.focus();
+        return ok;
+      },
       removeAttachmentRefs(attachmentId: string) {
         if (!attachmentId) return false;
         const view = getMountedView(editor);
@@ -498,11 +578,13 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     }
     return {
       attachmentsById,
-      imageOrderById: props.imageOrderById ?? new Map(),
+      imageOrderById: props.imageOrderById,
+      hoveredAttachmentId: props.hoveredAttachmentId ?? null,
       disabled: Boolean(props.attachmentsDisabled),
+      onHover: props.onHoverAttachment,
       onPreview: props.onPreviewAttachment,
     };
-  }, [props.attachments, props.imageOrderById, props.attachmentsDisabled, props.onPreviewAttachment]);
+  }, [props.attachments, props.imageOrderById, props.hoveredAttachmentId, props.attachmentsDisabled, props.onHoverAttachment, props.onPreviewAttachment]);
 
   return (
     <EditorAttachmentContext value={attachmentContextValue}>

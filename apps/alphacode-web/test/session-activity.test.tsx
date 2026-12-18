@@ -17,46 +17,74 @@ const session = (...messages: SessionMessage[]): Session => ({ id: "session", ti
 const progress = () => within(screen.getByRole("list", { name: "会话消息" }));
 
 describe("reply activity", () => {
-  it("shows file input progress after prose, reports silence and clears stale progress on transitions", () => {
+  it("shows only worked duration and a quiet Thinking line before tools arrive, without invented file/tool/waiting/quiet clutter", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-    const activity = { id: "model", kind: "tool-input" as const, toolName: "create_file", bytes: 49152,
-      startedAt: Date.now(), updatedAt: Date.now() };
-    const conversation = session(user, { id: "reply", role: "assistant", content: "准备写文件。", streaming: true });
-    const view = render(<SessionContent session={conversation} busy phase="thinking" modelActivity={activity} />, { wrapper: TooltipProvider });
+    const startedAt = Date.now();
+    const activity = {
+      id: "model",
+      kind: "tool-input" as const,
+      toolName: "create_file",
+      bytes: 49152,
+      startedAt,
+      updatedAt: startedAt,
+    };
+    const conversation = session(user);
+    const view = render(
+      <SessionContent session={conversation} busy phase="thinking" modelActivity={activity} runStartedAt={startedAt} />,
+      { wrapper: TooltipProvider },
+    );
     try {
-      expect(progress().getByRole("status").textContent).toBe("正在生成文件内容");
-      expect(screen.getByText(/已接收 48 KB/)).toBeTruthy();
-      act(() => vi.advanceTimersByTime(31000));
-      expect(screen.getByText(/模型已 31 秒没有新输出/)).toBeTruthy();
-      expect(progress().getAllByRole("status")).toHaveLength(1);
-      view.rerender(<SessionContent session={conversation} busy phase="thinking" modelActivity={{ ...activity, bytes: 65536, updatedAt: Date.now() }} />);
-      expect(screen.queryByText(/没有新输出/)).toBeNull();
-      expect(screen.getByText(/已接收 64 KB/)).toBeTruthy();
-      view.rerender(<SessionContent session={conversation} busy phase="thinking" modelActivity={{ ...activity, kind: "reasoning", toolName: undefined }} />);
+      expect(screen.getByText("已工作 0 秒")).toBeTruthy();
       expect(progress().getByRole("status").textContent).toBe("正在思考");
-      expect(screen.queryByText(/KB/)).toBeNull();
-      view.rerender(<SessionContent session={conversation} busy phase="thinking" modelActivity={{ ...activity, id: "next-model", kind: "waiting", bytes: 0, startedAt: Date.now(), updatedAt: Date.now() }} />);
-      expect(progress().getByRole("status").textContent).toBe("等待模型响应");
-      expect(screen.queryByText(/没有新输出/)).toBeNull();
-      for (const props of [{ phase: "stopping" }, { phase: "saving" }, { connected: false }]) {
-        view.rerender(<SessionContent session={conversation} busy modelActivity={activity} {...props} />);
-        expect(screen.queryByText(/KB|没有新输出/)).toBeNull();
+      expect(screen.queryByText(/正在生成文件内容|正在生成工具输入|正在回复|已接收|KB|已用时|等待模型响应|没有新输出/)).toBeNull();
+      expect(document.querySelector('[data-slot="morphing-spinner"]')).toBeNull();
+
+      act(() => vi.advanceTimersByTime(31_000));
+      expect(screen.getByText("已工作 31 秒")).toBeTruthy();
+      expect(screen.queryByText(/没有新输出|已用时/)).toBeNull();
+      expect(progress().getAllByRole("status")).toHaveLength(1);
+
+      for (const props of [
+        { phase: "stopping", label: "正在停止" },
+        { phase: "saving", label: "正在保存会话" },
+        { connected: false, label: "等待重新连接" },
+      ]) {
+        view.rerender(
+          <SessionContent session={conversation} busy modelActivity={activity} runStartedAt={startedAt} {...props} />,
+        );
+        expect(progress().getByRole("status").textContent).toBe(props.label);
+        expect(progress().getByRole("status").querySelector('[data-slot="trace-icon"]')).toBeNull();
       }
+
       view.rerender(<SessionContent session={conversation} busy={false} modelActivity={activity} />);
       expect(progress().queryByRole("status")).toBeNull();
-    } finally { view.unmount(); vi.useRealTimers(); }
+      expect(screen.queryByText(/已工作/)).toBeNull();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
   });
 
-  it("uses generic tool-input progress without exposing raw tool names or arguments", () => {
-    render(<SessionContent session={session(user)} busy phase="thinking" modelActivity={{
-      id: "model", kind: "tool-input", toolName: "<custom>".repeat(20), bytes: 1024,
-      startedAt: Date.now(), updatedAt: Date.now(),
-    }} />, { wrapper: TooltipProvider });
-    const status = progress().getByRole("status");
-    expect(status.textContent).toBe("正在生成工具输入");
-    expect(status.querySelector('[data-swap-key="generatingTool"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
-    expect(screen.getByText(/已接收 1 KB/)).toBeTruthy();
+  it("never exposes raw tool names or byte counts during tool-input activity", () => {
+    render(
+      <SessionContent
+        session={session(user)}
+        busy
+        phase="thinking"
+        modelActivity={{
+          id: "model",
+          kind: "tool-input",
+          toolName: "<custom>".repeat(20),
+          bytes: 1024,
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+        }}
+      />,
+      { wrapper: TooltipProvider },
+    );
+    expect(progress().getByRole("status").textContent).toBe("正在思考");
+    expect(screen.queryByText(/正在生成工具输入|已接收|KB/)).toBeNull();
     expect(screen.queryByText(/<custom>/)).toBeNull();
   });
 
@@ -76,9 +104,11 @@ describe("reply activity", () => {
     expect(replies.filter(reply => within(reply).queryByRole("button", { name: "复制回复" }))
       .map(reply => reply.textContent)).toEqual(["配置检查完成。", "构建通过。"]);
     expect(screen.getAllByRole("button", { name: "复制你的消息" })).toHaveLength(2);
-    const traces=screen.getAllByRole('button',{name:'执行记录'});
+    const traces = screen.getAllByRole("button", { name: "执行记录" });
     expect(traces).toHaveLength(2);
-    for(const action of traces)expect(within(action.closest('[data-slot="message-footer"]') as HTMLElement).getByRole('button',{name:'复制回复'})).toBeTruthy();
+    for (const action of traces) {
+      expect(within(action.closest('[data-slot="message-footer"]') as HTMLElement).getByRole("button", { name: "复制回复" })).toBeTruthy();
+    }
   });
 
   it("keeps intermediate blocks without copy actions while tools or final prose are running", () => {
@@ -95,47 +125,39 @@ describe("reply activity", () => {
       .toEqual(["上一轮已完成。", "构建通过。"]);
   });
 
-  it("keeps one trailing indicator through first-token, streaming, saving and stopping transitions", () => {
+  it("renders no trailing status beneath streaming prose and only shows exceptional saving/reconnecting/stopping rows", () => {
     const view = render(<SessionContent session={session(user)} busy phase="thinking" />, { wrapper: TooltipProvider });
-    const status = progress().getByRole("status");
-    const expectTrailingStatus = (label: string) => {
-      expect(progress().getAllByRole("status")).toHaveLength(1);
-      expect(progress().getByRole("status")).toBe(status);
-      expect(status.textContent).toBe(label);
-      const items = within(screen.getByRole("list", { name: "会话消息" })).getAllByRole("listitem");
-      expect(items.at(-1)?.contains(status)).toBe(true);
-      expect(status.closest("article")).toBeNull();
-    };
-    expectTrailingStatus("正在思考");
-    expect(status.querySelector('[data-swap-key="thinking"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
+    expect(screen.getByText("已工作 0 秒")).toBeTruthy();
+    expect(progress().getByRole("status").textContent).toBe("正在思考");
     expect(screen.queryByRole("button", { name: "复制回复" })).toBeNull();
 
     const reply: SessionMessage = { id: "reply", role: "assistant", content: "构建结果", streaming: true };
     view.rerender(<SessionContent session={session(user, { ...reply, content: " \n " })} busy phase="thinking" />);
-    expectTrailingStatus("正在思考");
+    expect(progress().getByRole("status").textContent).toBe("正在思考");
     expect(screen.queryByRole("article", { name: "AlphaCode 的回复" })).toBeNull();
 
+    // Once prose streams, no trailing "正在回复" or icon appears beneath it.
     view.rerender(<SessionContent session={session(user, reply)} busy phase="thinking" />);
-    expectTrailingStatus("正在回复");
-    expect(status.querySelector('[data-swap-key="replying"][data-visible="true"] [data-slot="animated-tool-icon"]')?.getAttribute("data-active")).toBe("true");
+    expect(progress().queryByRole("status")).toBeNull();
+    expect(screen.queryByText("正在回复")).toBeNull();
     const article = screen.getByRole("article", { name: "AlphaCode 的回复" });
     expect(article.textContent).toBe("构建结果");
     expect(within(article).queryByRole("button", { name: "复制回复" })).toBeNull();
 
-    view.rerender(<SessionContent session={session(user, { ...reply, content: "构建结果：全部通过。", note: "正在记录结果" })} busy phase="thinking" />);
-    expectTrailingStatus("正在回复");
-    expect(screen.getByText("正在记录结果").compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     view.rerender(<SessionContent session={session(user, { ...reply, streaming: false })} busy phase="saving" />);
-    expectTrailingStatus("正在保存会话");
+    expect(progress().getByRole("status").textContent).toBe("正在保存会话");
+
     view.rerender(<SessionContent session={session(user, reply)} busy connected={false} phase="thinking" />);
-    expectTrailingStatus("等待重新连接");
+    expect(progress().getByRole("status").textContent).toBe("等待重新连接");
+
     view.rerender(<SessionContent session={session(user, reply)} busy phase="stopping" />);
-    expectTrailingStatus("正在停止");
-    // A cached streaming flag must not resurrect an indicator after the run ends.
+    expect(progress().getByRole("status").textContent).toBe("正在停止");
+
     view.rerender(<SessionContent session={session(user, reply)} busy={false} phase="idle" />);
     expect(progress().queryByRole("status")).toBeNull();
     expect(screen.getByText("构建结果")).toBeTruthy();
     expect(screen.getByRole("button", { name: "复制回复" })).toBeTruthy();
+
     view.rerender(<SessionContent session={session(user, { ...reply, content: "" })} phase="idle" />);
     expect(screen.queryByRole("article", { name: "AlphaCode 的回复" })).toBeNull();
   });
@@ -158,37 +180,33 @@ describe("reply activity", () => {
         { id: "final-2", role: "assistant", content: "昨天的总结。", turnDurationMs: 12_000, turnCompletedAt: yesterdayAt0905 },
       )} />, { wrapper: TooltipProvider });
 
-      // Only user messages, collapsed process items, and final answers are exposed.
       const articles = within(screen.getByRole("list", { name: "会话消息" })).getAllByRole("article");
       expect(articles.map(article => article.getAttribute("aria-label"))).toEqual([
         "你的消息", "工具活动", "AlphaCode 的回复",
         "你的消息", "工具活动", "AlphaCode 的回复",
       ]);
 
-      // Collapsed trigger shows natural worked duration + hover-only timestamp + bottom hairline, never failure counts.
       const trigger = screen.getByRole("button", { name: /工作了 14 分 6 秒/ });
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
       expect(trigger.getAttribute("data-divider")).toBe("true");
       expect(trigger.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
       expect(trigger.querySelector('[data-slot="trace-icon"]')).toBeNull();
       expect(trigger.textContent).not.toContain("已失败");
+      expect(trigger.textContent).not.toMatch(/执行|查看|搜索|修改/);
       const todayTime = trigger.querySelector("time");
       expect(todayTime?.textContent).toBe("19:13");
       expect(todayTime?.className).toContain("opacity-0");
       expect(todayTime?.className).toContain("group-hover/trace-collapsible-trigger:opacity-100");
 
-      // Non-today timestamp includes year, month, day, hour and minute.
       const olderTrigger = screen.getByRole("button", { name: /工作了 12 秒/ });
       const olderTime = olderTrigger.querySelector("time");
       expect(olderTime?.textContent).toMatch(/2026.*12.*17.*09:05/);
 
-      // Intermediate prose is hidden until expanded; final answers are directly visible with copy buttons.
       expect(screen.queryByText("先看一下 git 提交记录。")).toBeNull();
       expect(screen.queryByText("再读取一下变更日志。")).toBeNull();
       expect(screen.getByText("这是最终的功能总结。")).toBeTruthy();
       expect(screen.getAllByRole("button", { name: "复制回复" })).toHaveLength(2);
 
-      // Expanding shows intermediate prose and tool records in order, without any copy buttons on intermediate text.
       fireEvent.click(trigger);
       expect(trigger.getAttribute("aria-expanded")).toBe("true");
       expect(screen.getByText("先看一下 git 提交记录。")).toBeTruthy();
@@ -202,97 +220,104 @@ describe("reply activity", () => {
     }
   });
 
-  it("resumes feedback below tools and the next reply without empty assistant placeholders", () => {
-    const plan: SessionMessage = { id: "plan", role: "assistant", content: "先检查构建。", streaming: true };
-    const reply: SessionMessage = { id: "reply", role: "assistant", content: "", streaming: true };
-    const view = render(<SessionContent session={session(user, plan)} busy phase="thinking" />, { wrapper: TooltipProvider });
-    view.rerender(<SessionContent session={session(user, { ...plan, streaming: false }, tool("running"))} busy phase="running" />);
-    expect(progress().queryByRole("status")).toBeNull();
-    view.rerender(<SessionContent session={session(user, plan, tool("succeeded"), reply)} busy phase="thinking" />);
-    const status = progress().getByRole("status");
-    expect(status.textContent).toBe("正在思考");
-    expect(screen.queryByRole("article", { name: "AlphaCode 的回复" })).toBeNull();
-    expect(screen.getByRole("article", { name: "工具活动" }).compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    view.rerender(<SessionContent session={session(user, plan, tool("succeeded"), { ...reply, content: "构建通过。" })} busy phase="thinking" />);
-    expect(progress().getAllByRole("status")).toHaveLength(1);
-    expect(progress().getByRole("status")).toBe(status);
-    expect(status.textContent).toBe("正在回复");
-    expect(screen.getAllByRole("article", { name: "AlphaCode 的回复" })).toHaveLength(1);
-    expect(screen.getByText("构建通过。").compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(status.closest("article")).toBeNull();
-  });
+  it("shows only the latest thought and active tool line while working, expanding full steps on click and collapsing cleanly when reply starts", () => {
+    const plan: SessionMessage = { id: "plan", role: "assistant", content: "先检查构建。" };
+    const earlierTool: SessionMessage = {
+      id: "read-1",
+      role: "tool",
+      content: "read_file",
+      tool: { name: "read_file", description: "读取 package.json", status: "succeeded" },
+    };
+    const view = render(
+      <SessionContent session={session(user, plan, earlierTool, tool("running"))} busy phase="running" />,
+      { wrapper: TooltipProvider },
+    );
 
-  it("defaults live tool steps to collapsed and preserves manual expansion when the reply starts", () => {
-    const view = render(<SessionContent session={session(user, tool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /执行 1 条命令/ });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("构建项目")).toBeNull();
+    expect(screen.getByText("已工作 0 秒")).toBeTruthy();
+    expect(screen.queryByText(/执行 1 条命令|查看 1 个文件/)).toBeNull();
+    // Latest thought + single active tool row visible inline; earlier tool stays folded until clicked.
+    expect(screen.getByText("先检查构建。")).toBeTruthy();
+    const liveTool = screen.getByText("构建项目");
+    expect(liveTool.closest('[data-slot="trace-line"]')?.getAttribute("data-status")).toBe("running");
+    expect(screen.queryByText("读取 package.json")).toBeNull();
     expect(screen.queryByText("正在思考")).toBeNull();
-    view.rerender(<SessionContent session={session(user, tool("succeeded"))} busy phase="thinking" />);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    view.rerender(<SessionContent session={session(user, tool("running"))} busy phase="running" />);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByText("构建项目"));
+    // Clicking the compact live row expands the full step list mid-run.
+    fireEvent.click(liveTool.closest("button") as HTMLButtonElement);
+    expect(screen.getByText("读取 package.json")).toBeTruthy();
+    const expandedToolSummary = screen.getAllByText("构建项目").find((el) => el.closest("summary"));
+    fireEvent.click(expandedToolSummary as HTMLElement);
     expect(screen.getByText("bun run build")).toBeTruthy();
-    expect(screen.getByText("构建输出").closest("details")?.open).toBe(true);
-    view.rerender(<SessionContent session={session(user, tool("succeeded"), { id: "reply", role: "assistant", content: "构建通过", streaming: true })} busy phase="thinking" />);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("构建输出").closest("details")?.open).toBe(true);
-    expect(progress().getByRole("status").textContent).toBe("正在回复");
-  });
 
-  it("respects manual collapse across live snapshots and distinguishes approval from an executing tool inline", () => {
-    const view = render(<SessionContent session={session(user, tool("awaiting_approval"))} busy phase="running" />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /执行 1 条命令/ });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
-    expect(trigger.querySelector('[data-status="warning"]')).toBeTruthy();
-    expect(trigger.textContent).toContain("1 项待审批");
+    // Between tools (all succeeded), keep the latest tool line without appending a fake "正在思考" row.
+    view.rerender(<SessionContent session={session(user, plan, earlierTool, tool("succeeded"))} busy phase="thinking" />);
+    expect(progress().queryByRole("status")).toBeNull();
     expect(screen.queryByText("正在思考")).toBeNull();
-    fireEvent.click(trigger);
-    expect(screen.getByText("等待审批")).toBeTruthy();
-    fireEvent.click(trigger);
-    view.rerender(<SessionContent session={session(user, tool("running"))} busy phase="running" />);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
-    expect(trigger.textContent).toContain("1 项执行中");
-    view.rerender(<SessionContent session={session(user, tool("failed"))} phase="idle" />);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.textContent).not.toContain("已失败");
+
+    // Once streaming prose starts, TurnProcess collapses and no trailing status appears beneath the reply.
+    view.rerender(<SessionContent session={session(user, plan, earlierTool, tool("succeeded"), { id: "reply", role: "assistant", content: "构建通过", streaming: true })} busy phase="thinking" />);
+    const collapsedTrigger = screen.getByRole("button", { name: /已工作/ });
+    expect(collapsedTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(progress().queryByRole("status")).toBeNull();
+    expect(screen.queryByText("正在回复")).toBeNull();
+
+    view.rerender(<SessionContent session={session(user, plan, earlierTool, tool("succeeded"), { id: "reply", role: "assistant", content: "构建通过", turnDurationMs: 5000 })} busy={false} phase="idle" />);
+    const settledTrigger = screen.getByRole("button", { name: /工作了 5 秒/ });
+    expect(settledTrigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("shows a disconnected state instead of continuing the live thinking animation", () => {
+  it("shows approval status inline on the active tool row without cluttering the elapsed header", () => {
+    const view = render(<SessionContent session={session(user, tool("awaiting_approval"))} busy phase="running" />, { wrapper: TooltipProvider });
+    const header = screen.getByText("已工作 0 秒");
+    expect(header.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
+    expect(header.closest('[data-slot="trace"]')?.getAttribute("data-live")).toBe("true");
+    expect(screen.queryByText(/执行 1 条命令|1 项待审批/)).toBeNull();
+
+    const toolRow = screen.getByText("构建项目").closest("summary");
+    expect(toolRow?.querySelector('[data-status="warning"]')).toBeTruthy();
+    expect(screen.getByText("等待审批")).toBeTruthy();
+    expect(screen.queryByText("正在思考")).toBeNull();
+
+    view.rerender(<SessionContent session={session(user, tool("running"))} busy phase="running" />);
+    expect(screen.getByText("构建项目").closest('[data-slot="trace-line"]')?.getAttribute("data-status")).toBe("running");
+
+    view.rerender(<SessionContent session={session(user, tool("failed"))} phase="idle" />);
+    const settledTrigger = screen.getByRole("button", { name: "执行过程" });
+    expect(settledTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(settledTrigger.textContent).not.toContain("已失败");
+  });
+
+  it("shows a plain disconnected status without icons or running shimmer", () => {
     const view = render(<SessionContent session={session(user)} busy connected={false} phase="thinking" />, { wrapper: TooltipProvider });
     const status = progress().getByRole("status");
     expect(status.textContent).toBe("等待重新连接");
     expect(status.querySelector('[data-status="running"]')).toBeNull();
-    expect(status.querySelector('[data-swap-key="paused"][data-visible="true"] [data-slot="morphing-spinner"]')?.getAttribute("data-active")).toBe("false");
+    expect(status.querySelector('[data-slot="trace-icon"]')).toBeNull();
     view.rerender(<SessionContent session={session(user)} busy phase="thinking" />);
     expect(progress().getByRole("status").textContent).toBe("正在思考");
   });
 
-  it("follows the running tool semantic icon while active and settles to a clean iconless trigger while marking failed steps inside", () => {
+  it("keeps tool icons static while shimmering text and settles to a clean iconless trigger while marking failed steps inside", () => {
     const view = render(<SessionContent session={session(user, tool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /执行 1 条命令/ });
-    expect(trigger.querySelector('[data-swap-key="tool:run_command"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("true");
-
-    fireEvent.click(trigger);
-    const toolRow = screen.getByText("构建项目").closest("summary");
-    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("true");
+    const liveLine = screen.getByText("构建项目").closest('[data-slot="trace-line"]');
+    expect(liveLine?.getAttribute("data-status")).toBe("running");
+    expect(liveLine?.querySelector('[data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("false");
+    expect(screen.getByText("已工作 0 秒").closest('[data-slot="turn-process-header"]')?.querySelector('[data-slot="trace-icon"]')).toBeNull();
 
     view.rerender(<SessionContent session={session(user, tool("succeeded"))} busy={false} phase="idle" />);
+    const trigger = screen.getByRole("button", { name: "执行过程" });
     expect(trigger.querySelector('[data-slot="trace-icon"]')).toBeNull();
-    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("false");
+    fireEvent.click(trigger);
+    const settledRow = screen.getByText("构建项目").closest("summary");
+    expect(settledRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="run_command"]')?.getAttribute("data-active")).toBe("false");
 
     view.rerender(<SessionContent session={session(user, tool("failed"))} busy={false} phase="idle" />);
     expect(trigger.querySelector('[data-status="error"]')).toBeNull();
     expect(trigger.textContent).not.toContain("已失败");
-    expect(toolRow?.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
+    expect(settledRow?.querySelector('[data-swap-key="error"][data-visible="true"] [data-variant="error"]')).toBeTruthy();
   });
 
-  it("maps agent-browser commands to the animated browser Globe icon while running and on ToolMessage", () => {
+  it("maps agent-browser commands to the browser icon while running inline and when settled", () => {
     const browserTool = (status: string): SessionMessage => ({
       id: "browse",
       role: "tool",
@@ -306,19 +331,21 @@ describe("reply activity", () => {
       },
     });
     const view = render(<SessionContent session={session(user, browserTool("running"))} busy phase="running" />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /浏览器操作 1 步 · localhost:3000/ });
-    expect(trigger.querySelector('[data-swap-key="tool:browser"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("true");
+    expect(screen.getByText("已工作 0 秒")).toBeTruthy();
+    expect(screen.queryByText(/浏览器操作/)).toBeNull();
 
-    fireEvent.click(trigger);
-    const toolRow = screen.getByText("打开页面").closest("summary");
-    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("true");
+    const liveLine = screen.getByText("打开页面").closest('[data-slot="trace-line"]');
+    expect(liveLine?.querySelector('[data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("false");
 
     view.rerender(<SessionContent session={session(user, browserTool("succeeded"))} busy={false} phase="idle" />);
+    const trigger = screen.getByRole("button", { name: "执行过程" });
     expect(trigger.querySelector('[data-slot="trace-icon"]')).toBeNull();
-    expect(toolRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("false");
+    fireEvent.click(trigger);
+    const settledRow = screen.getByText("打开页面").closest("summary");
+    expect(settledRow?.querySelector('[data-swap-key="tool"][data-visible="true"] [data-tool-icon="browser"]')?.getAttribute("data-active")).toBe("false");
   });
 
-  it("shows approval shield for awaiting_approval tools and maps MCP/read_context tools semantically", () => {
+  it("shows approval shield for awaiting_approval tools and maps MCP tools semantically inline", () => {
     const mcpTool: SessionMessage = {
       id: "mcp-1",
       role: "tool",
@@ -330,24 +357,26 @@ describe("reply activity", () => {
       },
     };
     const view = render(<SessionContent session={session(user, mcpTool)} busy phase="running" />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /调用 1 次 MCP/ });
-    expect(trigger.querySelector('[data-swap-key="tool:mcp"][data-visible="true"] [data-tool-icon="mcp"]')?.getAttribute("data-active")).toBe("true");
+    const mcpLine = screen.getByText("MCP (github): list_issues").closest('[data-slot="trace-line"]');
+    expect(mcpLine?.querySelector('[data-tool-icon="mcp"]')?.getAttribute("data-active")).toBe("false");
 
     view.rerender(<SessionContent session={session(user, tool("awaiting_approval"))} busy phase="running" />);
-    const approvalTrigger = screen.getByRole("button", { name: /执行 1 条命令/ });
-    expect(approvalTrigger.querySelector('[data-swap-key="approval"][data-visible="true"] [data-variant="approval"]')).toBeTruthy();
-    expect(approvalTrigger.querySelector('[data-status="running"]')).toBeNull();
+    const approvalRow = screen.getByText("构建项目").closest("summary");
+    expect(approvalRow?.querySelector('[data-swap-key="approval"][data-visible="true"] [data-variant="approval"]')).toBeTruthy();
+    expect(approvalRow?.querySelector('[data-status="running"]')).toBeNull();
+    expect(approvalRow?.querySelector('[data-status="warning"]')).toBeTruthy();
   });
 
-  it("keeps both passive reads and file edits on a quiet inline surface without card chrome or collapsed file chips", () => {
+  it("keeps both passive reads and file edits on a quiet inline surface without tool counts or collapsed file chips", () => {
     const passiveMessages: SessionMessage[] = [
       user,
       { id: "r1", role: "tool", content: "read_file", tool: { name: "read_file", description: "读取 prompt-input.tsx", path: "src/prompt-input.tsx", status: "succeeded" } },
       { id: "s1", role: "tool", content: "search", tool: { name: "search", description: "搜索 PromptInput", status: "succeeded" } },
     ];
     const view = render(<SessionContent session={session(...passiveMessages)} />, { wrapper: TooltipProvider });
-    const passiveTrigger = screen.getByRole("button", { name: "查看 1 个文件 · 搜索 1 次" });
+    const passiveTrigger = screen.getByRole("button", { name: "执行过程" });
     expect(passiveTrigger.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
+    expect(screen.queryByText(/查看 1 个文件|搜索 1 次/)).toBeNull();
 
     const editMessages: SessionMessage[] = [
       user,
@@ -366,7 +395,7 @@ describe("reply activity", () => {
       tool("succeeded"),
     ];
     view.rerender(<SessionContent session={session(...editMessages)} />);
-    const editTrigger = screen.getByRole("button", { name: "修改 1 个文件 · 执行 1 条命令" });
+    const editTrigger = screen.getByRole("button", { name: "执行过程" });
     expect(editTrigger.closest('[data-slot="trace"]')?.getAttribute("data-surface")).toBe("inline");
     expect(screen.queryByText("prompt-input.tsx")).toBeNull();
     fireEvent.click(editTrigger);
@@ -376,9 +405,9 @@ describe("reply activity", () => {
   });
 
   it("keeps previous tool steps in their original place when the next reply streams", () => {
-    const previous = [user, tool("succeeded"), { id: "answer", role: "assistant", content: "上一轮已完成。" } as const];
+    const previous = [user, tool("succeeded"), { id: "answer", role: "assistant", content: "上一轮已完成。", turnDurationMs: 4000 } as const];
     const view = render(<SessionContent session={session(...previous)} />, { wrapper: TooltipProvider });
-    const trigger = screen.getByRole("button", { name: /执行 1 条命令/ });
+    const trigger = screen.getByRole("button", { name: /工作了 4 秒/ });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByText("构建项目"));
     view.rerender(<SessionContent session={session(...previous,
@@ -436,7 +465,7 @@ describe("reply activity", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /修改 1 个文件/ }));
+    fireEvent.click(screen.getByRole("button", { name: "执行过程" }));
     fireEvent.click(screen.getByText("编辑 app.tsx"));
     fireEvent.click(screen.getByRole("button", { name: "查看变更" }));
 
@@ -471,10 +500,8 @@ describe("reply activity", () => {
         { wrapper: TooltipProvider },
       );
 
-      // Empty incomplete-preview ghost text is dropped.
       expect(screen.queryByText(/^(不完整预览|回复已中断|Incomplete preview)$/)).toBeNull();
 
-      // Error renders inline as the last listitem inside the conversation list.
       const list = screen.getByRole("list", { name: "会话消息" });
       const items = within(list).getAllByRole("listitem");
       const alert = within(list).getByRole("alert");

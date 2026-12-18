@@ -76,6 +76,9 @@ export function createRun<C>(agentId: string, app: C, history: History, events: 
         else timer = setTimeout(() => stop({ status: 'cancelled', reason: 'timeout' }), limits.timeoutMs);
       }
     },
+    hasModelBudget() {
+      return limits.maxModelCalls === null || modelCalls < limits.maxModelCalls;
+    },
     reserveModel() {
       check();
       if (limits.maxModelCalls !== null && modelCalls >= limits.maxModelCalls) { stop({ status: 'limited', reason: 'max_model_calls' }); check(); }

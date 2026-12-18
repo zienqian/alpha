@@ -7,5 +7,19 @@
   "exit": "Exit failed. Press Ctrl+C to retry.",
   "openBrowser": "Open this URL in your browser: {{url}}",
   "disconnected": "Disconnected from the local server. Waiting to reconnect.",
-  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue."
+  "budgetExceeded": "Session reached its configured USD budget cap. Start a new session or raise --max-budget-usd to continue.",
+  "truncatedLength": "Output hit the {{limit}}-token limit even after automatic continuation. Split the task, lower reasoning effort, or switch models.",
+  "truncatedLengthNoLimit": "Output hit the single-response limit even after automatic continuation. Split the task, lower reasoning effort, or switch models.",
+  "truncatedTool": "Tool call {{tool}} hit the {{limit}}-token output limit even after recovery retries and was discarded. Split the output or switch models.",
+  "truncatedToolGeneric": "A tool call hit the output token limit even after recovery retries and was discarded. Split the output or switch models.",
+  "incomplete": "Response ended incomplete ({{reason}}). Ask to continue or retry.",
+  "incompleteGeneric": "Response ended incomplete. Ask to continue or retry.",
+  "limitedModelCalls": "Turn reached the maximum model call limit. Send “continue” to resume.",
+  "limitedToolCalls": "Turn reached the maximum tool call limit. Send “continue” to resume.",
+  "limitedHistory": "History reached capacity. Run /compact or start a new session.",
+  "limitedGeneric": "Turn stopped due to run limit ({{reason}}).",
+  "refused": "Request refused by the model.",
+  "refusedDetail": "Request refused by the model: {{detail}}",
+  "unknown": "Unexpected model outcome ({{reason}}).",
+  "unknownGeneric": "Unexpected model outcome."
 }

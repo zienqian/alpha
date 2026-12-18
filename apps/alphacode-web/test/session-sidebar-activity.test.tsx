@@ -55,14 +55,11 @@ it("tracks background tasks from the index without opening their conversation", 
   expect(screen.queryByRole("img", { name: "任务已结束，点击查看" })).toBeNull();
 });
 
-it("shows awaiting_approval indicator and toggles active-only sidebar filter", async () => {
+it("shows awaiting_approval indicator without rendering an active-count filter pill", async () => {
   const api = mockSessionApi();
   window.history.replaceState(null, "", "/?session=project-notes");
   render(<AppProviders><App /></AppProviders>);
   await screen.findByRole("button", { name: "搭建前端工作区" });
-
-  // No active sessions yet -> active filter pill is hidden
-  expect(screen.queryByRole("button", { name: /活跃/ })).toBeNull();
 
   // Transition a background session to awaiting_approval
   const id = "workspace-layout";
@@ -73,18 +70,9 @@ it("shows awaiting_approval indicator and toggles active-only sidebar filter", a
 
   const approvalIndicator = await screen.findByRole("img", { name: "等待审批" });
   expect(approvalIndicator.querySelector('[data-swap-key="approval"][data-visible="true"] [data-variant="approval"]')).toBeTruthy();
-  const activeFilterBtn = screen.getByRole("button", { name: /活跃 1/ });
-  expect(activeFilterBtn.getAttribute("aria-pressed")).toBe("false");
-
-  // Toggle active-only filter: idle sessions disappear while awaiting_approval session stays visible
-  fireEvent.click(activeFilterBtn);
-  expect(activeFilterBtn.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: /活跃/ })).toBeNull();
   expect(screen.getByRole("button", { name: "搭建前端工作区" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "项目说明与约定" })).toBeNull();
-
-  // Toggle back to all sessions
-  fireEvent.click(activeFilterBtn);
-  expect(await screen.findByRole("button", { name: "项目说明与约定" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "项目说明与约定" })).toBeTruthy();
 });
 
 it("switches sidebar folder icon between open and closed states", async () => {

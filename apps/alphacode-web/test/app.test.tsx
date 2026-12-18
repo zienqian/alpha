@@ -10,14 +10,18 @@ beforeEach(() => { window.history.replaceState(null, "", "/"); api = mockSession
 
 async function renderWorkspace() {
   const view = render(<AppProviders><App /></AppProviders>);
-  await screen.findByText("此计算机");
+  await screen.findByRole("button", { name: "更改此聊天的项目" });
   return view;
 }
 
 describe("Session workspace", () => {
   it("starts on a new conversation with the composer as the primary action", async () => {
     await renderWorkspace();
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "从 默认工作区 开始构建" });
+    expect(heading).toBeTruthy();
+    expect(within(heading).getByRole("button", { name: "更改此聊天的项目" }).textContent).toBe("默认工作区");
+    expect(screen.queryByText("此计算机")).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: "会话环境与状态" })).toBeNull();
     expect(screen.queryByRole("list", { name: "会话消息" })).toBeNull();
     expect(screen.getByRole("textbox", { name: "消息草稿" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "添加上下文附件" })).toBeNull();
@@ -113,7 +117,7 @@ describe("Session workspace", () => {
   it("handles a server with no sessions", async () => {
     api.infos.splice(0);
     render(<AppProviders><App /></AppProviders>);
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "从 默认工作区 开始构建" })).toBeTruthy();
     expect(await screen.findByText("直接开始对话，或添加一个项目文件夹。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "新建会话" })).toBeNull();
   });

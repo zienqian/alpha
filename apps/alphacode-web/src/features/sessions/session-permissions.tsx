@@ -1,11 +1,6 @@
-import { Check, Hand, LoaderCircle, ShieldAlert, ShieldCheck } from "lucide-react";
-import { DropdownMenu as MenuPrimitive } from "radix-ui";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronUp, Hand, LoaderCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
-import { InputGroupButton } from "@/components/ui/input-group";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuLabel,
-  DropdownMenuRadioGroup, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PermissionMode } from "@/features/sessions/api";
 import { useTranslation } from "@/i18n/react";
@@ -17,63 +12,212 @@ const options = [
   { value: "full", Icon: ShieldAlert },
 ] as const;
 
-export function SessionPermissions({ mode, onChange, disabled, saving, busy }: {
+export function SessionPermissions({ mode, onChange, disabled, saving, busy, pending = false }: {
   mode?: PermissionMode;
   onChange: (mode: PermissionMode) => void;
   disabled: boolean;
   saving: boolean;
   busy: boolean;
+  pending?: boolean;
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [hoveredMode, setHoveredMode] = useState<PermissionMode | undefined>(undefined);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const titleId = useId();
   const label = mode ? t(`settings:permissions.${mode}.short`) : t("settings:permissions.label");
   const Icon = options.find(option => option.value === mode)?.Icon ?? ShieldCheck;
-  const title = saving ? t("settings:permissions.saving") : busy ? t("settings:permissions.busy")
-    : disabled ? t("settings:permissions.unavailable") : t("settings:permissions.change", { mode: label });
+  const title = saving
+    ? t("settings:permissions.saving")
+    : disabled
+      ? (busy ? t("settings:permissions.busy") : t("settings:permissions.unavailable"))
+      : pending
+        ? t("settings:permissions.pendingNextTurn", { mode: label })
+        : busy
+          ? t("settings:permissions.changeNextTurn", { mode: label })
+          : t("settings:permissions.change", { mode: label });
+  const previewMode: PermissionMode = hoveredMode ?? mode ?? "ask";
 
-  return <DropdownMenu>
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <DropdownMenuTrigger asChild disabled={disabled}>
-          <InputGroupButton size="sm" disabled={disabled} aria-label={title} aria-busy={saving}
-            className={cn(
-              "h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground @[440px]:px-2.5",
-              mode === "full" && "border border-status-warning-border/80 bg-status-warning-bg/70 font-medium text-status-warning hover:bg-status-warning-bg hover:text-status-warning",
+  useEffect(() => {
+    if (!open) return;
+    if (disabled) {
+      setOpen(false);
+      setHoveredMode(undefined);
+      return;
+    }
+    const activeIndex = Math.max(0, options.findIndex(option => option.value === (mode ?? "ask")));
+    optionRefs.current[activeIndex]?.focus();
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setHoveredMode(undefined);
+      }
+    };
+    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      setHoveredMode(undefined);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleDocumentKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleDocumentKeyDown, true);
+    };
+  }, [open, disabled, mode]);
+
+  function closePanel(restoreFocus = false) {
+    setOpen(false);
+    setHoveredMode(undefined);
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  function handleRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (disabled) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel(true);
+      return;
+    }
+    const currentIndex = Math.max(0, options.findIndex(option => option.value === (hoveredMode ?? mode ?? "ask")));
+    let nextIndex: number | undefined;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % options.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + options.length) % options.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = options.length - 1;
+    }
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    const target = options[nextIndex];
+    if (!target) return;
+    setHoveredMode(target.value);
+    optionRefs.current[nextIndex]?.focus();
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-label={title}
+        aria-busy={saving}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => {
+          if (disabled) return;
+          setOpen(previous => {
+            const next = !previous;
+            if (!next) setHoveredMode(undefined);
+            return next;
+          });
+        }}
+        className={cn(
+          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+          mode === "full"
+            ? "border border-status-warning-border/75 bg-status-warning-bg/70 text-status-warning hover:bg-status-warning-bg"
+            : "bg-muted/80 text-foreground hover:bg-muted",
+        )}
+      >
+        <AnimatedIconSwap
+          activeKey={saving ? "saving" : "mode"}
+          items={[
+            { key: "saving", node: <LoaderCircle className="size-3.5 motion-safe:animate-spin" /> },
+            { key: "mode", node: <Icon className={cn("size-3.5", mode === "full" && "text-status-warning")} /> },
+          ]}
+        />
+        <span>{saving ? t("settings:permissions.saving") : label}</span>
+        {!saving && pending && (
+          <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+        )}
+        <ChevronUp
+          className={cn("size-3 shrink-0 opacity-60 transition-transform duration-150", open && "rotate-180")}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-labelledby={titleId}
+          className="absolute end-0 bottom-full z-20 mb-2 w-64 max-w-[calc(100vw-40px)] rounded-xl border border-border/80 bg-popover p-3 text-popover-foreground shadow-(--shadow-overlay) animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1.5 duration-150"
+        >
+          <p id={titleId} className="mb-2 text-xs font-medium text-muted-foreground">
+            {t("settings:permissions.shortTitle")}
+          </p>
+          <div
+            role="radiogroup"
+            aria-label={t("settings:permissions.label")}
+            onKeyDown={handleRadioKeyDown}
+            className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted/80 p-0.5"
+          >
+            {options.map(({ value, Icon: OptionIcon }, index) => {
+              const selected = value === mode;
+              const isFull = value === "full";
+              return (
+                <Tooltip key={value}>
+                  <TooltipTrigger asChild>
+                    <button
+                      ref={el => { optionRefs.current[index] = el; }}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={t(`settings:permissions.${value}.name`)}
+                      tabIndex={selected || (!mode && index === 0) ? 0 : -1}
+                      disabled={disabled}
+                      onMouseEnter={() => setHoveredMode(value)}
+                      onMouseLeave={() => setHoveredMode(undefined)}
+                      onFocus={() => setHoveredMode(value)}
+                      onBlur={() => setHoveredMode(undefined)}
+                      onClick={() => {
+                        if (!disabled) {
+                          onChange(value);
+                          closePanel(true);
+                        }
+                      }}
+                      className={cn(
+                        "flex h-8 items-center justify-center rounded-[7px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45",
+                        selected
+                          ? isFull
+                            ? "bg-status-warning-bg text-status-warning shadow-2xs ring-1 ring-status-warning-border/60"
+                            : "bg-background text-foreground shadow-2xs ring-1 ring-border/60"
+                          : isFull
+                            ? "text-muted-foreground hover:bg-status-warning-bg/50 hover:text-status-warning"
+                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                      )}
+                    >
+                      <OptionIcon className="size-4" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{t(`settings:permissions.${value}.name`)}</TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+          <div className="mt-2.5 min-h-[3.25rem]">
+            <p className={cn(
+              "text-[13px] leading-[1.35] font-medium",
+              previewMode === "full" ? "text-status-warning" : "text-foreground",
             )}>
-            <AnimatedIconSwap
-              activeKey={saving ? "saving" : "mode"}
-              items={[
-                { key: "saving", node: <LoaderCircle className="size-3.5 motion-safe:animate-spin" /> },
-                { key: "mode", node: <Icon className={cn("size-3.5", mode === "full" && "text-status-warning")} /> },
-              ]}
-            />
-            <span className="hidden whitespace-nowrap @[440px]:inline">{saving ? t("settings:permissions.saving") : label}</span>
-          </InputGroupButton>
-        </DropdownMenuTrigger>
-      </TooltipTrigger>
-      <TooltipContent>{title}</TooltipContent>
-    </Tooltip>
-    <DropdownMenuContent side="top" align="start" sideOffset={8} collisionPadding={12}
-      className="w-88 max-w-[calc(100vw-24px)] p-1.5" aria-label={t("settings:permissions.label")}>
-      <DropdownMenuLabel className="px-2.5 pb-1 font-medium">{t("settings:permissions.title")}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={mode} onValueChange={value => {
-        if (!disabled && (value === "ask" || value === "auto" || value === "full")) onChange(value);
-      }}>
-        {options.map(({ value, Icon: OptionIcon }) => <MenuPrimitive.RadioItem key={value} value={value}
-          disabled={disabled} textValue={t(`settings:permissions.${value}.name`)}
-          className={cn(
-            "group relative flex cursor-default items-start gap-2.5 rounded-md py-2 pe-8 ps-2.5 outline-none transition-colors duration-100 ease-out select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
-            value === "full" && "text-status-warning focus:bg-status-warning-bg focus:text-status-warning",
-          )}>
-          <OptionIcon className="mt-0.5 size-icon shrink-0" aria-hidden="true" />
-          <span className="min-w-0">
-            <span className="block text-[0.8125rem] leading-[1.4] font-medium">{t(`settings:permissions.${value}.name`)}</span>
-            <span className={cn("mt-0.5 block text-xs leading-[1.4] text-muted-foreground group-focus:text-accent-foreground/85", value === "full" && "text-current/85 group-focus:text-current")}>{t(`settings:permissions.${value}.description`)}</span>
-          </span>
-          <MenuPrimitive.ItemIndicator className="absolute top-2.5 end-2.5 flex items-center">
-            <Check className="size-icon" aria-hidden="true" />
-          </MenuPrimitive.ItemIndicator>
-        </MenuPrimitive.RadioItem>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+              {t(`settings:permissions.${previewMode}.name`)}
+            </p>
+            <p className="mt-0.5 text-xs leading-[1.45] text-muted-foreground">
+              {t(`settings:permissions.${previewMode}.description`)}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

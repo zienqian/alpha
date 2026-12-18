@@ -1,25 +1,31 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MutableRefObject, type ReactNode } from "react";
-import { ArrowUp, AtSign, Compass, Folder, LaptopMinimal, LoaderCircle, Paperclip, Plus, Square, Upload, X } from "lucide-react";
+import { ArrowUp, AtSign, Compass, Folder, LoaderCircle, Paperclip, Plus, Square, Upload, X } from "lucide-react";
 import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DraftAttachment, SessionDraft } from "@/features/sessions/use-session-workspace";
 import type { SessionFolder } from "@/features/sessions/types";
-import type { ContextUsage, InteractionMode, PermissionMode, ReasoningEffort, SessionUsage } from "@/features/sessions/api";
-import { SessionPermissions } from "@/features/sessions/session-permissions";
+import type { InteractionMode, PermissionMode, ReasoningEffort } from "@/features/sessions/api";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
-import { ContextUsageIndicator } from "@/features/sessions/context-usage";
 import { MarkdownEditor, type MarkdownEditorApi, type MarkdownEditorCursorContext } from "@/components/ai-elements/markdown-editor";
 import { DraftAttachmentList, DraftImagePreviewDialog, isRasterImage } from "@/components/ai-elements/attachment-list";
 import {
   buildImageOrderMap,
   extractAttachmentRefIds,
   formatAttachmentRef,
+  hasAttachmentRefs,
   orderAttachmentsByText,
   removeAttachmentRefFromMarkdown,
+  rewriteAttachmentRefIds,
 } from "@/lib/attachment-refs";
+import {
+  lookupRememberedDraftFile,
+  rememberDraftAttachmentFiles,
+  resolveMissingClipboardFiles,
+  type ParsedRichClipboard,
+} from "@/lib/message-clipboard";
 import { handleToolbarFocusCapture, handleToolbarKeyDown, syncToolbarTabStops } from "@/lib/toolbar-navigation";
 import { cn } from "@/lib/utils";
 
@@ -30,33 +36,30 @@ function hasDraggedFiles(event: DragEvent): boolean {
 // https://ui.shadcn.com/docs/ai-elements/radix/prompt-input
 // Server owns accepted conversation state; InputGroup + Attachment compose the prompt field.
 export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onSend, canSend, busy, submitting, uploading, onCancel, canCancel, status,
-  permissionMode, onPermissionChange, canChangePermission, permissionSaving,
-  interactionMode = "default", onTogglePlanMode,
-  modelId, providerId, reasoningEffort, onModelChange, onReasoningEffortChange, modelSaving = false,
-  folder, projectPicker, composerOverlay, onEditorKeyDown, onCursorContextChange, editorApiRef, onMentionFile, contextUsage, sessionUsage, showContextUsage = false, onCompact, canCompact = false }: {
+  permissionMode, permissionPending = false, onPermissionChange, canChangeSettings, canChangePermission, permissionSaving,
+  interactionMode = "default", interactionModePending = false, onTogglePlanMode,
+  modelId, providerId, reasoningEffort, modelPending = false, onModelChange, onReasoningEffortChange, modelSaving = false,
+  folder, projectPicker, composerOverlay, onEditorKeyDown, onCursorContextChange, editorApiRef, onMentionFile }: {
   projectPicker?: ReactNode;
   composerOverlay?: ReactNode;
   onEditorKeyDown?: (event: KeyboardEvent) => boolean;
   onCursorContextChange?: (context: MarkdownEditorCursorContext) => void;
   editorApiRef?: MutableRefObject<MarkdownEditorApi | null>;
   onMentionFile?: () => void;
-  contextUsage?: ContextUsage;
-  sessionUsage?: SessionUsage;
-  showContextUsage?: boolean;
-  onCompact?: () => void;
-  canCompact?: boolean;
   draft: SessionDraft; onChange: (patch: Partial<SessionDraft>) => void;
   onAddFiles?: (files: File[]) => readonly DraftAttachment[] | void;
   focusRequest?: number;
   onSend: () => void; canSend: boolean; busy: boolean; submitting?: boolean; uploading?: boolean;
   onCancel: () => void; canCancel: boolean; status: string;
-  permissionMode?: PermissionMode; onPermissionChange: (mode: PermissionMode) => void;
-  canChangePermission: boolean; permissionSaving: boolean;
+  permissionMode?: PermissionMode; permissionPending?: boolean; onPermissionChange: (mode: PermissionMode) => void;
+  canChangeSettings?: boolean; canChangePermission: boolean; permissionSaving: boolean;
   interactionMode?: InteractionMode;
+  interactionModePending?: boolean;
   onTogglePlanMode?: () => void;
   modelId?: string;
   providerId?: string;
   reasoningEffort?: ReasoningEffort;
+  modelPending?: boolean;
   onModelChange?: (modelId: string, providerId?: string, presetEffort?: ReasoningEffort) => void;
   onReasoningEffortChange?: (effort: ReasoningEffort) => void;
   modelSaving?: boolean;
@@ -74,20 +77,24 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   const dragDepth = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<DraftAttachment>();
+  const [hoveredAttachmentId, setHoveredAttachmentId] = useState<string | null>(null);
   const hasDraftContent = Boolean(draft.text.trim() || draft.attachments.length > 0);
+  const settingsEnabled = canChangeSettings ?? canChangePermission;
   const attachDisabled = !onAddFiles || Boolean(submitting || uploading);
   const mentionDisabled = Boolean(submitting || uploading);
   const hasInsertActions = Boolean(onAddFiles || onMentionFile);
   const statusText = uploading ? t("sessions:uploading") : submitting ? t("sessions:submitting") : status;
+  const hasStatusRail = Boolean(folder || projectPicker || statusText);
 
   const orderedAttachments = useMemo(
     () => orderAttachmentsByText(draft.attachments, draft.text),
     [draft.attachments, draft.text],
   );
-  const imageOrderById = useMemo(
-    () => buildImageOrderMap(orderedAttachments, draft.text, item => isRasterImage(item.file.type, item.file.name)),
-    [orderedAttachments, draft.text],
-  );
+  const imageOrderById = useMemo(() => {
+    const imageCount = orderedAttachments.filter(item => isRasterImage(item.file.type, item.file.name)).length;
+    if (imageCount <= 1) return undefined;
+    return buildImageOrderMap(orderedAttachments, draft.text, item => isRasterImage(item.file.type, item.file.name));
+  }, [orderedAttachments, draft.text]);
 
   useEffect(() => {
     knownInlineRefIdsRef.current = new Set(extractAttachmentRefIds(draft.text));
@@ -97,6 +104,12 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   }, [draft.text, draft.attachments.length]);
 
   useEffect(() => {
+    if (draft.attachments.length > 0) {
+      rememberDraftAttachmentFiles(draft.attachments);
+    }
+  }, [draft.attachments]);
+
+  useEffect(() => {
     if (previewAttachment && !draft.attachments.some(item => item.id === previewAttachment.id)) {
       setPreviewAttachment(undefined);
     }
@@ -104,11 +117,11 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
 
   useEffect(() => {
     if (actionsToolbarRef.current) syncToolbarTabStops(actionsToolbarRef.current);
-  }, [hasInsertActions, attachDisabled, mentionDisabled, interactionMode, busy, hasDraftContent, canSend, canCancel, modelId, modelSaving, canChangePermission]);
+  }, [hasInsertActions, attachDisabled, mentionDisabled, interactionMode, interactionModePending, busy, hasDraftContent, canSend, canCancel, modelId, modelSaving, modelPending, permissionMode, permissionSaving, permissionPending, settingsEnabled, canChangePermission]);
 
   useEffect(() => {
     if (statusToolbarRef.current) syncToolbarTabStops(statusToolbarRef.current);
-  }, [Boolean(projectPicker), permissionMode, canChangePermission, permissionSaving, showContextUsage]);
+  }, [Boolean(projectPicker), Boolean(folder), Boolean(statusText)]);
 
   function handleAddFiles(files: File[]) {
     if (!onAddFiles || attachDisabled || files.length === 0) return;
@@ -126,6 +139,123 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
       const refs = addedImages.map(item => formatAttachmentRef(item.id, item.file.name)).join(" ");
       const prefix = draft.text && !/\s$/.test(draft.text) ? " " : "";
       onChange({ text: `${draft.text}${prefix}${refs} ` });
+    }
+  }
+
+  function handlePasteRichContent(payload: ParsedRichClipboard, plainText: string) {
+    const apply = (filesById: ReadonlyMap<string, File>) => {
+      if (payload.kind === "external-html-images") {
+        if (!attachDisabled && payload.externalImages.length > 0) {
+          handleAddFiles([...payload.externalImages]);
+        }
+        if (plainText.trim()) {
+          const inserted = activeEditorApiRef.current?.insertMarkdownContent(plainText);
+          if (!inserted) {
+            const prefix = draft.text && !/\s$/.test(draft.text) ? " " : "";
+            onChange({ text: `${draft.text}${prefix}${plainText}` });
+          }
+        }
+        return;
+      }
+
+      const entries: Array<{ oldId?: string; file: File }> = [];
+      const seenOldIds = new Set<string>();
+      for (const meta of payload.attachments) {
+        const file = filesById.get(meta.id);
+        if (file) {
+          seenOldIds.add(meta.id);
+          entries.push({ oldId: meta.id, file });
+        }
+      }
+      for (const [oldId, file] of filesById) {
+        if (!seenOldIds.has(oldId)) {
+          entries.push({ oldId, file });
+        }
+      }
+      for (const file of payload.externalImages) {
+        entries.push({ file });
+      }
+
+      const added = !attachDisabled && entries.length > 0
+        ? (onAddFiles?.(entries.map(entry => entry.file)) ?? [])
+        : [];
+      const idMap = new Map<string, string>();
+      const consumed = new Set<number>();
+      for (const entry of entries) {
+        if (!entry.oldId) continue;
+        const matchIndex = added.findIndex((item, idx) => !consumed.has(idx) && item.file === entry.file);
+        if (matchIndex >= 0) {
+          consumed.add(matchIndex);
+          const matched = added[matchIndex];
+          if (matched) idMap.set(entry.oldId, matched.id);
+        }
+      }
+
+      const addedImages = added.filter(item => isRasterImage(item.file.type, item.file.name));
+      for (const image of addedImages) {
+        knownInlineRefIdsRef.current.add(image.id);
+      }
+
+      let nextMarkdown = payload.markdown;
+      if (idMap.size > 0 && hasAttachmentRefs(nextMarkdown)) {
+        nextMarkdown = rewriteAttachmentRefIds(nextMarkdown, idMap);
+      }
+
+      const validNewImageIds = new Set(addedImages.map(item => item.id));
+      if (hasAttachmentRefs(nextMarkdown)) {
+        const metaById = new Map(payload.attachments.map(item => [item.id, item]));
+        nextMarkdown = nextMarkdown.replace(
+          /!\[([^\]]*)\]\(attachment:([a-zA-Z0-9-]{1,64})\)/g,
+          (full, alt: string, refId: string) => {
+            if (validNewImageIds.has(refId)) return full;
+            const label = metaById.get(refId)?.name || alt || "image";
+            return `[${label}]`;
+          },
+        );
+      }
+
+      const referencedNewIds = new Set(extractAttachmentRefIds(nextMarkdown));
+      const unreferencedImages = addedImages.filter(item => !referencedNewIds.has(item.id));
+
+      if (!nextMarkdown.trim()) {
+        if (unreferencedImages.length > 0) {
+          const inserted = activeEditorApiRef.current?.insertAttachmentImages(
+            unreferencedImages.map(item => ({ id: item.id, name: item.file.name })),
+          );
+          if (!inserted) {
+            const refs = unreferencedImages.map(item => formatAttachmentRef(item.id, item.file.name)).join(" ");
+            const prefix = draft.text && !/\s$/.test(draft.text) ? " " : "";
+            onChange({ text: `${draft.text}${prefix}${refs} ` });
+          }
+        } else if (added.length === 0 && plainText.trim()) {
+          const inserted = activeEditorApiRef.current?.insertMarkdownContent(plainText);
+          if (!inserted) {
+            const prefix = draft.text && !/\s$/.test(draft.text) ? " " : "";
+            onChange({ text: `${draft.text}${prefix}${plainText}` });
+          }
+        }
+        return;
+      }
+
+      if (unreferencedImages.length > 0) {
+        const prefixRefs = unreferencedImages.map(item => formatAttachmentRef(item.id, item.file.name)).join(" ");
+        nextMarkdown = `${prefixRefs} ${nextMarkdown}`;
+      }
+
+      const inserted = activeEditorApiRef.current?.insertMarkdownContent(nextMarkdown);
+      if (!inserted) {
+        const prefix = draft.text && !/\s$/.test(draft.text) ? " " : "";
+        onChange({ text: `${draft.text}${prefix}${nextMarkdown}` });
+      }
+    };
+
+    const needsRemoteFetch = !attachDisabled
+      && Boolean(onAddFiles)
+      && payload.attachments.some(meta => !payload.inlineFilesById.has(meta.id) && Boolean(meta.url));
+    if (needsRemoteFetch) {
+      void resolveMissingClipboardFiles(payload).then(apply);
+    } else {
+      apply(payload.inlineFilesById);
     }
   }
 
@@ -148,6 +278,13 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
       if (cached) {
         restored.push(cached);
         removedAttachmentsRef.current.delete(id);
+        continue;
+      }
+      if (!attachDisabled) {
+        const remembered = lookupRememberedDraftFile(id);
+        if (remembered) {
+          restored.push({ id, file: remembered, status: "idle" });
+        }
       }
     }
 
@@ -281,11 +418,13 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
           </div>
         )}
         {orderedAttachments.length > 0 && (
-          <InputGroupAddon align="block-start" className="flex-wrap gap-1.5 px-3 pt-3 pb-0">
+          <InputGroupAddon align="block-start" className="flex-wrap gap-2 px-3 pt-3 pb-0">
             <DraftAttachmentList
               attachments={orderedAttachments}
               imageOrderById={imageOrderById}
+              hoveredAttachmentId={hoveredAttachmentId}
               disabled={Boolean(submitting || uploading)}
+              onHover={setHoveredAttachmentId}
               onPreview={setPreviewAttachment}
               onRemove={handleRemoveAttachment}
             />
@@ -295,10 +434,13 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
           onKeyDown={onEditorKeyDown}
           onCursorContextChange={onCursorContextChange}
           editorApiRef={activeEditorApiRef}
-          onTogglePlanMode={canChangePermission && onTogglePlanMode ? onTogglePlanMode : undefined}
+          onTogglePlanMode={settingsEnabled && onTogglePlanMode ? onTogglePlanMode : undefined}
           onPasteFiles={onAddFiles ? files => { handleAddFiles(files); } : undefined}
+          onPasteRichContent={handlePasteRichContent}
           attachments={orderedAttachments}
           imageOrderById={imageOrderById}
+          hoveredAttachmentId={hoveredAttachmentId}
+          onHoverAttachment={setHoveredAttachmentId}
           attachmentsDisabled={Boolean(submitting || uploading)}
           onPreviewAttachment={setPreviewAttachment}
           label={t("sessions:draft")} placeholder={t(busy ? "sessions:queuePlaceholder" : interactionMode === "plan" ? "sessions:plan.placeholder" : "sessions:placeholder")}
@@ -386,18 +528,21 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
                 <TooltipTrigger asChild>
                   <InputGroupButton
                     size="sm"
-                    disabled={!canChangePermission}
+                    disabled={!settingsEnabled}
                     aria-pressed="true"
-                    aria-label={t("sessions:plan.toggleToBuild")}
+                    aria-label={t(interactionModePending || busy ? "sessions:plan.toggleToBuildNextTurn" : "sessions:plan.toggleToBuild")}
                     onClick={onTogglePlanMode}
                     className="h-7.5 shrink-0 gap-1.5 rounded-full border border-border bg-accent px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/80"
                   >
                     <Compass className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span>{t("sessions:plan.planLabel")}</span>
+                    {interactionModePending && (
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                    )}
                     <X className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </InputGroupButton>
                 </TooltipTrigger>
-                <TooltipContent>{t("sessions:plan.toggleToBuild")}</TooltipContent>
+                <TooltipContent>{t(interactionModePending || busy ? "sessions:plan.toggleToBuildNextTurn" : "sessions:plan.toggleToBuild")}</TooltipContent>
               </Tooltip>
             )}
           </div>
@@ -407,11 +552,17 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
                 modelId={modelId}
                 providerId={providerId}
                 reasoningEffort={reasoningEffort}
-                disabled={!canChangePermission}
+                disabled={!settingsEnabled}
                 saving={modelSaving}
                 busy={busy || Boolean(submitting)}
+                pending={modelPending}
                 onSelectModel={onModelChange}
                 onSelectEffort={onReasoningEffortChange}
+                permissionMode={permissionMode}
+                permissionDisabled={!canChangePermission}
+                permissionPending={permissionPending}
+                onPermissionChange={onPermissionChange}
+                permissionSaving={permissionSaving}
               />
             )}
             {busy && (
@@ -447,42 +598,34 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
         </InputGroupAddon>
         </InputGroup>
       </div>
-      <div
-        ref={statusToolbarRef}
-        role="toolbar"
-        aria-label={t("sessions:composer.statusToolbar")}
-        onFocusCapture={handleToolbarFocusCapture}
-        onKeyDown={handleToolbarKeyDown}
-        className="composer-context composer-status-rail mt-1.5 flex min-h-7 min-w-0 flex-nowrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          {(folder || projectPicker) && (
-            <>
-              {projectPicker ?? (folder && (
+      {hasStatusRail && (
+        <div
+          ref={statusToolbarRef}
+          role="toolbar"
+          aria-label={t("sessions:composer.statusToolbar")}
+          onFocusCapture={handleToolbarFocusCapture}
+          onKeyDown={handleToolbarKeyDown}
+          className="composer-context composer-status-rail mt-1.5 flex min-h-7 min-w-0 flex-nowrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            {(folder || projectPicker) && (
+              projectPicker ?? (folder && (
                 <span className="inline-flex h-7 min-w-0 max-w-44 items-center gap-1.5 rounded-full border border-border/75 bg-background px-2.5 text-foreground dark:bg-card" title={folder.path}>
                   <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="truncate font-medium">{folder.name}</span>
                 </span>
-              ))}
-              <span className="hidden shrink-0 items-center gap-1.5 px-1 text-muted-foreground @[520px]:inline-flex">
-                <LaptopMinimal className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{t("workspace:computer")}</span>
-              </span>
-            </>
-          )}
-          <SessionPermissions mode={permissionMode} onChange={onPermissionChange} disabled={!canChangePermission}
-            saving={permissionSaving} busy={busy || Boolean(submitting)} />
+              ))
+            )}
+          </div>
+          <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1.5">
+            <span id={statusId} role="status" className="min-w-0 max-w-40 truncate px-1 text-xs font-normal text-muted-foreground empty:hidden">
+              {statusText}
+            </span>
+          </div>
         </div>
-        <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1.5">
-          <span id={statusId} role="status" className="min-w-0 max-w-40 truncate px-1 text-xs font-normal text-muted-foreground empty:hidden">
-            {statusText}
-          </span>
-          {showContextUsage && <ContextUsageIndicator usage={contextUsage} sessionUsage={sessionUsage} onCompact={onCompact} canCompact={canCompact} />}
-        </div>
-      </div>
+      )}
       <DraftImagePreviewDialog
         attachment={previewAttachment}
-        orderIndex={previewAttachment ? imageOrderById.get(previewAttachment.id) : undefined}
         onOpenChange={open => { if (!open) setPreviewAttachment(undefined); }}
       />
     </div>

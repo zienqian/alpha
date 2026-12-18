@@ -13,15 +13,15 @@ const render = (ui: ReactElement) => renderUI(ui, { wrapper: TooltipProvider });
 const ARTIFACT_REF = `context://${"a".repeat(64)}/artifact/prev1?sha256=${"b".repeat(64)}`;
 
 describe("Inline HTML Preview", () => {
-  it("promotes completed render_html tool records between TurnProcess and the final assistant reply", () => {
+  it("promotes completed html_render tool records between TurnProcess and the final assistant reply", () => {
     const messages: SessionMessage[] = [
       { id: "u1", role: "user", content: "给我看一个 splash 动画效果" },
       {
         id: "t1",
         role: "tool",
-        content: "render_html",
+        content: "html_render",
         tool: {
-          name: "render_html",
+          name: "html_render",
           description: "Render preview: Splash animation",
           status: "succeeded",
           preview: {

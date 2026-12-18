@@ -10,6 +10,7 @@ export interface SessionInfo {
   workspaceRoot: string;
   title: string;
   titleStatus?: "pending" | "ready";
+  createdAt?: string;
   updatedAt: string;
   status: string;
   worktree?: SessionWorktree;

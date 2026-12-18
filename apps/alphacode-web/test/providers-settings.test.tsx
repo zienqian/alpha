@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/app";
 import { AppProviders } from "@/components/providers";
 import type { ProviderCatalog } from "@/features/settings/providers-api";
+import { chooseSelect } from "./select";
 import { mockSessionApi } from "./fixtures/session-api";
+import { replaceDraft } from "./fixtures/draft-editor";
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
@@ -237,5 +239,50 @@ describe("Phase 1: Settings Models & Providers and Composer Model/Effort Picker"
     fireEvent.click(within(providerFilter).getByRole("tab", { name: /OpenAI/ }));
     expect(screen.getByText("gpt-5.4")).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Magpie 下的供应商分组" })).toBeNull();
+  });
+
+  it("configures global default reasoning effort and approval mode in Settings and applies them to new sessions", async () => {
+    const api = mockSessionApi();
+    window.history.replaceState(null, "", "/settings?section=providers");
+    renderApp();
+
+    const effortSelect = await screen.findByRole<HTMLButtonElement>("combobox", { name: "默认思考强度" });
+    await waitFor(() => expect(effortSelect.disabled).toBe(false));
+    expect(effortSelect.textContent).toContain("关闭");
+
+    const modeGroup = screen.getByRole("radiogroup", { name: "默认审批模式" });
+    expect(within(modeGroup).getByRole("radio", { name: "请求审批" }).getAttribute("aria-checked")).toBe("true");
+
+    // Change global default reasoning effort to high
+    await chooseSelect(effortSelect, "高 (high)");
+    await waitFor(() => expect(effortSelect.textContent).toContain("高 (high)"));
+
+    // Change global default approval mode to full (unrestricted)
+    fireEvent.click(within(modeGroup).getByRole("radio", { name: "完全访问" }));
+    await waitFor(() =>
+      expect(within(modeGroup).getByRole("radio", { name: "完全访问" }).getAttribute("aria-checked")).toBe("true"),
+    );
+
+    // Verify PATCH /api/settings/defaults calls
+    const defaultCalls = api.fetch.mock.calls.filter(([url, init]) => url === "/api/settings/defaults" && init?.method === "PATCH");
+    expect(defaultCalls).toHaveLength(2);
+
+    // Start a new chat and verify the draft immediately reflects both global defaults
+    fireEvent.click(screen.getByRole("button", { name: "在 alphacode-web 中新建会话" }));
+    const modelTrigger = await screen.findByRole("button", { name: /切换模型：offline-model/ });
+    expect(modelTrigger.textContent).toContain("· high");
+
+    fireEvent.click(modelTrigger);
+    expect(await screen.findByRole("button", { name: "切换审批模式：完全访问" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Send first message and confirm the created session receives both global defaults
+    replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "使用全局默认思考强度和完全访问模式");
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/requests"))).toHaveLength(1));
+    const createdId = new URL(window.location.href).searchParams.get("session");
+    if (!createdId) throw new Error("Missing created session");
+    expect(api.view(createdId).state.permissionMode).toBe("full");
+    expect(api.view(createdId).state.reasoningEffort).toBe("high");
   });
 });

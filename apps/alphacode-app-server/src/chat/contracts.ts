@@ -67,11 +67,20 @@ export interface CustomProviderSummary {
 export interface ProviderCatalog {
   readonly defaultModelId?: string;
   readonly defaultProviderId?: string;
+  readonly defaultReasoningEffort?: ReasoningEffort;
+  readonly defaultPermissionMode?: PermissionMode;
   readonly presetModels: readonly ProviderModelSummary[];
   readonly providers: readonly CustomProviderSummary[];
   readonly hasConfiguredProvider?: boolean;
   readonly onboardingDismissed?: boolean;
   readonly needsOnboarding?: boolean;
+}
+
+export interface GlobalDefaultsUpdateInput {
+  readonly modelId?: string;
+  readonly providerId?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly permissionMode?: PermissionMode;
 }
 
 export interface SaveCustomProviderInput {
@@ -267,6 +276,7 @@ export interface ChatMessage {
   streaming?: boolean;
   note?: string;
   noteCode?: string;
+  noteParams?: Record<string, string | number>;
   localResult?: LocalResult;
   tool?: ToolRecord;
   /** Elapsed duration (ms) for the completed turn ending at this message. */
@@ -292,6 +302,15 @@ export interface ApprovalRequest {
 }
 
 export type RequestApproval = (action: ApprovalRequest, signal: AbortSignal) => Promise<boolean>;
+
+export interface PendingSessionSettings {
+  modelId?: string;
+  /** Empty string "" resets to the default provider; omitted when modelId is unchanged. */
+  providerId?: string;
+  reasoningEffort?: ReasoningEffort;
+  interactionMode?: InteractionMode;
+  permissionMode?: PermissionMode;
+}
 
 export interface ChatState {
   modelActivity?: ModelActivity;
@@ -319,6 +338,8 @@ export interface ChatState {
   interactionMode?: InteractionMode;
   reasoningEffort?: ReasoningEffort;
   providerId?: string;
+  /** Settings modified while a turn is running; applied automatically before the next turn. */
+  pendingSettings?: PendingSessionSettings;
   settingsSaving: boolean;
   error?: string;
   approval?: ApprovalRequest;
@@ -435,6 +456,7 @@ export interface SessionManager {
   addProviderModel?(providerId: string, model: ProviderModelSummary): Promise<ProviderCatalog>;
   removeProviderModel?(providerId: string, modelId: string): Promise<ProviderCatalog>;
   setDefaultModel?(modelId: string, providerId?: string): Promise<ProviderCatalog>;
+  updateGlobalDefaults?(input: GlobalDefaultsUpdateInput): Promise<ProviderCatalog>;
   discoverProviderModels?(input: DiscoverModelsInput): Promise<readonly string[]>;
   dismissOnboarding?(): Promise<ProviderCatalog>;
 }
@@ -452,7 +474,7 @@ export type ChatEvent =
   | { type: "assistant.delta"; id: string; text: string }
   | { type: "assistant.activity"; id: string; kind: "tool-input" | "reasoning"; bytes: number; toolName?: string }
   | { type: "assistant.commit"; id: string; sourceId?: string; text: string; tools?: readonly ToolRecord[] }
-  | { type: "assistant.end"; id: string; outcome: ChatRunStatus | "tool_calls" | "steered" }
+  | { type: "assistant.end"; id: string; outcome: ChatRunStatus | "tool_calls" | "steered"; note?: string; noteCode?: string; noteParams?: Record<string, string | number> }
   | { type: "tool.start"; tool: ToolRecord }
   | { type: "tool.update"; toolId: string; subagent: ToolSubagentSummary }
   | { type: "tool.end"; tool: ToolRecord }
@@ -484,7 +506,7 @@ export interface ChatRuntime {
   setModelId?(modelId: string, providerId?: string): Promise<void>;
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
-  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; errorDetail?: string; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
+  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; errorDetail?: string; notice?: ChatNotice; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
   cancel(): void;
   /** Drain execution and persist before resolving; a failed close may be retried. */
   close(): Promise<void>;

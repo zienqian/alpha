@@ -8,11 +8,11 @@ import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import type { ChatAttachment } from "@/features/sessions/api";
 import {
   buildImageOrderMap,
-  formatAttachmentRefsForDisplay,
   hasAttachmentRefs,
   hasTextBeyondAttachmentRefs,
   orderAttachmentsByText,
 } from "@/lib/attachment-refs";
+import { buildMessagePlainCopyText, copyMessageToClipboard } from "@/lib/message-clipboard";
 
 // https://ui.shadcn.com/docs/ai-elements/radix/message
 export const ChatMessage = memo(function ChatMessage({ role, content, attachments, streaming = false, showCopy = true, actions }: {
@@ -25,17 +25,18 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
 }) {
   const { t } = useTranslation();
   const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment>();
+  const [hoveredAttachmentId, setHoveredAttachmentId] = useState<string | null>(null);
   const isUser = role === "user";
 
   const orderedAttachments = useMemo(
     () => (attachments?.length ? orderAttachmentsByText(attachments, content) : []),
     [attachments, content],
   );
-  const imageOrderById = useMemo(
-    () => buildImageOrderMap(orderedAttachments, content, item => isRasterImage(item.mediaType, item.name)),
-    [orderedAttachments, content],
-  );
-  const imageCount = imageOrderById.size;
+  const imageOrderById = useMemo(() => {
+    const imageCount = orderedAttachments.filter(item => isRasterImage(item.mediaType, item.name)).length;
+    if (imageCount <= 1) return undefined;
+    return buildImageOrderMap(orderedAttachments, content, item => isRasterImage(item.mediaType, item.name));
+  }, [orderedAttachments, content]);
   const attachmentContext = useMemo<MessageAttachmentContextValue>(() => {
     const attachmentsById = new Map<string, ChatAttachment>();
     for (const item of orderedAttachments) {
@@ -44,10 +45,11 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
     return {
       attachmentsById,
       imageOrderById,
-      showOrderBadges: imageCount > 1,
+      hoveredAttachmentId,
+      onHoverAttachment: setHoveredAttachmentId,
       onPreviewImage: setPreviewAttachment,
     };
-  }, [orderedAttachments, imageOrderById, imageCount]);
+  }, [orderedAttachments, imageOrderById, hoveredAttachmentId]);
 
   const hasContent = Boolean(content.trim());
   const hasAttachments = orderedAttachments.length > 0;
@@ -55,9 +57,8 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
 
   const isInlineRefsOnly = isUser && hasAttachments && hasAttachmentRefs(content) && !hasTextBeyondAttachmentRefs(content);
   const showTextBubble = hasContent && !isInlineRefsOnly;
-  const copyValue = isUser && hasAttachmentRefs(content)
-    ? formatAttachmentRefsForDisplay(content, orderedAttachments, item => isRasterImage(item.mediaType, item.name))
-    : content;
+  const canCopy = showTextBubble || hasAttachments;
+  const copyValue = buildMessagePlainCopyText({ role, content, attachments: orderedAttachments });
 
   return (
     <Message align={isUser ? "end" : "start"} className="group/message">
@@ -67,7 +68,8 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
             attachments={orderedAttachments}
             align={isUser ? "end" : "start"}
             imageOrderById={imageOrderById}
-            showImageOrderBadges={imageCount > 1}
+            hoveredAttachmentId={hoveredAttachmentId}
+            onHover={setHoveredAttachmentId}
             preview={previewAttachment}
             onPreviewChange={setPreviewAttachment}
           />
@@ -81,8 +83,14 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
             </BubbleContent>
           </Bubble>
         ) : <Markdown>{content}</Markdown>)}
-        {(showTextBubble || actions) && showCopy && !streaming && <MessageFooter className="pointer-events-none gap-0.5 px-0 opacity-0 transition-opacity duration-150 ease-out group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-          {showTextBubble && <CopyButton value={copyValue} label={isUser ? t("common:copyUser") : t("common:copyReply")} />}
+        {(canCopy || actions) && showCopy && !streaming && <MessageFooter className="pointer-events-none gap-0.5 px-0 opacity-0 transition-opacity duration-150 ease-out group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          {canCopy && (
+            <CopyButton
+              value={copyValue}
+              onCopy={() => copyMessageToClipboard({ role, content, attachments: orderedAttachments })}
+              label={isUser ? t("common:copyUser") : t("common:copyReply")}
+            />
+          )}
           {actions}
         </MessageFooter>}
       </MessageContent>

@@ -213,3 +213,26 @@ test("edit_file tool records build multi-hunk diffs, track matchStrategy, and fo
   expect(failedNotFound.output).toContain("Nearest lines 14-16 (78%): export function compute()");
   expect(failedNotFound.output).toContain("Re-read around line 14.");
 });
+
+test("readSkill tool records display readable skill content and filePath without false outputIncomplete", () => {
+  const skillCall = createToolRecord("assistant", { id: "skill-1", name: "readSkill", arguments: { name: "ui-research" } });
+  const completed = completeToolRecord(skillCall, {
+    execution: "succeeded",
+    content: JSON.stringify({
+      ok: true,
+      data: {
+        name: "ui-research",
+        filePath: "C:\\work\\alpha\\.agents\\skills\\ui-research\\SKILL.md",
+        baseDir: "C:\\work\\alpha\\.agents\\skills\\ui-research",
+        revision: "abc123",
+        content: "# Researching UI\r\n\r\nLine 1\r\nLine 2\r\n",
+      },
+    }),
+  });
+  expect(completed.status).toBe("succeeded");
+  expect(completed.path).toBe("C:\\work\\alpha\\.agents\\skills\\ui-research\\SKILL.md");
+  expect(completed.output).toBe("# Researching UI\n\nLine 1\nLine 2");
+  expect(completed.truncated).toBe(false);
+  expect(completed.outputIncomplete).toBe(false);
+  expect(completed.omittedLines).toBe(0);
+});

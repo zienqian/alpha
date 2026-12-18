@@ -14,22 +14,24 @@ import {
   HTML_PREVIEW_MIN_HEIGHT,
   type PreviewThemeMode,
 } from "../server/html-preview";
+import { renderHtmlHeadless } from "../server/html-preview-renderer";
 import { detectImageMagic, type UploadStore } from "../uploads";
 
-export const HTML_PREVIEW_TOOL_NAMES = new Set<string>(["render_html", "preview_html"]);
+export const HTML_PREVIEW_TOOL_NAMES = new Set<string>([
+  "html_preview",
+  "html_render",
+  "render_html",
+  "preview_html",
+]);
 
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_INLINED_IMAGES_BYTES = 4 * 1024 * 1024;
 
-export const HTML_PREVIEW_INSTRUCTIONS = `Inline HTML preview tools (\`preview_html\` and \`render_html\`):
-- When the user asks to preview a UI mockup, splash/animation, interactive widget, diagram, or data comparison chart, render it directly inline in the conversation with \`render_html\` instead of starting a dev server or dumping raw HTML.
-- You may optionally call \`preview_html\` first to verify layout height, console errors, and visual appearance before calling \`render_html\`.
-- Pass either inline \`html\` (<= 512 KB) or a workspace \`.html\` \`path\`. Keep HTML self-contained: inline all \`<style>\` and \`<script>\` (external scripts/fetch are blocked by the sandbox CSP). Local images referenced in \`<img src>\` are automatically inlined as data URIs.
-- Seamless host integration rules:
-  1. Leave \`html\`, \`body\`, and the outermost container transparent with no extra outer card, border, banner title, or side padding — AlphaCode already supplies an 8px gutter and renders previews on the conversation background.
-  2. Never use \`100vh\` or \`height: 100%\` on \`html\`, \`body\`, or root wrappers (let content determine natural height; give charts explicit pixel heights).
-  3. Prefer host semantic CSS variables on \`:root\` so Light and Dark themes adapt automatically: \`--background\`, \`--foreground\`, \`--card\`, \`--card-foreground\`, \`--muted\`, \`--muted-foreground\`, \`--secondary\`, \`--accent\`, \`--primary\`, \`--primary-foreground\`, \`--border\`, \`--ring\`, \`--destructive\`, \`--warning\`, \`--success\`, \`--info\`, \`--code-background\`, \`--chart-1\`..\`--chart-6\`, \`--radius\`, \`--font-sans\`, \`--font-mono\`.
-- After calling \`render_html\`, keep your accompanying text reply concise and do not repeat the HTML source.`;
+export const HTML_PREVIEW_INSTRUCTIONS = `Visuals and inline HTML preview (\`html_preview\` and \`html_render\`):
+- Answer data with a trend or comparison with a chart and show any visual the user asks for here (UI mockup, splash/animation, icon options, interactive widget, diagram): pass inline HTML or a \`.html\` file path to \`html_preview\`, inspect the rendered PNG and \`contentHeight\`, then call \`html_render\`.
+- A screenshot on disk or a text description doesn't show it. Never start a dev server for it.
+- Design previews as focused, compact, interactive inline widgets (typically 240–600px tall so the user sees the whole interactive control in one viewport): use clickable option cards, segmented controls, tabs, or toggles wired to a live 1:1 preview rather than stacking long multi-section static webpages, \`<h1>\` banners, walls of prose, or repeated code blocks.
+- Do not announce or restate the page in your text reply — let the rendered widget speak for itself and keep accompanying text concise.`;
 
 function isWithinDirectory(root: string, target: string): boolean {
   const rel = relative(root, target);
@@ -105,27 +107,25 @@ export async function inlineLocalHtmlImages(
 
     try {
       const info = await stat(localPath);
-      if (!info.isFile() || info.size <= 0 || info.size > MAX_INLINE_IMAGE_BYTES) {
-        warnings.push(`Skipped local image exceeding size limit: ${src}`);
+      if (!info.isFile()) {
         result += full;
         continue;
       }
-      if (totalInlinedBytes + info.size > MAX_TOTAL_INLINED_IMAGES_BYTES) {
-        warnings.push(`Skipped local image due to total inline image budget: ${src}`);
+      if (info.size > MAX_INLINE_IMAGE_BYTES || totalInlinedBytes + info.size > MAX_TOTAL_INLINED_IMAGES_BYTES) {
+        warnings.push(`Skipped oversized local image (>2MB or total >4MB): ${src}`);
         result += full;
         continue;
       }
       const bytes = new Uint8Array(await readFile(localPath));
       const mime = imageMimeForExtension(localPath, bytes);
       if (!mime) {
-        warnings.push(`Skipped unsupported local image format: ${src}`);
         result += full;
         continue;
       }
-      const dataUri = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
       totalInlinedBytes += bytes.byteLength;
-      inlinedCount += 1;
-      result += `${prefix}${quote}${dataUri}${quote}`;
+      inlinedCount++;
+      const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+      result += `${prefix}${quote}${dataUrl}${quote}`;
     } catch {
       warnings.push(`Could not read local image: ${src}`);
       result += full;
@@ -195,7 +195,7 @@ async function resolveHtmlInput(
     };
   }
 
-  return { ok: true, html, ...(sourcePath ? { sourcePath } : {}), baseDir };
+  return { ok: true, html, sourcePath, baseDir };
 }
 
 function collectStaticDiagnostics(html: string): string[] {
@@ -206,8 +206,10 @@ function collectStaticDiagnostics(html: string): string[] {
   if (/<link\b[^>]*rel\s*=\s*["']?stylesheet/i.test(html)) {
     warnings.push("External stylesheet <link> is blocked by sandbox CSP; inline styles inside <style>.");
   }
-  if (/\b(?:100vh|100dvh|100svh)\b/i.test(html)) {
-    warnings.push("Viewport height units (100vh/100dvh) can conflict with inline auto-resizing; let content determine height.");
+  if (/\b(?:html|body)[^{]*\{[^}]*\b(?:min-)?height\s*:\s*(?:100%|\d+(?:\.\d+)?(?:d|s|l)?vh)\b/i.test(html)) {
+    warnings.push("Do not set vh units or height:100% on html or body; let content determine height.");
+  } else if (/\b(?:100vh|100dvh|100svh)\b/i.test(html)) {
+    warnings.push("Avoid viewport height units (100vh/100dvh) inside inline previews; let content determine height.");
   }
   return warnings;
 }
@@ -244,9 +246,38 @@ async function runAgentBrowserCommand(
   }
 }
 
+async function savePreviewScreenshot(
+  pngBytes: Uint8Array,
+  uploads?: UploadStore,
+  uploadScope?: string,
+): Promise<Record<string, unknown> | undefined> {
+  if (!uploads || !uploadScope || pngBytes.byteLength === 0) return undefined;
+  try {
+    const mediaType = detectImageMagic(pngBytes);
+    if (!mediaType) return undefined;
+    const saved = await uploads.save(uploadScope, {
+      name: `html-preview-${Date.now()}.png`,
+      mediaType,
+      bytes: pngBytes,
+    });
+    return {
+      kind: "alpha.tool-image",
+      source: "upload",
+      uploadId: saved.id,
+      path: saved.path,
+      mediaType: saved.mediaType,
+      size: saved.size,
+      sha256: saved.sha256 || createHash("sha256").update(pngBytes).digest("hex"),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 async function runHeadlessPreviewCheck(options: {
   readonly wrappedHtml: string;
   readonly width: number;
+  readonly appearance: PreviewThemeMode;
   readonly uploads?: UploadStore;
   readonly uploadScope?: string;
 }): Promise<{
@@ -256,6 +287,26 @@ async function runHeadlessPreviewCheck(options: {
   readonly errors?: string;
   readonly image?: Record<string, unknown>;
 }> {
+  // Primary path: native headless Chromium/Edge over CDP (zero external CLI dependency).
+  const cdpResult = await renderHtmlHeadless({
+    wrappedHtml: options.wrappedHtml,
+    width: options.width,
+    appearance: options.appearance,
+  });
+  if (cdpResult.available) {
+    const image = cdpResult.pngBytes
+      ? await savePreviewScreenshot(cdpResult.pngBytes, options.uploads, options.uploadScope)
+      : undefined;
+    return {
+      headlessAvailable: true,
+      ...(cdpResult.contentHeight !== undefined ? { contentHeight: cdpResult.contentHeight } : {}),
+      ...(cdpResult.consoleOutput ? { consoleOutput: cdpResult.consoleOutput } : {}),
+      ...(cdpResult.errors ? { errors: cdpResult.errors } : {}),
+      ...(image ? { image } : {}),
+    };
+  }
+
+  // Fallback path: agent-browser CLI if installed.
   const tempDir = await mkdtemp(join(tmpdir(), "alphacode-html-preview-"));
   const htmlPath = join(tempDir, "preview.html");
   const screenshotPath = join(tempDir, "preview.png");
@@ -284,7 +335,7 @@ async function runHeadlessPreviewCheck(options: {
     );
     const parsedHeight = Number.parseInt(evalRes.stdout.replace(/[^\d]/g, ""), 10);
     const contentHeight = Number.isFinite(parsedHeight) && parsedHeight > 0
-      ? clampPreviewHeight(parsedHeight, HTML_PREVIEW_DEFAULT_HEIGHT)
+      ? Math.max(HTML_PREVIEW_MIN_HEIGHT, parsedHeight)
       : undefined;
 
     if (contentHeight) {
@@ -298,26 +349,10 @@ async function runHeadlessPreviewCheck(options: {
     ]);
 
     let image: Record<string, unknown> | undefined;
-    if (shotRes.exitCode === 0 && options.uploads && options.uploadScope) {
+    if (shotRes.exitCode === 0) {
       try {
         const pngBytes = new Uint8Array(await readFile(screenshotPath));
-        const mediaType = detectImageMagic(pngBytes);
-        if (mediaType) {
-          const saved = await options.uploads.save(options.uploadScope, {
-            name: `html-preview-${Date.now()}.png`,
-            mediaType,
-            bytes: pngBytes,
-          });
-          image = {
-            kind: "alpha.tool-image",
-            source: "upload",
-            uploadId: saved.id,
-            path: saved.path,
-            mediaType: saved.mediaType,
-            size: saved.size,
-            sha256: saved.sha256 || createHash("sha256").update(pngBytes).digest("hex"),
-          };
-        }
+        image = await savePreviewScreenshot(pngBytes, options.uploads, options.uploadScope);
       } catch {
         // Screenshot attachment is best-effort.
       }
@@ -334,7 +369,7 @@ async function runHeadlessPreviewCheck(options: {
     };
   } finally {
     await runAgentBrowserCommand(["--session", browserSession, "close"], 4_000).catch(() => undefined);
-    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
   }
 }
 
@@ -349,41 +384,124 @@ export interface HtmlPreviewToolsOptions {
 export function createHtmlPreviewTools(
   options: HtmlPreviewToolsOptions,
 ): readonly Tool<CodingContext<undefined>>[] {
-  const renderHtmlTool: Tool<CodingContext<undefined>> = {
+  const htmlPreviewTool: Tool<CodingContext<undefined>> = {
     info: {
-      name: "render_html",
+      name: "html_preview",
       description:
-        "Render a self-contained interactive HTML page (UI mockup, animation, chart, or diagram) directly inline in the conversation above your final reply. Pass either inline `html` (<= 512 KB) or a workspace `.html` `path`, plus a short `title` and optional initial `height` (80..2000px; auto-resizes to fit content).",
+        "Check HTML before html_render. Returns PNG, contentHeight, and console output. Self-contained: inline <style> and <script>. Local images as absolute or workspace paths are inlined. Remote URLs load as-is. Theme and layout rules are in html_render.",
       effect: "read",
       inputSchema: {
         type: "object",
         properties: {
-          html: {
-            type: "string",
-            minLength: 1,
-            maxLength: HTML_PREVIEW_MAX_BYTES,
-            description: "Self-contained inline HTML (with inline <style> and <script>).",
-          },
           path: {
             type: "string",
             minLength: 1,
             maxLength: 4096,
-            description: "Workspace-relative or absolute path to a .html file.",
+            description: "Absolute or workspace-relative .html file path.",
+          },
+          html: {
+            type: "string",
+            minLength: 1,
+            maxLength: HTML_PREVIEW_MAX_BYTES,
+            description: "Inline HTML.",
+          },
+          width: {
+            type: "integer",
+            minimum: 240,
+            maximum: 1600,
+            description: "CSS pixels, 240 to 1600. Default 728. Use about 390 for phones.",
+          },
+          appearance: {
+            type: "string",
+            enum: ["dark", "light"],
+            description: "Override viewer mode.",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    prepare(raw) {
+      const args = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as JsonObject;
+      return {
+        arguments: args,
+        async execute() {
+          const resolved = await resolveHtmlInput(args, options.cwd);
+          if (!resolved.ok) {
+            return JSON.stringify(resolved);
+          }
+
+          const width = typeof args.width === "number" && Number.isFinite(args.width)
+            ? Math.max(240, Math.min(1600, Math.round(args.width)))
+            : 728;
+          const appearance: PreviewThemeMode = args.appearance === "dark" ? "dark" : "light";
+          const inlined = await inlineLocalHtmlImages(resolved.html, resolved.baseDir, options.cwd);
+          const warnings = [...collectStaticDiagnostics(inlined.html), ...inlined.warnings];
+          const wrappedHtml = buildHtmlPreviewDocument(inlined.html, { theme: appearance, frameId: "preflight" });
+
+          const headless = await runHeadlessPreviewCheck({
+            wrappedHtml,
+            width,
+            appearance,
+            uploads: options.uploads,
+            uploadScope: options.uploadScope,
+          });
+
+          const measuredHeight = headless.contentHeight ?? HTML_PREVIEW_DEFAULT_HEIGHT;
+          return JSON.stringify({
+            ok: true,
+            data: {
+              bytes: Buffer.byteLength(inlined.html, "utf8"),
+              width,
+              appearance,
+              headlessAvailable: headless.headlessAvailable,
+              contentHeight: measuredHeight,
+              ...(resolved.sourcePath ? { sourcePath: resolved.sourcePath } : {}),
+              ...(inlined.inlinedCount > 0 ? { inlinedImages: inlined.inlinedCount } : {}),
+              ...(headless.consoleOutput ? { consoleOutput: headless.consoleOutput } : {}),
+              ...(headless.errors ? { errors: headless.errors } : {}),
+              ...(warnings.length > 0 ? { warnings } : {}),
+              ...(headless.image ? { image: headless.image } : {}),
+            },
+          });
+        },
+      };
+    },
+  };
+
+  const htmlRenderTool: Tool<CodingContext<undefined>> = {
+    info: {
+      name: "html_render",
+      description:
+        "Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to 20000px. On mobile, content past the given height scrolls. Frame width is reply width (728px desktop, about 360px phones), on the thread background. Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background. AlphaCode adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it. A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights. Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop. Use theme CSS variables on :root, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background (most have a matching -foreground; accent, destructive, and warning also have -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. The base sheet sets background, text, and font.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            minLength: 1,
+            maxLength: 4096,
+            description: "Absolute or workspace-relative .html file path.",
+          },
+          html: {
+            type: "string",
+            minLength: 1,
+            maxLength: HTML_PREVIEW_MAX_BYTES,
+            description: "Inline HTML.",
           },
           title: {
             type: "string",
             minLength: 1,
             maxLength: 200,
-            description: "Concise accessible title describing the preview.",
           },
           height: {
             type: "integer",
             minimum: HTML_PREVIEW_MIN_HEIGHT,
             maximum: HTML_PREVIEW_MAX_HEIGHT,
-            description: "Initial frame height in CSS pixels (80-2000). The frame auto-resizes to match rendered content.",
+            description: "Frame height in CSS pixels, 80 to 2000. Use the contentHeight from html_preview.",
           },
         },
-        required: ["title"],
+        required: ["title", "height"],
         additionalProperties: false,
       },
     },
@@ -436,87 +554,5 @@ export function createHtmlPreviewTools(
     },
   };
 
-  const previewHtmlTool: Tool<CodingContext<undefined>> = {
-    info: {
-      name: "preview_html",
-      description:
-        "Inspect and validate an HTML mockup/chart before calling `render_html`. Checks CSP/layout rules and, when headless browser rendering is available, returns a screenshot, measured `contentHeight`, and console output.",
-      effect: "read",
-      inputSchema: {
-        type: "object",
-        properties: {
-          html: {
-            type: "string",
-            minLength: 1,
-            maxLength: HTML_PREVIEW_MAX_BYTES,
-            description: "Self-contained inline HTML to verify.",
-          },
-          path: {
-            type: "string",
-            minLength: 1,
-            maxLength: 4096,
-            description: "Workspace-relative or absolute path to a .html file.",
-          },
-          width: {
-            type: "integer",
-            minimum: 240,
-            maximum: 1600,
-            description: "Viewport width in CSS pixels (default 728 for desktop reply width).",
-          },
-          appearance: {
-            type: "string",
-            enum: ["light", "dark"],
-            description: "Theme appearance used during inspection (default light).",
-          },
-        },
-        additionalProperties: false,
-      },
-    },
-    prepare(raw) {
-      const args = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as JsonObject;
-      return {
-        arguments: args,
-        async execute() {
-          const resolved = await resolveHtmlInput(args, options.cwd);
-          if (!resolved.ok) {
-            return JSON.stringify(resolved);
-          }
-
-          const width = typeof args.width === "number" && Number.isFinite(args.width)
-            ? Math.max(240, Math.min(1600, Math.round(args.width)))
-            : 728;
-          const appearance: PreviewThemeMode = args.appearance === "dark" ? "dark" : "light";
-          const inlined = await inlineLocalHtmlImages(resolved.html, resolved.baseDir, options.cwd);
-          const warnings = [...collectStaticDiagnostics(inlined.html), ...inlined.warnings];
-          const wrappedHtml = buildHtmlPreviewDocument(inlined.html, { theme: appearance, frameId: "preflight" });
-
-          const headless = await runHeadlessPreviewCheck({
-            wrappedHtml,
-            width,
-            uploads: options.uploads,
-            uploadScope: options.uploadScope,
-          });
-
-          return JSON.stringify({
-            ok: true,
-            data: {
-              bytes: Buffer.byteLength(inlined.html, "utf8"),
-              width,
-              appearance,
-              headlessAvailable: headless.headlessAvailable,
-              contentHeight: headless.contentHeight ?? HTML_PREVIEW_DEFAULT_HEIGHT,
-              ...(resolved.sourcePath ? { sourcePath: resolved.sourcePath } : {}),
-              ...(inlined.inlinedCount > 0 ? { inlinedImages: inlined.inlinedCount } : {}),
-              ...(headless.consoleOutput ? { consoleOutput: headless.consoleOutput } : {}),
-              ...(headless.errors ? { errors: headless.errors } : {}),
-              ...(warnings.length > 0 ? { warnings } : {}),
-              ...(headless.image ? { image: headless.image } : {}),
-            },
-          });
-        },
-      };
-    },
-  };
-
-  return [previewHtmlTool, renderHtmlTool];
+  return [htmlPreviewTool, htmlRenderTool];
 }

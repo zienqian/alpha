@@ -1,26 +1,11 @@
 import { useTranslation } from "@/i18n/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { ModelActivity } from "@/features/sessions/api";
-import type { LucideIcon } from "lucide-react";
-import {
-  AnimatedIconSwap,
-  ReplyPhaseIcon,
-  resolveToolIconKey,
-  type ReplyPhaseIconVariant,
-} from "@/components/ui/animated-tool-icon";
+import { Brain, type LucideIcon } from "lucide-react";
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle, type TraceStatus,
 } from "@/components/ui/trace";
-
-const replyPhaseVariants: readonly ReplyPhaseIconVariant[] = [
-  "thinking",
-  "generatingFile",
-  "generatingTool",
-  "replying",
-  "waiting",
-  "paused",
-];
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chain-of-thought
 export function ChainOfThought({
@@ -83,56 +68,43 @@ export function ReplyProgress({ hasContent = false, phase, connected = true, act
   connected?: boolean;
   activity?: ModelActivity;
 }) {
-  const { t, i18n } = useTranslation();
-  const [now, setNow] = useState(Date.now);
-  const active = connected && phase !== "stopping" && phase !== "saving";
-  const activityId = active ? activity?.id : undefined;
-  useEffect(() => {
-    if (!activityId) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [activityId]);
-  const quietSeconds = activity ? Math.max(0, Math.floor((now - activity.updatedAt) / 1000)) : 0;
-  const fileInput = activity?.kind === "tool-input" && ["create_file", "edit_file"].includes(activity.toolName ?? "");
-  const label = !connected ? t("sessions:awaitConnection") : phase === "stopping" ? t("sessions:stoppingShort")
-    : phase === "saving" ? t("sessions:saving") : activity?.kind === "tool-input"
-      ? fileInput ? t("sessions:generatingFile") : t("sessions:generatingTool")
-    : activity?.kind === "reasoning" ? t("sessions:thinking")
-    : activity?.kind === "waiting" ? t("sessions:waitingModel") : hasContent ? t("sessions:replying") : t("sessions:thinking");
-  const phaseKey: ReplyPhaseIconVariant = !active
-    ? "paused"
-    : activity?.kind === "tool-input"
-      ? fileInput ? "generatingFile" : "generatingTool"
-      : activity?.kind === "reasoning"
-        ? "thinking"
-        : activity?.kind === "waiting"
-          ? "waiting"
-          : hasContent ? "replying" : "thinking";
-  const amount = activity?.kind === "tool-input" && activity.bytes > 0
-    ? t("sessions:generatedSize", { size: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(activity.bytes / 1024) }) : undefined;
-  const detail = active && activity ? [
-    amount,
-    t("sessions:elapsedSeconds", { seconds: Math.max(0, Math.floor((now - activity.startedAt) / 1000)) }),
-  ].filter(Boolean).join(" · ") : undefined;
-  const toolKind = activity?.kind === "tool-input" && activity.toolName
-    ? resolveToolIconKey(activity.toolName)
+  const { t } = useTranslation();
+  const retry = activity?.retry;
+  const retryLabel = retry
+    ? retry.errorCode === "TOOL_CALL_TRUNCATED"
+      ? t("sessions:retryingToolTruncated", { attempt: retry.attempt, max: retry.maxAttempts })
+      : retry.errorCode === "OUTPUT_TRUNCATED"
+        ? t("sessions:retryingOutputTruncated", { attempt: retry.attempt, max: retry.maxAttempts })
+        : (retry.status !== undefined || retry.errorCode)
+          ? t("sessions:retryingModel", { attempt: retry.attempt, max: retry.maxAttempts, detail: retry.status !== undefined ? `HTTP ${retry.status}` : retry.errorCode })
+          : t("sessions:retryingModelSimple", { attempt: retry.attempt, max: retry.maxAttempts })
     : undefined;
-  const indicator = (
-    <TraceIcon className="h-4 w-5">
-      <AnimatedIconSwap
-        activeKey={phaseKey}
-        items={replyPhaseVariants.map((variant) => ({
-          key: variant,
-          node: <ReplyPhaseIcon variant={variant} toolKind={variant === "generatingTool" ? toolKind : undefined} active={active && phaseKey === variant} />,
-        }))}
-      />
-    </TraceIcon>
+
+  if (!connected) {
+    return <ChainOfThought label={t("sessions:awaitConnection")} running={false} indicator={null} />;
+  }
+  if (phase === "stopping") {
+    return <ChainOfThought label={t("sessions:stoppingShort")} running={false} indicator={null} />;
+  }
+  if (phase === "saving") {
+    return <ChainOfThought label={t("sessions:saving")} running={false} indicator={null} />;
+  }
+  if (retryLabel) {
+    return <ChainOfThought label={retryLabel} running indicator={null} />;
+  }
+  if (hasContent) {
+    return null;
+  }
+
+  return (
+    <ChainOfThought
+      label={t("sessions:thinking")}
+      running
+      indicator={(
+        <TraceIcon className="size-3.5 text-muted-foreground/75">
+          <Brain className="size-3.5 stroke-[1.75]" aria-hidden="true" />
+        </TraceIcon>
+      )}
+    />
   );
-  return <div className="min-w-0">
-    <ChainOfThought label={label} running={active} indicator={indicator} />
-    {detail && <p className="mt-0.5 break-words text-xs leading-[1.4] text-muted-foreground tabular-nums" aria-live="off">{detail}</p>}
-    {active && activity && quietSeconds >= 30 && <p className="mt-0.5 text-xs leading-[1.4] text-muted-foreground tabular-nums">
-      {t("sessions:modelQuiet", { seconds: quietSeconds })}
-    </p>}
-  </div>;
 }

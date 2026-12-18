@@ -22,6 +22,12 @@ describe("Phase 4: Workspace Git Summary Popover -> Docked Diff Sidebar and Revi
     expect(screen.queryByRole("button", { name: "查看更改摘要" })).toBeNull();
     expect(screen.queryByRole("button", { name: "切换右侧变更栏" })).toBeNull();
 
+    // New session bound to a project folder should also not show Git controls
+    fireEvent.click(await screen.findByRole("button", { name: "在 alphacode-web 中新建会话" }));
+    expect(screen.getByRole("heading", { name: "从 alphacode-web 开始构建" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "查看更改摘要" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "切换右侧变更栏" })).toBeNull();
+
     // Open a saved session and wait for history
     fireEvent.click(await screen.findByRole("button", { name: "项目说明与约定" }));
     await screen.findByRole("heading", { name: "开发约定" }, { timeout: 5000 });

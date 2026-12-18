@@ -102,6 +102,6 @@ export function snapshot(value: unknown, expectedId?: string): SessionSnapshot {
   } catch { throw safe(undefined, F); }
 }
 export function summary(s: SessionSnapshot): SessionSummary {
-  return Object.freeze({ id: s.data.id, revision: s.revision, title: s.data.title, updatedAt: s.data.updatedAt, status: health(s.data) });
+  return Object.freeze({ id: s.data.id, revision: s.revision, title: s.data.title, createdAt: s.data.createdAt, updatedAt: s.data.updatedAt, status: health(s.data) });
 }
 export function turnMessages(turns: readonly SessionTurn[]): readonly Message[] { return turns.flatMap(t => t.messages); }

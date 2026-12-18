@@ -22,7 +22,9 @@ import type { WorkspaceFileEntry, WorkspaceFileScope } from "./file-mention-api"
 import type { SessionWorkspace } from "./use-session-workspace";
 
 import { cn } from "@/lib/utils";
+import { Folder } from "lucide-react";
 import { ProjectPicker } from "./project-picker";
+const WELCOME_PROJECT_SLOT = "__ALPHACODE_WELCOME_PROJECT__";
 const SessionContent = lazy(() => import("./session-content").then(module => ({ default: module.SessionContent })));
 
 function HistoryColumn({ className, ...props }: ComponentProps<"div">) {
@@ -57,7 +59,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const navigate = useNavigate();
   const skillsProjectId = view?.session.projectId ?? (selectedFolder?.path ? selectedFolder.id : undefined);
   const canSendCommand = !workspace.actions.pending && !workspace.actions.controlling && !workspace.submitting
-    && (workspace.isLocal ? true : workspace.connected && Boolean(view?.state.canSend) && !view?.state.closing && !view?.state.settingsSaving);
+    && (workspace.isLocal ? true : workspace.connected && Boolean(view?.state.canQueue || (!workspace.busy && view?.state.canSend)) && !view?.state.closing && !view?.state.settingsSaving);
 
   const handleSlashAction = useCallback((action: SlashPaletteAction) => {
     switch (action.kind) {
@@ -156,7 +158,8 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     isLocal: workspace.isLocal,
     busy: workspace.busy,
     canSendCommand,
-    canChangePermission: workspace.canChangePermission,
+    canChangeSettings: workspace.canChangeSettings,
+    canMutateHistory: workspace.canMutateHistory,
     interactionMode: workspace.interactionMode,
     onExecute: handleSlashAction,
     onReplaceDraft: handleReplaceDraft,
@@ -204,6 +207,9 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     workspace.updateDraft({ text: `${draft.text}${prefix}` });
     workspace.focusComposer();
   }, [draft.text, workspace]);
+  const welcomeProjectReady = Boolean(selectedFolder || (!workspace.projects.isPending && !workspace.index.isPending));
+  const selectedProjectName = selectedFolder?.name ?? t("workspace:defaultWorkspace");
+  const [welcomeBefore = "", welcomeAfter = ""] = t("workspace:welcome", { project: WELCOME_PROJECT_SLOT }).split(WELCOME_PROJECT_SLOT);
   const composer = <>
     {workspace.busy && view?.state.modelActivity?.retry && <SessionRetry retry={view.state.modelActivity.retry}
       disabled={!workspace.connected || workspace.actions.controlling || !view.requestId || view.state.phase === "stopping"}
@@ -220,7 +226,6 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
     <PromptInput key={`composer-${selectedSessionId}`} draft={draft} onChange={workspace.updateDraft} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
-      folder={isWelcome ? selectedFolder : undefined}
       onEditorKeyDown={handleEditorKeyDown}
       onCursorContextChange={setCursorContext}
       editorApiRef={editorApiRef}
@@ -253,19 +258,12 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
           />
         </>
       }
-      projectPicker={isWelcome && (selectedFolder || (!workspace.projects.isPending && !workspace.index.isPending)) ? <ProjectPicker folders={workspace.folders.filter(folder => folder.path)} selectedId={selectedFolder?.path ? selectedFolder.id : undefined} onSelect={workspace.selectProject}
-        onCreate={() => workspace.setProjectDialogOpen(true)} disabled={Boolean(workspace.submitting)} /> : undefined}
-      showContextUsage={Boolean(view?.state.messages.length)}
-      contextUsage={view?.state.contextUsage ?? (selectedSession?.local ? selectedFolder?.defaultContext : undefined)}
-      sessionUsage={view?.state.sessionUsage}
-      canCompact={!workspace.isLocal && !workspace.busy && canSendCommand && Boolean(view?.state.messages.length)}
-      onCompact={() => void workspace.send("/compact")}
-      interactionMode={workspace.interactionMode} onTogglePlanMode={workspace.togglePlanMode}
-      permissionMode={workspace.permissionMode} onPermissionChange={workspace.changePermission}
-      canChangePermission={workspace.canChangePermission} permissionSaving={workspace.actions.permissionSaving || Boolean(view?.state.settingsSaving)}
-      modelId={workspace.modelId} providerId={workspace.providerId} reasoningEffort={workspace.reasoningEffort}
+      interactionMode={workspace.interactionMode} interactionModePending={workspace.interactionModePending} onTogglePlanMode={workspace.togglePlanMode}
+      permissionMode={workspace.permissionMode} permissionPending={workspace.permissionPending} onPermissionChange={workspace.changePermission}
+      canChangeSettings={workspace.canChangeSettings} canChangePermission={workspace.canChangePermission} permissionSaving={workspace.actions.permissionSaving || Boolean(view?.state.settingsSaving)}
+      modelId={workspace.modelId} providerId={workspace.providerId} reasoningEffort={workspace.reasoningEffort} modelPending={workspace.modelPending}
       onModelChange={workspace.changeModel} onReasoningEffortChange={workspace.changeReasoningEffort}
-      modelSaving={workspace.actions.modelSaving || Boolean(view?.state.settingsSaving)}
+      modelSaving={workspace.actions.modelSaving || (Boolean(view?.state.settingsSaving) && !workspace.actions.permissionSaving)}
       onSend={() => void workspace.send()} canSend={workspace.canSend} busy={workspace.busy} submitting={workspace.submitting} uploading={workspace.uploading}
       onCancel={workspace.actions.cancel} canCancel={workspace.connected && !workspace.actions.controlling && Boolean(view?.requestId) && view?.state.phase !== "stopping"}
       status={isWelcome ? "" : !workspace.connected ? connectionLabel : workspace.busy && view?.state.phase === "stopping" ? t("sessions:stopping") : ""} />
@@ -279,7 +277,29 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
           <span className="flex size-10 items-center justify-center rounded-xl border border-border/80 bg-background shadow-[0_1px_2px_oklch(0_0_0/0.03)] dark:bg-card" aria-hidden="true">
             <img src="/icons/alphacode-64.png" srcSet="/icons/alphacode-32.png 1x, /icons/alphacode-64.png 2x, /icons/alphacode-128.png 4x" width={26} height={26} className="size-6.5 shrink-0" alt="" aria-hidden="true" draggable={false} />
           </span>
-          <h1 id={`${contentId}-welcome`} className="text-[1.625rem] leading-[1.2] font-semibold tracking-[-0.025em] text-balance text-foreground">{t("workspace:welcome")}</h1>
+          <h1
+            id={`${contentId}-welcome`}
+            aria-label={t("workspace:welcome", { project: selectedProjectName })}
+            className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[1.625rem] leading-[1.3] font-semibold tracking-[-0.025em] text-foreground"
+          >
+            {welcomeBefore.trim() ? <span>{welcomeBefore.trim()}</span> : null}
+            {welcomeProjectReady ? (
+              <ProjectPicker
+                variant="inline"
+                folders={workspace.folders.filter(folder => folder.path)}
+                selectedId={selectedFolder?.path ? selectedFolder.id : undefined}
+                onSelect={workspace.selectProject}
+                onCreate={() => workspace.setProjectDialogOpen(true)}
+                disabled={Boolean(workspace.submitting)}
+              />
+            ) : (
+              <span className="inline-flex h-8 min-w-0 max-w-56 items-center gap-1.5 rounded-lg border border-border/75 bg-muted/45 px-2.5 text-[0.875em] leading-none font-semibold tracking-[-0.015em] text-muted-foreground sm:max-w-72 dark:bg-card">
+                <Folder className="size-[0.85em] shrink-0" aria-hidden="true" />
+                <span className="truncate">{selectedProjectName}</span>
+              </span>
+            )}
+            {welcomeAfter.trim() ? <span>{welcomeAfter.trim()}</span> : null}
+          </h1>
         </div>
         <div className="stage-enter stage-delay-1">
           {composer}
@@ -298,10 +318,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
 
         {workspace.history.isPending ? <HistoryLoading /> : selectedSession?.historyLoaded && (
           <ErrorBoundary variant="page" scope="session-content" resetKeys={[selectedSessionId]}>
-            <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity}
+            <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity} runStartedAt={view?.state.activeRunStartedAt}
               error={view?.state.error} notice={view?.state.notice}
-              canMutateHistory={workspace.canChangePermission}
-              onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex }) : undefined}
+              canMutateHistory={workspace.canMutateHistory}
+              onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex + 1 }) : undefined}
               onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}
               onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
           </ErrorBoundary>

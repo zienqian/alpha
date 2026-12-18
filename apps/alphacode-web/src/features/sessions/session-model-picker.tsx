@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   ChevronDown,
-  ChevronRight,
   LayoutGrid,
   LoaderCircle,
   Search,
@@ -15,7 +14,7 @@ import {
 import { InputGroupButton } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ReasoningEffort } from "@/features/sessions/api";
+import type { PermissionMode, ReasoningEffort } from "@/features/sessions/api";
 import {
   buildPickerProviderGroups,
   filterPickerProviderGroups,
@@ -26,6 +25,7 @@ import {
   type ModelPickerRailTab,
 } from "@/features/sessions/model-picker-groups";
 import { ProviderIcon } from "@/features/sessions/provider-icon";
+import { SessionPermissions } from "@/features/sessions/session-permissions";
 import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
@@ -39,8 +39,14 @@ export function SessionModelPicker({
   disabled,
   saving,
   busy,
+  pending = false,
   onSelectModel,
   onSelectEffort,
+  permissionMode,
+  permissionDisabled,
+  permissionPending = false,
+  onPermissionChange,
+  permissionSaving = false,
 }: {
   modelId?: string;
   providerId?: string;
@@ -48,8 +54,14 @@ export function SessionModelPicker({
   disabled: boolean;
   saving: boolean;
   busy: boolean;
+  pending?: boolean;
   onSelectModel: (modelId: string, providerId?: string, presetEffort?: ReasoningEffort) => void;
   onSelectEffort: (effort: ReasoningEffort) => void;
+  permissionMode?: PermissionMode;
+  permissionDisabled?: boolean;
+  permissionPending?: boolean;
+  onPermissionChange?: (mode: PermissionMode) => void;
+  permissionSaving?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -145,12 +157,7 @@ export function SessionModelPicker({
   useEffect(() => {
     if (!open) {
       setSearchQuery("");
-      return;
     }
-    const frame = window.requestAnimationFrame(() => {
-      searchInputRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
   function handleToggleFavorite(modelKey: string) {
@@ -213,13 +220,18 @@ export function SessionModelPicker({
   const shortActiveModel = effectiveModelId ? formatShortModelName(effectiveModelId) : undefined;
   const displayLabel = effectiveModelId ?? t("sessions:modelPicker.placeholder");
   const triggerLabel = shortActiveModel ?? t("sessions:modelPicker.placeholder");
+  const isSaving = saving || permissionSaving;
   const title = saving
     ? t("sessions:modelPicker.saving")
-    : busy
-      ? t("sessions:modelPicker.busy")
+    : permissionSaving
+      ? t("settings:permissions.saving")
       : disabled
-        ? t("sessions:modelPicker.unavailable")
-        : t("sessions:modelPicker.change", { model: displayLabel });
+        ? (busy ? t("sessions:modelPicker.busy") : t("sessions:modelPicker.unavailable"))
+        : pending
+          ? t("sessions:modelPicker.pendingNextTurn", { model: displayLabel })
+          : busy
+            ? t("sessions:modelPicker.changeNextTurn", { model: displayLabel })
+            : t("sessions:modelPicker.change", { model: displayLabel });
 
   const panelId = `${baseId}-panel`;
   const tabIdFor = (id: ModelPickerRailTab) => `${baseId}-tab-${id}`;
@@ -235,13 +247,13 @@ export function SessionModelPicker({
               size="sm"
               disabled={disabled}
               aria-label={title}
-              aria-busy={saving}
+              aria-busy={isSaving}
               className={cn(
                 "h-7.5 min-w-0 max-w-48 shrink gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:text-foreground @[540px]:max-w-64",
                 open && "bg-accent text-foreground",
               )}
             >
-              {saving ? (
+              {isSaving ? (
                 <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
               ) : triggerIconHint ? (
                 <ProviderIcon
@@ -251,10 +263,17 @@ export function SessionModelPicker({
                 />
               ) : null}
               <span className="-translate-y-[0.5px] truncate leading-[1.35] font-normal">
-                {saving ? t("sessions:modelPicker.saving") : triggerLabel}
+                {saving
+                  ? t("sessions:modelPicker.saving")
+                  : permissionSaving
+                    ? t("settings:permissions.saving")
+                    : triggerLabel}
               </span>
-              {!saving && reasoningEffort !== "off" && (
+              {!isSaving && reasoningEffort !== "off" && (
                 <span className="-translate-y-[0.5px] shrink-0 text-[0.6875rem] leading-[1.35] opacity-75">· {reasoningEffort}</span>
+              )}
+              {!isSaving && (pending || permissionPending) && (
+                <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
               )}
               <ChevronDown className="size-3.5 shrink-0 translate-y-[0.5px] opacity-60" aria-hidden="true" />
             </InputGroupButton>
@@ -267,9 +286,13 @@ export function SessionModelPicker({
         align="end"
         sideOffset={8}
         collisionPadding={12}
-        className="w-[468px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-0"
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+        }}
+        className="w-[468px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl p-0"
       >
-        <div className="flex flex-col sm:flex-row">
+        <div className="flex flex-col overflow-hidden rounded-t-2xl sm:flex-row">
           {/* Left provider rail + middle searchable model list */}
           <div className="flex min-w-0 flex-1">
             <div
@@ -596,20 +619,37 @@ export function SessionModelPicker({
           </div>
         </div>
 
+        {/* Next-turn hint while generating */}
+        {busy && !disabled && (
+          <div className="flex items-center gap-1.5 border-t border-separator/80 bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span className={cn("size-1.5 shrink-0 rounded-full", (pending || permissionPending) ? "bg-primary" : "bg-muted-foreground/50")} aria-hidden="true" />
+            <span>{t("sessions:modelPicker.nextTurnHint")}</span>
+          </div>
+        )}
+
         {/* Footer */}
-        <div className="border-t border-separator/80 p-1.5">
+        <div className="flex items-center justify-between gap-2 border-t border-separator/80 px-2 py-1.5">
           <button
             type="button"
-            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-start text-[13px] leading-[1.35] text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-start text-xs leading-[1.35] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => {
               setOpen(false);
               void navigate("/settings");
             }}
           >
-            <Settings2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span>{t("sessions:modelPicker.manageProviders")}</span>
-            <ChevronRight className="ms-auto size-3.5 shrink-0 text-muted-foreground/75" aria-hidden="true" />
+            <Settings2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t("sessions:modelPicker.manageProviders")}</span>
           </button>
+          {onPermissionChange && (
+            <SessionPermissions
+              mode={permissionMode}
+              onChange={onPermissionChange}
+              disabled={permissionDisabled ?? disabled}
+              saving={permissionSaving}
+              busy={busy}
+              pending={permissionPending}
+            />
+          )}
         </div>
       </PopoverContent>
     </Popover>

@@ -44,7 +44,7 @@ it("removes the active workspace and its drafts, preserves other workspaces, and
   const dialog = await openDeleteWorkspace("alphacode-web");
   fireEvent.click(within(dialog).getByRole("button", { name: "删除工作区" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "文件夹 alphacode-web" })).toBeNull());
-  expect(await screen.findByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "从 默认工作区 开始构建" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("");
   expect(screen.getByRole("button", { name: "文件夹 docs" })).toBeTruthy();
   expect(new URL(window.location.href).searchParams.has("session")).toBe(false);
@@ -91,16 +91,21 @@ it("removes an empty workspace and keeps it removed after remounting", async () 
   expect(screen.queryByRole("button", { name: "文件夹 空项目" })).toBeNull();
 });
 
-it("removes a local default workspace draft without calling a remote deletion", async () => {
+it("removes a local default workspace draft via session deletion without calling a remote deletion", async () => {
   const api = await setup();
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "未发送默认草稿");
-  const dialog = await openDeleteWorkspace("默认工作区");
-  fireEvent.click(within(dialog).getByRole("button", { name: "删除工作区" }));
+  const recent = await screen.findByRole("region", { name: "最近" });
+  expect(within(recent).getByRole("button", { name: "新会话" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "文件夹 默认工作区" })).toBeNull();
+  fireEvent.keyDown(within(recent).getByRole("button", { name: "新会话 的更多操作" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除会话" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "删除这个会话？" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "删除会话" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("");
   expect(api.fetch.mock.calls.some(([, init]) => init.method === "DELETE")).toBe(false);
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "新的默认草稿");
-  expect(await screen.findByRole("button", { name: "文件夹 默认工作区" })).toBeTruthy();
+  expect(within(await screen.findByRole("region", { name: "最近" })).getByRole("button", { name: "新会话" })).toBeTruthy();
 });
 
 it.each([false, true])("sends an unselected chat to the default workspace (empty installation: %s)", async empty => {
@@ -120,19 +125,20 @@ it.each([false, true])("sends an unselected chat to the default workspace (empty
   if (!id) throw new Error("Missing created session");
   expect(api.view(id).session.workspaceRoot).toBe("/home/test/.alphacode/workspace");
   expect(api.view(id).state.messages.some(message => message.text === "默认工作区中的任务")).toBe(true);
-  expect(await screen.findByRole("button", { name: "文件夹 默认工作区" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "最近" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "文件夹 默认工作区" })).toBeNull();
   expect(screen.queryByRole("button", { name: "文件夹 workspace" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "在 默认工作区 中新建会话" }));
+  fireEvent.click(screen.getByRole("button", { name: "新建对话" }));
   fireEvent.keyDown(screen.getByRole("button", { name: "更改此聊天的项目" }), { key: "Enter" });
   expect(await screen.findByRole("menuitem", { name: /默认工作区/ })).toBeTruthy();
   expect(screen.getAllByRole("menuitem", { name: /默认工作区/ })).toHaveLength(1);
   fireEvent.click(screen.getByRole("menuitem", { name: /默认工作区/ }));
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "下一条默认草稿");
-  expect(screen.getAllByRole("button", { name: "文件夹 默认工作区" })).toHaveLength(1);
+  expect(screen.getAllByRole("region", { name: "最近" })).toHaveLength(1);
   app.unmount();
   window.history.replaceState(null, "", `/?session=${id}`);
   render(<AppProviders><App /></AppProviders>);
-  expect(await screen.findByRole("button", { name: "文件夹 默认工作区" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "最近" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "文件夹 workspace" })).toBeNull();
 });
 
@@ -186,7 +192,7 @@ it("keeps a saved session in its original project when starting a session in ano
   const originalProject = api.view("project-notes").session.projectId;
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "旧会话的草稿");
   fireEvent.click(screen.getByRole("button", { name: "在 alphacode-web 中新建会话" }));
-  expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "从 alphacode-web 开始构建" })).toBeTruthy();
   expect(api.view("project-notes").session.projectId).toBe(originalProject);
   fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
   await screen.findByRole("heading", { name: "项目说明与约定" });

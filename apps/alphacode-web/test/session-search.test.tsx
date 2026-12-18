@@ -10,7 +10,7 @@ beforeEach(() => { window.history.replaceState(null, "", "/"); api = mockSession
 
 async function openSearch() {
   render(<AppProviders><App /></AppProviders>);
-  await screen.findByText("此计算机");
+  await screen.findByRole("button", { name: "更改此聊天的项目" });
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   return screen.getByRole("combobox", { name: "搜索会话内容" });
 }
@@ -101,7 +101,7 @@ describe("full conversation search", () => {
   it("returns focus to the persistent sidebar search button after selection on narrow screens", async () => {
     vi.stubGlobal("innerWidth", 390);
     render(<AppProviders><App /></AppProviders>);
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     fireEvent.click(screen.getByRole("button", { name: "搜索会话" }));
     const input = screen.getByRole("combobox");
     expect(document.activeElement).toBe(input);
@@ -170,5 +170,14 @@ describe("full conversation search", () => {
     const overlay = document.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).toBeTruthy();
     expect(overlay?.className).not.toMatch(/backdrop-blur/);
+  });
+
+  it("places the search trigger as an icon button in the sidebar brand header", async () => {
+    render(<AppProviders><App /></AppProviders>);
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
+    const searchButton = screen.getByRole("button", { name: "搜索会话" });
+    expect(searchButton.closest(".sidebar-brand-row")).toBeTruthy();
+    expect(searchButton.getAttribute("data-size")).toBe("icon-sm");
+    expect(searchButton.classList.contains("sidebar-nav-link")).toBe(false);
   });
 });

@@ -25,6 +25,20 @@ export function composerActivity(t: Translate, state: ChatState, now = Date.now(
   const model = state.modelActivity;
   if (model) {
     if (model.retry) {
+      if (model.retry.errorCode === "TOOL_CALL_TRUNCATED") {
+        return {
+          text: t("chat:activity.retryingToolTruncated", { attempt: model.retry.attempt, max: model.retry.maxAttempts }),
+          animated: true,
+          color: colors.warning,
+        };
+      }
+      if (model.retry.errorCode === "OUTPUT_TRUNCATED") {
+        return {
+          text: t("chat:activity.retryingOutputTruncated", { attempt: model.retry.attempt, max: model.retry.maxAttempts }),
+          animated: true,
+          color: colors.warning,
+        };
+      }
       const seconds = Math.max(0, Math.ceil((model.retry.nextAttemptAt - now) / 1000));
       const detail = model.retry.status !== undefined ? String(model.retry.status) : model.retry.errorCode;
       return {

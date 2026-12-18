@@ -7,6 +7,14 @@ export type PermissionMode = "ask" | "auto" | "full";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+export interface PendingSessionSettings {
+  modelId?: string;
+  providerId?: string;
+  reasoningEffort?: ReasoningEffort;
+  interactionMode?: InteractionMode;
+  permissionMode?: PermissionMode;
+}
+
 export type PlanItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
 
 export interface PlanItem {
@@ -108,6 +116,7 @@ export interface SessionInfo {
   workspaceRoot: string;
   title: string;
   titleStatus?: "pending" | "ready";
+  createdAt?: string;
   updatedAt: string;
   status: string;
 }
@@ -194,6 +203,7 @@ export interface HistoryMessage {
   attachments?: readonly ChatAttachment[];
   note?: string;
   noteCode?: string;
+  noteParams?: Record<string, string | number>;
   localResult?: LocalResult;
   streaming?: boolean;
   tool?: ToolRecord;
@@ -211,6 +221,7 @@ export interface SessionView {
   approvalId?: string;
   state: {
     modelActivity?: ModelActivity;
+    activeRunStartedAt?: number;
     contextUsage?: ContextUsage;
     messages: readonly HistoryMessage[];
     busy: boolean;
@@ -226,6 +237,7 @@ export interface SessionView {
     interactionMode?: InteractionMode;
     reasoningEffort?: ReasoningEffort;
     providerId?: string;
+    pendingSettings?: PendingSessionSettings;
     sessionUsage?: SessionUsage;
     plan?: SessionPlan;
     approval?: {

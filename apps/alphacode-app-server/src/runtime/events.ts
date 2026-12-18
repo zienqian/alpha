@@ -1,9 +1,15 @@
 import type { Agent } from "@alpha/adk/core";
 import type { ChatEvent, ToolRecord } from "../chat/contracts";
 import { completeToolRecord, createToolRecord, displayText } from "./tool-records";
+import { describeAssistantNote, type DiagnosticContext } from "./diagnostics";
 import { decodeUserInput } from "../input";
 
-export function subscribeToAgent(agent: Agent, listener: (event: ChatEvent) => void, urlForAttachment?: (id: string) => string): () => void {
+export function subscribeToAgent(
+  agent: Agent,
+  listener: (event: ChatEvent) => void,
+  urlForAttachment?: (id: string) => string,
+  getDiagnosticContext?: () => DiagnosticContext,
+): () => void {
   let currentModel: string | undefined;
   let initialUser = true;
   const records = new Map<string, ToolRecord>();
@@ -63,9 +69,23 @@ export function subscribeToAgent(agent: Agent, listener: (event: ChatEvent) => v
         }
         break;
       }
-      case "model.end":
-        listener({ type: "assistant.end", id: event.modelCallId, outcome: event.outcome });
+      case "model.end": {
+        let descriptor: ReturnType<typeof describeAssistantNote>;
+        const assistantId = event.telemetry?.assistantId;
+        if (assistantId && event.outcome !== "completed" && event.outcome !== "tool_calls" && event.outcome !== "steered" && event.outcome !== "failed" && event.outcome !== "cancelled") {
+          const message = agent.state.messages.find(item => item.id === assistantId);
+          if (message?.role === "assistant") {
+            descriptor = describeAssistantNote(message, getDiagnosticContext?.());
+          }
+        }
+        listener({
+          type: "assistant.end",
+          id: event.modelCallId,
+          outcome: event.outcome,
+          ...(descriptor ? { note: descriptor.note, noteCode: descriptor.noteCode, ...(descriptor.noteParams ? { noteParams: descriptor.noteParams } : {}) } : {}),
+        });
         break;
+      }
       case "tool.start": {
         const previous = lookup(event.assistantId, event.callId);
         if (previous.finishedAt !== undefined) break;

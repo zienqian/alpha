@@ -189,7 +189,7 @@ describe("Sidebar placement and chat tool link", () => {
 
   it("places Scheduled Tasks right below New Chat in the sidebar and opens /schedules", async () => {
     render(<AppProviders><App /></AppProviders>);
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
 
     const newChatBtn = screen.getByRole("button", { name: "新建对话" });
     const schedulesBtn = screen.getByRole("button", { name: /定时任务/ });

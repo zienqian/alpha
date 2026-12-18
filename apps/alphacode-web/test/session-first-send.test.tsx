@@ -106,6 +106,7 @@ describe("first message preparation", () => {
     render(<AppProviders><App /></AppProviders>);
     await screen.findByRole("textbox", { name: "消息草稿" });
     await waitFor(() => expect(send().disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /^切换模型：/ }));
     expect(screen.getByRole("button", { name: "切换审批模式：完全访问" })).toBeTruthy();
     expect(api.fetch.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
     fireEvent.click(send());
@@ -171,8 +172,9 @@ describe("first message preparation", () => {
     fireEvent.click(send());
     await screen.findByText("权限保存失败，请重试。");
     await waitFor(() => expect(send().disabled).toBe(false));
-    fireEvent.keyDown(screen.getByRole("button", { name: "切换审批模式：完全访问" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^请求审批/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^切换模型：/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换审批模式：完全访问" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "请求审批" }));
     expect(screen.getByRole("button", { name: "切换审批模式：请求审批" })).toBeTruthy();
     fireEvent.click(send());
     await waitFor(() => expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/requests"))).toHaveLength(1));

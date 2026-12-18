@@ -231,6 +231,7 @@ func (h *WebCompatHandler) buildSessionInfo(sess model.Session, wsMap map[string
 		"workspaceRoot": wsRoot,
 		"title":         sess.Title,
 		"titleStatus":   sess.TitleStatus,
+		"createdAt":     sess.CreatedAt.Format(time.RFC3339),
 		"updatedAt":     sess.UpdatedAt.Format(time.RFC3339),
 		"status":        string(sess.Status),
 	}
@@ -798,11 +799,27 @@ func (h *WebCompatHandler) SetModel(c *gin.Context) {
 func (h *WebCompatHandler) ForkSession(c *gin.Context) {
 	p, _ := middleware.GetPrincipal(c)
 	var body struct {
-		TurnCount int    `json:"turnCount"`
-		Title     string `json:"title"`
+		UpToUserMessageID string `json:"upToUserMessageId"`
+		TurnCount         int    `json:"turnCount"`
+		Title             string `json:"title"`
 	}
 	_ = c.ShouldBindJSON(&body)
-	fork, err := h.sessions.ForkSession(c.Request.Context(), p.UserID, c.Param("id"), body.TurnCount, body.Title)
+	turnCount := body.TurnCount
+	if targetID := strings.TrimSpace(body.UpToUserMessageID); targetID != "" {
+		if msgs, err := h.sessions.ListMessages(c.Request.Context(), p.UserID, c.Param("id")); err == nil {
+			seenTurns := 0
+			for _, m := range msgs {
+				if m.Role == "user" {
+					seenTurns++
+					if m.ID == targetID {
+						turnCount = seenTurns
+						break
+					}
+				}
+			}
+		}
+	}
+	fork, err := h.sessions.ForkSession(c.Request.Context(), p.UserID, c.Param("id"), turnCount, body.Title)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

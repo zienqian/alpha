@@ -256,3 +256,17 @@ test('manual compaction forwards trimmed user focus guidance into the summarizat
     await f.agent.close();
   }
 });
+
+test('setMaxOutputTokens dynamically updates the requested maxOutputTokens on subsequent turns', async () => {
+  const f = await fixture({ contextWindow: 128000, maxOutputTokens: 16384 });
+  try {
+    await f.agent.prompt('first');
+    expect(f.model.inputs[0].maxOutputTokens).toBe(16384);
+    f.manager.setMaxOutputTokens(65536);
+    await f.agent.prompt('second');
+    expect(f.model.inputs[1].maxOutputTokens).toBe(65536);
+    expect(() => f.manager.setMaxOutputTokens(0)).toThrow();
+  } finally {
+    await f.agent.close();
+  }
+});

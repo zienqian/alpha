@@ -94,14 +94,9 @@
     ]
   },
   "src/features/sessions/session-sidebar.tsx": {
-    "reason": "Product name, physical keyboard shortcuts, and Tailwind class strings in conditional className values.",
+    "reason": "Product name.",
     "messages": [
-      "Hard-coded string \"AlphaCode\".",
-      "Hard-coded string \"⌘ K\".",
-      "Hard-coded string \"Ctrl K\".",
-      "Hard-coded string \"sidebar-brand-row flex h-11 min-w-0 items-center gap-2 px-(--sidebar-inset) @max-[200px]:gap-1.5 @max-[200px]:px-1.5\".",
-      "Hard-coded string \"rail-action shrink-0 text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground\".",
-      "Hard-coded string \"ms-auto shrink-0 text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground\"."
+      "Hard-coded string \"AlphaCode\"."
     ]
   },
   "src/i18n/provider.tsx": {

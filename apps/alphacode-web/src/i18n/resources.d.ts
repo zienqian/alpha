@@ -3,8 +3,18 @@ export default interface Resources {
   "chat": {
     "note": {
       "incomplete": "Response incomplete",
+      "incompleteReason": "Response incomplete ({{reason}}).",
       "preview": "Incomplete preview",
-      "steered": "Redirected by new instructions"
+      "refusedDetail": "Request refused by the model: {{detail}}",
+      "steered": "Redirected by new instructions",
+      "truncatedContext": "Exceeded model context window; response was truncated.",
+      "truncatedLength": "Reached output limit ({{limit}} tokens); response was truncated.",
+      "truncatedLengthNoLimit": "Reached output limit; response was truncated.",
+      "truncatedTool": "Reached output limit ({{limit}} tokens) while generating tool call {{tool}}; incomplete call was discarded.",
+      "truncatedToolGeneric": "Reached output limit while generating a tool call; incomplete call was discarded.",
+      "truncatedToolNoLimit": "Reached output limit while generating tool call {{tool}}; incomplete call was discarded.",
+      "truncatedToolNoTool": "Reached output limit ({{limit}} tokens) while generating a tool call; incomplete call was discarded.",
+      "unknownReason": "Unexpected model outcome ({{reason}})."
     },
     "outcome": {
       "cancelled": "Stopped",
@@ -86,10 +96,32 @@ export default interface Resources {
       "contextTitle": "Context limit reached",
       "defaultTitle": "Turn failed",
       "disconnectedTitle": "Local server disconnected",
+      "incompleteDescription": "The model stopped before completing this turn (reason: {{reason}}). Ask it to continue or try again.",
+      "incompleteGenericDescription": "The model stopped before completing this turn. Ask it to continue or try again.",
+      "incompleteTitle": "Response ended incomplete",
+      "limitedGeneric": "This turn stopped due to a run limit ({{reason}}).",
+      "limitedGenericNoReason": "This turn stopped due to a run limit.",
+      "limitedHistory": "Conversation history reached its capacity limit. Run /compact or start a new session.",
+      "limitedModelCalls": "This turn reached the maximum number of model calls. Send “continue” to resume the remaining steps.",
+      "limitedTitle": "Run limit reached",
+      "limitedToolCalls": "This turn reached the maximum number of tool calls. Send “continue” to resume the remaining steps.",
       "modelDescription": "The model provider stopped this turn because of an error. Try again or switch models.",
       "modelTitle": "Model request failed",
       "permissionTitle": "Could not save permissions",
+      "refusedDescription": "The model declined to fulfill this request. Rephrase your prompt or try a different model.",
+      "refusedTitle": "Request refused by the model",
       "toolInputTitle": "Invalid tool input",
+      "truncatedLengthDescription": "This reply hit the {{limit}}-token single-response output cap even after automatic continuation. Split the task, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedLengthNoLimitDescription": "This reply hit the model's single-response output cap even after automatic continuation. Split the task, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedTitle": "Output token limit reached",
+      "truncatedToolDescription": "The model hit the {{limit}}-token output cap while generating {{tool}} (even after automatic recovery retries), so the incomplete call was safely discarded. Split the output into smaller steps, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedToolGenericDescription": "The model hit its output cap while generating a tool call (even after automatic recovery retries), so the incomplete call was safely discarded. Split the output into smaller steps, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedToolNoLimitDescription": "The model hit its output cap while generating {{tool}} (even after automatic recovery retries), so the incomplete call was safely discarded. Split the output into smaller steps, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedToolNoToolDescription": "The model hit the {{limit}}-token output cap while generating a tool call (even after automatic recovery retries), so the incomplete call was safely discarded. Split the output into smaller steps, lower reasoning effort, or switch to a model with a higher output limit.",
+      "truncatedToolTitle": "Tool call truncated at output limit",
+      "unknownDescription": "The model finished with an unrecognized state ({{reason}}). Try again or inspect the trace.",
+      "unknownGenericDescription": "The model finished with an unrecognized state. Try again or inspect the trace.",
+      "unknownTitle": "Unexpected model outcome",
       "unsavedTitle": "Session not saved"
     },
     "uncertain": "Could not confirm the action. Try again.",
@@ -231,6 +263,7 @@ export default interface Resources {
       "tools": "Tool definitions",
       "used": "Context used"
     },
+    "copyImage": "Copy image",
     "create": "New session",
     "delete": "Delete session",
     "deleteDescription": "The messages and unsent draft in “{{title}}” will be permanently deleted.",
@@ -289,7 +322,7 @@ export default interface Resources {
     "fileSizeMb": "{{size}} MB",
     "fork": "Fork session",
     "forkFailed": "Could not fork session. Try again.",
-    "forkFromHere": "Fork from before this message",
+    "forkFromHere": "Fork from this message",
     "found_one": "Found {{count}} session",
     "found_other": "Found {{count}} sessions",
     "generatedSize": "{{size}} KB received",
@@ -388,6 +421,7 @@ export default interface Resources {
       "allProviders": "All providers",
       "busy": "Model can be changed after this task finishes",
       "change": "Switch model: {{model}}",
+      "changeNextTurn": "Switch model for next turn: {{model}}",
       "clearSearch": "Clear search",
       "defaultBadge": "Default",
       "defaultGroup": "Default",
@@ -399,6 +433,8 @@ export default interface Resources {
       "favoriteRemove": "Remove {{model}} from favorites",
       "favorites": "Favorites",
       "manageProviders": "Manage providers",
+      "nextTurnHint": "Changes apply on the next turn",
+      "pendingNextTurn": "Next turn model: {{model}}",
       "placeholder": "Select model",
       "providerTabsLabel": "Filter models by provider",
       "saving": "Switching…",
@@ -465,6 +501,7 @@ export default interface Resources {
       "placeholder": "Plan mode (read-only)… describe what to analyze or plan (Shift+Tab to build)",
       "planLabel": "Plan",
       "toggleToBuild": "Switch back to Build mode (Shift+Tab)",
+      "toggleToBuildNextTurn": "Switch back to Build mode for next turn (Shift+Tab)",
       "toggleToPlan": "Switch to Plan mode (read-only · Shift+Tab)"
     },
     "previewImage": "Preview image {{name}}",
@@ -490,6 +527,10 @@ export default interface Resources {
     "retryList": "Retry loading list",
     "retrySearch": "Retry search",
     "retrySend": "Retry sending",
+    "retryingModel": "Retrying model request ({{attempt}}/{{max}} · {{detail}})",
+    "retryingModelSimple": "Retrying model request ({{attempt}}/{{max}})",
+    "retryingOutputTruncated": "Output limit reached, continuing automatically ({{attempt}}/{{max}})",
+    "retryingToolTruncated": "Tool call hit output limit, retrying concisely ({{attempt}}/{{max}})",
     "rewind": {
       "codeOnlyDescription_one": "{{count}} file modified since this turn will be reverted while your conversation remains unchanged.",
       "codeOnlyDescription_other": "{{count}} files modified since this turn will be reverted while your conversation remains unchanged.",
@@ -549,8 +590,6 @@ export default interface Resources {
     "send": "Send message",
     "sendHint": "Enter to send · Shift+Enter for a new line",
     "sessionMenu": "More actions for {{title}}",
-    "sidebarActiveFilter": "Active {{count}}",
-    "sidebarShowAll": "Show all sessions",
     "skip": "Skip to session",
     "slash": {
       "ariaLabel": "Commands and skills",
@@ -992,14 +1031,17 @@ export default interface Resources {
       },
       "busy": "Approval mode can be changed after this task finishes",
       "change": "Change approval mode: {{mode}}",
+      "changeNextTurn": "Change approval mode for next turn: {{mode}}",
       "full": {
         "description": "Allow all tools and commands with current process permissions",
         "name": "Full access",
         "short": "Full access"
       },
       "label": "Approval mode",
+      "pendingNextTurn": "Next turn approval mode: {{mode}}",
       "saveFailed": "Could not save permissions. Try again.",
       "saving": "Saving…",
+      "shortTitle": "Permissions",
       "title": "How should AlphaCode request approval?",
       "unavailable": "Approval mode is unavailable until the session is ready"
     },
@@ -1039,6 +1081,10 @@ export default interface Resources {
       "createTitle": "Connect custom provider",
       "defaultBadgeShort": "Default",
       "defaultModelLabel": "Global default model",
+      "defaultPermissionModeDescription": "Choose whether new sessions ask for approval or run with full access by default. Explicit deny rules always apply.",
+      "defaultPermissionModeLabel": "Default approval mode",
+      "defaultReasoningEffortDescription": "Default thinking depth for new sessions. You can still override it per session.",
+      "defaultReasoningEffortLabel": "Default reasoning effort",
       "deleteConfirm": "Remove provider",
       "deleteDescription": "“{{name}}” and its locally stored API key will be removed from this machine.",
       "deleteFailed": "Could not remove provider. Try again.",
@@ -1053,6 +1099,12 @@ export default interface Resources {
       "discovering": "Fetching /models from provider…",
       "edit": "Edit",
       "editTitle": "Edit provider · {{name}}",
+      "effortHigh": "High",
+      "effortLow": "Low",
+      "effortMedium": "Medium",
+      "effortMinimal": "Minimal",
+      "effortOff": "Off",
+      "effortXhigh": "Extra high",
       "empty": "No custom providers configured yet. Add DeepSeek, OpenRouter, Ollama, Anthropic, OpenAI, or any compatible endpoint.",
       "envPlaceholder": "DEEPSEEK_API_KEY",
       "fetchModels": "Fetch /models",
@@ -1308,7 +1360,6 @@ export default interface Resources {
       "truncated": "Diff preview truncated."
     },
     "exit": "Exit code {{code}}",
-    "incomplete": "Output incomplete.",
     "intermediateSingle": "Intermediate step",
     "intermediateSteps_one": "Intermediate step",
     "intermediateSteps_other": "{{count}} intermediate steps",
@@ -1316,8 +1367,6 @@ export default interface Resources {
     "missingExit": "Command exit code unavailable",
     "omission_one": "… {{count}} line omitted …",
     "omission_other": "… {{count}} lines omitted …",
-    "omitted_one": "Output incomplete; {{count}} line omitted.",
-    "omitted_other": "Output incomplete; {{count}} lines omitted.",
     "preview": {
       "codeBlockTitle": "HTML preview",
       "dialogDescription": "Expanded interactive HTML preview",
@@ -1331,6 +1380,7 @@ export default interface Resources {
       "sourceLabel": "HTML",
       "viewSource": "View HTML source"
     },
+    "process": "Process",
     "records": "Tool execution records",
     "reportedFailure": "Tool reported failure",
     "result": {
@@ -1396,7 +1446,12 @@ export default interface Resources {
     "workedMinutes": "Worked for {{minutes}}m",
     "workedMinutesSeconds": "Worked for {{minutes}}m {{seconds}}s",
     "workedSeconds": "Worked for {{seconds}}s",
-    "workedUnderSecond": "Worked for <1s"
+    "workedUnderSecond": "Worked for <1s",
+    "workingHours": "Worked for {{hours}}h",
+    "workingHoursMinutes": "Worked for {{hours}}h {{minutes}}m",
+    "workingMinutes": "Worked for {{minutes}}m",
+    "workingMinutesSeconds": "Worked for {{minutes}}m {{seconds}}s",
+    "workingSeconds": "Worked for {{seconds}}s"
   },
   "traces": {
     "brand_name": "Multica",
@@ -1769,7 +1824,6 @@ export default interface Resources {
     "chooseFolder": "Choose folder",
     "closeDialog": "Close",
     "closeSidebar": "Close sidebar",
-    "computer": "This computer",
     "copyPath": "Copy workspace path",
     "createFailed": "Could not create project. Try again.",
     "createIn": "New session in {{name}}",
@@ -1851,6 +1905,17 @@ export default interface Resources {
       "toggleSidebar": "Toggle sidebar"
     },
     "sidebar": "Workspace sidebar",
+    "sidebarSort": {
+      "collapseAll": "Collapse all projects",
+      "organize": "Organize sidebar",
+      "organizeMerged": "In one list",
+      "organizeProjects": "By project",
+      "recentSection": "Recent",
+      "sortChats": "Sort chats",
+      "sortManual": "Manual order",
+      "sortUpdated": "Last updated",
+      "title": "Sidebar options"
+    },
     "sourceFolder": "Source folder",
     "teamsActionCompleted": "Channel state updated.",
     "teamsActionFailed": "The operation did not complete. Check the reason and retry.",
@@ -2090,6 +2155,6 @@ export default interface Resources {
       "unpricedNotice": "{{calls}} calls ({{tokens}} tokens) used models without configured pricing.",
       "viewModeLabel": "Usage view"
     },
-    "welcome": "Start building here."
+    "welcome": "Start building in {{project}}"
   }
 }

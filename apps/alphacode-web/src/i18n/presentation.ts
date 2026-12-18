@@ -44,11 +44,42 @@ const statuses = {
 export function presentStatus(t: Translate, code: string) {
   return Object.hasOwn(statuses, code) ? t(statuses[code as keyof typeof statuses]) : code;
 }
-export function presentNote(t: Translate, message: { note?: string; noteCode?: string; tool?: { status: string } }) {
+function formatLimit(value: string | number | undefined): string {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value.toLocaleString("en-US");
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return "";
+}
+
+export function presentNote(t: Translate, message: { note?: string; noteCode?: string; noteParams?: Record<string, string | number>; tool?: { status: string } }) {
   if (message.tool) return presentStatus(t, message.tool.status);
+  const params = message.noteParams;
   if (message.noteCode === "INCOMPLETE_PREVIEW") return t("chat:note.preview");
-  if (message.noteCode === "RESPONSE_INCOMPLETE") return t("chat:note.incomplete");
   if (message.noteCode === "RESPONSE_STEERED") return t("chat:note.steered");
+  if (message.noteCode === "RESPONSE_TRUNCATED_TOOL") {
+    const tool = typeof params?.tool === "string" ? params.tool.trim() : "";
+    const limit = formatLimit(params?.limit);
+    if (tool && limit) return t("chat:note.truncatedTool", { tool, limit });
+    if (limit) return t("chat:note.truncatedToolNoTool", { limit });
+    if (tool) return t("chat:note.truncatedToolNoLimit", { tool });
+    return t("chat:note.truncatedToolGeneric");
+  }
+  if (message.noteCode === "RESPONSE_TRUNCATED_LENGTH") {
+    const limit = formatLimit(params?.limit);
+    return limit ? t("chat:note.truncatedLength", { limit }) : t("chat:note.truncatedLengthNoLimit");
+  }
+  if (message.noteCode === "RESPONSE_TRUNCATED_CONTEXT") return t("chat:note.truncatedContext");
+  if (message.noteCode === "RESPONSE_INCOMPLETE") {
+    const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+    return reason ? t("chat:note.incompleteReason", { reason }) : t("chat:note.incomplete");
+  }
+  if (message.noteCode === "refused") {
+    const detail = typeof params?.detail === "string" ? params.detail.trim() : "";
+    return detail ? t("chat:note.refusedDetail", { detail }) : t("chat:outcome.refused");
+  }
+  if (message.noteCode === "unknown") {
+    const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+    return reason ? t("chat:note.unknownReason", { reason }) : t("chat:outcome.unknown");
+  }
   if (message.noteCode && Object.hasOwn(outcomes, message.noteCode)) return t(outcomes[message.noteCode as keyof typeof outcomes]);
   return message.note ?? "";
 }
@@ -74,6 +105,42 @@ export interface TurnErrorPresentation {
   description: string;
 }
 
+const blockingNoteCodes = new Set([
+  "RESPONSE_TRUNCATED_TOOL",
+  "RESPONSE_TRUNCATED_LENGTH",
+  "RESPONSE_TRUNCATED_CONTEXT",
+  "RESPONSE_INCOMPLETE",
+  "incomplete",
+  "RESPONSE_REFUSED",
+  "refused",
+  "RESPONSE_UNKNOWN",
+  "unknown",
+  "RUN_LIMIT_MODEL_CALLS",
+  "RUN_LIMIT_TOOL_CALLS",
+  "RUN_LIMIT_HISTORY",
+  "RUN_LIMITED",
+  "limited",
+  "MODEL_FAILED",
+  "REQUEST_FAILED",
+  "RESPONSE_FAILED",
+  "MODEL_PROTOCOL",
+  "MODEL_OUTPUT_TOO_LARGE",
+  "MODEL_TOOL_BATCH_TOO_LARGE",
+  "CONTEXT_LIMIT",
+  "CONTEXT_LENGTH_EXCEEDED",
+  "BUDGET_EXCEEDED",
+  "PROVIDER_NOT_FOUND",
+  "MODEL_NOT_FOUND",
+  "SECRET_MISSING",
+  "CONFIG_INVALID",
+  "TOOL_INPUT_INVALID",
+  "failed",
+]);
+
+export function isBlockingNoteCode(code?: string): boolean {
+  return Boolean(code && blockingNoteCodes.has(code));
+}
+
 export function presentTurnError(t: Translate, notice?: Notice, fallback = ""): TurnErrorPresentation {
   const code = notice?.code;
   const detail = notice?.params?.detail ? String(notice.params.detail).trim() : "";
@@ -84,12 +151,14 @@ export function presentTurnError(t: Translate, notice?: Notice, fallback = ""): 
     case "MODEL_PROTOCOL":
     case "MODEL_OUTPUT_TOO_LARGE":
     case "MODEL_TOOL_BATCH_TOO_LARGE":
+    case "failed":
       return {
         title: t("errors:turn.modelTitle"),
         description: detail || t("errors:turn.modelDescription"),
       };
     case "CONTEXT_LIMIT":
     case "CONTEXT_LENGTH_EXCEEDED":
+    case "RESPONSE_TRUNCATED_CONTEXT":
       return {
         title: t("errors:turn.contextTitle"),
         description: detail || t("errors:turn.contextDescription"),
@@ -133,6 +202,78 @@ export function presentTurnError(t: Translate, notice?: Notice, fallback = ""): 
         title: t("errors:turn.disconnectedTitle"),
         description: t("errors:disconnected"),
       };
+    case "RESPONSE_TRUNCATED_TOOL": {
+      const tool = typeof notice?.params?.tool === "string" ? notice.params.tool.trim() : "";
+      const limit = formatLimit(notice?.params?.limit);
+      return {
+        title: t("errors:turn.truncatedToolTitle"),
+        description: tool && limit
+          ? t("errors:turn.truncatedToolDescription", { tool, limit })
+          : limit
+            ? t("errors:turn.truncatedToolNoToolDescription", { limit })
+            : tool
+              ? t("errors:turn.truncatedToolNoLimitDescription", { tool })
+              : t("errors:turn.truncatedToolGenericDescription"),
+      };
+    }
+    case "RESPONSE_TRUNCATED_LENGTH": {
+      const limit = formatLimit(notice?.params?.limit);
+      return {
+        title: t("errors:turn.truncatedTitle"),
+        description: limit
+          ? t("errors:turn.truncatedLengthDescription", { limit })
+          : t("errors:turn.truncatedLengthNoLimitDescription"),
+      };
+    }
+    case "RESPONSE_INCOMPLETE":
+    case "incomplete": {
+      const reason = typeof notice?.params?.reason === "string" ? notice.params.reason.trim() : "";
+      return {
+        title: t("errors:turn.incompleteTitle"),
+        description: reason
+          ? t("errors:turn.incompleteDescription", { reason })
+          : t("errors:turn.incompleteGenericDescription"),
+      };
+    }
+    case "RUN_LIMIT_MODEL_CALLS":
+      return {
+        title: t("errors:turn.limitedTitle"),
+        description: t("errors:turn.limitedModelCalls"),
+      };
+    case "RUN_LIMIT_TOOL_CALLS":
+      return {
+        title: t("errors:turn.limitedTitle"),
+        description: t("errors:turn.limitedToolCalls"),
+      };
+    case "RUN_LIMIT_HISTORY":
+      return {
+        title: t("errors:turn.limitedTitle"),
+        description: t("errors:turn.limitedHistory"),
+      };
+    case "RUN_LIMITED":
+    case "limited": {
+      const reason = typeof notice?.params?.reason === "string" ? notice.params.reason.trim() : "";
+      return {
+        title: t("errors:turn.limitedTitle"),
+        description: reason ? t("errors:turn.limitedGeneric", { reason }) : t("errors:turn.limitedGenericNoReason"),
+      };
+    }
+    case "RESPONSE_REFUSED":
+    case "refused":
+      return {
+        title: t("errors:turn.refusedTitle"),
+        description: detail || t("errors:turn.refusedDescription"),
+      };
+    case "RESPONSE_UNKNOWN":
+    case "unknown": {
+      const reason = typeof notice?.params?.reason === "string" ? notice.params.reason.trim() : "";
+      return {
+        title: t("errors:turn.unknownTitle"),
+        description: reason
+          ? t("errors:turn.unknownDescription", { reason })
+          : t("errors:turn.unknownGenericDescription"),
+      };
+    }
     default:
       return {
         title: t("errors:turn.defaultTitle"),
@@ -150,6 +291,7 @@ const descriptions = {
   create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list",
   readSkill: "tools:description.skill", update_plan: "tools:description.plan", delegate_task: "tools:description.subagent",
   task_output: "tools:description.taskOutput", task_stop: "tools:description.taskStop",
+  html_render: "tools:description.renderHtml", html_preview: "tools:description.previewHtml",
   render_html: "tools:description.renderHtml", preview_html: "tools:description.previewHtml",
 } as const;
 export function presentToolDescription(t: Translate, tool: DisplayTool) {

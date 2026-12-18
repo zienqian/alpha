@@ -51,7 +51,7 @@ test('SQLite list refreshes local successful CAS and pending state, but ignores 
   } };
   assert.equal((await f.store.compareAndSet(key('cached'), 0, pending)).applied, true);
   const listed = await f.store.list('test');
-  assert.deepEqual(listed.items[0], { id: 'cached', revision: 1, title: 'renamed', updatedAt: data.updatedAt, status: 'pending' });
+  assert.deepEqual(listed.items[0], { id: 'cached', revision: 1, title: 'renamed', createdAt: data.createdAt, updatedAt: data.updatedAt, status: 'pending' });
   assert.equal((await f.store.compareAndSet(key('cached'), 0, { ...data, title: 'loser' })).applied, false);
   assert.deepEqual(await f.store.list('test'), listed);
   f.external.exec("CREATE TRIGGER reject_write BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'rollback'); END");

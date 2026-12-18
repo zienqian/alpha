@@ -214,16 +214,40 @@ test("commands require a one-shot decision; denial, approval, and closing a pend
   } finally { await app.dispose(); }
 });
 
-test("an incomplete model result remains labelled after a later successful turn", async () => {
-  const stream = controlledStream();
-  stream.text("达到输出上限");
-  stream.end("length");
-  const app = await fixture((_body, index) => index === 1 ? stream.response : textResponse("继续完成"));
+test("an incomplete model result remains labelled with specific diagnostics after a later successful turn", async () => {
+  const truncatedResponse = (chunk: string) => {
+    const stream = controlledStream();
+    stream.text(chunk);
+    stream.end("length");
+    return stream.response;
+  };
+  const app = await fixture((_body, index) => {
+    if (index === 1) return truncatedResponse("达到输出上限");
+    if (index === 2) return truncatedResponse("·续1");
+    if (index === 3) return truncatedResponse("·续2");
+    return textResponse("继续完成");
+  });
   try {
     await app.chat.send("first");
     expect(app.chat.state.status).toBe("Response incomplete");
+    expect(app.chat.state.notice?.code).toBe("RESPONSE_TRUNCATED_LENGTH");
     await app.chat.send("continue");
-    expect(app.chat.state.messages.find(message => message.text === "达到输出上限")?.note).toBe("Response incomplete");
+    const truncated = app.chat.state.messages.find(message => message.text === "达到输出上限·续1·续2");
+    expect(truncated?.noteCode).toBe("RESPONSE_TRUNCATED_LENGTH");
+    expect(truncated?.note).toContain("output token limit");
+  } finally { await app.dispose(); }
+});
+
+test("single-hit output length truncation auto-continues seamlessly within the same turn", async () => {
+  const first = controlledStream();
+  first.text("第一段，");
+  first.end("length");
+  const app = await fixture((_body, index) => index === 1 ? first.response : textResponse("第二段完成。"));
+  try {
+    await app.chat.send("write long reply");
+    expect(app.chat.state.status).toBe("Ready");
+    expect(app.chat.state.notice).toBeUndefined();
+    expect(app.chat.state.messages.findLast(message => message.role === "assistant")?.text).toBe("第一段，第二段完成。");
   } finally { await app.dispose(); }
 });
 

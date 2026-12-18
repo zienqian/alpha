@@ -5,12 +5,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { isRasterImage } from "@/components/ai-elements/attachment-list";
 import { formatAttachmentRefsForDisplay } from "@/lib/attachment-refs";
 import type { SessionView } from "./api";
 import { useTranslation } from "@/i18n/react";
 
 type QueuedMessage = NonNullable<SessionView["state"]["queuedRequests"]>[number];
+
+const NON_STEERABLE_LOCAL_COMMAND_RE = /^\/(?:skills|permission|permissions|compact|remember|memory|hooks|instructions|mcp|cost)(?:\s|$)/i;
+
+function isNonSteerableLocalCommand(input: string, hasAttachments: boolean): boolean {
+  return !hasAttachments && NON_STEERABLE_LOCAL_COMMAND_RE.test(input.trimStart());
+}
 
 export function SessionQueue({ requests = [], disabled, canSteer, onRemove, onEdit, onMove, onSteer }: {
   requests: readonly QueuedMessage[] | undefined;
@@ -130,11 +135,7 @@ export function SessionQueue({ requests = [], disabled, canSteer, onRemove, onEd
           </div> : <>
             <div className="flex min-w-0 flex-1 items-center gap-2 py-2.5 leading-5">
               {request.input ? (() => {
-                const displayInput = formatAttachmentRefsForDisplay(
-                  request.input,
-                  request.attachments,
-                  item => isRasterImage(item.mediaType, item.name),
-                );
+                const displayInput = formatAttachmentRefsForDisplay(request.input, request.attachments);
                 return <span className="min-w-0 truncate" title={displayInput}>{displayInput}</span>;
               })() : null}
               {request.attachments?.length ? (
@@ -146,7 +147,7 @@ export function SessionQueue({ requests = [], disabled, canSteer, onRemove, onEd
               ) : null}
             </div>
             <div className="flex h-10 shrink-0 items-center gap-0.5 text-muted-foreground">
-              <Button variant="ghost" size="sm" className="gap-1 px-1.5 font-normal" disabled={locked || !canSteer}
+              <Button variant="ghost" size="sm" className="gap-1 px-1.5 font-normal" disabled={locked || !canSteer || isNonSteerableLocalCommand(request.input, Boolean(request.attachments?.length))}
                 title={t("sessions:steerHint")} aria-label={t("sessions:steerQueued", { position: index + 1 })}
                 onClick={() => void onSteer(request.requestId)}>
                 <AnimatedIconSwap

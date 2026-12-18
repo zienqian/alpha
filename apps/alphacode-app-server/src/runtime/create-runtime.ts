@@ -19,6 +19,7 @@ import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestA
 import { getProviderApiKey } from "../auth-store";
 import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
+import { describeRunNotice } from "./diagnostics";
 import { evaluatePermissionPolicy } from "./permission-policy";
 import {
   createPermissionSessionStats,
@@ -271,6 +272,7 @@ export async function createRuntime(config: AppConfig, options: {
   const uploads = options.uploads ?? createUploadStore(defaultUploadsDirectory(config.databasePath));
   const uploadScope = sessionUploadScope(sessionId);
   const urlForAttachment = (id: string) => sessionUploadUrl(sessionId, id);
+  const getDiagnosticContext = () => ({ maxOutputTokens: contextUsage.maxOutputTokens, modelId: settings.modelId });
   const subscriptions = new Map<(event: ChatEvent) => void, (() => void) | undefined>();
   let initialize: (input?: string) => Promise<{ agent: Agent; session: Session }>;
   let messages: ChatMessage[] = [];
@@ -320,6 +322,29 @@ export async function createRuntime(config: AppConfig, options: {
   let planDirty = false;
   const namespace = config.sessionNamespace ?? sessionNamespace(cwd);
   let sessionWorktree: SessionWorktree | undefined = config.worktree;
+  const resolveModelLimits = async (modelId: string, providerId?: string): Promise<{ contextWindow?: number; maxOutputTokens?: number }> => {
+    let contextWindow: number | undefined;
+    let maxOutputTokens: number | undefined;
+    if (providerId) {
+      const defaults = await readGlobalDefaults(configDir).catch(() => undefined);
+      const providerModel = defaults?.providers?.[providerId]?.models.find(item => item.id === modelId);
+      if (providerModel?.contextWindow) contextWindow = providerModel.contextWindow;
+      if (providerModel?.maxOutputTokens) maxOutputTokens = providerModel.maxOutputTokens;
+    } else {
+      const preset = config.presetModels?.find(item => item.id === modelId);
+      if (preset?.contextWindow) contextWindow = preset.contextWindow;
+      if (preset?.maxOutputTokens) maxOutputTokens = preset.maxOutputTokens;
+    }
+    if (contextWindow === undefined && modelId === config.modelId && config.contextWindow !== undefined) {
+      contextWindow = config.contextWindow;
+    }
+    if (maxOutputTokens === undefined && modelId === config.modelId && config.maxOutputTokens !== undefined) {
+      maxOutputTokens = config.maxOutputTokens;
+    }
+    return { contextWindow, maxOutputTokens };
+  };
+  const deriveEffectiveMaxOutputTokens = (explicit?: number, contextWindow?: number): number | undefined =>
+    explicit ?? (contextWindow && contextWindow >= 128_000 ? 16_384 : undefined);
   try {
     await mkdir(dirname(config.databasePath), { recursive: true });
     store = await createSqliteSessionStore({ filename: config.databasePath });
@@ -365,23 +390,16 @@ export async function createRuntime(config: AppConfig, options: {
     }
     sessionWorktree = config.worktree ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
     if (saved) settings = readSessionSettings(saved.data);
-    const resolveContextWindow = async (modelId: string, providerId?: string): Promise<number | undefined> => {
-      if (providerId) {
-        const defaults = await readGlobalDefaults(configDir).catch(() => undefined);
-        const providerModel = defaults?.providers?.[providerId]?.models.find(item => item.id === modelId);
-        if (providerModel?.contextWindow) return providerModel.contextWindow;
-      }
-      if (modelId === config.modelId && config.contextWindow !== undefined) return config.contextWindow;
-      return undefined;
-    };
-    const initialContextWindow = await resolveContextWindow(settings.modelId, settings.providerId);
+    const initialLimits = await resolveModelLimits(settings.modelId, settings.providerId);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
-      modelContext(settings.modelId, initialContextWindow));
+      modelContext(settings.modelId, initialLimits.contextWindow));
     sessionPlan = restoreSessionPlan(saved?.data.metadata.alphacodePlan)
       ?? (saved ? extractPlanFromTurns(saved.data.turns) : undefined);
     try { contextStore = createSqliteContextStore(`${config.databasePath}.context.db`); } catch { /* Derived checkpoints may remain in memory. */ }
-    const effectiveMaxOutputTokens = config.maxOutputTokens
-      ?? (contextUsage.contextWindow && contextUsage.contextWindow >= 128_000 ? 16_384 : undefined);
+    const effectiveMaxOutputTokens = deriveEffectiveMaxOutputTokens(initialLimits.maxOutputTokens, contextUsage.contextWindow);
+    if (effectiveMaxOutputTokens !== undefined && contextUsage.maxOutputTokens === undefined) {
+      contextUsage = { ...contextUsage, maxOutputTokens: effectiveMaxOutputTokens };
+    }
     contextManager = createContextManager({ namespace, sessionId, contextWindow: contextUsage.contextWindow,
       maxOutputTokens: effectiveMaxOutputTokens, auto: config.autoCompact, store: contextStore,
       toolInputReferences: fileInputReferences(artifacts, { namespace, sessionId }),
@@ -438,7 +456,7 @@ export async function createRuntime(config: AppConfig, options: {
       },
     });
     if (saved) await contextManager.load();
-    const agentKey = saved?.data.agentKey === `alphacode-v1:${settings.modelId}`
+    const agentKey = saved?.data.agentKey && (saved.data.agentKey.startsWith("alphacode-v1:") || saved.data.agentKey.startsWith("alphacode-v2:"))
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
     const memoryEnabledAtStartup = Boolean(
       options.memory
@@ -868,7 +886,7 @@ export async function createRuntime(config: AppConfig, options: {
         ],
       });
       detachTrace = options.trace?.bind({ namespace, sessionId }, agent, session);
-      for (const listener of subscriptions.keys()) subscriptions.set(listener, subscribeToAgent(agent, listener, urlForAttachment));
+      for (const listener of subscriptions.keys()) subscriptions.set(listener, subscribeToAgent(agent, listener, urlForAttachment, getDiagnosticContext));
       return { agent, session };
     };
     if (saved) await initialize();
@@ -994,7 +1012,7 @@ export async function createRuntime(config: AppConfig, options: {
       let prepared = "";
       if (input.trim()) {
         const command = parseInput(input);
-        if (command.kind === "command" && ["skills", "permission", "compact", "remember", "memory"].includes(command.name)) return false;
+        if (command.kind === "command" && ["skills", "permission", "permissions", "compact", "remember", "memory", "hooks", "instructions", "mcp", "cost"].includes(command.name)) return false;
         prepared = await prepareSkillInput(input, loadedSkills.skills, preparation?.signal ?? new AbortController().signal);
       }
       const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, prepared) : attachments;
@@ -1133,23 +1151,17 @@ export async function createRuntime(config: AppConfig, options: {
         activeModel = rebuilt;
         sessionUsage = enrichSessionUsageWithCost(sessionUsage, settings.modelId, customPricing);
         for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
-        const configuredNextWindow = await (async () => {
-          if (resolvedProviderId) {
-            const defaults = await readGlobalDefaults(configDir).catch(() => undefined);
-            const providerModel = defaults?.providers?.[resolvedProviderId]?.models.find(item => item.id === cleaned);
-            if (providerModel?.contextWindow) return providerModel.contextWindow;
-          }
-          if (cleaned === config.modelId && config.contextWindow !== undefined) return config.contextWindow;
-          return undefined;
-        })();
-        const updatedBase = modelContext(cleaned, configuredNextWindow);
+        const nextLimits = await resolveModelLimits(cleaned, resolvedProviderId);
+        const updatedBase = modelContext(cleaned, nextLimits.contextWindow);
+        const nextMaxOutputTokens = deriveEffectiveMaxOutputTokens(nextLimits.maxOutputTokens, updatedBase.contextWindow);
         contextManager.setContextWindow(updatedBase.contextWindow);
+        contextManager.setMaxOutputTokens(nextMaxOutputTokens);
         const windowChanged = updatedBase.contextWindow !== contextUsage.contextWindow;
         contextUsage = {
           ...updatedBase,
           tokens: contextUsage.tokens,
           ...(windowChanged ? {} : { inputBudget: contextUsage.inputBudget }),
-          maxOutputTokens: contextUsage.maxOutputTokens,
+          maxOutputTokens: nextMaxOutputTokens ?? 8192,
           automatic: contextUsage.automatic,
         };
         for (const listener of subscriptions.keys()) listener({ type: "context.usage", usage: contextUsage });
@@ -1179,7 +1191,7 @@ export async function createRuntime(config: AppConfig, options: {
     },
     subscribe(listener) {
       const forward = (event: ChatEvent) => listener(event);
-      subscriptions.set(forward, agent ? subscribeToAgent(agent, forward, urlForAttachment) : undefined);
+      subscriptions.set(forward, agent ? subscribeToAgent(agent, forward, urlForAttachment, getDiagnosticContext) : undefined);
       return () => { subscriptions.get(forward)?.(); subscriptions.delete(forward); };
     },
     async send(input, requestId, attachments) {
@@ -1703,7 +1715,13 @@ export async function createRuntime(config: AppConfig, options: {
         if (activeBudgetExceeded) {
           return { status: "limited", error: "BUDGET_EXCEEDED", completion };
         }
+        const lastAssistant = activeAgent.state.messages.findLast(message => message.role === "assistant");
+        const notice = describeRunNotice(result, {
+          ...getDiagnosticContext(),
+          ...(lastAssistant?.role === "assistant" ? { lastAssistant } : {}),
+        });
         return { status: result.status, completion,
+          ...(notice ? { notice } : {}),
           ...(result.status === "failed" ? { error: result.error.code,
             ...(result.error.details?.length ? { errorDetail: result.error.details.join("; ").slice(0, 200) } : {}) } : {}) };
       } catch (error) {

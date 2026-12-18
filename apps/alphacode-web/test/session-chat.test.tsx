@@ -50,7 +50,7 @@ describe("live conversation", () => {
     api.view(id).session.title = "AlphaCode";
     api.infos.splice(0);
     await open();
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^从 .* 开始构建$/ })).toBeTruthy();
     const navigation = screen.getByRole("navigation", { name: "文件夹与会话" });
     expect(within(navigation).queryByRole("button", { name: "AlphaCode" })).toBeNull();
     expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
@@ -105,13 +105,13 @@ describe("live conversation", () => {
     api.view(id).state.messages = [];
     api.infos.splice(0);
     await open();
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^从 .* 开始构建$/ })).toBeTruthy();
     await act(async () => {
       api.view(id).state.messages = [{ id: "cli-first", role: "user", text: "从终端开始" }];
       api.publish(id);
     });
     expect(await screen.findByText("从终端开始")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "从这里，开始构建。" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^从 .* 开始构建$/ })).toBeNull();
     expect(screen.getByRole("button", { name: "项目说明与约定" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
   });
@@ -126,7 +126,7 @@ describe("live conversation", () => {
     expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     api.overrides.delete(path);
     fireEvent.click(retry);
-    expect(await screen.findByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^从 .* 开始构建$/ })).toBeTruthy();
   });
 
   it("sends once, renders CLI deltas immediately, keeps the next draft, and cancels the shared request", async () => {
@@ -146,7 +146,9 @@ describe("live conversation", () => {
       api.view(id).state.messages = [...api.view(id).state.messages, { id: "reply", role: "assistant", text: "**流式", streaming: true }];
       api.publish(id);
     });
-    expect(await screen.findByText("正在回复")).toBeTruthy();
+    expect(await screen.findByText("**流式")).toBeTruthy();
+    expect(screen.queryByText("正在思考")).toBeNull();
+    expect(screen.queryByText("正在回复")).toBeNull();
     await act(async () => {
       api.view(id).state.messages = api.view(id).state.messages.map(message => message.id === "reply" ? { ...message, text: "**流式回复**" } : message);
       api.publish(id);
@@ -385,7 +387,6 @@ describe("live conversation", () => {
     await waitFor(() => {
       const inlineDraftChips = Array.from(input().querySelectorAll('[data-attachment-ref]'));
       expect(inlineDraftChips).toHaveLength(2);
-      expect(inlineDraftChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
@@ -410,7 +411,6 @@ describe("live conversation", () => {
     await waitFor(() => {
       const sentPills = Array.from(app.container.querySelectorAll('[data-slot="inline-message-attachment"]'));
       expect(sentPills.map(el => el.getAttribute("data-attachment-ref"))).toEqual([firstId, secondId]);
-      expect(sentPills.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
     });
   });
 });

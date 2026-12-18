@@ -46,6 +46,7 @@ export interface SessionSummary {
   readonly id: string;
   readonly revision: number;
   readonly title: string;
+  readonly createdAt: string;
   readonly updatedAt: string;
   readonly status: 'ready' | 'pending' | 'blocked';
 }

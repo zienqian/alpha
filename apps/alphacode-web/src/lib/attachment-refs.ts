@@ -1,5 +1,20 @@
 export const ATTACHMENT_REF_SCHEME = "attachment:";
 
+const RASTER_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const RASTER_IMAGE_EXTENSIONS = /\.(?:png|jpe?g|gif|webp)$/i;
+
+export function isRasterImage(mediaType?: string, name?: string): boolean {
+  const normalized = mediaType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (RASTER_IMAGE_TYPES.has(normalized)) return true;
+  if (!normalized && name) return RASTER_IMAGE_EXTENSIONS.test(name);
+  return false;
+}
+
+export function attachmentModeUrl(url: string, mode: "open" | "download"): string {
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}mode=${mode}`;
+}
+
 const ATTACHMENT_REF_URL_RE = /^attachment:([a-zA-Z0-9-]{1,64})$/;
 const ATTACHMENT_REF_MARKDOWN_RE = /!\[([^\]]*)\]\(attachment:([a-zA-Z0-9-]{1,64})\)/g;
 
@@ -138,23 +153,18 @@ export function removeAttachmentRefFromMarkdown(markdown: string, targetId: stri
 export function formatAttachmentRefsForDisplay(
   markdown: string,
   attachments?: readonly { readonly id: string; readonly name: string; readonly mediaType?: string }[],
-  isImage?: (item: { readonly id: string; readonly name: string; readonly mediaType?: string }) => boolean,
 ): string {
   if (!markdown || !hasAttachmentRefs(markdown)) return markdown;
   const byId = new Map<string, { readonly id: string; readonly name: string; readonly mediaType?: string }>();
   for (const item of attachments ?? []) {
     byId.set(item.id, item);
   }
-  const orderMap = attachments && isImage
-    ? buildImageOrderMap(attachments, markdown, isImage)
-    : new Map<string, number>();
 
   ATTACHMENT_REF_MARKDOWN_RE.lastIndex = 0;
   return markdown.replace(ATTACHMENT_REF_MARKDOWN_RE, (_full, alt: string, id: string) => {
     const item = byId.get(id);
     const label = item?.name || alt || "image";
-    const order = orderMap.get(id);
-    return order ? `[#${order} ${label}]` : `[${label}]`;
+    return `[${label}]`;
   });
 }
 

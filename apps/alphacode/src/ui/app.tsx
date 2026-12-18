@@ -398,7 +398,7 @@ export function App(props: {
       return;
     }
     setRewindWorking(true);
-    const options = turn ? { upToUserMessageId: turn.sourceId ?? turn.messageId, turnCount: turn.turnIndex } : undefined;
+    const options = turn ? { upToUserMessageId: turn.sourceId ?? turn.messageId, turnCount: turn.turnIndex + 1 } : undefined;
     void props.manager.forkSession(chat.sessionId, options).then(
       forked => {
         setRewindWorking(false);

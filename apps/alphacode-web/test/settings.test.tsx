@@ -19,7 +19,7 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", {
 describe("Workspace settings and navigation", () => {
   it("applies appearance mode changes immediately and keeps drafts", async () => {
     renderApp();
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "切换主题时保留草稿");
     fireEvent.click(button("设置"));
     fireEvent.click(await screen.findByRole("radio", { name: "深色" }));
@@ -108,7 +108,7 @@ describe("Workspace settings and navigation", () => {
 
   it("restores drafts with back/forward and discards forward history after a new navigation", async () => {
     renderApp();
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     const input = screen.getByRole("textbox", { name: "消息草稿" });
     replaceDraft(input, "保留这条未发送的消息");
     fireEvent.click(button("设置"));
@@ -159,7 +159,7 @@ describe("Workspace settings and navigation", () => {
 
   it("uses /skills and /settings path routes with React Router history", async () => {
     renderApp();
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     fireEvent.click(button("技能市场"));
     await screen.findByRole("heading", { name: "技能市场" });
     expect(window.location.pathname).toBe("/skills");
@@ -177,7 +177,7 @@ describe("Workspace settings and navigation", () => {
 
   it("keeps the settings entry available in the collapsed rail", async () => {
     renderApp();
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     fireEvent.click(button("切换侧栏"));
     fireEvent.click(button("设置"));
     await screen.findByRole("heading", { name: "常规" });
@@ -187,7 +187,7 @@ describe("Workspace settings and navigation", () => {
   it("keeps the small-screen sidebar expanded when entering settings", async () => {
     vi.stubGlobal("innerWidth", 390);
     renderApp();
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     fireEvent.click(button("设置"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.querySelector('[data-slot="sidebar"][data-state]')?.getAttribute("data-state")).toBe("expanded");

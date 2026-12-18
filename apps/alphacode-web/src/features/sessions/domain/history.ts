@@ -113,6 +113,8 @@ export function buildSessionHistory(source: readonly SessionMessage[], busy: boo
   }
 
   const last = items.at(-1);
+  const lastTurn = turns.at(-1);
+  const hasCurrentTurnReply = lastTurn?.responses.at(-1)?.role === "assistant";
   const lastTurnProcess = lastTurnProcessId
     ? items.find((item): item is Extract<HistoryItem, { type: "process" }> => item.type === "process" && item.id === lastTurnProcessId)
     : undefined;
@@ -121,8 +123,8 @@ export function buildSessionHistory(source: readonly SessionMessage[], busy: boo
     && Boolean(last.message.streaming && last.message.content.trim());
 
   return {
-    items, finalReplyIds, last, lastTurnProcessId, streamingReply,
+    items, finalReplyIds, last, lastTurnProcessId, hasCurrentTurnReply, streamingReply,
     empty: messages.length === 0 && !busy,
-    showProgress: busy && (!toolsRunning || phase === "stopping" || !connected),
+    showProgress: busy && (!toolsRunning || phase === "stopping" || phase === "saving" || !connected),
   };
 }

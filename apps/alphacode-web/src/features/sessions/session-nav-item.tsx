@@ -7,14 +7,17 @@ import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarMenuSubButton } from "@/components/ui/sidebar";
 import { useTranslation } from "@/i18n/react";
+import { cn } from "@/lib/utils";
 import { SessionApiError } from "./api";
 import { SessionTitle } from "./session-title";
 import type { Session } from "./types";
 
-export function SessionNavItem({ session, active, disabled, onSelect, onRename, onDelete, onFork, onExport, onAddToCanvas }: {
+export function SessionNavItem({ session, active, disabled, projectName, manualReorder, onSelect, onRename, onDelete, onFork, onExport, onAddToCanvas }: {
   session: Session;
   active: boolean;
   disabled?: boolean;
+  projectName?: string;
+  manualReorder?: boolean;
   onSelect: () => void;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -70,16 +73,25 @@ export function SessionNavItem({ session, active, disabled, onSelect, onRename, 
           onClick={() => { setEditing(false); setError(undefined); requestAnimationFrame(() => menu.current?.focus()); }}><X aria-hidden="true" /></Button>
       </form> : <>
         <SidebarMenuSubButton asChild isActive={active}
-          className="session-nav-item relative h-9 w-full translate-x-0 rounded-lg pe-8 ps-7 text-[0.8125rem] leading-[1.4] text-sidebar-foreground transition-colors duration-100 ease-out hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground md:h-8">
-          <button type="button" title={session.worktree ? `${session.title} (${session.worktree.branch})` : session.title} aria-label={session.title} aria-current={active ? "page" : undefined} onClick={onSelect}
-            data-canvas-draggable={Boolean(onAddToCanvas) && !disabled || undefined}
+          className={cn(
+            "session-nav-item relative h-9 w-full translate-x-0 rounded-lg ps-7 text-left text-[0.8125rem] leading-[1.4] text-sidebar-foreground transition-colors duration-100 ease-out hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground md:h-8",
+            projectName ? "pe-8 md:pe-2.5 [@media(hover:none)]:pe-8" : "pe-8",
+            manualReorder && "cursor-grab active:cursor-grabbing",
+          )}>
+          <button type="button" title={session.worktree ? `${session.title} (${session.worktree.branch})` : projectName ? `${session.title} · ${projectName}` : session.title} aria-label={session.title} aria-current={active ? "page" : undefined} onClick={onSelect}
+            data-canvas-draggable={Boolean(onAddToCanvas) && !disabled && !manualReorder || undefined}
             onPointerDown={event => {
-              // Keep touch scrolling in the sidebar; its menu remains an add alternative.
-              if (onAddToCanvas && !disabled && event.pointerType !== "touch") experiments.sessionDragHandler.current?.(event, session.id);
+              // Keep touch scrolling and manual sidebar reordering free of canvas drag capture.
+              if (onAddToCanvas && !disabled && !manualReorder && event.pointerType !== "touch") experiments.sessionDragHandler.current?.(event, session.id);
             }}>
             <SessionTitle title={session.title} pending={session.titleStatus === "pending"} />
+            {projectName ? (
+              <span className="min-w-6 max-w-[32%] shrink-0 truncate text-right text-[11px] font-normal text-(--sidebar-muted) transition-opacity md:group-hover/session-row:opacity-0 md:group-has-[:focus-visible]/session-row:opacity-0 md:group-has-[[data-state=open]]/session-row:opacity-0 [@media(hover:none)]:opacity-100">
+                {projectName}
+              </span>
+            ) : null}
             {session.worktree && !session.worktree.cleanedUpAt ? (
-              <GitBranch className="ms-auto size-3 shrink-0 text-(--sidebar-muted)" aria-hidden="true" />
+              <GitBranch className="size-3 shrink-0 text-(--sidebar-muted)" aria-hidden="true" />
             ) : null}
           </button>
         </SidebarMenuSubButton>

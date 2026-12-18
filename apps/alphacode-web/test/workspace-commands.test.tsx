@@ -66,7 +66,7 @@ describe("keyboard shortcut helpers", () => {
 describe("workspace command palette, keyboard shortcuts, and desktop bridge", () => {
   it("opens and closes the keyboard shortcuts dialog via Ctrl+/, ?, and the sidebar trigger while ignoring ? inside inputs", async () => {
     render(<AppProviders><App /></AppProviders>);
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
 
     const composer = screen.getByRole("textbox", { name: "消息草稿" });
     composer.focus();
@@ -92,7 +92,7 @@ describe("workspace command palette, keyboard shortcuts, and desktop bridge", ()
 
   it("runs expanded workspace commands from the Ctrl+K command palette", async () => {
     render(<AppProviders><App /></AppProviders>);
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
 
     // Open keyboard shortcuts via command palette without stacking dialogs
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -131,7 +131,7 @@ describe("workspace command palette, keyboard shortcuts, and desktop bridge", ()
     };
 
     const view = render(<AppProviders><App /></AppProviders>);
-    await screen.findByText("此计算机");
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
     expect(listener).toBeDefined();
 
     listener?.("keyboard-shortcuts");

@@ -109,7 +109,20 @@ describe("Markdown", () => {
     expect(container.querySelector("pre")?.tabIndex).toBe(0);
   });
 
-  it("renders inline image pills in document order inside user bubbles and opens preview on click", () => {
+  it("renders inline image pills in document order inside user bubbles, hover-links previews, and opens preview on click", () => {
+    // Single image shows NO order badge on inline pill or preview.
+    const { container: singleContainer } = render(
+      <ChatMessage
+        role="user"
+        content="看看 ![image.png](attachment:img-only) 这张图"
+        attachments={[
+          { id: "img-only", name: "image.png", mediaType: "image/png", size: 2300, url: "/api/sessions/s1/uploads/img-only" },
+        ]}
+      />,
+    );
+    expect(singleContainer.querySelectorAll('[data-slot="attachment-order-badge"]')).toHaveLength(0);
+
+    // Multiple images display clean numeric badges (1, 2) without # prefix.
     const { container } = render(
       <ChatMessage
         role="user"
@@ -124,9 +137,17 @@ describe("Markdown", () => {
     const inlinePills = Array.from(container.querySelectorAll('[data-slot="inline-message-attachment"]'));
     expect(inlinePills).toHaveLength(2);
     expect(inlinePills.map(el => el.getAttribute("data-attachment-ref"))).toEqual(["img-b", "img-a"]);
-    expect(inlinePills.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
-    expect(inlinePills[0]?.textContent).toContain("#1");
-    expect(inlinePills[1]?.textContent).toContain("#2");
+    expect(inlinePills.map(el => el.querySelector('[data-slot="attachment-order-badge"]')?.textContent)).toEqual(["1", "2"]);
+    expect(inlinePills[0]?.textContent).not.toContain("#1");
+
+    const previewButtons = Array.from(container.querySelectorAll('button[data-attachment-id]'));
+    expect(previewButtons.map(el => el.getAttribute("data-attachment-id"))).toEqual(["img-b", "img-a"]);
+    expect(previewButtons.map(el => el.querySelector('[data-slot="attachment-order-badge"]')?.textContent)).toEqual(["1", "2"]);
+
+    // Hovering an inline pill highlights its corresponding top preview thumbnail.
+    fireEvent.mouseEnter(inlinePills[0] as HTMLElement);
+    expect(previewButtons[0]?.getAttribute("data-hovered")).toBe("true");
+    fireEvent.mouseLeave(inlinePills[0] as HTMLElement);
 
     // Clicking an inline pill opens the full-size image preview dialog.
     fireEvent.click(inlinePills[0] as HTMLElement);

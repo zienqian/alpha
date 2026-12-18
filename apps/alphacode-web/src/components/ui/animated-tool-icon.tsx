@@ -1,7 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import type { ToolSubagentSummary } from "@/features/sessions/api";
-import { MorphingSpinner } from "@/components/ui/morphing-spinner";
 
 export type ToolIconKey =
   | "browser"
@@ -77,6 +76,8 @@ export function resolveToolIconKey(
     case "search": return "search";
     case "readSkill": return "readSkill";
     case "update_plan": return "plan";
+    case "html_render":
+    case "html_preview":
     case "render_html":
     case "preview_html": return "preview";
     case "run_command":
@@ -366,6 +367,7 @@ export function ReplyPhaseIcon({
 }) {
   switch (variant) {
     case "thinking":
+    case "waiting":
       return <AnimatedToolIcon kind="memory" active={active} className={className} />;
     case "generatingFile":
       return <AnimatedToolIcon kind="edit_file" active={active} className={className} />;
@@ -382,11 +384,9 @@ export function ReplyPhaseIcon({
           <path className="anim-sparkle-star" d="M12 3 14.3 9.2 20.5 11.5 14.3 13.8 12 20 9.7 13.8 3.5 11.5 9.7 9.2Z" />
         </IconSvg>
       );
-    case "waiting":
-      return <MorphingSpinner active={active} className={cn("h-4 w-5", className)} />;
     case "paused":
     default:
-      return <MorphingSpinner active={false} className={cn("h-4 w-5", className)} />;
+      return <AnimatedToolIcon kind="memory" active={false} className={className} />;
   }
 }
 

@@ -225,7 +225,7 @@ function WorkspaceLayout() {
   const returnToSession = useCallback(() => workspace.selectSession(selectedSessionId), [workspace, selectedSessionId]);
   const gitScope: GitScope | undefined = !workspace.isLocal
     ? { kind: "session", id: selectedSessionId }
-    : (selectedFolder?.path ? { kind: "project", id: selectedFolder.id } : undefined);
+    : undefined;
 
   const toggleDiff = useCallback(() => {
     if (!gitScope) return;

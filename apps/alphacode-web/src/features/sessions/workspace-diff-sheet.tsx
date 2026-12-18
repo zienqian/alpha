@@ -118,10 +118,10 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
   const [summaryTooltipOpen, setSummaryTooltipOpen] = useState(false);
 
   const activeSessionId = sessionId ?? shared.selectedSessionId;
-  const localSession = shared.localSessions.find(item => item.id === activeSessionId);
-  const scope: GitScope | undefined = localSession
-    ? (localSession.folderId ? { kind: "project", id: localSession.folderId } : undefined)
-    : (activeSessionId ? { kind: "session", id: activeSessionId } : undefined);
+  const isLocal = shared.localSessions.some(item => item.id === activeSessionId);
+  const scope: GitScope | undefined = !isLocal && activeSessionId
+    ? { kind: "session", id: activeSessionId }
+    : undefined;
 
   const query = useQuery({
     queryKey: gitQueryKey(scope),

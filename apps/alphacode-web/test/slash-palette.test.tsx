@@ -96,4 +96,40 @@ describe("Phase 3: Composer slash command & skills palette", () => {
     fireEvent.click(skillsCmd);
     await waitFor(() => expect(window.location.pathname).toBe("/skills"));
   });
+
+  it("keeps settings and queueable slash commands enabled while busy while keeping /fork disabled", async () => {
+    const api = mockSessionApi();
+    const id = "project-notes";
+    api.view(id).state.busy = true;
+    api.view(id).state.canSend = false;
+    api.view(id).state.canQueue = true;
+    window.history.replaceState(null, "", `/?session=${id}`);
+    renderApp();
+
+    await screen.findByRole("heading", { name: "开发约定" }, { timeout: 5000 });
+
+    replaceDraft(editorInput(), "/");
+    const listbox = await screen.findByRole("listbox", { name: "命令与技能列表" });
+
+    for (const name of ["/plan", "/build", "/compact", "/review", "/init", "/memory", "/hooks", "/instructions", "/mcp", "/cost", "/permissions"]) {
+      const option = within(listbox).getByRole("option", { name: new RegExp(name) }) as HTMLButtonElement;
+      expect(option.disabled).toBe(false);
+    }
+
+    const forkOption = within(listbox).getByRole("option", { name: /\/fork/ }) as HTMLButtonElement;
+    expect(forkOption.disabled).toBe(true);
+
+    // Selecting /plan while busy stages plan mode for the next turn
+    fireEvent.click(within(listbox).getByRole("option", { name: /\/plan/ }));
+    await waitFor(() => expect(api.view(id).state.pendingSettings?.interactionMode).toBe("plan"));
+    expect(await screen.findByRole("button", { name: /切回执行模式（下一轮生效/ })).toBeTruthy();
+
+    // Selecting /cost while busy queues /cost via /requests
+    replaceDraft(editorInput(), "/cost");
+    const costListbox = await screen.findByRole("listbox", { name: "命令与技能列表" });
+    fireEvent.keyDown(editorInput(), { key: "Enter" });
+    await waitFor(() => expect(
+      api.fetch.mock.calls.some(([url, init]) => String(url).endsWith("/requests") && String(init?.body).includes('"/cost"')),
+    ).toBe(true));
+  });
 });

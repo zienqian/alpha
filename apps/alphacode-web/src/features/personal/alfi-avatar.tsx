@@ -48,11 +48,23 @@ export function AlfiAvatar({ className, active = false }: { className?: string; 
 
 export function AlfiMiniIcon({ className }: { className?: string }) {
   return (
-    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <circle cx="12" cy="12" r="8.75" fill="currentColor" fillOpacity="0.1" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="9.6" cy="11.2" r="1.2" fill="currentColor" />
-      <circle cx="14.4" cy="11.2" r="1.2" fill="currentColor" />
-      <path d="M9.6 15.2C11 16.1 13 16.1 14.4 15.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Silhouette sampled from the 44px AlfiAvatar mascot, so the 16px mark
+          and the avatar are the same shape. Stroke 3.5 on the 48 grid = 1.75 here. */}
+      <path d="M4.41 8.68C4.41 4.56 6.94 2.35 9.15 5.83C10.86 5.2 13.14 5.2 14.85 5.83C17.06 2.35 19.59 4.56 19.59 8.68C21.81 10.58 22.76 13.11 22.12 15.96C21.37 19.44 17.38 21.65 12 21.65C6.62 21.65 2.63 19.44 1.88 15.96C1.24 13.11 2.19 10.58 4.41 8.68Z" />
+      <circle cx="9.6" cy="11.6" r="1.35" fill="currentColor" stroke="none" />
+      <circle cx="14.4" cy="11.6" r="1.35" fill="currentColor" stroke="none" />
     </svg>
   );
 }

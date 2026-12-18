@@ -6,6 +6,7 @@ import { createMemoryArtifactStore } from "@alpha/adk-artifact";
 import type { ToolContext } from "@alpha/adk/core";
 import type { CodingAction, CodingContext } from "@alpha/coding-agent";
 import { buildHtmlPreviewDocument, createEphemeralHtmlPreviewStore, HTML_PREVIEW_EMBED_CSP } from "../src/server/html-preview";
+import { findSystemChromiumExecutable, renderHtmlHeadless } from "../src/server/html-preview-renderer";
 import { documentResponse } from "../src/server/document-response";
 import { startServer } from "../src/server/server";
 import { serverPaths } from "../src/server/storage";
@@ -60,16 +61,18 @@ test("inlineLocalHtmlImages inlines local workspace images and skips traversal o
   }
 });
 
-test("render_html stores an immutable preview artifact and parses cleanly into ToolRecord.preview", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "alphacode-render-html-"));
+test("html_render stores an immutable preview artifact and parses cleanly into ToolRecord.preview", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-html-render-"));
   try {
     await writeFile(join(dir, "demo.html"), "<div>Demo page</div>");
     const store = createMemoryArtifactStore();
     const scope = { namespace: "proj-1", sessionId: "sess-1" };
     const tools = createHtmlPreviewTools({ cwd: dir, artifactStore: store, scope });
-    const renderTool = tools.find(tool => tool.info.name === "render_html");
+    const renderTool = tools.find(tool => tool.info.name === "html_render");
+    const previewTool = tools.find(tool => tool.info.name === "html_preview");
     expect(renderTool).toBeDefined();
-    if (!renderTool) throw new Error("render_html tool missing");
+    expect(previewTool).toBeDefined();
+    if (!renderTool) throw new Error("html_render tool missing");
 
     const fakeCtx = {
       runId: "run-1",
@@ -104,7 +107,7 @@ test("render_html stores an immutable preview artifact and parses cleanly into T
 
     const initialRecord = createToolRecord("asst-1", {
       id: "call-1",
-      name: "render_html",
+      name: "html_render",
       arguments: { path: "demo.html", title: "Splash demo", height: 420 },
     });
     const completed = completeToolRecord(initialRecord, { execution: "succeeded", content: rawResult });
@@ -117,13 +120,52 @@ test("render_html stores an immutable preview artifact and parses cleanly into T
     });
 
     // Reject files outside workspace.
-    const outsidePrepared = await renderTool.prepare({ path: "../outside.html", title: "Bad" }, fakeCtx.signal);
+    const outsidePrepared = await renderTool.prepare({ path: "../outside.html", title: "Bad", height: 200 }, fakeCtx.signal);
     const outsideRes = JSON.parse(await outsidePrepared.execute(fakeCtx)) as { ok: boolean; code: string };
     expect(outsideRes.ok).toBe(false);
     expect(outsideRes.code).toBe("PATH_OUTSIDE_WORKSPACE");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("renderHtmlHeadless measures contentHeight, console output, and captures PNG via system Chromium CDP", async () => {
+  const executable = findSystemChromiumExecutable();
+  if (!executable) {
+    // Gracefully skip assertion on headless CI images without Chrome/Edge.
+    expect(executable).toBeUndefined();
+    return;
+  }
+
+  const wrappedHtml = buildHtmlPreviewDocument(
+    `<div style="height: 260px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);">
+      <p id="status">Initial</p>
+    </div>
+    <script>
+      document.getElementById("status").textContent = "Hydrated";
+      console.log("preview-boot-ok");
+    </script>`,
+    { theme: "light", frameId: "cdp_test" },
+  );
+
+  const result = await renderHtmlHeadless({
+    wrappedHtml,
+    width: 728,
+    appearance: "light",
+  });
+
+  expect(result.available).toBe(true);
+  // 260px box + 16px html gutter (8px top + 8px bottom) = 276px.
+  expect(result.contentHeight).toBeGreaterThanOrEqual(270);
+  expect(result.contentHeight).toBeLessThanOrEqual(290);
+  expect(result.consoleOutput).toContain("preview-boot-ok");
+  expect(result.errors).toBeUndefined();
+  expect(result.pngBytes).toBeDefined();
+  // PNG magic header: 89 50 4E 47
+  expect(result.pngBytes?.[0]).toBe(0x89);
+  expect(result.pngBytes?.[1]).toBe(0x50);
+  expect(result.pngBytes?.[2]).toBe(0x4e);
+  expect(result.pngBytes?.[3]).toBe(0x47);
 });
 
 test("documentResponse mode=embed serves wrapped HTML with isolated sandbox CSP and rejects non-HTML", async () => {
@@ -156,11 +198,11 @@ test("documentResponse mode=embed serves wrapped HTML with isolated sandbox CSP 
   ).rejects.toThrow("EMBED_HTML_ONLY");
 });
 
-test("permission policy allows render_html and preview_html across modes unless explicitly denied", () => {
+test("permission policy allows html_render and html_preview across modes unless explicitly denied", () => {
   const action = {
     kind: "custom",
-    call: { name: "render_html", effect: "read", assistantId: "a1", callId: "c1", arguments: {} },
-    preview: { type: "custom", description: "render_html" },
+    call: { name: "html_render", effect: "read", assistantId: "a1", callId: "c1", arguments: {} },
+    preview: { type: "custom", description: "html_render" },
   } as unknown as CodingAction;
 
   expect(evaluatePermissionPolicy("ask", action, "default").decision).toBe("allow");
@@ -169,7 +211,7 @@ test("permission policy allows render_html and preview_html across modes unless 
   expect(evaluatePermissionPolicy("ask", action, "plan").decision).toBe("allow");
 
   const denied = evaluatePermissionPolicy("auto", action, "default", {
-    session: { allow: [], ask: [], deny: ["render_html"] },
+    session: { allow: [], ask: [], deny: ["html_render"] },
   });
   expect(denied.decision).toBe("deny");
 });

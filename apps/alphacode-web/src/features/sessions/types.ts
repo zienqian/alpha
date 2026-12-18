@@ -8,6 +8,7 @@ export interface SessionMessage {
   attachments?: readonly ChatAttachment[];
   note?: string;
   noteCode?: string;
+  noteParams?: Record<string, string | number>;
   localResult?: HistoryMessage["localResult"];
   streaming?: boolean;
   tool?: ToolRecord;
@@ -21,6 +22,8 @@ export interface Session {
   title: string;
   titleStatus?: "pending" | "ready";
   status?: string;
+  createdAt?: string;
+  updatedAt?: string;
   description: string;
   messages: SessionMessage[];
   local?: boolean;
@@ -34,6 +37,8 @@ export function sessionSummary(info: SessionInfo): Session {
     title: (info.title ?? "").trim(),
     titleStatus: info.titleStatus,
     status: info.status,
+    ...(info.createdAt ? { createdAt: info.createdAt } : {}),
+    ...(info.updatedAt ? { updatedAt: info.updatedAt } : {}),
     description: "",
     messages: [],
     ...(info.worktree ? { worktree: info.worktree } : {}),

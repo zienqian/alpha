@@ -210,4 +210,57 @@ describe("session commands", () => {
     expect(gateway.cancel).toHaveBeenCalledTimes(2);
     expect(commands.getState("one").error).toBeUndefined();
   });
+
+  it("allows staging settings while busy and validates against pendingSettings", async () => {
+    const snapshots = new Map<string, SessionView>([["one", {
+      ...view("one", 1),
+      state: { ...view("one", 1).state, busy: true, canSend: false, canQueue: true },
+    }]]);
+    const gateway: Pick<SessionGateway, "get" | "send" | "cancel" | "answerApproval" | "setPermissionMode" | "updateQueue" | "setModel" | "setReasoningEffort" | "setInteractionMode"> = {
+      get: vi.fn(async id => snapshots.get(id)!),
+      send: vi.fn(async (_id, requestId) => ({ requestId, status: "accepted" as const })),
+      cancel: vi.fn(async () => undefined),
+      updateQueue: vi.fn(async id => snapshots.get(id)!),
+      answerApproval: vi.fn(async () => undefined),
+      setPermissionMode: vi.fn(async (id, mode) => {
+        const cur = snapshots.get(id)!;
+        return { ...cur, sequence: cur.sequence + 1, state: { ...cur.state, pendingSettings: { ...cur.state.pendingSettings, permissionMode: mode } } };
+      }),
+      setModel: vi.fn(async (id, modelId, providerId) => {
+        const cur = snapshots.get(id)!;
+        return { ...cur, sequence: cur.sequence + 1, state: { ...cur.state, pendingSettings: { ...cur.state.pendingSettings, modelId, providerId: providerId ?? "" } } };
+      }),
+      setReasoningEffort: vi.fn(async (id, effort) => {
+        const cur = snapshots.get(id)!;
+        return { ...cur, sequence: cur.sequence + 1, state: { ...cur.state, pendingSettings: { ...cur.state.pendingSettings, reasoningEffort: effort } } };
+      }),
+      setInteractionMode: vi.fn(async (id, mode) => {
+        const cur = snapshots.get(id)!;
+        return { ...cur, sequence: cur.sequence + 1, state: { ...cur.state, pendingSettings: { ...cur.state.pendingSettings, interactionMode: mode } } };
+      }),
+    };
+    const commands = new SessionCommands(gateway, {
+      get: id => snapshots.get(id),
+      write: next => { snapshots.set(next.session.id, latestSnapshot(snapshots.get(next.session.id), next)); },
+      invalidateList: vi.fn(),
+    }, vi.fn());
+
+    expect(await commands.setModel("one", "next-model", "openai")).toBe(true);
+    expect(await commands.setReasoningEffort("one", "high")).toBe(true);
+    expect(await commands.setInteractionMode("one", "plan")).toBe(true);
+    expect(await commands.setPermissionMode("one", "full")).toBe(true);
+    expect(snapshots.get("one")?.state.pendingSettings).toEqual({
+      modelId: "next-model",
+      providerId: "openai",
+      reasoningEffort: "high",
+      interactionMode: "plan",
+      permissionMode: "full",
+    });
+
+    // Active approval blocks permission changes even while busy, but still permits model staging.
+    const cur = snapshots.get("one")!;
+    snapshots.set("one", { ...cur, sequence: cur.sequence + 1, state: { ...cur.state, approval: { name: "run_command", preview: { type: "tool" } } } });
+    expect(await commands.setPermissionMode("one", "auto")).toBe(false);
+    expect(await commands.setModel("one", "another-model", "")).toBe(true);
+  });
 });

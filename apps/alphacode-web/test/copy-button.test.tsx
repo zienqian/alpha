@@ -23,4 +23,17 @@ describe("CopyButton", () => {
     expect(screen.getByRole("button", { name: "复制消息" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "已复制" })).toBeNull();
   });
+
+  it("supports custom async onCopy handlers and honors false returns", async () => {
+    const onCopy = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(<CopyButton value="fallback" onCopy={onCopy} />, { wrapper: TooltipProvider });
+    fireEvent.click(screen.getByRole("button", { name: "复制消息" }));
+    await Promise.resolve();
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "已复制" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制消息" }));
+    expect(await screen.findByRole("button", { name: "已复制" })).toBeTruthy();
+    expect(onCopy).toHaveBeenCalledTimes(2);
+  });
 });

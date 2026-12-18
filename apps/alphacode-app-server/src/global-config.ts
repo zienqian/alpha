@@ -796,12 +796,50 @@ export async function setDefaultModelConfig(
   modelId: string,
   providerId?: string,
 ): Promise<GlobalDefaults> {
+  return updateGlobalDefaultsConfig(directory, { modelId, providerId: providerId ?? null });
+}
+
+export interface GlobalDefaultsConfigPatch {
+  readonly modelId?: string;
+  readonly providerId?: string | null;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly permissionMode?: PermissionMode;
+}
+
+export async function updateGlobalDefaultsConfig(
+  directory: string,
+  patch: GlobalDefaultsConfigPatch,
+): Promise<GlobalDefaults> {
   return mutateGlobalConfig(directory, doc => {
-    doc.setIn(["model", "id"], modelId);
-    if (providerId && providerId !== "default") {
-      doc.setIn(["model", "provider"], providerId);
-    } else {
-      doc.deleteIn(["model", "provider"]);
+    if (patch.modelId !== undefined) {
+      doc.setIn(["model", "id"], patch.modelId);
+    }
+    if (patch.providerId !== undefined) {
+      if (patch.providerId && patch.providerId !== "default") {
+        doc.setIn(["model", "provider"], patch.providerId);
+      } else {
+        doc.deleteIn(["model", "provider"]);
+      }
+    }
+    if (patch.reasoningEffort !== undefined) {
+      if (patch.reasoningEffort === "off") {
+        doc.deleteIn(["model", "reasoningEffort"]);
+        const modelNode = doc.getIn(["model"]);
+        if (
+          modelNode
+          && typeof modelNode === "object"
+          && "items" in modelNode
+          && Array.isArray((modelNode as { items: unknown[] }).items)
+          && (modelNode as { items: unknown[] }).items.length === 0
+        ) {
+          doc.deleteIn(["model"]);
+        }
+      } else {
+        doc.setIn(["model", "reasoningEffort"], patch.reasoningEffort);
+      }
+    }
+    if (patch.permissionMode !== undefined) {
+      doc.setIn(["permissionMode"], patch.permissionMode);
     }
   });
 }

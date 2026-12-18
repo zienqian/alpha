@@ -1,6 +1,8 @@
 import { useState, type ComponentProps } from "react";
+import { MemoryRouter } from "react-router";
 import { fireEvent, render, screen, waitFor, within } from "./render";
 import { describe, expect, it, vi } from "vitest";
+import { AppProviders } from "@/components/providers";
 import { PromptInput } from "@/components/ai-elements/prompt-input";
 import type { SessionDraft } from "@/features/sessions/use-session-workspace";
 import { replaceDraft } from "./fixtures/draft-editor";
@@ -109,7 +111,7 @@ describe("Markdown rich-text composer", () => {
     const added: File[] = [];
     const { container } = render(
       <Composer
-        onAddFiles={files => added.push(...files)}
+        onAddFiles={files => { added.push(...files); }}
         draft={{ text: "", attachments: [{ id: "att-1", file: new File(["hello"], "notes.md", { type: "text/markdown" }) }] }}
       />,
     );
@@ -141,17 +143,23 @@ describe("Markdown rich-text composer", () => {
     expect(added).toEqual([picked, dropped, pasted]);
   });
 
-  it("splits prompt actions from session status rail and supports roving-tabindex toolbar navigation", () => {
-    const { container } = render(
-      <Composer
-        onAddFiles={() => undefined}
-        onMentionFile={() => undefined}
-        canChangePermission
-        permissionMode="full"
-        showContextUsage
-        folder={{ name: "alpha", path: "C:\\work\\alpha" }}
-        status="正在重连…"
-      />,
+  it("splits prompt actions from session status rail, nests permissions inside model picker, and supports roving-tabindex toolbar navigation", () => {
+    const { container, rerender } = render(
+      <AppProviders>
+        <MemoryRouter>
+          <Composer
+            onAddFiles={() => undefined}
+            onMentionFile={() => undefined}
+            onModelChange={() => undefined}
+            onReasoningEffortChange={() => undefined}
+            modelId="gpt-5.4"
+            canChangePermission
+            permissionMode="full"
+            folder={{ name: "alpha", path: "C:\\work\\alpha" }}
+            status="正在重连…"
+          />
+        </MemoryRouter>
+      </AppProviders>,
     );
 
     const inputGroup = container.querySelector('[data-slot="input-group"]') as HTMLElement;
@@ -161,13 +169,19 @@ describe("Markdown rich-text composer", () => {
     expect(inputGroup.contains(actionsToolbar)).toBe(true);
     expect(inputGroup.contains(statusToolbar)).toBe(false);
     expect(within(statusToolbar).getByText("alpha")).toBeTruthy();
-    expect(within(statusToolbar).getByText("完全访问")).toBeTruthy();
+    expect(within(statusToolbar).queryByText("完全访问")).toBeNull();
+    expect(within(statusToolbar).queryByRole("button", { name: /查看上下文用量/ })).toBeNull();
     expect(within(statusToolbar).getByRole("status").textContent).toBe("正在重连…");
+
+    // Permissions now live inside the model picker popover footer.
+    fireEvent.click(within(actionsToolbar).getByRole("button", { name: /切换模型：gpt-5\.4/ }));
+    expect(screen.getByRole("button", { name: "切换审批模式：完全访问" })).toBeTruthy();
 
     // Roving tabindex across actions toolbar buttons: one tab stop, ArrowRight/Left/Home/End move focus.
     const insertMenuBtn = within(actionsToolbar).getByRole("button", { name: "添加附件或引用文件" });
     const attachBtn = within(actionsToolbar).getByRole("button", { name: "添加附件" });
     const mentionBtn = within(actionsToolbar).getByRole("button", { name: "引用工作区文件" });
+    const modelBtn = within(actionsToolbar).getByRole("button", { name: /切换模型：gpt-5\.4/ });
     expect(insertMenuBtn.tabIndex).toBe(0);
     expect(attachBtn.tabIndex).toBe(-1);
     expect(mentionBtn.tabIndex).toBe(-1);
@@ -179,12 +193,16 @@ describe("Markdown rich-text composer", () => {
     expect(insertMenuBtn.tabIndex).toBe(-1);
 
     fireEvent.keyDown(attachBtn, { key: "End" });
-    expect(document.activeElement).toBe(mentionBtn);
-    fireEvent.keyDown(mentionBtn, { key: "Home" });
+    expect(document.activeElement).toBe(modelBtn);
+    fireEvent.keyDown(modelBtn, { key: "Home" });
     expect(document.activeElement).toBe(insertMenuBtn);
+
+    // Status rail disappears cleanly when there is no project/folder or transient status.
+    rerender(<AppProviders><MemoryRouter><Composer onAddFiles={() => undefined} status="" /></MemoryRouter></AppProviders>);
+    expect(screen.queryByRole("toolbar", { name: "会话环境与状态" })).toBeNull();
   });
 
-  it("inserts pasted images inline at the cursor with numbered order badges, syncs tray order, and supports undo", async () => {
+  it("inserts pasted images inline at the cursor, keeps subsequent pasted text on the same line, syncs thumbnail order & hover, and supports undo", async () => {
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     let seq = 0;
 
@@ -213,10 +231,26 @@ describe("Markdown rich-text composer", () => {
     }
 
     const { container } = render(<InteractiveComposer />);
-    replaceDraft(input(), "请对比");
     const firstImg = new File([pngBytes], "image.png", { type: "image/png" });
     fireEvent.paste(input(), {
       clipboardData: { files: [firstImg], items: [], getData: () => "" },
+    });
+
+    // Pasting single-paragraph text (including soft line breaks) right after an image stays on the same paragraph.
+    fireEvent.paste(input(), {
+      clipboardData: {
+        files: [],
+        items: [],
+        getData: (type: string) => (type === "text/plain" ? "我想替换一下 icon。\n你能不能给我看下？" : ""),
+      },
+    });
+    expect(input().querySelectorAll("p")).toHaveLength(1);
+    expect(input().textContent).toContain("我想替换一下 icon。");
+
+    // Single image shows NO order badge on either inline chip or top thumbnail.
+    await waitFor(() => {
+      expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(1);
+      expect(container.querySelectorAll('[data-slot="attachment-order-badge"]')).toHaveLength(0);
     });
 
     const secondImg = new File([pngBytes, pngBytes], "image.png", { type: "image/png" });
@@ -224,17 +258,27 @@ describe("Markdown rich-text composer", () => {
       clipboardData: { files: [secondImg], items: [], getData: () => "" },
     });
 
+    // Multiple images display clean numeric order badges (1, 2 — no # prefix).
     await waitFor(() => {
       const inlineChips = Array.from(input().querySelectorAll('[data-attachment-ref]'));
       expect(inlineChips.map(el => el.getAttribute("data-attachment-ref"))).toEqual(["img-1", "img-2"]);
       expect(inlineChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+      expect(inlineChips.map(el => el.querySelector('[data-slot="attachment-order-badge"]')?.textContent)).toEqual(["1", "2"]);
+      expect(inlineChips[0]?.textContent).not.toContain("#1");
     });
 
-    const trayChips = Array.from(container.querySelectorAll('[data-slot="attachment"]'));
-    expect(trayChips).toHaveLength(2);
-    expect(trayChips.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
+    const trayTiles = Array.from(container.querySelectorAll('[data-slot="attachment"]'));
+    expect(trayTiles).toHaveLength(2);
+    expect(trayTiles.map(el => el.getAttribute("data-attachment-id"))).toEqual(["img-1", "img-2"]);
+    expect(trayTiles.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
 
-    // Reordering inline references in the text updates both inline and tray order badges.
+    // Hovering an inline chip highlights its matching top thumbnail tile.
+    const firstInlineChip = input().querySelector('[data-attachment-ref="img-1"] [data-slot="inline-attachment-chip"]') as HTMLElement;
+    fireEvent.mouseEnter(firstInlineChip);
+    expect(container.querySelector('[data-slot="attachment"][data-attachment-id="img-1"]')?.getAttribute("data-hovered")).toBe("true");
+    fireEvent.mouseLeave(firstInlineChip);
+
+    // Reordering inline references in the text updates the top thumbnail order and badges automatically.
     replaceDraft(input(), "先看 ![image.png](attachment:img-2) 再看 ![image.png](attachment:img-1)");
     await waitFor(() => {
       const reorderedInline = Array.from(input().querySelectorAll('[data-attachment-ref]'));
@@ -243,17 +287,18 @@ describe("Markdown rich-text composer", () => {
     });
 
     const reorderedTray = Array.from(container.querySelectorAll('[data-slot="attachment"]'));
+    expect(reorderedTray.map(el => el.getAttribute("data-attachment-id"))).toEqual(["img-2", "img-1"]);
     expect(reorderedTray.map(el => el.getAttribute("data-attachment-order"))).toEqual(["1", "2"]);
 
-    // Deleting the first inline chip removes the attachment and re-numbers the remaining image to #1.
+    // Deleting down to a single image removes order badges again.
     const firstInlineEl = input().querySelector('[data-attachment-ref="img-2"]') as HTMLElement;
     const firstInlineRemove = within(firstInlineEl).getByRole("button", { name: "移除附件 image.png" });
     fireEvent.click(firstInlineRemove);
     await waitFor(() => {
       expect(input().querySelectorAll('[data-attachment-ref]')).toHaveLength(1);
       expect(input().querySelector('[data-attachment-ref]')?.getAttribute("data-attachment-ref")).toBe("img-1");
-      expect(input().querySelector('[data-attachment-ref]')?.getAttribute("data-attachment-order")).toBe("1");
       expect(container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(1);
+      expect(container.querySelectorAll('[data-slot="attachment-order-badge"]')).toHaveLength(0);
     });
 
     // Undo restores both the inline chip and its draft attachment.
@@ -263,7 +308,7 @@ describe("Markdown rich-text composer", () => {
       expect(container.querySelectorAll('[data-slot="attachment"]')).toHaveLength(2);
     });
 
-    // Removing from the top tray removes the matching inline chip from the editor as well.
+    // Removing from the top thumbnail strip removes the matching inline chip from the editor as well.
     const trayRemoveButtons = Array.from(container.querySelectorAll('[data-slot="attachment"] button[aria-label="移除附件 image.png"]'));
     fireEvent.click(trayRemoveButtons[0] as HTMLElement);
     await waitFor(() => {

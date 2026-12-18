@@ -4,7 +4,7 @@ import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
 import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolHtmlPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "render_html", "preview_html"]);
+const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "html_render", "html_preview", "render_html", "preview_html"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -176,7 +176,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
       : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
       : call.name === "task_output" ? (displayText(args.taskId, 64) || "all tasks")
       : call.name === "task_stop" ? (displayText(args.taskId, 64) || "task")
-      : call.name === "render_html" || call.name === "preview_html" ? (displayText(args.title, 160) || path || "HTML preview")
+      : call.name === "html_render" || call.name === "html_preview" || call.name === "render_html" || call.name === "preview_html" ? (displayText(args.title, 160) || path || "HTML preview")
       : mcpParts ? `${mcpParts.server}/${mcpParts.tool}`
       : path)
     || name;
@@ -196,8 +196,8 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
     : call.name === "task_output" ? `Check background task: ${target}`
     : call.name === "task_stop" ? `Stop background task: ${target}`
-    : call.name === "render_html" ? `Render preview: ${target}`
-    : call.name === "preview_html" ? `Inspect preview: ${target}`
+    : call.name === "html_render" || call.name === "render_html" ? `Render preview: ${target}`
+    : call.name === "html_preview" || call.name === "preview_html" ? `Inspect preview: ${target}`
     : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
   const description = displayText(args.description);
   const editHunks = call.name === "edit_file" ? extractEditHunks(args) : undefined;
@@ -312,7 +312,7 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     const path = typeof data.path === "string" ? data.path : "";
     return `Image (${[mediaType, size].filter(Boolean).join(", ")})${path ? `: ${path}` : ""}`;
   }
-  if ((name === "read_file" || name === "read_context") && typeof data.content === "string") return data.content;
+  if ((name === "read_file" || name === "read_context" || name === "readSkill") && typeof data.content === "string") return data.content;
   if (name === "edit_file") {
     if (data.created === true) return "File created.";
     if (data.changed === true) {
@@ -347,13 +347,13 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     const warning = typeof data.warning === "string" ? data.warning.trim() : "";
     return [summary, warning ? `Note: ${warning}` : ""].filter(Boolean).join("\n\n");
   }
-  if (name === "render_html") {
+  if (name === "html_render" || name === "render_html") {
     const title = typeof data.title === "string" ? displayText(data.title, 160) : "HTML preview";
     const height = typeof data.height === "number" && Number.isFinite(data.height) ? `${Math.round(data.height)}px` : "";
     const sourcePath = typeof data.sourcePath === "string" ? displayText(data.sourcePath, 160) : "";
     return [title, sourcePath, height].filter(Boolean).join(" · ");
   }
-  if (name === "preview_html") {
+  if (name === "html_preview" || name === "preview_html") {
     const height = typeof data.contentHeight === "number" && Number.isFinite(data.contentHeight) ? `height: ${Math.round(data.contentHeight)}px` : "";
     const mode = data.headlessAvailable === true ? "headless verified" : "static check";
     const errs = typeof data.errors === "string" && data.errors.trim() ? `errors: ${displayText(data.errors, 200)}` : "";
@@ -442,11 +442,14 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
       if (!value.ok) { record.error = displayText(value.code) || "Tool reported failure"; record.errorCode = displayText(value.code) || "TOOL_FAILED"; }
       if (isObject(data)) {
         output = codingOutput(tool.name, data);
+        if (value.ok && tool.name === "readSkill" && !record.path && typeof data.filePath === "string") {
+          record.path = displayText(data.filePath, 256) || undefined;
+        }
         if (tool.name === "delegate_task") {
           const parsed = parseSubagentSummary(data, tool.subagent?.profile);
           if (parsed) record.subagent = parsed;
         }
-        if (value.ok && tool.name === "render_html") {
+        if (value.ok && (tool.name === "html_render" || tool.name === "render_html")) {
           const parsed = parseHtmlPreview(data, tool.target);
           if (parsed) record.preview = parsed;
         }

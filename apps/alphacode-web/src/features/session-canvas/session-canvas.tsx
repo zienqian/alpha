@@ -5,6 +5,7 @@ import { useTranslation } from "@/i18n/react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SessionPane } from "@/features/sessions/session-pane";
+import { WorkspaceContextControl } from "@/features/sessions/context-usage";
 import { WorkspaceGitSummaryControls } from "@/features/sessions/workspace-diff-sheet";
 import { WorkspaceBrowserControl } from "@/features/sessions/workspace-browser-sidebar";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
@@ -245,8 +246,9 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
       values.buttons.push(
         <div
           key="inspector-switcher"
-          className="me-0.5 inline-flex items-center gap-0.5 rounded-lg border border-border/75 bg-surface-sunken/75 p-0.5"
+          className="me-0.5 inline-flex items-center gap-0.5 rounded-lg border border-border/75 bg-surface-sunken/75 p-0.5 empty:hidden"
         >
+          <WorkspaceContextControl sessionId={tabSessionId} />
           <WorkspaceBrowserControl sessionId={tabSessionId} />
           <WorkspaceGitSummaryControls sessionId={tabSessionId} />
         </div>,

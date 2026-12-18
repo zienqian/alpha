@@ -4,7 +4,11 @@ import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-export function CopyButton({ value, label }: { value: string; label?: string }) {
+export function CopyButton({ value, label, onCopy }: {
+  value: string;
+  label?: string;
+  onCopy?: () => Promise<boolean | void> | boolean | void;
+}) {
   const { t } = useTranslation();
   label ??= t("common:copyMessage");
   const [copied, setCopied] = useState(false);
@@ -22,8 +26,13 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
             className="shrink-0 text-muted-foreground hover:text-foreground"
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(value);
-                setCopied(true);
+                if (onCopy) {
+                  const ok = await onCopy();
+                  if (ok !== false) setCopied(true);
+                } else {
+                  await navigator.clipboard.writeText(value);
+                  setCopied(true);
+                }
               } catch {
                 /* Ignore clipboard denial without claiming success. */
               }

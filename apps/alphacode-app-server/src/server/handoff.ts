@@ -5,6 +5,7 @@ export interface SessionHandoff {
   projectId: string;
   sessionId: string;
   // Optional for handoffs produced by workers from an earlier revision.
+  createdAt?: string;
   updatedAt?: string;
   persisted: boolean;
   state: RestoredChat;

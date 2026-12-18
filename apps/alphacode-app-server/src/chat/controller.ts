@@ -66,7 +66,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
           update({ messages: [...state.messages, { id: randomUUID(), role: "assistant", text: result.localText, localResult: result.localResult }] });
         }
         update({ status: statusLabels[result.status], lastRunStatus: result.status, error: result.error,
-          notice: result.error ? { code: result.error, ...(result.errorDetail ? { params: { detail: result.errorDetail } } : {}) } : undefined });
+          notice: result.notice ?? (result.error ? { code: result.error, ...(result.errorDetail ? { params: { detail: result.errorDetail } } : {}) } : undefined) });
       } catch (error) {
         update({ status: "Request failed", lastRunStatus: "failed", error: errorCode(error), notice: { code: errorCode(error) } });
       } finally {

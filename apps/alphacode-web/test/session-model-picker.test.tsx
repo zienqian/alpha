@@ -333,6 +333,54 @@ describe("SessionModelPicker provider grouping UI", () => {
     fireEvent.click(highRadio);
     await waitFor(() => expect(onSelectEffort).toHaveBeenCalledWith("high"));
   });
+
+  it("houses approval permissions inside the footer popover with hover preview and selection", async () => {
+    const onPermissionChange = vi.fn();
+    const api = mockSessionApi();
+    api.overrides.set("/api/settings/providers", () => Response.json(multiProviderCatalog));
+    render(
+      <MemoryRouter>
+        <AppProviders>
+          <TooltipProvider>
+            <SessionModelPicker
+              modelId="gpt-5.4"
+              providerId="openai"
+              reasoningEffort="medium"
+              disabled={false}
+              saving={false}
+              busy={false}
+              onSelectModel={vi.fn()}
+              onSelectEffort={vi.fn()}
+              permissionMode="auto"
+              onPermissionChange={onPermissionChange}
+              permissionSaving={false}
+            />
+          </TooltipProvider>
+        </AppProviders>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /切换模型：gpt-5\.4/ }));
+    const permTrigger = await screen.findByRole("button", { name: "切换审批模式：自动审批" });
+    fireEvent.click(permTrigger);
+
+    const group = await screen.findByRole("radiogroup", { name: "审批模式" });
+    expect(screen.getByText("权限")).toBeTruthy();
+    expect(within(group).getByRole("radio", { name: "自动审批" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("自动批准预定义的常规命令；其他命令需询问")).toBeTruthy();
+
+    // Hovering previews description without changing mode until clicked
+    const fullRadio = within(group).getByRole("radio", { name: "完全访问" });
+    fireEvent.mouseEnter(fullRadio);
+    expect(screen.getByText("以当前进程权限允许全部工具和命令")).toBeTruthy();
+    expect(onPermissionChange).not.toHaveBeenCalled();
+
+    fireEvent.click(fullRadio);
+    expect(onPermissionChange).toHaveBeenCalledWith("full");
+    await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "审批模式" })).toBeNull());
+    // Outer model picker remains open after choosing permission
+    expect(screen.getByRole("searchbox", { name: "搜索模型" })).toBeTruthy();
+  });
 });
 
 describe("ProviderIcon rendering", () => {

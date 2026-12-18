@@ -17,15 +17,15 @@ import type { ChatAttachment } from "@/features/sessions/api";
 
 export interface MessageAttachmentContextValue {
   readonly attachmentsById: ReadonlyMap<string, ChatAttachment>;
-  readonly imageOrderById: ReadonlyMap<string, number>;
-  readonly showOrderBadges: boolean;
+  readonly imageOrderById?: ReadonlyMap<string, number>;
+  readonly hoveredAttachmentId: string | null;
+  readonly onHoverAttachment?: (id: string | null) => void;
   readonly onPreviewImage?: (attachment: ChatAttachment) => void;
 }
 
 const emptyMessageAttachmentContext: MessageAttachmentContextValue = {
   attachmentsById: new Map(),
-  imageOrderById: new Map(),
-  showOrderBadges: false,
+  hoveredAttachmentId: null,
 };
 
 export const MessageAttachmentContext = createContext<MessageAttachmentContextValue>(emptyMessageAttachmentContext);
@@ -39,36 +39,39 @@ function InlineAttachmentPill({ attachmentId, fallbackName }: { attachmentId: st
   const { t } = useTranslation();
   const ctx = useContext(MessageAttachmentContext);
   const attachment = ctx.attachmentsById.get(attachmentId);
-  const orderIndex = ctx.imageOrderById.get(attachmentId);
+  const orderIndex = ctx.imageOrderById?.get(attachmentId);
   const name = attachment?.name || fallbackName?.trim() || "image";
   const isImage = Boolean(attachment?.url && isRasterImage(attachment.mediaType, attachment.name));
   const thumbUrl = isImage && attachment?.url ? attachmentModeUrl(attachment.url, "open") : undefined;
   const sizeLabel = attachment ? formatAttachmentSize(t, attachment.size) : undefined;
-  const showOrder = ctx.showOrderBadges && orderIndex !== undefined;
+  const hovered = Boolean(ctx.hoveredAttachmentId && ctx.hoveredAttachmentId === attachmentId);
 
   const content = (
     <>
-      {showOrder && (
-        <span className="inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-[3px] bg-foreground/10 px-1 font-mono text-[10px] font-semibold tabular-nums text-foreground/80">
-          #{orderIndex}
+      {orderIndex !== undefined && (
+        <span
+          data-slot="attachment-order-badge"
+          className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground/10 px-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-foreground/80"
+        >
+          {orderIndex}
         </span>
       )}
-      <span className="flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-background/80 text-muted-foreground">
+      <span className="flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-muted/60 text-muted-foreground outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10">
         {thumbUrl ? (
           <img
             src={thumbUrl}
             alt=""
             loading="lazy"
             data-inline-thumb="true"
-            className="size-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+            className="size-full object-contain"
           />
         ) : (
           <ImageIcon className="size-3" aria-hidden="true" />
         )}
       </span>
-      <span className="min-w-0 max-w-36 truncate font-medium text-foreground">{name}</span>
+      <span className="min-w-0 max-w-48 truncate font-medium leading-[1.35] text-foreground">{name}</span>
       {sizeLabel && (
-        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{sizeLabel}</span>
+        <span className="shrink-0 text-[11px] leading-[1.35] tabular-nums text-muted-foreground">{sizeLabel}</span>
       )}
     </>
   );
@@ -80,10 +83,16 @@ function InlineAttachmentPill({ attachmentId, fallbackName }: { attachmentId: st
         data-slot="inline-message-attachment"
         data-attachment-ref={attachmentId}
         data-attachment-order={orderIndex}
+        data-hovered={hovered ? "true" : undefined}
         onClick={() => ctx.onPreviewImage?.(attachment)}
+        onMouseEnter={() => ctx.onHoverAttachment?.(attachmentId)}
+        onMouseLeave={() => ctx.onHoverAttachment?.(null)}
         aria-label={t("sessions:previewImage", { name })}
-        title={showOrder ? `#${orderIndex} ${name}` : name}
-        className="mx-0.5 inline-flex h-[1.375rem] max-w-full cursor-pointer items-center gap-1 rounded-md border border-border/75 bg-background/75 px-1.5 text-xs leading-none align-[-0.2em] transition-colors hover:bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-card/85 dark:hover:bg-card"
+        title={name}
+        className={cn(
+          "mx-0.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-background/75 px-1.5 py-0.5 text-[0.8125rem] leading-[1.35] align-[-0.22em] transition-colors hover:bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-card/80 dark:hover:bg-card",
+          hovered && "bg-background ring-1 ring-ring/50 dark:bg-card",
+        )}
       >
         {content}
       </button>
@@ -95,7 +104,7 @@ function InlineAttachmentPill({ attachmentId, fallbackName }: { attachmentId: st
       data-slot="inline-message-attachment"
       data-attachment-ref={attachmentId}
       data-attachment-order={orderIndex}
-      className="mx-0.5 inline-flex h-[1.375rem] max-w-full items-center gap-1 rounded-md border border-border/75 bg-background/75 px-1.5 text-xs leading-none align-[-0.2em] dark:bg-card/85"
+      className="mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/75 px-1.5 py-0.5 text-[0.8125rem] leading-[1.35] align-[-0.22em] dark:bg-card/80"
     >
       {content}
     </span>

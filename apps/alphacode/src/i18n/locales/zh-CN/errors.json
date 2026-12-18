@@ -7,5 +7,19 @@
   "exit": "退出失败，请按 Ctrl+C 重试。",
   "openBrowser": "请在浏览器中打开：{{url}}",
   "disconnected": "已与本地服务断开，请等待重新连接。",
-  "budgetExceeded": "当前会话已达到设定的费用预算上限。请新建会话或调高 --max-budget-usd 后继续。"
+  "budgetExceeded": "当前会话已达到设定的费用预算上限。请新建会话或调高 --max-budget-usd 后继续。",
+  "truncatedLength": "单次输出达到 {{limit}} tokens 上限（自动续写后仍超限）。可拆分任务、降低推理强度或切换更大输出上限的模型。",
+  "truncatedLengthNoLimit": "单次输出达到模型上限（自动续写后仍超限）。可拆分任务、降低推理强度或切换更大输出上限的模型。",
+  "truncatedTool": "工具调用 {{tool}} 达到单次 {{limit}} tokens 输出上限（自动重试后仍超限），残缺调用已丢弃。建议拆分生成或切换模型。",
+  "truncatedToolGeneric": "工具调用达到单次输出上限（自动重试后仍超限），残缺调用已丢弃。建议拆分生成或切换模型。",
+  "incomplete": "回复未完整结束（原因：{{reason}}）。可直接回复“继续”或重试。",
+  "incompleteGeneric": "回复未完整结束。可直接回复“继续”或重试。",
+  "limitedModelCalls": "本轮模型调用次数已达上限，发送“继续”即可接着执行。",
+  "limitedToolCalls": "本轮工具调用次数已达上限，发送“继续”即可接着执行。",
+  "limitedHistory": "对话历史达到容量上限，请先执行 /compact 或新建会话。",
+  "limitedGeneric": "本轮触发运行限制（{{reason}}）。",
+  "refused": "模型拒绝了此请求。",
+  "refusedDetail": "模型拒绝了此请求：{{detail}}",
+  "unknown": "模型返回了未识别的结束状态（{{reason}}）。",
+  "unknownGeneric": "模型返回了未识别的结束状态。"
 }

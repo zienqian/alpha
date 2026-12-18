@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "./render";
-import { ContextUsageIndicator } from "@/features/sessions/context-usage";
+import { ContextUsageIndicator, ContextUsageRing } from "@/features/sessions/context-usage";
 import type { ContextUsage } from "@/features/sessions/api";
 import { createI18n, type Translate } from "@/i18n/instance";
 import { presentLocalResult, presentNotice } from "@/i18n/presentation";
@@ -159,5 +159,22 @@ describe("context usage indicator", () => {
     expect(costText).toContain("Prompt cache savings: $0.16");
     expect(costText).toContain("Budget cap: $1.00");
     expect(presentNotice(t, { code: "BUDGET_EXCEEDED" })).toContain("budget cap");
+  });
+
+  it("renders a clean circular ring without inline SVG text across progress and alert states", () => {
+    const { container, rerender } = render(<ContextUsageRing progress={0} warning={false} critical={false} />);
+    const svg = container.querySelector('svg[data-context-ring="true"]');
+    expect(svg).toBeTruthy();
+    expect(svg?.querySelector("text")).toBeNull();
+    expect(svg?.querySelectorAll("circle")).toHaveLength(1);
+
+    rerender(<ContextUsageRing progress={0.16} warning={false} critical={false} />);
+    expect(container.querySelectorAll('svg[data-context-ring="true"] circle')).toHaveLength(2);
+
+    rerender(<ContextUsageRing progress={0.8} warning critical={false} />);
+    expect(container.querySelector('[data-context-ring="true"]')?.classList.contains("lucide-triangle-alert")).toBe(true);
+
+    rerender(<ContextUsageRing progress={0.95} warning={false} critical />);
+    expect(container.querySelector('[data-context-ring="true"]')?.classList.contains("lucide-circle-alert")).toBe(true);
   });
 });

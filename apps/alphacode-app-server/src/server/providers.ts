@@ -1,6 +1,7 @@
 import type {
   CustomProviderSummary,
   DiscoverModelsInput,
+  PermissionMode,
   ProviderAdapterKind,
   ProviderAuthKind,
   ProviderCatalog,
@@ -21,9 +22,11 @@ import {
   removeProviderModelConfig,
   setDefaultModelConfig,
   setOnboardingDismissed,
+  updateGlobalDefaultsConfig,
   upsertCustomProviderConfig,
   upsertProviderModelConfig,
   type CustomProviderConfig,
+  type GlobalDefaultsConfigPatch,
   type ModelPreset,
 } from "../global-config";
 import { fail, jsonBody } from "./security";
@@ -38,6 +41,10 @@ function isAuthKind(value: unknown): value is ProviderAuthKind {
 
 function isEffort(value: unknown): value is ReasoningEffort {
   return value === "off" || value === "minimal" || value === "low" || value === "medium" || value === "high" || value === "xhigh";
+}
+
+function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "ask" || value === "auto" || value === "full";
 }
 
 function hasControlBreak(value: string): boolean {
@@ -123,6 +130,8 @@ export async function buildProviderCatalog(configDirectory: string): Promise<Pro
   return {
     ...(defaults.modelId ? { defaultModelId: defaults.modelId } : {}),
     ...(defaults.defaultProviderId ? { defaultProviderId: defaults.defaultProviderId } : {}),
+    defaultReasoningEffort: defaults.reasoningEffort ?? "off",
+    defaultPermissionMode: defaults.permissionMode ?? "ask",
     presetModels: defaults.models ?? [],
     providers,
     hasConfiguredProvider,
@@ -225,6 +234,7 @@ export function createProviderRoutes(options: {
   readonly configDirectory?: string;
   readonly onChanged?: () => void;
   readonly onDefaultModelChanged?: (modelId: string, providerId?: string) => Promise<void> | void;
+  readonly onDefaultsChanged?: (patch: GlobalDefaultsConfigPatch) => Promise<void> | void;
   readonly onProviderDeleted?: (providerId: string) => Promise<void> | void;
 }) {
   const resolveDir = () => options.configDirectory ?? globalConfigDirectory();
@@ -236,6 +246,52 @@ export function createProviderRoutes(options: {
     if (path === "/api/settings/onboarding/dismiss") {
       if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
       await setOnboardingDismissed(dir, true);
+      options.onChanged?.();
+      return Response.json(await buildProviderCatalog(dir));
+    }
+
+    if (path === "/api/settings/defaults") {
+      if (request.method !== "PATCH" && request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      const patch: {
+        modelId?: string;
+        providerId?: string | null;
+        reasoningEffort?: ReasoningEffort;
+        permissionMode?: PermissionMode;
+      } = {};
+      if (body.modelId !== undefined) {
+        const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+        if (!modelId || modelId.length > 200 || hasControlBreak(modelId)) return fail(400, "INVALID_CONFIG");
+        patch.modelId = modelId;
+      }
+      if (body.providerId !== undefined) {
+        if (body.providerId === null || body.providerId === "" || body.providerId === "default") {
+          patch.providerId = null;
+        } else if (typeof body.providerId === "string") {
+          const providerId = body.providerId.trim();
+          if (!providerId || providerId.length > 64 || !/^[A-Za-z0-9._-]+$/.test(providerId)) {
+            return fail(400, "INVALID_CONFIG");
+          }
+          patch.providerId = providerId;
+        } else {
+          return fail(400, "INVALID_CONFIG");
+        }
+      }
+      if (body.reasoningEffort !== undefined) {
+        if (!isEffort(body.reasoningEffort)) return fail(400, "INVALID_REASONING_EFFORT");
+        patch.reasoningEffort = body.reasoningEffort;
+      }
+      if (body.permissionMode !== undefined) {
+        if (!isPermissionMode(body.permissionMode)) return fail(400, "INVALID_PERMISSION_MODE");
+        patch.permissionMode = body.permissionMode;
+      }
+      if (Object.keys(patch).length === 0) return fail(400, "INVALID_CONFIG");
+      await updateGlobalDefaultsConfig(dir, patch);
+      if (options.onDefaultsChanged) {
+        await options.onDefaultsChanged(patch);
+      } else if (patch.modelId !== undefined) {
+        await options.onDefaultModelChanged?.(patch.modelId, patch.providerId ?? undefined);
+      }
       options.onChanged?.();
       return Response.json(await buildProviderCatalog(dir));
     }

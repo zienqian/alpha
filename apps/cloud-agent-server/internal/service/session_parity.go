@@ -259,7 +259,9 @@ func (s *sessionService) ForkSession(ctx context.Context, ownerID, sessionID str
 		})
 	}
 	if len(copied) > 0 {
-		_ = s.messages.AppendBatch(ctx, fork.ID, "", copied)
+		if err := s.messages.AppendBatch(ctx, fork.ID, "", copied); err != nil {
+			return nil, err
+		}
 	}
 	s.notifyOwner(ownerID, "sessions")
 	return fork, nil

@@ -12,8 +12,8 @@ import { sessionDocumentURL, sessionHtmlPreviewURL } from "@/lib/file-links";
 import { cn } from "@/lib/utils";
 
 const MIN_FRAME_HEIGHT = 80;
-const MAX_INLINE_HEIGHT = 4000;
-const DEFAULT_FRAME_HEIGHT = 320;
+const MAX_INLINE_HEIGHT = 20000;
+const DEFAULT_FRAME_HEIGHT = 360;
 
 const SYNCED_THEME_TOKENS = [
   "--background",
@@ -65,6 +65,7 @@ function readHostThemeTokens(): Record<string, string> {
     if (value) tokens[name] = value;
   }
   // Map extra semantic aliases so generic HTML snippets work seamlessly.
+  if (tokens["--accent"]) tokens["--accent-surface"] = tokens["--accent"];
   if (tokens["--status-warning"]) tokens["--warning"] = tokens["--status-warning"];
   if (tokens["--status-warning-bg"]) tokens["--warning-surface"] = tokens["--status-warning-bg"];
   if (tokens["--status-success"]) tokens["--success"] = tokens["--status-success"];
@@ -179,6 +180,21 @@ function SandboxedPreviewFrame({
         }
       } else if (data.type === "alphacode:preview:error" && typeof data.message === "string") {
         onRuntimeError?.(data.message);
+      } else if (data.type === "alphacode:preview:copy" && typeof data.text === "string" && typeof data.requestId === "string") {
+        const text = data.text.slice(0, 262_144);
+        const requestId = data.requestId;
+        const reply = (ok: boolean) => {
+          try {
+            targetWindow.postMessage({ type: "alphacode:preview:copy-result", frameId, requestId, ok }, "*");
+          } catch {
+            // Frame may have unmounted.
+          }
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          void navigator.clipboard.writeText(text).then(() => reply(true), () => reply(false));
+        } else {
+          reply(false);
+        }
       }
     };
     window.addEventListener("message", onMessage);
@@ -188,8 +204,8 @@ function SandboxedPreviewFrame({
   const handleLoad = useCallback(() => {
     postTheme();
     iframeRef.current?.contentWindow?.postMessage({ type: "alphacode:preview:measure", frameId }, "*");
-    // Fallback so a non-script static page never stays masked by the loading skeleton.
-    window.setTimeout(() => setReady(true), 220);
+    // Fallback so a non-script static page becomes visible immediately even without bridge ready.
+    window.setTimeout(() => setReady(true), 140);
   }, [frameId, postTheme]);
 
   return (
@@ -199,15 +215,6 @@ function SandboxedPreviewFrame({
         fillDialog ? "h-full min-h-[420px] w-full" : "-mx-2 w-[calc(100%+16px)]",
       )}
     >
-      {!ready && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-2 inset-y-2 rounded-xl border border-border/50 bg-muted/35 animate-pulse",
-            fillDialog && "inset-0",
-          )}
-        />
-      )}
       <iframe
         key={`${src}:${reloadKey}`}
         ref={iframeRef}
@@ -215,11 +222,10 @@ function SandboxedPreviewFrame({
         title={title}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
-        loading="lazy"
         onLoad={handleLoad}
         style={fillDialog ? undefined : { height: `${height}px` }}
         className={cn(
-          "block w-full border-0 bg-transparent transition-opacity duration-150",
+          "block w-full border-0 bg-transparent transition-opacity duration-120",
           fillDialog ? "h-[75vh] min-h-[420px]" : "",
           ready ? "opacity-100" : "opacity-0",
         )}

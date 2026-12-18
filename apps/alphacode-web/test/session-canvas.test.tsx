@@ -238,7 +238,7 @@ describe("experimental session canvas", () => {
     await waitFor(() => expect(getPanels(readCanvas())[0]?.sessionId).not.toContain("local-"));
     expect(document.getElementById(handleId)).toBeTruthy();
     expect(document.querySelectorAll(".session-canvas-panel")).toHaveLength(1);
-    fireEvent.click(await screen.findByRole("button", { name: "在 默认工作区 中新建会话" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新建对话" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent?.trim()).toBe(""));
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "第二条独立草稿");
     await addSecond();

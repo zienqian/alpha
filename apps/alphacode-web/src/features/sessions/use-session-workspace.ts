@@ -1,7 +1,8 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, getSessionCheckpoints as getSessionCheckpointsApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type RewindSessionResult, type SessionCheckpointsSummary, type SessionInfo, type SessionView } from "@/features/sessions/api";
+import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { useSessionActions } from "@/features/sessions/use-session-actions";
 import { useProjectsQuery, useSessionQuery, useSessionsQuery } from "@/features/sessions/queries";
 import { groupSessions, sessionFromView, type Session } from "@/features/sessions/types";
@@ -57,6 +58,14 @@ export function useSessionWorkspace(paneId?: string) {
   const gateway = useSessionGateway();
   const index = useSessionsQuery(Boolean(paneId));
   const projects = useProjectsQuery(Boolean(paneId));
+  const providerCatalog = useQuery({
+    queryKey: providerCatalogQueryKey,
+    queryFn: ({ signal }) => getProviderCatalog(signal),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const globalDefaultPermissionMode: PermissionMode = providerCatalog.data?.defaultPermissionMode ?? "ask";
+  const globalDefaultReasoningEffort: ReasoningEffort = providerCatalog.data?.defaultReasoningEffort ?? "off";
   const shared = useSharedWorkspace();
   const { localSessions, setLocalSessions, setSelectedSessionId, selection, creating, creatingIds, setCreatingIds,
     creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
@@ -339,21 +348,41 @@ export function useSessionWorkspace(paneId?: string) {
   const busy = Boolean(history.data?.state.busy);
   const pendingAutoPermissionRef = useRef<string | null>(null);
   const usesDraftSettings = isLocal || Boolean(draft.initialSetup);
-  const permissionMode = usesDraftSettings ? draft.permissionMode ?? "ask" : history.data?.state.permissionMode;
-  const interactionMode: InteractionMode = usesDraftSettings ? draft.interactionMode ?? "default" : (history.data?.state.interactionMode ?? "default");
-  const modelId = usesDraftSettings ? draft.modelId : history.data?.modelId;
-  const providerId = usesDraftSettings ? draft.providerId : history.data?.state.providerId;
-  const reasoningEffort = usesDraftSettings ? draft.reasoningEffort ?? "off" : (history.data?.state.reasoningEffort ?? "off");
-  const canChangePermission = !creatingIds[selectedSessionId] && !actions.pending && !actions.controlling
-    && (isLocal || connected && Boolean(history.data?.state.canSend)
-      && !busy && !history.data?.state.queuedRequests?.length && !history.data?.state.closing && !history.data?.state.settingsSaving && !history.data?.state.approval);
+  const pendingSettings = history.data?.state.pendingSettings;
+  const permissionMode = usesDraftSettings
+    ? (draft.permissionMode ?? globalDefaultPermissionMode)
+    : (pendingSettings?.permissionMode ?? history.data?.state.permissionMode);
+  const interactionMode: InteractionMode = usesDraftSettings
+    ? draft.interactionMode ?? "default"
+    : (pendingSettings?.interactionMode ?? history.data?.state.interactionMode ?? "default");
+  const modelId = usesDraftSettings
+    ? draft.modelId
+    : (pendingSettings?.modelId ?? history.data?.modelId);
+  const providerId = usesDraftSettings
+    ? draft.providerId
+    : (pendingSettings?.modelId !== undefined
+      ? (pendingSettings.providerId?.trim() || undefined)
+      : history.data?.state.providerId);
+  const reasoningEffort = usesDraftSettings
+    ? (draft.reasoningEffort ?? globalDefaultReasoningEffort)
+    : (pendingSettings?.reasoningEffort ?? history.data?.state.reasoningEffort ?? "off");
+  const modelPending = !usesDraftSettings && Boolean(pendingSettings?.modelId !== undefined || pendingSettings?.reasoningEffort !== undefined);
+  const permissionPending = !usesDraftSettings && Boolean(pendingSettings?.permissionMode !== undefined);
+  const interactionModePending = !usesDraftSettings && Boolean(pendingSettings?.interactionMode !== undefined);
+  const canChangeSettings = !creatingIds[selectedSessionId] && !actions.pending && !actions.controlling
+    && (isLocal || (connected && Boolean(history.data?.state.canSend || busy)
+      && !history.data?.state.closing && !history.data?.state.settingsSaving));
+  const canChangePermission = canChangeSettings && (isLocal || !history.data?.state.approval);
+  const canMutateHistory = !creatingIds[selectedSessionId] && !actions.pending && !actions.controlling
+    && (isLocal || (connected && Boolean(history.data?.state.canSend)
+      && !busy && !history.data?.state.queuedRequests?.length && !history.data?.state.closing && !history.data?.state.settingsSaving && !history.data?.state.approval));
   function changePermission(mode: PermissionMode) {
     if (!canChangePermission) return;
     if (usesDraftSettings) updateDraft({ permissionMode: mode });
     else void actions.setPermissionMode(selectedSessionId, mode);
   }
   function changeInteractionMode(mode: InteractionMode) {
-    if (!canChangePermission) return;
+    if (!canChangeSettings) return;
     if (usesDraftSettings) updateDraft({ interactionMode: mode });
     else void actions.setInteractionMode(selectedSessionId, mode);
   }
@@ -361,7 +390,7 @@ export function useSessionWorkspace(paneId?: string) {
     changeInteractionMode(interactionMode === "plan" ? "default" : "plan");
   }
   function changeModel(nextModelId: string, nextProviderId?: string, presetEffort?: ReasoningEffort) {
-    if (!canChangePermission) return;
+    if (!canChangeSettings) return;
     const cleaned = nextModelId.trim();
     if (!cleaned) return;
     if (usesDraftSettings) {
@@ -377,7 +406,7 @@ export function useSessionWorkspace(paneId?: string) {
     }
   }
   function changeReasoningEffort(effort: ReasoningEffort) {
-    if (!canChangePermission) return;
+    if (!canChangeSettings) return;
     if (usesDraftSettings) updateDraft({ reasoningEffort: effort });
     else void actions.setReasoningEffort(selectedSessionId, effort);
   }
@@ -389,12 +418,13 @@ export function useSessionWorkspace(paneId?: string) {
   }
   useEffect(() => {
     if (pendingAutoPermissionRef.current !== selectedSessionId) return;
-    if (isLocal || busy || !connected || !history.data?.state.canSend || history.data?.state.closing || history.data?.state.settingsSaving || history.data?.state.approval) return;
+    if (isLocal || !connected || actions.controlling || actions.pending || (!history.data?.state.canSend && !busy)
+      || history.data?.state.closing || history.data?.state.settingsSaving || history.data?.state.approval) return;
     pendingAutoPermissionRef.current = null;
     if (permissionMode === "ask") {
       void actions.setPermissionMode(selectedSessionId, "auto");
     }
-  }, [selectedSessionId, isLocal, busy, connected, history.data?.state.canSend, history.data?.state.closing, history.data?.state.settingsSaving, history.data?.state.approval, permissionMode, actions]);
+  }, [selectedSessionId, isLocal, busy, connected, actions, history.data?.state.canSend, history.data?.state.closing, history.data?.state.settingsSaving, history.data?.state.approval, permissionMode]);
 
   async function newWorktreeSession(folderId?: string, name?: string) {
     const targetFolder = folders.find(folder => folder.id === folderId) ?? selectedFolder;
@@ -599,10 +629,10 @@ export function useSessionWorkspace(paneId?: string) {
         if (preparedDraft.initialSetup.title) await saveSessionTitle(id, preparedDraft.initialSetup.title);
         // Retry preparation on this same remote session. A partial failure must
         // never turn the next click into a send with server defaults.
-        if (!await actions.setPermissionMode(id, preparedDraft.permissionMode ?? "ask")) return;
+        if (!await actions.setPermissionMode(id, preparedDraft.permissionMode ?? globalDefaultPermissionMode)) return;
         if (!await actions.setInteractionMode(id, preparedDraft.interactionMode ?? "default")) return;
         if (preparedDraft.modelId && !await actions.setModel(id, preparedDraft.modelId, preparedDraft.providerId ?? "")) return;
-        if (!await actions.setReasoningEffort(id, preparedDraft.reasoningEffort ?? "off")) return;
+        if (!await actions.setReasoningEffort(id, preparedDraft.reasoningEffort ?? globalDefaultReasoningEffort)) return;
         setDrafts(previous => {
           const current = previous[id];
           return current ? { ...previous, [id]: { ...current, initialSetup: undefined } } : previous;
@@ -639,9 +669,10 @@ export function useSessionWorkspace(paneId?: string) {
   return { folders, selectedFolder, selectedSession, selectedSessionId, selectSession, draft, updateDraft, addFiles, replacements, deletedIds,
     projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId,
     newSession, newWorktreeSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
-    permissionMode, canChangePermission, changePermission,
+    permissionMode, canChangeSettings, canChangePermission, canMutateHistory, changePermission,
     interactionMode, changeInteractionMode, togglePlanMode,
     modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,
+    modelPending, permissionPending, interactionModePending,
     forkSession, loadSessionCheckpoints, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
     submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",

@@ -71,7 +71,10 @@ describe("Phase 2: Plan mode, Fork & Rewind, Session usage, and Allow & Auto app
     fireEvent.click(firstFork);
 
     await waitFor(() => expect(api.fetch.mock.calls.some(([url]) => String(url).endsWith("/fork"))).toBe(true));
+    const forkCall = api.fetch.mock.calls.find(([url]) => String(url).endsWith("/fork"));
+    expect(JSON.parse(String(forkCall?.[1]?.body))).toMatchObject({ upToUserMessageId: "layout-request", turnCount: 1 });
     await waitFor(() => expect(screen.getByRole("button", { name: "搭建前端工作区 (fork)" })).toBeTruthy());
+    expect(await screen.findByRole("heading", { name: "一个简单、专注的工作区" })).toBeTruthy();
   });
 
   it("displays cumulative session usage inside ContextUsageIndicator popover", async () => {

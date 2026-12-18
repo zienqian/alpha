@@ -15,26 +15,32 @@ function projectInfo(projectId: string, config: AppConfig, defaultProjectId?: st
     defaultContext: modelContext(config.modelId, config.contextWindow) };
 }
 
-async function defaultConfig(workspaceRoot: string, databasePath: string): Promise<AppConfig> {
-  const configDirectory = globalConfigDirectory();
-  const { defaults, instructions, instructionsPath } = await readGlobalConfig(configDirectory);
+async function defaultConfig(workspaceRoot: string, databasePath: string, configDirectory?: string): Promise<AppConfig> {
+  const directory = configDirectory ?? globalConfigDirectory();
+  const { defaults, instructions, instructionsPath } = await readGlobalConfig(directory);
   const modelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
   if (!modelId) return fail(409, "MODEL_REQUIRED");
   const auth = process.env.ADK_AUTH;
   if (auth && auth !== "none" && auth !== "api_key") return fail(400, "INVALID_AUTH");
-  return { workspaceRoot, databasePath, configDirectory, modelId,
+  return { workspaceRoot, databasePath, configDirectory: directory, modelId,
+    ...(defaults.defaultProviderId && !process.env.ADK_BASE_URL ? { providerId: defaults.defaultProviderId } : {}),
+    ...(defaults.reasoningEffort && defaults.reasoningEffort !== "off" ? { reasoningEffort: defaults.reasoningEffort } : {}),
     contextWindow: modelId === defaults.modelId ? defaults.contextWindow : undefined,
     maxOutputTokens: modelId === defaults.modelId ? defaults.maxOutputTokens : undefined,
     autoCompact: defaults.autoCompact,
     baseURL: process.env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
     apiKeyEnv: process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
     noAuth: auth ? auth === "none" : process.env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false,
-    permissionMode: "ask", skills: defaults.skills, permissions: defaults.permissions, memory: defaults.memory, traceEnabled: process.env.ALPHACODE_TRACE !== "0",
+    permissionMode: defaults.permissionMode ?? "ask", skills: defaults.skills, permissions: defaults.permissions, memory: defaults.memory, traceEnabled: process.env.ALPHACODE_TRACE !== "0",
     globalInstructions: instructions, globalInstructionsPath: instructionsPath };
 }
 
-export async function ensureDefaultProject(registry: Awaited<ReturnType<typeof createRegistry>>, databasePath: string) {
-  const directory = globalConfigDirectory();
+export async function ensureDefaultProject(
+  registry: Awaited<ReturnType<typeof createRegistry>>,
+  databasePath: string,
+  configDirectory?: string,
+) {
+  const directory = configDirectory ?? globalConfigDirectory();
   const { defaults } = await readGlobalConfig(directory);
   const path = defaultWorkspacePath(directory, defaults);
   await mkdir(path, { recursive: true }).catch(() => fail(400, "DIRECTORY_UNAVAILABLE"));
@@ -43,15 +49,25 @@ export async function ensureDefaultProject(registry: Awaited<ReturnType<typeof c
   if (registry.configs.has(id)) return id;
   const sourceId = [...registry.configs.keys()].at(-1);
   const source = sourceId ? registry.configs.get(sourceId) : undefined;
-  const config = source ?? await defaultConfig(workspaceRoot, databasePath);
-  return registry.register({ ...config, workspaceRoot, projectName: undefined, permissionMode: "ask" },
-    sourceId ? registry.credentials.get(sourceId) : undefined);
+  const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
+  return registry.register({
+    ...config,
+    workspaceRoot,
+    projectName: undefined,
+    permissionMode: defaults.permissionMode ?? "ask",
+    reasoningEffort: defaults.reasoningEffort && defaults.reasoningEffort !== "off" ? defaults.reasoningEffort : undefined,
+  }, sourceId ? registry.credentials.get(sourceId) : undefined);
 }
 
-export function createProjectRoutes(registry: Awaited<ReturnType<typeof createRegistry>>, databasePath: string, changed: () => void) {
+export function createProjectRoutes(
+  registry: Awaited<ReturnType<typeof createRegistry>>,
+  databasePath: string,
+  changed: () => void,
+  configDirectory?: string,
+) {
   return async (request: Request) => {
+    const directory = configDirectory ?? globalConfigDirectory();
     if (request.method === "GET") {
-      const directory = globalConfigDirectory();
       const path = defaultWorkspacePath(directory, await readGlobalDefaults(directory));
       const defaultProjectId = sessionNamespace(await realpath(path).catch(() => path));
       return Response.json({ projects: [...registry.configs].map(([id, config]) => projectInfo(id, config, defaultProjectId)) });
@@ -69,8 +85,15 @@ export function createProjectRoutes(registry: Awaited<ReturnType<typeof createRe
     const sourceId = body.sourceProjectId === undefined ? [...registry.configs.keys()].at(-1) : requiredString(body, "sourceProjectId", 100);
     const source = sourceId ? registry.configs.get(sourceId) : undefined;
     if (sourceId && !source) return fail(404, "PROJECT_NOT_FOUND");
-    const config = source ?? await defaultConfig(workspaceRoot, databasePath);
-    const registered = { ...config, workspaceRoot, projectName: name, permissionMode: "ask" as const };
+    const defaults = await readGlobalDefaults(directory);
+    const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
+    const registered: AppConfig = {
+      ...config,
+      workspaceRoot,
+      projectName: name,
+      permissionMode: defaults.permissionMode ?? "ask",
+      reasoningEffort: defaults.reasoningEffort && defaults.reasoningEffort !== "off" ? defaults.reasoningEffort : undefined,
+    };
     const projectId = await registry.register(registered, sourceId ? registry.credentials.get(sourceId) : undefined);
     changed();
     return Response.json({ project: projectInfo(projectId, registered) }, { status: 201 });

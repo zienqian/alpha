@@ -44,11 +44,41 @@ const statuses = {
 export function presentStatus(t: Translate, code: string) {
   return Object.hasOwn(statuses, code) ? t(statuses[code as keyof typeof statuses]) : code;
 }
-export function presentNote(t: Translate, message: { note?: string; noteCode?: string; tool?: { status: string } }) {
+function formatLimit(value: string | number | undefined): string {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value.toLocaleString("en-US");
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return "";
+}
+export function presentNote(t: Translate, message: { note?: string; noteCode?: string; noteParams?: Record<string, string | number>; tool?: { status: string } }) {
   if (message.tool) return presentStatus(t, message.tool.status);
+  const params = message.noteParams;
   if (message.noteCode === "INCOMPLETE_PREVIEW") return t("chat:note.preview");
-  if (message.noteCode === "RESPONSE_INCOMPLETE") return t("chat:note.incomplete");
   if (message.noteCode === "RESPONSE_STEERED") return t("chat:note.steered");
+  if (message.noteCode === "RESPONSE_TRUNCATED_TOOL") {
+    const tool = typeof params?.tool === "string" ? params.tool.trim() : "";
+    const limit = formatLimit(params?.limit);
+    if (tool && limit) return t("chat:note.truncatedTool", { tool, limit });
+    if (limit) return t("chat:note.truncatedToolNoTool", { limit });
+    if (tool) return t("chat:note.truncatedToolNoLimit", { tool });
+    return t("chat:note.truncatedToolGeneric");
+  }
+  if (message.noteCode === "RESPONSE_TRUNCATED_LENGTH") {
+    const limit = formatLimit(params?.limit);
+    return limit ? t("chat:note.truncatedLength", { limit }) : t("chat:note.truncatedLengthNoLimit");
+  }
+  if (message.noteCode === "RESPONSE_TRUNCATED_CONTEXT") return t("chat:note.truncatedContext");
+  if (message.noteCode === "RESPONSE_INCOMPLETE") {
+    const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+    return reason ? t("chat:note.incompleteReason", { reason }) : t("chat:note.incomplete");
+  }
+  if (message.noteCode === "refused") {
+    const detail = typeof params?.detail === "string" ? params.detail.trim() : "";
+    return detail ? t("chat:note.refusedDetail", { detail }) : t("chat:outcome.refused");
+  }
+  if (message.noteCode === "unknown") {
+    const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+    return reason ? t("chat:note.unknownReason", { reason }) : t("chat:outcome.unknown");
+  }
   if (message.noteCode && Object.hasOwn(outcomes, message.noteCode)) return t(outcomes[message.noteCode as keyof typeof outcomes]);
   return message.note ?? "";
 }
@@ -62,6 +92,28 @@ export function presentNotice(t: Translate, notice?: Notice, fallback = "") {
     case "OPEN_BROWSER": return t("errors:openBrowser", { url: notice.params?.url ?? "" });
     case "SERVER_DISCONNECTED": case "SERVER_UNAVAILABLE": return t("errors:disconnected");
     case "BUDGET_EXCEEDED": return t("errors:budgetExceeded");
+    case "RESPONSE_TRUNCATED_TOOL": {
+      const tool = typeof notice.params?.tool === "string" ? notice.params.tool.trim() : "";
+      const limit = formatLimit(notice.params?.limit);
+      return tool && limit ? t("errors:truncatedTool", { tool, limit }) : t("errors:truncatedToolGeneric");
+    }
+    case "RESPONSE_TRUNCATED_LENGTH": {
+      const limit = formatLimit(notice.params?.limit);
+      return limit ? t("errors:truncatedLength", { limit }) : t("errors:truncatedLengthNoLimit");
+    }
+    case "RESPONSE_INCOMPLETE": {
+      const reason = typeof notice.params?.reason === "string" ? notice.params.reason.trim() : "";
+      return reason ? t("errors:incomplete", { reason }) : t("errors:incompleteGeneric");
+    }
+    case "RUN_LIMIT_MODEL_CALLS": return t("errors:limitedModelCalls");
+    case "RUN_LIMIT_TOOL_CALLS": return t("errors:limitedToolCalls");
+    case "RUN_LIMIT_HISTORY": return t("errors:limitedHistory");
+    case "RUN_LIMITED": return t("errors:limitedGeneric", { reason: String(notice.params?.reason ?? "limit") });
+    case "RESPONSE_REFUSED": return notice.params?.detail ? t("errors:refusedDetail", { detail: String(notice.params.detail) }) : t("errors:refused");
+    case "RESPONSE_UNKNOWN": {
+      const reason = typeof notice.params?.reason === "string" ? notice.params.reason.trim() : "";
+      return reason ? t("errors:unknown", { reason }) : t("errors:unknownGeneric");
+    }
     case "TOOL_INPUT_INVALID": return notice.params?.detail
       ? t("errors:toolInput", { detail: String(notice.params.detail) })
       : t("errors:generic", { code: notice.code });

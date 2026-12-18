@@ -84,6 +84,7 @@ function boundaries(messages: readonly Message[]): number[] {
 export function createContextManager(options: ContextOptions) {
   for (const number of [options.contextWindow, options.maxOutputTokens]) if (number !== undefined && (!Number.isSafeInteger(number) || number <= 0)) fail('CONTEXT_CONFIG_INVALID');
   let configuredWindow = options.contextWindow;
+  let configuredMaxOutputTokens = options.maxOutputTokens;
   const microPruneConfig = resolveMicroPruneConfig(options.microPrune, options.auto);
   let checkpoint: ContextCheckpoint | undefined, persistedId: string | undefined;
   let stickyPruned = new Map<string, StickyPrunedEntry>(), stickyFingerprint: string | undefined;
@@ -105,7 +106,7 @@ export function createContextManager(options: ContextOptions) {
         resultRefs.filter(output => ids.has(output.messageId) && !protectedSet.has(output.messageId)),
       );
     };
-    const maxOutputTokens = Math.min(options.maxOutputTokens ?? 8192, request.model.metadata?.maxTokens ?? Infinity);
+    const maxOutputTokens = Math.min(configuredMaxOutputTokens ?? 8192, request.model.metadata?.maxTokens ?? Infinity);
     const knownWindows = [configuredWindow, request.model.metadata?.contextWindow].filter((n): n is number => n !== undefined);
     if (knownWindows.some(n => !Number.isSafeInteger(n) || n <= 0)) return fail('CONTEXT_CONFIG_INVALID');
     const window = knownWindows.length ? Math.min(...knownWindows) : undefined;
@@ -323,6 +324,10 @@ export function createContextManager(options: ContextOptions) {
     setContextWindow(next?: number) {
       if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0)) fail('CONTEXT_CONFIG_INVALID');
       configuredWindow = next;
+    },
+    setMaxOutputTokens(next?: number) {
+      if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0)) fail('CONTEXT_CONFIG_INVALID');
+      configuredMaxOutputTokens = next;
     },
     async load() {
       try {

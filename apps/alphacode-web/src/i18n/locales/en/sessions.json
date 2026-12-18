@@ -72,6 +72,9 @@
     "title": "Model & reasoning",
     "placeholder": "Select model",
     "change": "Switch model: {{model}}",
+    "changeNextTurn": "Switch model for next turn: {{model}}",
+    "pendingNextTurn": "Next turn model: {{model}}",
+    "nextTurnHint": "Changes apply on the next turn",
     "saving": "Switching…",
     "busy": "Model can be changed after this task finishes",
     "unavailable": "Model switching is unavailable until the session is ready",
@@ -109,8 +112,6 @@
   "stopping": "Stopping…",
   "running": "Running…",
   "awaitingApproval": "Awaiting approval",
-  "sidebarActiveFilter": "Active {{count}}",
-  "sidebarShowAll": "Show all sessions",
   "taskCompleted": "Task finished. Click to view.",
   "sendHint": "Enter to send · Shift+Enter for a new line",
   "unavailable": "Sending is currently unavailable",
@@ -119,7 +120,7 @@
   "sessionMenu": "More actions for {{title}}",
   "rename": "Rename",
   "fork": "Fork session",
-  "forkFromHere": "Fork from before this message",
+  "forkFromHere": "Fork from this message",
   "forkFailed": "Could not fork session. Try again.",
   "rewindToHere": "Rewind & edit this prompt",
   "rewindTitle": "Rewind to before this turn?",
@@ -161,6 +162,7 @@
     "planLabel": "Plan",
     "toggleToPlan": "Switch to Plan mode (read-only · Shift+Tab)",
     "toggleToBuild": "Switch back to Build mode (Shift+Tab)",
+    "toggleToBuildNextTurn": "Switch back to Build mode for next turn (Shift+Tab)",
     "placeholder": "Plan mode (read-only)… describe what to analyze or plan (Shift+Tab to build)"
   },
   "titleLabel": "Session title",
@@ -194,6 +196,7 @@
   "attachmentTooLarge": "“{{name}}” exceeds the 20 MB file limit.",
   "tooManyAttachments": "You can attach up to {{limit}} files per message.",
   "previewImage": "Preview image {{name}}",
+  "copyImage": "Copy image",
   "openAttachment": "Open attachment {{name}}",
   "downloadAttachment": "Download attachment {{name}}",
   "attachmentCount_one": "{{count}} attachment",
@@ -580,5 +583,9 @@
     "recentActions": "Recent actions",
     "quickUrls": "Local dev servers",
     "actionFailed": "Browser action failed. Check that agent-browser is installed and try again."
-  }
+  },
+  "retryingToolTruncated": "Tool call hit output limit, retrying concisely ({{attempt}}/{{max}})",
+  "retryingOutputTruncated": "Output limit reached, continuing automatically ({{attempt}}/{{max}})",
+  "retryingModel": "Retrying model request ({{attempt}}/{{max}} · {{detail}})",
+  "retryingModelSimple": "Retrying model request ({{attempt}}/{{max}})"
 }

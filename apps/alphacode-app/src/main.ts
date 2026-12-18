@@ -245,6 +245,7 @@ async function createWindow() {
     const items: MenuItemConstructorOptions[] = params.isEditable
       ? [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }]
       : params.selectionText ? [{ role: "copy" }, { role: "selectAll" }] : [];
+    if (params.mediaType === "image") items.push({ label: label("复制图片", "Copy image"), click: () => created.webContents.copyImageAt(params.x, params.y) });
     if (params.linkURL && (documentPath(params.linkURL, rendererURL) || externalURL(params.linkURL))) items.push({ label: label("在浏览器中打开链接", "Open link in browser"), click: () => openExternal(params.linkURL) });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: created });
   });

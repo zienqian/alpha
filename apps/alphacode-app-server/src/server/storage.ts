@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import type { SessionInfo } from "./protocol";
 import type { AppConfig } from "../config";
+import type { GlobalDefaultsConfigPatch } from "../global-config";
 import { sessionNamespace } from "../runtime/create-runtime";
 import { modelContext } from "../runtime/context-usage";
 import type { SessionWorktree } from "../runtime/session-worktree";
@@ -127,6 +128,24 @@ export async function createRegistry(databasePath: string, directory: string) {
       });
       await writing;
     },
+    async updateGlobalDefaults(patch: GlobalDefaultsConfigPatch) {
+      writing = writing.catch(() => undefined).then(async () => {
+        for (const [projectId, config] of configs) {
+          const nextConfig: AppConfig = {
+            ...config,
+            ...(patch.modelId !== undefined ? { modelId: patch.modelId } : {}),
+            ...(patch.providerId !== undefined ? { providerId: patch.providerId || undefined } : {}),
+            ...(patch.reasoningEffort !== undefined
+              ? { reasoningEffort: patch.reasoningEffort === "off" ? undefined : patch.reasoningEffort }
+              : {}),
+            ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+          };
+          configs.set(projectId, nextConfig);
+        }
+        await writeJson(file, Object.fromEntries(configs));
+      });
+      await writing;
+    },
     async clearDeletedProvider(providerId: string) {
       writing = writing.catch(() => undefined).then(async () => {
         let dirty = false;
@@ -155,6 +174,7 @@ export async function createRegistry(databasePath: string, directory: string) {
               workspaceRoot: worktree && !worktree.cleanedUpAt ? worktree.path : config.workspaceRoot,
               defaultContext: modelContext(config.modelId, config.contextWindow),
               title: item.title,
+              createdAt: item.createdAt,
               updatedAt: item.updatedAt,
               status: item.status,
               ...(worktree ? { worktree } : {}),

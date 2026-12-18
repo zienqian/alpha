@@ -16,6 +16,12 @@
   "workedMinutesSeconds": "工作了 {{minutes}} 分 {{seconds}} 秒",
   "workedHours": "工作了 {{hours}} 小时",
   "workedHoursMinutes": "工作了 {{hours}} 小时 {{minutes}} 分",
+  "workingSeconds": "已工作 {{seconds}} 秒",
+  "workingMinutes": "已工作 {{minutes}} 分钟",
+  "workingMinutesSeconds": "已工作 {{minutes}} 分 {{seconds}} 秒",
+  "workingHours": "已工作 {{hours}} 小时",
+  "workingHoursMinutes": "已工作 {{hours}} 小时 {{minutes}} 分",
+  "process": "执行过程",
   "intermediateSingle": "中间过程",
   "intermediateSteps_other": "中间过程 · {{count}} 步",
   "summary": {
@@ -36,8 +42,6 @@
   "call": "工具调用",
   "details": "查看详情",
   "exit": "退出码 {{code}}",
-  "incomplete": "输出不完整。",
-  "omitted_other": "输出不完整，省略 {{count}} 行。",
   "status": {
     "queued": "排队中",
     "running": "执行中",

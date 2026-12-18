@@ -299,6 +299,9 @@ export function createSessionManager(client: AlphaClient, projectId: string, wor
         ...(providerId ? { providerId } : {}),
       }, AbortSignal.timeout(15000));
     },
+    async updateGlobalDefaults(input) {
+      return client.request<ProviderCatalog>("/api/settings/defaults", input, AbortSignal.timeout(15000), "PATCH");
+    },
     async discoverProviderModels(input) {
       const result = await client.request<{ models: readonly string[] }>("/api/settings/providers/discover", input, AbortSignal.timeout(15000));
       return result.models;

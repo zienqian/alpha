@@ -139,14 +139,16 @@ export class SessionCommands {
   async setPermissionMode(id: string, mode: PermissionMode): Promise<boolean> {
     const view = this.cache.get(id);
     if (!view || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
-      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
-    if (view.state.permissionMode === mode) return true;
+      || view.state.closing || view.state.settingsSaving || view.state.approval || (!view.state.canSend && !view.state.busy)) return false;
+    const effectiveMode = view.state.pendingSettings?.permissionMode ?? view.state.permissionMode;
+    if (effectiveMode === mode) return true;
     this.controlling.add(id);
     this.update(id, { controlling: true, permissionSaving: true, error: undefined });
     try {
       // The server snapshot is authoritative, including when SSE arrives first.
       this.cache.write(await this.gateway.setPermissionMode(id, mode));
-      return this.cache.get(id)?.state.permissionMode === mode;
+      const updated = this.cache.get(id);
+      return (updated?.state.pendingSettings?.permissionMode ?? updated?.state.permissionMode) === mode;
     } catch (cause) {
       this.update(id, { error: { cause, kind: "permission" } });
       await this.refresh(id).catch(() => undefined);
@@ -160,14 +162,23 @@ export class SessionCommands {
   async setModel(id: string, modelId: string, providerId?: string): Promise<boolean> {
     const view = this.cache.get(id);
     if (!view || !this.gateway.setModel || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
-      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
-    const normalizedProvider = providerId === undefined ? view.state.providerId : (providerId.trim() || undefined);
-    if (view.modelId === modelId && view.state.providerId === normalizedProvider) return true;
+      || view.state.closing || view.state.settingsSaving || (!view.state.canSend && !view.state.busy)) return false;
+    const effectiveModelId = view.state.pendingSettings?.modelId ?? view.modelId;
+    const effectiveProvider = view.state.pendingSettings?.modelId !== undefined
+      ? (view.state.pendingSettings.providerId?.trim() || undefined)
+      : view.state.providerId;
+    const normalizedProvider = providerId === undefined ? effectiveProvider : (providerId.trim() || undefined);
+    if (effectiveModelId === modelId && effectiveProvider === normalizedProvider) return true;
     this.controlling.add(id);
     this.update(id, { controlling: true, modelSaving: true, error: undefined });
     try {
       this.cache.write(await this.gateway.setModel(id, modelId, providerId));
-      return this.cache.get(id)?.modelId === modelId;
+      const updated = this.cache.get(id);
+      const updatedModelId = updated?.state.pendingSettings?.modelId ?? updated?.modelId;
+      const updatedProvider = updated?.state.pendingSettings?.modelId !== undefined
+        ? (updated.state.pendingSettings.providerId?.trim() || undefined)
+        : updated?.state.providerId;
+      return updatedModelId === modelId && updatedProvider === normalizedProvider;
     } catch (cause) {
       this.update(id, { error: { cause } });
       await this.refresh(id).catch(() => undefined);
@@ -181,13 +192,15 @@ export class SessionCommands {
   async setReasoningEffort(id: string, effort: ReasoningEffort): Promise<boolean> {
     const view = this.cache.get(id);
     if (!view || !this.gateway.setReasoningEffort || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
-      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
-    if ((view.state.reasoningEffort ?? "off") === effort) return true;
+      || view.state.closing || view.state.settingsSaving || (!view.state.canSend && !view.state.busy)) return false;
+    const effectiveEffort = view.state.pendingSettings?.reasoningEffort ?? view.state.reasoningEffort ?? "off";
+    if (effectiveEffort === effort) return true;
     this.controlling.add(id);
     this.update(id, { controlling: true, modelSaving: true, error: undefined });
     try {
       this.cache.write(await this.gateway.setReasoningEffort(id, effort));
-      return (this.cache.get(id)?.state.reasoningEffort ?? "off") === effort;
+      const updated = this.cache.get(id);
+      return (updated?.state.pendingSettings?.reasoningEffort ?? updated?.state.reasoningEffort ?? "off") === effort;
     } catch (cause) {
       this.update(id, { error: { cause } });
       await this.refresh(id).catch(() => undefined);
@@ -201,13 +214,15 @@ export class SessionCommands {
   async setInteractionMode(id: string, mode: InteractionMode): Promise<boolean> {
     const view = this.cache.get(id);
     if (!view || !this.gateway.setInteractionMode || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
-      || view.state.busy || view.state.queuedRequests?.length || view.state.closing || view.state.settingsSaving || view.state.approval || !view.state.canSend) return false;
-    if ((view.state.interactionMode ?? "default") === mode) return true;
+      || view.state.closing || view.state.settingsSaving || (!view.state.canSend && !view.state.busy)) return false;
+    const effectiveMode = view.state.pendingSettings?.interactionMode ?? view.state.interactionMode ?? "default";
+    if (effectiveMode === mode) return true;
     this.controlling.add(id);
     this.update(id, { controlling: true, modelSaving: true, error: undefined });
     try {
       this.cache.write(await this.gateway.setInteractionMode(id, mode));
-      return (this.cache.get(id)?.state.interactionMode ?? "default") === mode;
+      const updated = this.cache.get(id);
+      return (updated?.state.pendingSettings?.interactionMode ?? updated?.state.interactionMode ?? "default") === mode;
     } catch (cause) {
       this.update(id, { error: { cause } });
       await this.refresh(id).catch(() => undefined);

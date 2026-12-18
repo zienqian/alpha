@@ -2,7 +2,17 @@
   "note": {
     "steered": "已按新指令调整",
     "incomplete": "回复不完整",
-    "preview": "不完整预览"
+    "preview": "不完整预览",
+    "truncatedLength": "已达到单次输出上限（{{limit}} tokens），回复被截断。",
+    "truncatedLengthNoLimit": "已达到单次输出上限，回复被截断。",
+    "truncatedTool": "生成工具调用 {{tool}} 时达到单次输出上限（{{limit}} tokens），未完成的调用已安全丢弃。",
+    "truncatedToolNoTool": "生成工具调用时达到单次输出上限（{{limit}} tokens），未完成的调用已安全丢弃。",
+    "truncatedToolNoLimit": "生成工具调用 {{tool}} 时达到单次输出上限，未完成的调用已安全丢弃。",
+    "truncatedToolGeneric": "生成工具调用时达到单次输出上限，未完成的调用已安全丢弃。",
+    "truncatedContext": "超出模型上下文窗口限制，回复被截断。",
+    "incompleteReason": "回复不完整（原因：{{reason}}）。",
+    "refusedDetail": "模型拒绝了请求：{{detail}}",
+    "unknownReason": "模型返回了未识别的结束状态（{{reason}}）。"
   },
   "outcome": {
     "completed": "已完成",
@@ -102,7 +112,9 @@
     "reviewing": "正在检查结果…",
     "working": "正在处理…",
     "reconnecting": "正在重新连接本地服务…",
-    "compacting": "正在压缩上下文"
+    "compacting": "正在压缩上下文",
+    "retryingToolTruncated": "工具调用超出输出上限，正在自动压缩重试（第 {{attempt}}/{{max}} 次）…",
+    "retryingOutputTruncated": "输出达到上限，正在自动续写（第 {{attempt}}/{{max}} 次）…"
   },
   "statusBar": {
     "contextLeft": "剩余 {{percent}}%"

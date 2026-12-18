@@ -517,3 +517,114 @@ test("POST /api/settings/providers/test measures latency and reports model count
   }
 });
 
+test("PATCH /api/settings/defaults persists global reasoningEffort and permissionMode and propagates to new sessions and projects", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-global-defaults-"));
+  const dbPath = join(dir, "sessions.db");
+  const workspaceA = join(dir, "workspace-a");
+  const workspaceB = join(dir, "workspace-b");
+  const configDir = join(dir, "config");
+  await Bun.write(join(workspaceA, "README.md"), "# A\n");
+  await Bun.write(join(workspaceB, "README.md"), "# B\n");
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: join(dir, "server"),
+    configDirectory: configDir,
+  });
+
+  try {
+    const client = createNativeClient({ origin: server.origin, token: server.token });
+    const initialView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspaceA,
+        databasePath: dbPath,
+        modelId: "test-model",
+        baseURL: "http://127.0.0.1:1/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        permissionMode: "ask",
+        traceEnabled: false,
+      },
+    });
+    const manager = createSessionManager(client, initialView.session.projectId, initialView.session.workspaceRoot);
+
+    // 1. Initial catalog defaults to ask + off
+    const initialCatalog = await manager.getProviderCatalog?.();
+    expect(initialCatalog?.defaultPermissionMode).toBe("ask");
+    expect(initialCatalog?.defaultReasoningEffort).toBe("off");
+
+    // 2. Reject invalid values cleanly
+    const auth = { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" };
+    const badMode = await fetch(`${server.origin}/api/settings/defaults`, {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ permissionMode: "invalid" }),
+    });
+    expect(badMode.status).toBe(400);
+    const badEffort = await fetch(`${server.origin}/api/settings/defaults`, {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ reasoningEffort: "ultra" }),
+    });
+    expect(badEffort.status).toBe(400);
+
+    // 3. Update global defaults to full + high
+    const updatedCatalog = await manager.updateGlobalDefaults?.({
+      permissionMode: "full",
+      reasoningEffort: "high",
+    });
+    expect(updatedCatalog?.defaultPermissionMode).toBe("full");
+    expect(updatedCatalog?.defaultReasoningEffort).toBe("high");
+
+    // Verify config.yaml persistence
+    const yamlAfterSet = await readFile(join(configDir, "config.yaml"), "utf8");
+    expect(yamlAfterSet).toContain("permissionMode: full");
+    expect(yamlAfterSet).toContain("reasoningEffort: high");
+
+    // 4. Existing session keeps its own permissionMode ("ask"), while a brand-new session inherits "full" + "high"
+    const existingView = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${initialView.session.id}`);
+    expect(existingView.state.permissionMode).toBe("ask");
+
+    const freshSession = await manager.createSession();
+    await waitFor(() => freshSession.state.connection === "connected");
+    expect(freshSession.state.permissionMode).toBe("full");
+    expect(freshSession.state.reasoningEffort).toBe("high");
+    await freshSession.close();
+
+    // 5. Newly registered project and default workspace sessions also inherit global defaults
+    const createdProject = await client.request<{ project: { projectId: string } }>("/api/projects", {
+      name: "Workspace B",
+      workspaceRoot: workspaceB,
+    });
+    const projectBSession = await client.request<Parameters<typeof remoteChat>[1]>("/api/sessions", {
+      projectId: createdProject.project.projectId,
+    });
+    expect(projectBSession.state.permissionMode).toBe("full");
+    expect(projectBSession.state.reasoningEffort).toBe("high");
+
+    const defaultWorkspaceSession = await client.request<Parameters<typeof remoteChat>[1]>("/api/sessions", {});
+    expect(defaultWorkspaceSession.state.permissionMode).toBe("full");
+    expect(defaultWorkspaceSession.state.reasoningEffort).toBe("high");
+
+    // 6. Resetting reasoningEffort back to "off" and permissionMode to "auto" works cleanly
+    const resetCatalog = await manager.updateGlobalDefaults?.({
+      permissionMode: "auto",
+      reasoningEffort: "off",
+    });
+    expect(resetCatalog?.defaultPermissionMode).toBe("auto");
+    expect(resetCatalog?.defaultReasoningEffort).toBe("off");
+    const yamlAfterReset = await readFile(join(configDir, "config.yaml"), "utf8");
+    expect(yamlAfterReset).toContain("permissionMode: auto");
+    expect(yamlAfterReset).not.toContain("reasoningEffort:");
+
+    const nextSession = await manager.createSession();
+    await waitFor(() => nextSession.state.connection === "connected");
+    expect(nextSession.state.permissionMode).toBe("auto");
+    expect(nextSession.state.reasoningEffort).toBe("off");
+    await nextSession.close();
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+});
+

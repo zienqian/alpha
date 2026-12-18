@@ -3,12 +3,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Check,
+  Hand,
   KeyRound,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -33,6 +36,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -44,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { PermissionMode, ReasoningEffort } from "@/features/sessions/api";
 import {
   extractModelPrefix,
   formatShortModelName,
@@ -66,11 +71,13 @@ import {
   saveCustomProvider,
   setDefaultModel,
   testProviderConnection,
+  updateGlobalDefaults,
   type CustomProviderSummary,
   type ProviderAdapterKind,
   type ProviderAuthKind,
   type ProviderConnectionTestResult,
   type ProviderModelSummary,
+  type UpdateGlobalDefaultsInput,
 } from "./providers-api";
 
 const PROVIDER_TEMPLATES = [
@@ -170,6 +177,38 @@ function isAdapter(value: string): value is ProviderAdapterKind {
 function isAuthKind(value: string): value is ProviderAuthKind {
   return value === "stored" || value === "env" || value === "none";
 }
+
+function isReasoningEffort(value: string): value is ReasoningEffort {
+  return value === "off" || value === "minimal" || value === "low" || value === "medium" || value === "high" || value === "xhigh";
+}
+
+function isPermissionMode(value: string): value is PermissionMode {
+  return value === "ask" || value === "auto" || value === "full";
+}
+
+const DEFAULT_EFFORT_OPTIONS: readonly {
+  readonly value: ReasoningEffort;
+  readonly labelKey:
+    | "settings:providers.effortOff"
+    | "settings:providers.effortMinimal"
+    | "settings:providers.effortLow"
+    | "settings:providers.effortMedium"
+    | "settings:providers.effortHigh"
+    | "settings:providers.effortXhigh";
+}[] = [
+  { value: "off", labelKey: "settings:providers.effortOff" },
+  { value: "minimal", labelKey: "settings:providers.effortMinimal" },
+  { value: "low", labelKey: "settings:providers.effortLow" },
+  { value: "medium", labelKey: "settings:providers.effortMedium" },
+  { value: "high", labelKey: "settings:providers.effortHigh" },
+  { value: "xhigh", labelKey: "settings:providers.effortXhigh" },
+];
+
+const DEFAULT_PERMISSION_OPTIONS = [
+  { value: "ask" as const, Icon: Hand },
+  { value: "auto" as const, Icon: ShieldCheck },
+  { value: "full" as const, Icon: ShieldAlert },
+] as const;
 
 function handleHorizontalTabKeyDown<T extends string>(
   event: KeyboardEvent<HTMLDivElement>,
@@ -1050,6 +1089,24 @@ export function ProvidersSettingsSection() {
     }
   }
 
+  async function handleUpdateGlobalDefaults(patch: UpdateGlobalDefaultsInput) {
+    const actionKey = patch.permissionMode
+      ? `default-permission:${patch.permissionMode}`
+      : patch.reasoningEffort
+        ? `default-effort:${patch.reasoningEffort}`
+        : "default-settings";
+    setBusyAction(actionKey);
+    setSectionError(null);
+    try {
+      const updated = await updateGlobalDefaults(patch);
+      client.setQueryData(providerCatalogQueryKey, updated);
+    } catch {
+      setSectionError(t("settings:providers.saveFailed"));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleRemoveModel(providerId: string, modelId: string) {
     setBusyAction(`rm:${providerId}:${modelId}`);
     setSectionError(null);
@@ -1120,6 +1177,8 @@ export function ProvidersSettingsSection() {
   const defaultDisplay = catalog?.defaultModelId
     ? (catalog.defaultProviderId ? `${catalog.defaultProviderId}/${catalog.defaultModelId}` : catalog.defaultModelId)
     : null;
+  const defaultReasoningEffort: ReasoningEffort = catalog?.defaultReasoningEffort ?? "off";
+  const defaultPermissionMode: PermissionMode = catalog?.defaultPermissionMode ?? "ask";
 
   const groupedDefaultOptions = useMemo(() => {
     return providers.flatMap(provider => {
@@ -1184,8 +1243,8 @@ export function ProvidersSettingsSection() {
       </div>
 
       <div className="space-y-3.5">
-        {/* Global Default Model card */}
-        <div className="overflow-hidden rounded-xl border border-border/85 bg-card">
+        {/* Global Default Model & Session Defaults card */}
+        <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="text-[0.875rem] leading-5 font-medium text-foreground">
@@ -1252,14 +1311,138 @@ export function ProvidersSettingsSection() {
             ) : null}
           </div>
 
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <label
+                htmlFor="settings-default-reasoning-effort"
+                className="block text-[0.875rem] leading-5 font-medium text-foreground"
+              >
+                {t("settings:providers.defaultReasoningEffortLabel")}
+              </label>
+              <p className="text-xs leading-[1.5] text-pretty text-muted-foreground">
+                {t("settings:providers.defaultReasoningEffortDescription")}
+              </p>
+            </div>
+            <Select
+              value={defaultReasoningEffort}
+              disabled={catalogQuery.isPending || Boolean(busyAction)}
+              onValueChange={value => {
+                if (isReasoningEffort(value) && value !== defaultReasoningEffort) {
+                  void handleUpdateGlobalDefaults({ reasoningEffort: value });
+                }
+              }}
+            >
+              <SelectTrigger
+                id="settings-default-reasoning-effort"
+                size="sm"
+                className="h-8 w-full shrink-0 rounded-lg border-border/85 bg-background text-base font-medium text-foreground sm:w-44 md:text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {DEFAULT_EFFORT_OPTIONS.map(option => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {t(option.labelKey)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="px-4 py-4 sm:px-5">
+            <div className="min-w-0 space-y-0.5">
+              <span
+                id="settings-default-permission-mode-label"
+                className="block text-[0.875rem] leading-5 font-medium text-foreground"
+              >
+                {t("settings:providers.defaultPermissionModeLabel")}
+              </span>
+              <p className="text-xs leading-[1.5] text-pretty text-muted-foreground">
+                {t("settings:providers.defaultPermissionModeDescription")}
+              </p>
+            </div>
+            <RadioGroup
+              value={defaultPermissionMode}
+              disabled={catalogQuery.isPending || Boolean(busyAction)}
+              onValueChange={value => {
+                if (isPermissionMode(value) && value !== defaultPermissionMode) {
+                  void handleUpdateGlobalDefaults({ permissionMode: value });
+                }
+              }}
+              aria-labelledby="settings-default-permission-mode-label"
+              className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
+              {DEFAULT_PERMISSION_OPTIONS.map(({ value, Icon }) => {
+                const selected = defaultPermissionMode === value;
+                const isFull = value === "full";
+                const name = t(`settings:permissions.${value}.name`);
+                const description = t(`settings:permissions.${value}.description`);
+                return (
+                  <label
+                    key={value}
+                    htmlFor={`settings-default-permission-${value}`}
+                    className={cn(
+                      "group relative flex cursor-pointer flex-col rounded-xl border p-3 transition-[background-color,border-color,box-shadow] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50 motion-reduce:transition-none",
+                      selected
+                        ? isFull
+                          ? "border-status-warning-border bg-status-warning-bg/60 ring-1 ring-status-warning-border/40 shadow-xs"
+                          : "border-foreground bg-background ring-1 ring-foreground/10 shadow-xs dark:bg-card"
+                        : isFull
+                          ? "border-border/85 bg-background hover:border-status-warning-border/75 hover:bg-status-warning-bg/35 dark:bg-card"
+                          : "border-border/85 bg-background hover:border-input hover:bg-surface-sunken dark:bg-card dark:hover:bg-muted/40",
+                    )}
+                  >
+                    <RadioGroupItem
+                      id={`settings-default-permission-${value}`}
+                      value={value}
+                      aria-label={name}
+                      className="sr-only"
+                    />
+                    <span className="flex items-center justify-between gap-2">
+                      <span className={cn(
+                        "flex min-w-0 items-center gap-1.5 text-xs leading-[1.35]",
+                        selected
+                          ? isFull
+                            ? "font-medium text-status-warning"
+                            : "font-medium text-foreground"
+                          : isFull
+                            ? "text-muted-foreground group-hover:text-status-warning"
+                            : "text-muted-foreground group-hover:text-foreground",
+                      )}>
+                        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span className="truncate">{name}</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-out",
+                          selected
+                            ? isFull
+                              ? "bg-status-warning text-background"
+                              : "bg-primary text-primary-foreground"
+                            : "border border-input bg-background",
+                        )}
+                      >
+                        {selected && <Check className="size-2.5" strokeWidth={2.5} />}
+                      </span>
+                    </span>
+                    <span className="mt-1.5 text-[0.6875rem] leading-[1.45] text-pretty text-muted-foreground">
+                      {description}
+                    </span>
+                  </label>
+                );
+              })}
+            </RadioGroup>
+          </div>
+
           {sectionError && (
-            <div role="alert" className="border-t border-separator px-4 py-2.5 text-xs text-status-danger sm:px-5">
+            <div role="alert" className="px-4 py-2.5 text-xs text-status-danger sm:px-5">
               {sectionError}
             </div>
           )}
 
           {providers.length === 0 && !catalogQuery.isPending && (
-            <div className="flex flex-col items-start justify-between gap-3 border-t border-separator px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+            <div className="flex flex-col items-start justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
               <p className="text-xs leading-[1.5] text-muted-foreground">
                 {t("settings:providers.empty")}
               </p>

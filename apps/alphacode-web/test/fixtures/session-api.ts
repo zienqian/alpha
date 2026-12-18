@@ -122,6 +122,8 @@ export function mockSessionApi() {
   let providerCatalog: {
     defaultModelId?: string;
     defaultProviderId?: string;
+    defaultReasoningEffort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+    defaultPermissionMode?: "ask" | "auto" | "full";
     presetModels: Array<{ id: string; label?: string; reasoningEffort?: string }>;
     providers: Array<{
       id: string;
@@ -139,6 +141,8 @@ export function mockSessionApi() {
     needsOnboarding?: boolean;
   } = {
     defaultModelId: "offline-model",
+    defaultReasoningEffort: "off",
+    defaultPermissionMode: "ask",
     presetModels: [{ id: "offline-model", label: "Default" }],
     providers: [],
   };
@@ -252,6 +256,24 @@ export function mockSessionApi() {
         ...providerCatalog,
         onboardingDismissed: true,
         needsOnboarding: false,
+      };
+      return Response.json(providerCatalog);
+    }
+    if (pathname === "/api/settings/defaults" && (init.method === "PATCH" || init.method === "POST")) {
+      const body = JSON.parse(String(init.body)) as {
+        modelId?: string;
+        providerId?: string | null;
+        reasoningEffort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+        permissionMode?: "ask" | "auto" | "full";
+      };
+      providerCatalog = {
+        ...providerCatalog,
+        ...(body.modelId !== undefined ? { defaultModelId: body.modelId } : {}),
+        ...(body.providerId !== undefined
+          ? { defaultProviderId: body.providerId && body.providerId !== "default" ? body.providerId : undefined }
+          : {}),
+        ...(body.reasoningEffort !== undefined ? { defaultReasoningEffort: body.reasoningEffort } : {}),
+        ...(body.permissionMode !== undefined ? { defaultPermissionMode: body.permissionMode } : {}),
       };
       return Response.json(providerCatalog);
     }
@@ -688,8 +710,15 @@ export function mockSessionApi() {
       const current = view(action[1]);
       const body = JSON.parse(String(init.body));
       if (action[2] === "interaction-mode") {
-        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
-        current.state = { ...current.state, interactionMode: body.mode };
+        if (current.state.closing || current.state.settingsSaving || (!current.state.canSend && !current.state.busy)) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        if (current.state.busy) {
+          const nextPending = { ...current.state.pendingSettings };
+          if (body.mode === (current.state.interactionMode ?? "default")) delete nextPending.interactionMode;
+          else nextPending.interactionMode = body.mode;
+          current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
+        } else {
+          current.state = { ...current.state, interactionMode: body.mode };
+        }
         publish(current.session.id);
         return Response.json(current);
       }
@@ -698,7 +727,10 @@ export function mockSessionApi() {
         let messages = [...current.state.messages];
         if (typeof body.upToUserMessageId === "string" && body.upToUserMessageId) {
           const idx = messages.findIndex(m => m.role === "user" && (m.id === body.upToUserMessageId || m.sourceId === body.upToUserMessageId));
-          if (idx >= 0) messages = messages.slice(0, idx);
+          if (idx >= 0) {
+            const nextUser = messages.findIndex((m, i) => i > idx && m.role === "user");
+            if (nextUser >= 0) messages = messages.slice(0, nextUser);
+          }
         } else if (typeof body.turnCount === "number") {
           let seenUsers = 0;
           const cutoff = messages.findIndex(m => {
@@ -747,18 +779,39 @@ export function mockSessionApi() {
         return Response.json({ view: current, rewoundPrompt });
       }
       if (action[2] === "model") {
-        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
-        current.modelId = String(body.modelId);
-        if (body.providerId !== undefined) {
-          const trimmed = String(body.providerId).trim();
-          current.state = { ...current.state, providerId: trimmed && trimmed !== "default" ? trimmed : undefined };
+        if (current.state.closing || current.state.settingsSaving || (!current.state.canSend && !current.state.busy)) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        const nextModelId = String(body.modelId);
+        const trimmed = body.providerId !== undefined ? String(body.providerId).trim() : undefined;
+        const normalizedProvider = trimmed === undefined ? (current.state.providerId ?? "") : (trimmed === "default" ? "" : trimmed);
+        if (current.state.busy) {
+          const nextPending = { ...current.state.pendingSettings };
+          if (nextModelId === current.modelId && normalizedProvider === (current.state.providerId ?? "")) {
+            delete nextPending.modelId;
+            delete nextPending.providerId;
+          } else {
+            nextPending.modelId = nextModelId;
+            nextPending.providerId = normalizedProvider;
+          }
+          current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
+        } else {
+          current.modelId = nextModelId;
+          if (body.providerId !== undefined) {
+            current.state = { ...current.state, providerId: trimmed && trimmed !== "default" ? trimmed : undefined };
+          }
         }
         publish(current.session.id);
         return Response.json(current);
       }
       if (action[2] === "reasoning") {
-        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
-        current.state = { ...current.state, reasoningEffort: body.effort };
+        if (current.state.closing || current.state.settingsSaving || (!current.state.canSend && !current.state.busy)) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        if (current.state.busy) {
+          const nextPending = { ...current.state.pendingSettings };
+          if (body.effort === (current.state.reasoningEffort ?? "off")) delete nextPending.reasoningEffort;
+          else nextPending.reasoningEffort = body.effort;
+          current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
+        } else {
+          current.state = { ...current.state, reasoningEffort: body.effort };
+        }
         publish(current.session.id);
         return Response.json(current);
       }
@@ -778,8 +831,15 @@ export function mockSessionApi() {
         return Response.json(current);
       }
       if (action[2] === "permission") {
-        if (current.state.busy || current.state.settingsSaving || !current.state.canSend) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
-        current.state = { ...current.state, permissionMode: body.mode };
+        if (current.state.closing || current.state.settingsSaving || current.state.approval || (!current.state.canSend && !current.state.busy)) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        if (current.state.busy) {
+          const nextPending = { ...current.state.pendingSettings };
+          if (body.mode === current.state.permissionMode) delete nextPending.permissionMode;
+          else nextPending.permissionMode = body.mode;
+          current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
+        } else {
+          current.state = { ...current.state, permissionMode: body.mode };
+        }
         publish(current.session.id);
         return Response.json(current);
       }

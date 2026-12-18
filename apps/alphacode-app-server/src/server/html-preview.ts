@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 export const HTML_PREVIEW_MAX_BYTES = 512 * 1024;
 export const HTML_PREVIEW_MIN_HEIGHT = 80;
 export const HTML_PREVIEW_MAX_HEIGHT = 2000;
-export const HTML_PREVIEW_MAX_AUTO_HEIGHT = 8000;
+export const HTML_PREVIEW_MAX_AUTO_HEIGHT = 20000;
 export const HTML_PREVIEW_DEFAULT_HEIGHT = 360;
 
 /**
@@ -57,6 +57,7 @@ const DEFAULT_LIGHT_TOKENS = `
   --muted-foreground: oklch(0.5 0 0);
   --accent: oklch(0.96 0 0);
   --accent-foreground: oklch(0.145 0 0);
+  --accent-surface: oklch(0.96 0 0);
   --destructive: oklch(0.53 0.195 24);
   --destructive-foreground: oklch(1 0 0);
   --destructive-surface: oklch(0.968 0.014 24);
@@ -110,6 +111,7 @@ const DEFAULT_DARK_TOKENS = `
   --muted-foreground: oklch(0.68 0 0);
   --accent: oklch(0.268 0 0);
   --accent-foreground: oklch(0.978 0 0);
+  --accent-surface: oklch(0.268 0 0);
   --destructive: oklch(0.79 0.112 24);
   --destructive-foreground: oklch(0.145 0 0);
   --destructive-surface: oklch(0.245 0.045 24);
@@ -193,6 +195,9 @@ function buildBridgeScriptTag(frameId: string): string {
   var rafId = 0;
   var readySent = false;
 
+  var pendingCopies = Object.create(null);
+  var copySeq = 0;
+
   function post(payload) {
     try {
       if (window.parent && window.parent !== window) {
@@ -200,6 +205,52 @@ function buildBridgeScriptTag(frameId: string): string {
       }
     } catch (_err) {}
   }
+
+  function proxyClipboardWrite(text) {
+    return new Promise(function (resolve, reject) {
+      if (!window.parent || window.parent === window) {
+        reject(new Error("Clipboard unavailable"));
+        return;
+      }
+      var reqId = "c_" + (++copySeq);
+      var timer = window.setTimeout(function () {
+        delete pendingCopies[reqId];
+        reject(new Error("Clipboard request timed out"));
+      }, 2500);
+      pendingCopies[reqId] = { resolve: resolve, reject: reject, timer: timer };
+      post({ type: "alphacode:preview:copy", frameId: FRAME_ID, requestId: reqId, text: String(text == null ? "" : text).slice(0, 262144) });
+    });
+  }
+
+  try {
+    var nativeClipboard = navigator.clipboard;
+    var nativeWrite = nativeClipboard && typeof nativeClipboard.writeText === "function"
+      ? nativeClipboard.writeText.bind(nativeClipboard)
+      : null;
+    var wrappedWriteText = function (text) {
+      if (nativeWrite) {
+        return Promise.resolve().then(function () { return nativeWrite(text); }).catch(function () {
+          return proxyClipboardWrite(text);
+        });
+      }
+      return proxyClipboardWrite(text);
+    };
+    if (nativeClipboard) {
+      try {
+        Object.defineProperty(nativeClipboard, "writeText", { value: wrappedWriteText, configurable: true });
+      } catch (_e1) {
+        Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: wrappedWriteText },
+          configurable: true,
+        });
+      }
+    } else {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: wrappedWriteText },
+        configurable: true,
+      });
+    }
+  } catch (_clipErr) {}
 
   function measureHeight() {
     var root = document.documentElement;
@@ -268,6 +319,14 @@ function buildBridgeScriptTag(frameId: string): string {
       applyTheme(data.mode, data.tokens);
     } else if (data.type === "alphacode:preview:measure") {
       scheduleMeasure();
+    } else if (data.type === "alphacode:preview:copy-result" && typeof data.requestId === "string") {
+      var entry = pendingCopies[data.requestId];
+      if (entry) {
+        delete pendingCopies[data.requestId];
+        window.clearTimeout(entry.timer);
+        if (data.ok) entry.resolve();
+        else entry.reject(new Error("Clipboard copy failed"));
+      }
     }
   });
 

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Cloud, Cpu, FileText, History, Monitor, Moon, Plug, Search, ShieldCheck, SlidersHorizontal, Sun, Webhook, X, type LucideIcon } from "lucide-react";
+import { Cloud, Cpu, FileText, History, Plug, Search, ShieldCheck, SlidersHorizontal, Webhook, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isThemeMode, useTheme, type ThemeMode } from "@/components/theme-provider";
 import { useLanguage } from "@/i18n/provider";
 import { isLanguagePreference } from "@/i18n/locale";
@@ -29,59 +30,64 @@ const selectClass = "h-8 w-full shrink-0 rounded-lg border-border/85 bg-backgrou
 // Mirrors the frosted glass sidebar + crisp white canvas workbench palettes.
 const previewPalette = {
   light: {
-    sidebar: "linear-gradient(160deg, #f8f5f0 0%, #f3efe9 55%, #f6f4f0 100%)",
+    sidebar: "linear-gradient(160deg, #f6f3ee 0%, #f1ede6 100%)",
     canvas: "#ffffff",
-    border: "#ececec",
+    border: "#e8e8e8",
     primary: "#171717",
-    bubble: "#f6f6f6",
-    lineStrong: "#a3a3a3",
-    lineMuted: "#e5e5e5",
-    navActive: "rgba(0, 0, 0, 0.065)",
+    bubble: "#efefef",
+    lineStrong: "#8f8f8f",
+    lineMuted: "#dddddd",
+    navActive: "rgba(0, 0, 0, 0.09)",
+    navMuted: "rgba(0, 0, 0, 0.045)",
   },
   dark: {
-    sidebar: "linear-gradient(160deg, #1d1c1b 0%, #141414 100%)",
-    canvas: "#171717",
-    border: "#262626",
-    primary: "#e5e5e5",
-    bubble: "#222222",
-    lineStrong: "#525252",
-    lineMuted: "#262626",
-    navActive: "rgba(255, 255, 255, 0.11)",
+    sidebar: "linear-gradient(160deg, #1f1e1d 0%, #161616 100%)",
+    canvas: "#121212",
+    border: "#2a2a2a",
+    primary: "#ececec",
+    bubble: "#262626",
+    lineStrong: "#686868",
+    lineMuted: "#2f2f2f",
+    navActive: "rgba(255, 255, 255, 0.16)",
+    navMuted: "rgba(255, 255, 255, 0.07)",
   },
 } as const;
 
 function WorkbenchPreview({ variant }: { variant: "light" | "dark" }) {
   const palette = previewPalette[variant];
-  return <div aria-hidden="true" className="flex h-full w-full flex-col" style={{ background: palette.sidebar }}>
-    <div className="flex h-2.5 shrink-0 items-center gap-1 px-2">
-      <span className="size-1 rounded-full" style={{ backgroundColor: palette.primary }} />
-      <span className="h-0.5 w-6 rounded-full" style={{ backgroundColor: palette.lineStrong }} />
+  return <div aria-hidden="true" className="flex h-full w-full" style={{ background: palette.sidebar }}>
+    <div className="flex w-[28%] shrink-0 flex-col gap-[3px] px-[4px] pt-[6px]">
+      <span className="h-[3px] w-full rounded-[1.5px]" style={{ backgroundColor: palette.navActive }} />
+      <span className="h-[2.5px] w-4/5 rounded-[1.5px]" style={{ backgroundColor: palette.navMuted }} />
+      <span className="h-[2.5px] w-3/5 rounded-[1.5px]" style={{ backgroundColor: palette.navMuted }} />
     </div>
-    <div className="flex min-h-0 flex-1">
-      <div className="flex w-[32%] shrink-0 flex-col gap-1 px-2 pb-1.5">
-        <div className="h-2 rounded-[3px]" style={{ backgroundColor: palette.navActive }} />
-        <div className="h-1.5 w-4/5 rounded-[3px]" style={{ backgroundColor: palette.lineMuted }} />
-        <div className="h-1.5 w-3/5 rounded-[3px]" style={{ backgroundColor: palette.lineMuted }} />
+    <div
+      className="flex min-w-0 flex-1 flex-col justify-between border-s px-[5px] py-[5px]"
+      style={{ backgroundColor: palette.canvas, borderColor: palette.border }}
+    >
+      <div className="space-y-[3px]">
+        <div className="ms-auto h-[3.5px] w-[54%] rounded-full" style={{ backgroundColor: palette.bubble }} />
+        <div className="space-y-[2.5px]">
+          <div className="h-[2.5px] w-[82%] rounded-full" style={{ backgroundColor: palette.lineStrong }} />
+          <div className="h-[2.5px] w-[58%] rounded-full" style={{ backgroundColor: palette.lineMuted }} />
+        </div>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col justify-between rounded-tl-[5px] border-s border-t p-1.5" style={{ backgroundColor: palette.canvas, borderColor: palette.border }}>
-        <div className="space-y-1.5">
-          <div className="ms-auto h-2 w-3/5 rounded-[3px]" style={{ backgroundColor: palette.bubble }} />
-          <div className="space-y-1">
-            <div className="h-1.5 w-4/5 rounded-full" style={{ backgroundColor: palette.lineStrong }} />
-            <div className="h-1.5 w-3/5 rounded-full" style={{ backgroundColor: palette.lineMuted }} />
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-1.5 rounded-[4px] border px-1.5 py-1" style={{ borderColor: palette.border }}>
-          <span className="h-1 w-1/2 rounded-full" style={{ backgroundColor: palette.lineMuted }} />
-          <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: palette.primary }} />
-        </div>
+      <div
+        className="flex items-center justify-between rounded-[3px] border px-[3px] py-[2px]"
+        style={{ borderColor: palette.border }}
+      >
+        <span className="h-[2px] w-1/2 rounded-full" style={{ backgroundColor: palette.lineMuted }} />
+        <span className="size-[4.5px] shrink-0 rounded-full" style={{ backgroundColor: palette.primary }} />
       </div>
     </div>
   </div>;
 }
 
 function AppearancePreview({ mode }: { mode: ThemeMode }) {
-  return <div aria-hidden="true" className="relative h-[74px] w-full overflow-hidden rounded-[6px] border border-border/80">
+  return <div
+    aria-hidden="true"
+    className="relative h-full w-full overflow-hidden rounded-[7px] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.1]"
+  >
     {mode === "system" ? <div className="relative h-full w-full">
       <div className="absolute inset-0" style={{ clipPath: "inset(0 50% 0 0)" }}>
         <WorkbenchPreview variant="light" />
@@ -89,15 +95,15 @@ function AppearancePreview({ mode }: { mode: ThemeMode }) {
       <div className="absolute inset-0" style={{ clipPath: "inset(0 0 0 50%)" }}>
         <WorkbenchPreview variant="dark" />
       </div>
-      <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border" />
+      <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-black/15 dark:bg-white/20" />
     </div> : <WorkbenchPreview variant={mode} />}
   </div>;
 }
 
 const themeChoices = [
-  { value: "light" as const, Icon: Sun, labelKey: "settings:light" as const },
-  { value: "dark" as const, Icon: Moon, labelKey: "settings:dark" as const },
-  { value: "system" as const, Icon: Monitor, labelKey: "settings:system" as const },
+  { value: "system" as const, labelKey: "settings:system" as const },
+  { value: "light" as const, labelKey: "settings:light" as const },
+  { value: "dark" as const, labelKey: "settings:dark" as const },
 ];
 
 // All categories render in one continuous pane; the sidebar navigates by anchor and tracks scroll position.
@@ -239,8 +245,16 @@ export function SettingsPage() {
       ] : field === "providers" ? [
         t("settings:providers.sectionTitle", { lng }),
         t("settings:providers.defaultModelLabel", { lng }),
+        t("settings:providers.defaultReasoningEffortLabel", { lng }),
+        t("settings:providers.defaultReasoningEffortDescription", { lng }),
+        t("settings:providers.defaultPermissionModeLabel", { lng }),
+        t("settings:providers.defaultPermissionModeDescription", { lng }),
+        t("settings:permissions.ask.name", { lng }),
+        t("settings:permissions.auto.name", { lng }),
+        t("settings:permissions.full.name", { lng }),
         t("settings:providers.addProvider", { lng }),
         t("settings:providers.syncHint", { lng }),
+        "reasoning", "effort", "thinking", "permissionMode", "approval", "full",
       ] : field === "governance" ? [
         t("settings:governance.sectionTitle", { lng }),
         t("settings:governance.bucketDeny", { lng }),
@@ -543,7 +557,7 @@ export function SettingsPage() {
                       {t("settings:preferences")}
                     </h2>
                     <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/85 bg-card">
-                      {showTheme && <div className="px-4 py-4 sm:px-5">
+                      {showTheme && <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5 sm:py-4">
                         <div className="min-w-0 space-y-0.5">
                           <span id="settings-theme-label" className="block text-[0.875rem] leading-5 font-medium text-foreground">
                             {t("settings:colorTheme")}
@@ -554,39 +568,28 @@ export function SettingsPage() {
                           value={theme}
                           onValueChange={value => { if (isThemeMode(value)) setTheme(value); }}
                           aria-labelledby="settings-theme-label"
-                          className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+                          className="flex shrink-0 items-center gap-2"
                         >
-                          {themeChoices.map(({ value, Icon, labelKey }) => {
+                          {themeChoices.map(({ value, labelKey }) => {
                             const selected = theme === value;
                             const label = t(labelKey);
-                            return <label
-                              key={value}
-                              htmlFor={`settings-theme-${value}`}
-                              className={cn(
-                                "group relative flex cursor-pointer flex-col rounded-xl border p-2 transition-[background-color,border-color,box-shadow] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none",
-                                selected
-                                  ? "border-foreground bg-background ring-1 ring-foreground/10 shadow-xs dark:bg-card"
-                                  : "border-border/85 bg-background hover:border-input hover:bg-surface-sunken dark:bg-card dark:hover:bg-muted/40",
-                              )}
-                            >
-                              <RadioGroupItem id={`settings-theme-${value}`} value={value} aria-label={label} className="sr-only" />
-                              <AppearancePreview mode={value} />
-                              <span className="mt-2 flex items-center justify-between gap-2 px-1 pb-0.5">
-                                <span className={cn("flex min-w-0 items-center gap-1.5 text-xs leading-[1.35]", selected ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground")}>
-                                  <Icon aria-hidden="true" className="size-3.5!" />
-                                  <span className="truncate">{label}</span>
-                                </span>
-                                <span
-                                  aria-hidden="true"
+                            return <Tooltip key={value}>
+                              <TooltipTrigger asChild>
+                                <label
+                                  htmlFor={`settings-theme-${value}`}
                                   className={cn(
-                                    "flex size-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-out",
-                                    selected ? "bg-primary text-primary-foreground" : "border border-input bg-background",
+                                    "relative block h-[46px] w-[68px] shrink-0 cursor-pointer rounded-[10px] border p-[2px] transition-[border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.97] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none motion-reduce:active:scale-100",
+                                    selected
+                                      ? "border-foreground bg-background ring-1 ring-foreground dark:bg-card"
+                                      : "border-border/85 bg-background hover:border-foreground/45 dark:bg-card dark:hover:border-foreground/40",
                                   )}
                                 >
-                                  {selected && <Check className="size-2.5!" strokeWidth={2.5} />}
-                                </span>
-                              </span>
-                            </label>;
+                                  <RadioGroupItem id={`settings-theme-${value}`} value={value} aria-label={label} className="sr-only" />
+                                  <AppearancePreview mode={value} />
+                                </label>
+                              </TooltipTrigger>
+                              <TooltipContent side="bottom" sideOffset={6}>{label}</TooltipContent>
+                            </Tooltip>;
                           })}
                         </RadioGroup>
                       </div>}

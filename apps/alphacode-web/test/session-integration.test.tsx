@@ -38,12 +38,12 @@ describe("server session integration", () => {
       { id: "whitespace-assistant", role: "assistant", text: "  \n  " },
       { id: "tool", role: "tool", text: "run_command", tool: {
         name: "run_command", description: "执行构建", status: "failed", command: "bun run build", cwd: "C:\\work\\alpha",
-        output: "<script>unsafe()</script>\nBuild failed", error: "编译失败", exitCode: 1, truncated: true, omittedLines: 8,
+        output: "<script>unsafe()</script>\nBuild failed", outputLines: ["line 1", "line 2", "line 3", "line 4", "<script>unsafe()</script>", "Build failed"], error: "编译失败", exitCode: 1, truncated: true, omittedLines: 8,
       } },
     ];
     renderApp();
-    expect(screen.queryByRole("heading", { name: "从这里，开始构建。" })).toBeNull();
-    const activity = await screen.findByRole("button", { name: /执行 1 条命令/ }, { timeout: 5000 });
+    expect(screen.queryByRole("heading", { name: /^从 .* 开始构建$/ })).toBeNull();
+    const activity = await screen.findByRole("button", { name: "执行过程" }, { timeout: 5000 });
     const messages = within(screen.getByRole("list", { name: "会话消息" })).getAllByRole("article");
     expect(messages.map((message) => message.getAttribute("aria-label"))).toEqual(["你的消息", "工具活动"]);
     expect(screen.getByRole("button", { name: "项目说明与约定" }).getAttribute("aria-current")).toBe("page");
@@ -161,7 +161,7 @@ describe("server session integration", () => {
     renderApp();
     expect(await screen.findByText("这个会话不存在或已被删除。")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "会话消息" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "从这里，开始构建。" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^从 .* 开始构建$/ })).toBeNull();
     api.views.set("deleted-session", { ...api.view("project-notes"), session: { ...api.info("project-notes"), id: "deleted-session" } });
     fireEvent.click(screen.getByRole("button", { name: "重试加载历史" }));
     expect(await screen.findByRole("heading", { name: "开发约定" })).toBeTruthy();
@@ -202,7 +202,7 @@ describe("server session integration", () => {
     api.infos.push({ id: "new", projectId: "docs", workspaceRoot: "docs", title: "CLI 新建会话", updatedAt: "2026-11-09T04:00:00.000Z", status: "ready" });
     await act(async () => api.publish("project-notes"));
     expect(await screen.findByRole("button", { name: "CLI 新建会话" })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "从这里，开始构建。" })).getByText("alphacode-web")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "从 alphacode-web 开始构建" })).getByText("alphacode-web")).toBeTruthy();
     expect(screen.getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBe("page");
     expect((screen.getByRole("textbox", { name: "消息草稿" })).textContent).toBe("继续当前项目");
   });
@@ -213,7 +213,7 @@ describe("server session integration", () => {
     await screen.findByRole("heading", { name: "开发约定" });
     fireEvent.click(screen.getByRole("button", { name: "在 docs 中新建会话" }));
     expect(new URL(window.location.href).searchParams.has("session")).toBe(false);
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^从 .* 开始构建$/ })).toBeTruthy();
     act(() => window.history.back());
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("项目说明与约定"));
     expect(await screen.findByRole("heading", { name: "开发约定" })).toBeTruthy();
@@ -249,7 +249,7 @@ describe("server session integration", () => {
       window.history.replaceState({ localSessionId: "local-from-before-reload" }, "", "/");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(screen.getByRole("heading", { name: "从这里，开始构建。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^从 .* 开始构建$/ })).toBeTruthy();
     expect(api.fetch.mock.calls.some(([path]) => path.includes("local-from-before-reload"))).toBe(false);
   });
 });

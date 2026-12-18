@@ -13,7 +13,8 @@ import { resolveDraftAttachmentRefs } from "@/lib/attachment-refs";
 export type LocalSession = Session & { folderId?: string };
 export const emptyDraft: SessionDraft = { text: "", attachments: [] };
 export function createLocalSession(id: string, folderId?: string): LocalSession {
-  return { id, folderId, title: "", description: "", messages: [], local: true };
+  const now = new Date().toISOString();
+  return { id, folderId, title: "", description: "", messages: [], local: true, createdAt: now, updatedAt: now };
 }
 
 class DraftStore {

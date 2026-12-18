@@ -2,7 +2,17 @@
   "note": {
     "steered": "Redirected by new instructions",
     "incomplete": "Response incomplete",
-    "preview": "Incomplete preview"
+    "preview": "Incomplete preview",
+    "truncatedLength": "Reached output limit ({{limit}} tokens); response was truncated.",
+    "truncatedLengthNoLimit": "Reached output limit; response was truncated.",
+    "truncatedTool": "Reached output limit ({{limit}} tokens) while generating tool call {{tool}}; incomplete call was discarded.",
+    "truncatedToolNoTool": "Reached output limit ({{limit}} tokens) while generating a tool call; incomplete call was discarded.",
+    "truncatedToolNoLimit": "Reached output limit while generating tool call {{tool}}; incomplete call was discarded.",
+    "truncatedToolGeneric": "Reached output limit while generating a tool call; incomplete call was discarded.",
+    "truncatedContext": "Exceeded model context window; response was truncated.",
+    "incompleteReason": "Response incomplete ({{reason}}).",
+    "refusedDetail": "Request refused by the model: {{detail}}",
+    "unknownReason": "Unexpected model outcome ({{reason}})."
   },
   "outcome": {
     "completed": "Completed",
@@ -103,7 +113,9 @@
     "reviewing": "Reviewing results…",
     "working": "Working…",
     "reconnecting": "Reconnecting to local server…",
-    "compacting": "Compacting context"
+    "compacting": "Compacting context",
+    "retryingToolTruncated": "Tool call hit output limit, retrying concisely (attempt {{attempt}}/{{max}})…",
+    "retryingOutputTruncated": "Output limit reached, continuing automatically (attempt {{attempt}}/{{max}})…"
   },
   "statusBar": {
     "contextLeft": "{{percent}}% left"
@@ -331,7 +343,7 @@
   },
   "rewind": {
     "panelTitle": "/rewind · Session Turns",
-    "panelHint": "↑↓ Select · Enter Rewind & edit · F Fork before turn · Esc Back",
+    "panelHint": "↑↓ Select · Enter Rewind & edit · F Fork from turn · Esc Back",
     "panelHintWithFiles": "↑↓ Select · Enter Chat · B Chat+Files · C Files · F Fork · Esc Back",
     "filesBadge_one": "[{{count}} file]",
     "filesBadge_other": "[{{count}} files]",

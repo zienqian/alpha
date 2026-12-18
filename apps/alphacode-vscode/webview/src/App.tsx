@@ -600,7 +600,7 @@ export function App() {
           onCopyText={text => postToHost({ type: "ide:copyText", text })}
           onForkAtMessage={
             activeSessionId
-              ? (messageId, turnIndex) => handleForkSession(activeSessionId, { upToUserMessageId: messageId, turnCount: turnIndex })
+              ? (messageId, turnIndex) => handleForkSession(activeSessionId, { upToUserMessageId: messageId, turnCount: turnIndex + 1 })
               : undefined
           }
           onRewindAtMessage={activeSessionId ? handleRewindAtMessage : undefined}

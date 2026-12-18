@@ -1,4 +1,4 @@
-import { SessionApiError, type ReasoningEffort } from "@/features/sessions/api";
+import { SessionApiError, type PermissionMode, type ReasoningEffort } from "@/features/sessions/api";
 
 export type ProviderAdapterKind = "openai-completions" | "openai-responses" | "anthropic-messages";
 export type ProviderAuthKind = "env" | "stored" | "none";
@@ -26,11 +26,20 @@ export interface CustomProviderSummary {
 export interface ProviderCatalog {
   readonly defaultModelId?: string;
   readonly defaultProviderId?: string;
+  readonly defaultReasoningEffort?: ReasoningEffort;
+  readonly defaultPermissionMode?: PermissionMode;
   readonly presetModels: readonly ProviderModelSummary[];
   readonly providers: readonly CustomProviderSummary[];
   readonly hasConfiguredProvider?: boolean;
   readonly onboardingDismissed?: boolean;
   readonly needsOnboarding?: boolean;
+}
+
+export interface UpdateGlobalDefaultsInput {
+  readonly modelId?: string;
+  readonly providerId?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly permissionMode?: PermissionMode;
 }
 
 export interface SaveCustomProviderInput {
@@ -125,6 +134,15 @@ export function setDefaultModel(modelId: string, providerId?: string): Promise<P
     AbortSignal.timeout(15_000),
     { modelId, ...(providerId ? { providerId } : {}) },
     "POST",
+  );
+}
+
+export function updateGlobalDefaults(input: UpdateGlobalDefaultsInput): Promise<ProviderCatalog> {
+  return requestJson<ProviderCatalog>(
+    "/api/settings/defaults",
+    AbortSignal.timeout(15_000),
+    input,
+    "PATCH",
   );
 }
 

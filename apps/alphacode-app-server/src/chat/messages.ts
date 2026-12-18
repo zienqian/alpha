@@ -94,8 +94,9 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
         .map(message => message.id === event.id ? { ...message, streaming: false, note: "Incomplete preview", noteCode: "INCOMPLETE_PREVIEW" } : message) };
       return { ...state, messages: change(event.id, () => ({
         streaming: false,
-        noteCode: outcome === "completed" || outcome === "tool_calls" ? undefined : outcome,
-        note: outcome === "completed" || outcome === "tool_calls" ? undefined : statusLabels[outcome],
+        noteCode: outcome === "completed" || outcome === "tool_calls" ? undefined : (event.noteCode ?? outcome),
+        noteParams: outcome === "completed" || outcome === "tool_calls" ? undefined : event.noteParams,
+        note: outcome === "completed" || outcome === "tool_calls" ? undefined : (event.note ?? statusLabels[outcome]),
       })) };
     }
     case "tool.start": {
