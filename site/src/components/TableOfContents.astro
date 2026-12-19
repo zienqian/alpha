@@ -12,24 +12,21 @@ const tocHeadings = headings.filter((heading) => heading.depth >= 2 && heading.d
 {
   tocHeadings.length > 0 && (
     <aside class="hidden lg:block" aria-label="文章目录">
-      <div class="sticky top-24 border-l border-[var(--border)] pl-4">
-        <p class="text-xs font-semibold uppercase tracking-wider text-[var(--fg-subtle)]">
-          目录
-        </p>
-        <ul class="mt-3 space-y-2 text-sm">
+      <nav class="sticky top-24 max-h-[calc(100dvh-7.5rem)] overflow-y-auto pe-2">
+        <ul class="space-y-2.5 text-[0.8125rem]">
           {tocHeadings.map((heading) => (
-            <li class:list={[heading.depth === 3 && 'pl-3']}>
+            <li class:list={[heading.depth === 3 && 'ps-3.5']}>
               <a
                 href={`#${heading.slug}`}
                 data-toc-link={heading.slug}
-                class="block leading-snug text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+                class="block leading-[1.45] text-[var(--fg-subtle)] transition-colors hover:text-[var(--fg)]"
               >
                 {heading.text}
               </a>
             </li>
           ))}
         </ul>
-      </div>
+      </nav>
     </aside>
   )
 }
@@ -48,9 +45,9 @@ const tocHeadings = headings.filter((heading) => heading.depth >= 2 && heading.d
     const setActive = (id) => {
       for (const link of links) {
         const active = link.getAttribute('data-toc-link') === id;
-        link.classList.toggle('text-[var(--accent)]', active);
+        link.classList.toggle('text-[var(--fg)]', active);
         link.classList.toggle('font-medium', active);
-        link.classList.toggle('text-[var(--fg-muted)]', !active);
+        link.classList.toggle('text-[var(--fg-subtle)]', !active);
       }
     };
 
@@ -61,7 +58,7 @@ const tocHeadings = headings.filter((heading) => heading.depth >= 2 && heading.d
           setActive(visible[0].target.id);
         }
       },
-      { rootMargin: '-88px 0px -65% 0px', threshold: 0 }
+      { rootMargin: '-96px 0px -68% 0px', threshold: 0 }
     );
 
     headingElements.forEach((el) => observer.observe(el));

@@ -1,92 +1,94 @@
 ---
 import PostCard from '../components/PostCard.astro';
-import { SITE } from '../config';
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { getPublishedPosts, getTagCounts } from '../utils/posts';
-import { withBase } from '../utils/url';
+import { getCategories, getPublishedPosts } from '../utils/posts';
 
 const posts = await getPublishedPosts();
-const recentPosts = posts.slice(0, 8);
-const tags = getTagCounts(posts).slice(0, 12);
+const categories = getCategories(posts);
 ---
 
 <BaseLayout>
-  <section class="pb-10">
-    <div class="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1 text-xs text-[var(--fg-muted)]">
-      <span class="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"></span>
-      <span>{SITE.tagline}</span>
-    </div>
-
-    <h1 class="mt-4 text-3xl font-bold tracking-tight text-[var(--fg)] sm:text-4xl">
-      {SITE.title}
-    </h1>
-    <p class="mt-3 max-w-2xl text-base leading-relaxed text-[var(--fg-muted)]">
-      {SITE.description}
-    </p>
-
-    <div class="mt-6 flex flex-wrap items-center gap-3 text-sm">
-      <a
-        href={withBase('/posts')}
-        class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--fg)] px-4 py-2 font-medium text-[var(--bg)] transition-opacity hover:opacity-90"
-      >
-        浏览全部文章
-        <span aria-hidden="true">→</span>
-      </a>
-      <a
-        href={SITE.githubUrl}
-        target="_blank"
-        rel="noreferrer"
-        class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-4 py-2 font-medium text-[var(--fg)] transition-colors hover:bg-[var(--bg-subtle)]"
-      >
-        GitHub 仓库
-      </a>
-    </div>
-  </section>
-
-  <section class="border-t border-[var(--border)] pt-10">
-    <div class="flex items-baseline justify-between gap-4">
-      <h2 class="text-lg font-semibold tracking-tight text-[var(--fg)]">最新文章</h2>
-      <a href={withBase('/posts')} class="text-sm text-[var(--fg-muted)] transition-colors hover:text-[var(--accent)]">
-        全部 {posts.length} 篇 →
-      </a>
-    </div>
-
+  <section class="pt-10 sm:pt-12" aria-label="博客列表">
     {
-      recentPosts.length > 0 ? (
-        <div class="mt-5 space-y-4">
-          {recentPosts.map((post) => (
-            <PostCard post={post} />
-          ))}
-        </div>
+      posts.length > 0 ? (
+        <>
+          {categories.length > 1 && (
+            <div
+              role="group"
+              aria-label="按分类筛选"
+              class="mb-8 flex flex-wrap items-center gap-2"
+              data-category-tabs
+            >
+              <button
+                type="button"
+                data-category-btn="all"
+                aria-pressed="true"
+                class="cursor-pointer rounded-full bg-[var(--fg)] px-3.5 py-1.5 text-[0.8125rem] font-medium text-[var(--bg)] transition-colors"
+              >
+                全部
+              </button>
+              {categories.map(({ category }) => (
+                <button
+                  type="button"
+                  data-category-btn={category.toLowerCase()}
+                  aria-pressed="false"
+                  class="cursor-pointer rounded-full border border-[var(--border)] bg-transparent px-3.5 py-1.5 text-[0.8125rem] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+                >
+                  {category}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" data-post-grid>
+            {posts.map((post) => (
+              <PostCard post={post} />
+            ))}
+          </div>
+        </>
       ) : (
-        <p class="mt-6 rounded-xl border border-dashed border-[var(--border)] p-8 text-center text-sm text-[var(--fg-muted)]">
-          还没有发布文章，在 <code class="font-mono">site/src/content/blog/</code> 下新增 Markdown 文件即可开始写作。
-        </p>
+        <div class="flex min-h-[45vh] flex-col items-center justify-center text-center">
+          <p class="font-display text-[1.5rem] font-medium tracking-[-0.02em] text-[var(--fg)]">
+            暂无文章
+          </p>
+        </div>
       )
     }
   </section>
 
-  {
-    tags.length > 0 && (
-      <section class="mt-12 border-t border-[var(--border)] pt-8">
-        <div class="flex items-baseline justify-between gap-4">
-          <h2 class="text-sm font-semibold tracking-tight text-[var(--fg)]">常用标签</h2>
-          <a href={withBase('/tags')} class="text-xs text-[var(--fg-muted)] transition-colors hover:text-[var(--accent)]">
-            查看全部 →
-          </a>
-        </div>
-        <div class="mt-4 flex flex-wrap gap-2">
-          {tags.map(({ tag, count }) => (
-            <a
-              href={withBase(`/tags/${encodeURIComponent(tag)}`)}
-              class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1 text-xs text-[var(--fg-muted)] transition-colors hover:border-[var(--accent)]/50 hover:text-[var(--accent)]"
-            >
-              <span>#{tag}</span>
-              <span class="tabular-nums text-[var(--fg-subtle)]">{count}</span>
-            </a>
-          ))}
-        </div>
-      </section>
-    )
-  }
+  <script is:inline>
+    (() => {
+      const tabs = document.querySelector('[data-category-tabs]');
+      const grid = document.querySelector('[data-post-grid]');
+      if (!tabs || !grid) return;
+
+      const buttons = Array.from(tabs.querySelectorAll('[data-category-btn]'));
+      const cards = Array.from(grid.querySelectorAll('[data-post-card]'));
+
+      const setActive = (selected) => {
+        for (const btn of buttons) {
+          const active = btn.getAttribute('data-category-btn') === selected;
+          btn.setAttribute('aria-pressed', String(active));
+          btn.classList.toggle('bg-[var(--fg)]', active);
+          btn.classList.toggle('text-[var(--bg)]', active);
+          btn.classList.toggle('font-medium', active);
+          btn.classList.toggle('border', !active);
+          btn.classList.toggle('border-[var(--border)]', !active);
+          btn.classList.toggle('bg-transparent', !active);
+          btn.classList.toggle('text-[var(--fg-muted)]', !active);
+        }
+
+        for (const card of cards) {
+          const cat = card.getAttribute('data-category') || '';
+          card.classList.toggle('hidden', selected !== 'all' && cat !== selected);
+        }
+      };
+
+      for (const btn of buttons) {
+        btn.addEventListener('click', () => {
+          setActive(btn.getAttribute('data-category-btn') || 'all');
+        });
+      }
+    })();
+  </script>
 </BaseLayout>

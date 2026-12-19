@@ -5,20 +5,20 @@ import { withBase } from '../utils/url';
 const year = new Date().getFullYear();
 ---
 
-<footer class="border-t border-[var(--border)] bg-[var(--bg)]">
-  <div class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-[var(--fg-subtle)] sm:flex-row sm:px-6">
-    <p>
-      © {year} {SITE.author} · Built with <a href="https://astro.build" target="_blank" rel="noreferrer" class="underline decoration-[var(--border)] underline-offset-4 transition-colors hover:text-[var(--fg)]">Astro</a>
-    </p>
+<footer class="mt-24 border-t border-[var(--border)] bg-[var(--bg)]">
+  <div class="mx-auto flex max-w-[76rem] items-center justify-between gap-4 px-6 py-7 text-[0.8125rem] text-[var(--fg-subtle)] sm:px-8">
+    <p class="tabular-nums">© {year} {SITE.title}</p>
     <div class="flex items-center gap-4">
-      <a href={SITE.githubUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-[var(--fg)]">
-        GitHub
-      </a>
       <a href={withBase('/rss.xml')} class="transition-colors hover:text-[var(--fg)]">
         RSS
       </a>
-      <a href={withBase('/sitemap-index.xml')} class="transition-colors hover:text-[var(--fg)]">
-        Sitemap
+      <a
+        href={SITE.githubUrl}
+        target="_blank"
+        rel="noreferrer"
+        class="transition-colors hover:text-[var(--fg)]"
+      >
+        GitHub
       </a>
     </div>
   </div>

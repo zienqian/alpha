@@ -2,6 +2,7 @@
 import Footer from '../components/Footer.astro';
 import Header from '../components/Header.astro';
 import { SITE } from '../config';
+import 'katex/dist/katex.min.css';
 import '../styles/global.css';
 import { withBase } from '../utils/url';
 
@@ -11,7 +12,8 @@ interface Props {
   type?: 'website' | 'article';
   pubDate?: Date;
   updatedDate?: Date;
-  wide?: boolean;
+  showReadingProgress?: boolean;
+  fullBleed?: boolean;
 }
 
 const {
@@ -20,10 +22,11 @@ const {
   type = 'website',
   pubDate,
   updatedDate,
-  wide = false,
+  showReadingProgress = false,
+  fullBleed = false,
 } = Astro.props;
 
-const pageTitle = title ? `${title} · ${SITE.title}` : `${SITE.title} — ${SITE.tagline}`;
+const pageTitle = title ? `${title} — ${SITE.title}` : SITE.title;
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
 const rssUrl = withBase('/rss.xml');
 ---
@@ -41,6 +44,13 @@ const rssUrl = withBase('/rss.xml');
     <link rel="icon" type="image/png" href={withBase('/icons/alphacode-32.png')} sizes="32x32" />
     <link rel="apple-touch-icon" href={withBase('/icons/alphacode-180.png')} />
     <link rel="alternate" type="application/rss+xml" title={SITE.title} href={rssUrl} />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
 
     <meta property="og:type" content={type} />
     <meta property="og:title" content={pageTitle} />
@@ -60,10 +70,28 @@ const rssUrl = withBase('/rss.xml');
     </script>
   </head>
   <body>
+    <a href="#main-content" class="skip-link">跳至正文</a>
+
+    {
+      showReadingProgress && (
+        <div class="reading-progress" aria-hidden="true">
+          <div id="reading-progress-bar" class="reading-progress-bar"></div>
+        </div>
+      )
+    }
+
     <Header />
-    <main class:list={['mx-auto w-full flex-1 px-5 py-10 sm:px-6 sm:py-14', wide ? 'max-w-5xl' : 'max-w-3xl']}>
+
+    <main
+      id="main-content"
+      class:list={[
+        'w-full flex-1',
+        !fullBleed && 'mx-auto max-w-[72rem] px-6 sm:px-8',
+      ]}
+    >
       <slot />
     </main>
+
     <Footer />
   </body>
 </html>

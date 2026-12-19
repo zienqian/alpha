@@ -1,0 +1,466 @@
+---
+// OpenAI / Codex-style synchronized animated timeline comparing multi-agent concurrency strategies
+const rows = [
+  {
+    id: 'lock',
+    label: '悲观频道锁',
+    totalEnd: 92,
+    segments: [
+      { start: 0, end: 28, type: 'infer' },
+      { start: 29, end: 56, type: 'wait' },
+      { start: 57, end: 90, type: 'infer' },
+    ],
+    commits: [28, 90],
+    outcome: { at: 90, kind: 'clean' },
+    previewEvents: [
+      { at: 28, kind: 'msg-a' },
+      { at: 90, kind: 'msg-b-ok' },
+    ],
+  },
+  {
+    id: 'naive',
+    label: '无闸门并发广播',
+    totalEnd: 62,
+    segments: [
+      { start: 0, end: 28, type: 'infer' },
+      { start: 28, end: 60, type: 'infer' },
+    ],
+    commits: [28, 60],
+    outcome: { at: 60, kind: 'conflict' },
+    previewEvents: [
+      { at: 28, kind: 'msg-a' },
+      { at: 60, kind: 'msg-conflict' },
+    ],
+  },
+  {
+    id: 'strict',
+    label: '无限次重检（活锁风险）',
+    totalEnd: 88,
+    segments: [
+      { start: 0, end: 28, type: 'infer' },
+      { start: 28, end: 50, type: 'infer' },
+      { start: 50, end: 64, type: 'recheck' },
+      { start: 64, end: 76, type: 'recheck' },
+      { start: 76, end: 86, type: 'recheck' },
+    ],
+    commits: [28, 64, 86],
+    outcome: { at: 86, kind: 'clean' },
+    previewEvents: [
+      { at: 28, kind: 'msg-a' },
+      { at: 50, kind: 'draft-hold' },
+      { at: 86, kind: 'msg-b-ok' },
+    ],
+  },
+  {
+    id: 'raft',
+    label: '乐观新鲜度闸门（最多重检一次）',
+    totalEnd: 56,
+    segments: [
+      { start: 0, end: 28, type: 'infer' },
+      { start: 28, end: 44, type: 'infer' },
+      { start: 44, end: 54, type: 'recheck' },
+    ],
+    commits: [28],
+    outcome: { at: 54, kind: 'clean' },
+    previewEvents: [
+      { at: 28, kind: 'msg-a' },
+      { at: 44, kind: 'draft-hold' },
+      { at: 54, kind: 'silent-ok' },
+    ],
+  },
+];
+---
+
+<figure class="not-prose my-12 select-none" data-codex-timeline>
+  {/* Minimal top bar with playback controls */}
+  <div class="mb-3 flex items-center justify-between gap-3 text-[0.75rem] text-[var(--fg-subtle)]">
+    <span class="font-mono tabular-nums" data-timeline-clock>t = 0.0s</span>
+    <div class="flex items-center gap-1.5">
+      <button
+        type="button"
+        data-timeline-toggle
+        aria-label="暂停或继续动画"
+        class="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[0.75rem] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+      >
+        暂停
+      </button>
+      <button
+        type="button"
+        data-timeline-replay
+        aria-label="重放动画"
+        class="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[0.75rem] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+      >
+        ↻ 重放
+      </button>
+    </div>
+  </div>
+
+  {/* Rows — crisp horizontal hairline dividers, zero outer box */}
+  <div class="divide-y divide-[var(--border)] border-t border-b border-[var(--border)]">
+    {rows.map((row) => (
+      <div
+        class="grid grid-cols-1 items-center gap-4 py-5 sm:grid-cols-[minmax(0,1fr)_7.25rem] sm:gap-7"
+        data-timeline-row={row.id}
+      >
+        {/* Left: title + interactive timeline track */}
+        <div class="min-w-0">
+          <div class="mb-3 text-[0.9375rem] font-medium tracking-[-0.012em] text-[var(--fg)]">
+            {row.label}
+          </div>
+
+          <div
+            class="relative h-8 w-full cursor-pointer"
+            data-timeline-scrub
+            role="slider"
+            tabindex="0"
+            aria-label={`${row.label} 时间轴`}
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            {/* Base & active segments */}
+            {row.segments.map((seg) => {
+              const width = Math.max(1, seg.end - seg.start);
+              const baseStyle = `left: ${seg.start}%; width: ${width}%;`;
+              return (
+                <div
+                  class="pointer-events-none absolute top-1.5 h-[10px] overflow-hidden rounded-full"
+                  style={baseStyle}
+                  data-seg
+                  data-start={seg.start}
+                  data-end={seg.end}
+                  data-type={seg.type}
+                >
+                  {/* Unreached ghost track */}
+                  <div
+                    class:list={[
+                      'h-full w-full rounded-full opacity-30',
+                      seg.type === 'infer' && 'bg-[#93c5fd] dark:bg-[#3b82f6]',
+                      seg.type === 'wait' && 'border-[1.5px] border-[#8b5cf6] bg-[#ddd6fe] dark:border-[#a78bfa] dark:bg-[#5b21b6]/60',
+                      seg.type === 'recheck' && 'border-[1.5px] border-[#ec4899] bg-[#fbcfe8] dark:border-[#f472b6] dark:bg-[#9d174d]/60',
+                    ]}
+                  />
+                  {/* Reached active fill clipped dynamically via width */}
+                  <div
+                    data-seg-fill
+                    class:list={[
+                      'absolute inset-y-0 start-0 rounded-full',
+                      seg.type === 'infer' && 'bg-[#93c5fd] dark:bg-[#60a5fa]',
+                      seg.type === 'wait' && 'border-[1.5px] border-[#8b5cf6] bg-[#ddd6fe] dark:border-[#a78bfa] dark:bg-[#6d28d9]/80',
+                      seg.type === 'recheck' && 'border-[1.5px] border-[#ec4899] bg-[#fbcfe8] dark:border-[#f472b6] dark:bg-[#be185d]/80',
+                    ]}
+                    style="width: 0%;"
+                  />
+                </div>
+              );
+            })}
+
+            {/* Vertical blue commit ticks */}
+            {row.commits.map((pos) => (
+              <span
+                data-tick
+                data-at={pos}
+                class="pointer-events-none absolute top-[1px] h-[20px] w-[2px] -translate-x-1/2 rounded-full bg-[#3b82f6] opacity-25 transition-opacity duration-150 dark:bg-[#60a5fa]"
+                style={`left: ${pos}%;`}
+              />
+            ))}
+
+            {/* Outcome diamond below track */}
+            <span
+              data-outcome
+              data-at={row.outcome.at}
+              data-kind={row.outcome.kind}
+              class:list={[
+                'pointer-events-none absolute top-[23px] h-[7px] w-[7px] -translate-x-1/2 rotate-45 opacity-25 transition-all duration-200',
+                row.outcome.kind === 'clean' ? 'bg-[#ea580c]' : 'bg-[#e11d48]',
+              ]}
+              style={`left: ${row.outcome.at}%;`}
+            />
+          </div>
+        </div>
+
+        {/* Right: miniature channel window animating in sync */}
+        <div
+          class="mx-auto flex h-[66px] w-[112px] shrink-0 flex-col overflow-hidden rounded-[7px] border border-[#262626] bg-[var(--bg)] p-2 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-[#525252] sm:mx-0"
+          aria-hidden="true"
+        >
+          {/* Traffic-light dots */}
+          <div class="mb-2 flex items-center gap-[3.5px]">
+            <span class="h-[4px] w-[4px] rounded-full bg-[#ef4444]"></span>
+            <span class="h-[4px] w-[4px] rounded-full bg-[#f59e0b]"></span>
+            <span class="h-[4px] w-[4px] rounded-full bg-[#22c55e]"></span>
+          </div>
+
+          {/* Dynamic mini channel state */}
+          <div class="flex flex-1 flex-col justify-start gap-[5px]">
+            {/* Row 1: Agent A committed message */}
+            <div
+              data-mini-el="msg-a"
+              class="h-[5px] w-[62%] rounded-full bg-[#8f8f8f] opacity-0 transition-opacity duration-200 dark:bg-[#a3a3a3]"
+            ></div>
+
+            {/* Row 2: varies by strategy */}
+            {row.id === 'lock' && (
+              <div
+                data-mini-el="msg-b-ok"
+                class="h-[5px] w-[48%] rounded-full bg-[#c4c4c4] opacity-0 transition-opacity duration-200 dark:bg-[#6b6b6b]"
+              ></div>
+            )}
+
+            {row.id === 'naive' && (
+              <div
+                data-mini-el="msg-conflict"
+                class="flex items-center gap-1.5 opacity-0 transition-opacity duration-200"
+              >
+                <span class="h-[9px] w-[26px] rounded-full border border-[#e11d48]/70 bg-[#ffe4e6] dark:bg-[#881337]/60"></span>
+                <span class="h-[9px] w-[26px] rounded-full border border-[#e11d48]/70 bg-[#ffe4e6] dark:bg-[#881337]/60"></span>
+              </div>
+            )}
+
+            {row.id === 'strict' && (
+              <div class="flex items-center gap-1.5">
+                <span
+                  data-mini-el="draft-hold"
+                  class="h-[8px] w-[18px] rounded-full border border-[#ec4899]/70 bg-[#fce7f3] opacity-0 transition-opacity duration-200 dark:bg-[#831843]/60"
+                ></span>
+                <span
+                  data-mini-el="msg-b-ok"
+                  class="h-[5px] w-[42%] rounded-full bg-[#c4c4c4] opacity-0 transition-opacity duration-200 dark:bg-[#6b6b6b]"
+                ></span>
+              </div>
+            )}
+
+            {row.id === 'raft' && (
+              <div class="flex items-center gap-1.5">
+                <span
+                  data-mini-el="draft-hold"
+                  class="h-[9px] w-[20px] rounded-full bg-[#ea580c] opacity-0 transition-opacity duration-200"
+                ></span>
+                <span
+                  data-mini-el="silent-ok"
+                  class="h-[9px] w-[28px] rounded-full bg-[#ea580c] opacity-0 transition-opacity duration-200"
+                ></span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    ))}
+  </div>
+
+  {/* Clean OpenAI-style legend bar */}
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 text-[0.75rem] text-[var(--fg-muted)]">
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[9px] w-[20px] rounded-full bg-[#93c5fd] dark:bg-[#60a5fa]"></span>
+        <span>Agent 推理</span>
+      </span>
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[9px] w-[20px] rounded-full border-[1.5px] border-[#8b5cf6] bg-[#ddd6fe] dark:border-[#a78bfa] dark:bg-[#6d28d9]/80"></span>
+        <span>锁阻塞等待</span>
+      </span>
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[9px] w-[20px] rounded-full border-[1.5px] border-[#ec4899] bg-[#fbcfe8] dark:border-[#f472b6] dark:bg-[#be185d]/80"></span>
+        <span>过期草稿重检</span>
+      </span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[14px] w-[2px] rounded-full bg-[#3b82f6] dark:bg-[#60a5fa]"></span>
+        <span>消息落盘</span>
+      </span>
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[7px] w-[7px] rotate-45 bg-[#ea580c]"></span>
+        <span>无冲突收敛</span>
+      </span>
+      <span class="inline-flex items-center gap-2">
+        <span class="inline-block h-[7px] w-[7px] rotate-45 bg-[#e11d48]"></span>
+        <span>写偏斜冲突</span>
+      </span>
+    </div>
+  </div>
+
+  <figcaption class="mt-5 text-center text-[0.84375rem] italic text-[var(--fg-subtle)] text-pretty">
+    对比四类策略在同一 24 秒窗口内的执行轨迹：乐观新鲜度闸门保留并行推理速度，仅在冲突时付出一次有界重检即可收敛。
+  </figcaption>
+</figure>
+
+<script is:inline>
+  (() => {
+    const root = document.querySelector('[data-codex-timeline]');
+    if (!root) return;
+
+    const clockEl = root.querySelector('[data-timeline-clock]');
+    const toggleBtn = root.querySelector('[data-timeline-toggle]');
+    const replayBtn = root.querySelector('[data-timeline-replay]');
+    const scrubbers = Array.from(root.querySelectorAll('[data-timeline-scrub]'));
+    const segs = Array.from(root.querySelectorAll('[data-seg]'));
+    const ticks = Array.from(root.querySelectorAll('[data-tick]'));
+    const outcomes = Array.from(root.querySelectorAll('[data-outcome]'));
+
+    const rowPreviewMap = {
+      lock: [
+        { el: root.querySelector('[data-timeline-row="lock"] [data-mini-el="msg-a"]'), at: 28 },
+        { el: root.querySelector('[data-timeline-row="lock"] [data-mini-el="msg-b-ok"]'), at: 90 },
+      ],
+      naive: [
+        { el: root.querySelector('[data-timeline-row="naive"] [data-mini-el="msg-a"]'), at: 28 },
+        { el: root.querySelector('[data-timeline-row="naive"] [data-mini-el="msg-conflict"]'), at: 60 },
+      ],
+      strict: [
+        { el: root.querySelector('[data-timeline-row="strict"] [data-mini-el="msg-a"]'), at: 28 },
+        { el: root.querySelector('[data-timeline-row="strict"] [data-mini-el="draft-hold"]'), at: 50 },
+        { el: root.querySelector('[data-timeline-row="strict"] [data-mini-el="msg-b-ok"]'), at: 86 },
+      ],
+      raft: [
+        { el: root.querySelector('[data-timeline-row="raft"] [data-mini-el="msg-a"]'), at: 28 },
+        { el: root.querySelector('[data-timeline-row="raft"] [data-mini-el="draft-hold"]'), at: 44 },
+        { el: root.querySelector('[data-timeline-row="raft"] [data-mini-el="silent-ok"]'), at: 54 },
+      ],
+    };
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const DURATION_MS = 6800; // 6.8s sweep represents 24s wall-clock trace
+    const HOLD_END_MS = 1800;
+    let progress = reducedMotion ? 100 : 0;
+    let playing = !reducedMotion;
+    let holdRemaining = 0;
+    let lastTs = 0;
+    let rafId = 0;
+
+    const render = (p) => {
+      const clamped = Math.max(0, Math.min(100, p));
+      if (clockEl) {
+        const seconds = ((clamped / 100) * 24).toFixed(1);
+        clockEl.textContent = `t = ${seconds}s`;
+      }
+
+      for (const sc of scrubbers) {
+        sc.setAttribute('aria-valuenow', String(Math.round(clamped)));
+      }
+
+      for (const seg of segs) {
+        const start = Number(seg.getAttribute('data-start') || 0);
+        const end = Number(seg.getAttribute('data-end') || 100);
+        const fill = seg.querySelector('[data-seg-fill]');
+        if (!fill) continue;
+        const pct = clamped <= start ? 0 : clamped >= end ? 100 : ((clamped - start) / (end - start)) * 100;
+        fill.style.width = `${pct}%`;
+      }
+
+      for (const tick of ticks) {
+        const at = Number(tick.getAttribute('data-at') || 0);
+        const reached = clamped >= at;
+        tick.classList.toggle('opacity-100', reached);
+        tick.classList.toggle('opacity-25', !reached);
+      }
+
+      for (const outcome of outcomes) {
+        const at = Number(outcome.getAttribute('data-at') || 0);
+        const reached = clamped >= at;
+        outcome.classList.toggle('opacity-100', reached);
+        outcome.classList.toggle('scale-110', reached);
+        outcome.classList.toggle('opacity-25', !reached);
+      }
+
+      for (const items of Object.values(rowPreviewMap)) {
+        for (const item of items) {
+          if (!item.el) continue;
+          const visible = clamped >= item.at;
+          item.el.classList.toggle('opacity-100', visible);
+          item.el.classList.toggle('opacity-0', !visible);
+        }
+      }
+    };
+
+    const syncToggleText = () => {
+      if (toggleBtn) toggleBtn.textContent = playing ? '暂停' : '播放';
+    };
+
+    const step = (ts) => {
+      if (!playing) {
+        lastTs = 0;
+        return;
+      }
+      if (!lastTs) lastTs = ts;
+      const dt = Math.min(80, ts - lastTs);
+      lastTs = ts;
+
+      if (holdRemaining > 0) {
+        holdRemaining -= dt;
+        if (holdRemaining <= 0) {
+          progress = 0;
+          render(0);
+        }
+      } else {
+        progress += (dt / DURATION_MS) * 100;
+        if (progress >= 100) {
+          progress = 100;
+          holdRemaining = HOLD_END_MS;
+        }
+        render(progress);
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    const startLoop = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      lastTs = 0;
+      if (playing) rafId = requestAnimationFrame(step);
+    };
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        playing = !playing;
+        if (playing && progress >= 100) {
+          progress = 0;
+          holdRemaining = 0;
+        }
+        syncToggleText();
+        startLoop();
+      });
+    }
+
+    if (replayBtn) {
+      replayBtn.addEventListener('click', () => {
+        progress = 0;
+        holdRemaining = 0;
+        playing = true;
+        syncToggleText();
+        render(0);
+        startLoop();
+      });
+    }
+
+    // Click or keyboard scrub on any track
+    const scrubFromPointer = (el, clientX) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      playing = false;
+      holdRemaining = 0;
+      progress = ratio * 100;
+      syncToggleText();
+      render(progress);
+    };
+
+    for (const sc of scrubbers) {
+      sc.addEventListener('click', (e) => scrubFromPointer(sc, e.clientX));
+      sc.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          playing = false;
+          holdRemaining = 0;
+          progress = Math.max(0, Math.min(100, progress + (e.key === 'ArrowRight' ? 5 : -5)));
+          syncToggleText();
+          render(progress);
+        }
+      });
+    }
+
+    syncToggleText();
+    render(progress);
+    if (playing) startLoop();
+  })();
+</script>

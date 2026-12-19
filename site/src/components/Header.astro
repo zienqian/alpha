@@ -1,99 +1,65 @@
 ---
 import { SITE } from '../config';
-import { stripBase, withBase } from '../utils/url';
-
-const currentPath = stripBase(Astro.url.pathname);
-
-const navItems = [
-  { href: '/', label: '首页' },
-  { href: '/posts', label: '文章' },
-  { href: '/tags', label: '标签' },
-  { href: '/about', label: '关于' },
-];
-
-function isActive(href: string): boolean {
-  if (href === '/') return currentPath === '/' || currentPath === '';
-  return currentPath === href || currentPath.startsWith(`${href}/`);
-}
+import { withBase } from '../utils/url';
 ---
 
-<header class="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur-md">
-  <div class="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-5 sm:px-6">
+<header class="sticky top-0 z-30 border-b border-[var(--border)]/70 bg-[var(--bg)]/90 backdrop-blur-md">
+  <div class="mx-auto flex h-16 max-w-[76rem] items-center justify-between gap-4 px-6 sm:px-8">
     <a
       href={withBase('/')}
-      class="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight text-[var(--fg)] transition-opacity hover:opacity-80"
+      class="inline-flex items-center gap-2.5 text-[var(--fg)] transition-opacity hover:opacity-75"
     >
       <img
         src={withBase('/icons/alphacode-32.png')}
-        alt={SITE.title}
-        width="26"
-        height="26"
-        class="h-6.5 w-6.5 rounded-md"
+        alt=""
+        width="22"
+        height="22"
+        aria-hidden="true"
+        class="h-[22px] w-[22px] rounded-[5px]"
       />
-      <span>{SITE.title}</span>
+      <span class="text-[0.9375rem] font-semibold tracking-[-0.02em]">{SITE.title}</span>
     </a>
 
-    <div class="flex items-center gap-1 sm:gap-2">
-      <nav aria-label="主导航" class="flex items-center gap-0.5 sm:gap-1">
-        {
-          navItems.map((item) => {
-            const active = isActive(item.href);
-            return (
-              <a
-                href={withBase(item.href)}
-                aria-current={active ? 'page' : undefined}
-                class:list={[
-                  'rounded-lg px-2.5 py-1.5 text-sm transition-colors sm:px-3',
-                  active
-                    ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                    : 'text-[var(--fg-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg)]',
-                ]}
-              >
-                {item.label}
-              </a>
-            );
-          })
-        }
-      </nav>
-
-      <div class="mx-1 hidden h-4 w-px bg-[var(--border)] sm:block" aria-hidden="true"></div>
-
-      <a
-        href={withBase('/rss.xml')}
-        title="RSS 订阅"
-        aria-label="RSS 订阅"
-        class="hidden rounded-lg p-2 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg)] sm:inline-flex"
+    <button
+      id="theme-toggle"
+      type="button"
+      title="切换深浅主题"
+      aria-label="切换深浅主题"
+      class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg)]"
+    >
+      <svg
+        class="hidden h-[16px] w-[16px] dark:block"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
       >
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 11a9 9 0 0 1 9 9" />
-          <path d="M4 4a16 16 0 0 1 16 16" />
-          <circle cx="5" cy="19" r="1" />
-        </svg>
-      </a>
-
-      <button
-        id="theme-toggle"
-        type="button"
-        title="切换深浅主题"
-        aria-label="切换深浅主题"
-        class="inline-flex cursor-pointer items-center justify-center rounded-lg p-2 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg)]"
+        <circle cx="12" cy="12" r="4"></circle>
+        <path d="M12 2v2"></path>
+        <path d="M12 20v2"></path>
+        <path d="m4.93 4.93 1.41 1.41"></path>
+        <path d="m17.66 17.66 1.41 1.41"></path>
+        <path d="M2 12h2"></path>
+        <path d="M20 12h2"></path>
+        <path d="m6.34 17.66-1.41 1.41"></path>
+        <path d="m19.07 4.93-1.41 1.41"></path>
+      </svg>
+      <svg
+        class="block h-[16px] w-[16px] dark:hidden"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
       >
-        <svg class="hidden h-4 w-4 dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2" />
-          <path d="M12 20v2" />
-          <path d="m4.93 4.93 1.41 1.41" />
-          <path d="m17.66 17.66 1.41 1.41" />
-          <path d="M2 12h2" />
-          <path d="M20 12h2" />
-          <path d="m6.34 17.66-1.41 1.41" />
-          <path d="m19.07 4.93-1.41 1.41" />
-        </svg>
-        <svg class="block h-4 w-4 dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-        </svg>
-      </button>
-    </div>
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+      </svg>
+    </button>
   </div>
 </header>
 

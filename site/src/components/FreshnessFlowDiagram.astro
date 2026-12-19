@@ -1,0 +1,60 @@
+---
+// Minimal vector state-transition diagram for Freshness Gate two-phase commit
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <svg
+      viewBox="0 0 680 250"
+      class="mx-auto block h-auto w-full min-w-[540px]"
+      role="img"
+      aria-label="新鲜度闸门提交校验与水位推进状态流程图"
+    >
+      <defs>
+        <marker id="fg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" class="text-[var(--fg-subtle)]" />
+        </marker>
+        <marker id="fg-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3b82f6" />
+        </marker>
+        <marker id="fg-arrow-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ec4899" />
+        </marker>
+      </defs>
+
+      {/* Node 1: Read Snapshot */}
+      <rect x="16" y="88" width="132" height="62" rx="10" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="82" y="114" text-anchor="middle" font-size="12" font-weight="500" fill="var(--fg)">读取快照并推理</text>
+      <text x="82" y="134" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">记录已读水位 rᵢ = 44</text>
+
+      {/* Arrow 1 -> 2 */}
+      <line x1="148" y1="119" x2="188" y2="119" stroke="var(--fg-subtle)" stroke-width="1.2" marker-end="url(#fg-arrow)" />
+
+      {/* Node 2: Atomic Commit Check */}
+      <rect x="192" y="76" width="154" height="86" rx="12" fill="var(--bg)" stroke="#3b82f6" stroke-width="1.4" />
+      <text x="269" y="101" text-anchor="middle" font-size="10" fill="#3b82f6">原子提交校验</text>
+      <text x="269" y="122" text-anchor="middle" font-size="12" font-weight="500" fill="var(--fg)">新鲜度闸门</text>
+      <text x="269" y="142" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">最新序号 s &gt; rᵢ ？</text>
+
+      {/* Upper Branch: Fresh -> Commit */}
+      <path d="M 346 98 C 380 98, 380 52, 418 52" fill="none" stroke="#3b82f6" stroke-width="1.3" marker-end="url(#fg-arrow-blue)" />
+      <text x="380" y="44" text-anchor="middle" font-size="10.5" fill="#3b82f6">否（仍新鲜）</text>
+
+      <rect x="422" y="20" width="242" height="64" rx="10" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="543" y="46" text-anchor="middle" font-size="12" font-weight="500" fill="var(--fg)">原子落盘并按深度界派发</text>
+      <text x="543" y="66" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">写入日志 · 更新水位 · 深度 &lt; 6 才唤醒下游</text>
+
+      {/* Lower Branch: Stale -> Draft + Advance Cursor -> 1-Hop Recheck */}
+      <path d="M 346 140 C 380 140, 380 186, 418 186" fill="none" stroke="#ec4899" stroke-width="1.3" marker-end="url(#fg-arrow-rose)" />
+      <text x="382" y="204" text-anchor="middle" font-size="10.5" fill="#ec4899">是（已过期）</text>
+
+      <rect x="422" y="146" width="242" height="82" rx="10" fill="var(--bg)" stroke="#ec4899" stroke-width="1.2" />
+      <text x="543" y="170" text-anchor="middle" font-size="12" font-weight="500" fill="var(--fg)">暂存草稿并同步推进水位</text>
+      <text x="543" y="190" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">保留原稿 · rᵢ ← s · 退回期间新消息</text>
+      <text x="543" y="210" text-anchor="middle" font-size="10.5" fill="var(--fg-muted)">单次复核 → 保持沉默 / 放行或修订提交</text>
+    </svg>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 2 · 新鲜度闸门状态流：拒绝过期写入的同时立刻推进已读水位 rᵢ，从结构上阻断活跃频道下的重检活锁。
+  </figcaption>
+</figure>

@@ -17,8 +17,9 @@ export async function GET(context: APIContext) {
       title: post.data.title,
       description: post.data.description,
       pubDate: post.data.pubDate,
+      author: post.data.author ?? SITE.author,
       link: withBase(`/posts/${post.id}/`),
-      categories: post.data.tags,
+      categories: Array.from(new Set([post.data.category, ...post.data.tags])),
     })),
     customData: `<language>${SITE.lang}</language>`,
   });

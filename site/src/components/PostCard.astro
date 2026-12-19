@@ -1,6 +1,6 @@
 ---
 import type { BlogPost } from '../utils/posts';
-import { estimateReadingMinutes, formatDate } from '../utils/posts';
+import { estimateReadingMinutes, formatISODate } from '../utils/posts';
 import { withBase } from '../utils/url';
 
 interface Props {
@@ -10,53 +10,83 @@ interface Props {
 const { post } = Astro.props;
 const readingMinutes = estimateReadingMinutes(post.body);
 const postUrl = withBase(`/posts/${post.id}`);
+const coverSrc = post.data.cover
+  ? post.data.cover.startsWith('http')
+    ? post.data.cover
+    : withBase(post.data.cover)
+  : null;
 ---
 
-<article class="group rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-5 transition-colors hover:border-[var(--accent)]/45 sm:p-6">
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-subtle)]">
-    <time datetime={post.data.pubDate.toISOString()} class="tabular-nums">
-      {formatDate(post.data.pubDate)}
-    </time>
-    <span aria-hidden="true">·</span>
-    <span class="tabular-nums">约 {readingMinutes} 分钟阅读</span>
-    {
-      post.data.featured && (
-        <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)]">
-          精选
-        </span>
-      )
-    }
-    {
-      post.data.draft && (
-        <span class="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-600 dark:text-amber-400">
-          草稿
-        </span>
-      )
-    }
-  </div>
+<article
+  data-post-card
+  data-category={post.data.category.toLowerCase()}
+  class="h-full"
+>
+  <a
+    href={postUrl}
+    class="post-card group flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] transition-[border-color,box-shadow,transform] duration-200"
+  >
+    <div
+      class:list={[
+        'relative aspect-[16/10] w-full overflow-hidden border-b border-[var(--border)]',
+        coverSrc ? 'bg-white' : 'bg-[var(--bg-subtle)]',
+      ]}
+    >
+      {
+        coverSrc ? (
+          <img
+            src={coverSrc}
+            alt={post.data.coverAlt ?? ''}
+            loading="lazy"
+            class="h-full w-full object-contain p-2 transition-transform duration-300 motion-safe:group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div class="flex h-full w-full flex-col justify-between p-6">
+            <div class="flex items-center justify-between text-[0.6875rem] font-medium uppercase tracking-[0.06em] text-[var(--fg-subtle)]">
+              <span>{post.data.category}</span>
+              <span class="tabular-nums">{formatISODate(post.data.pubDate)}</span>
+            </div>
+            <p class="line-clamp-3 text-[1.0625rem] font-medium leading-[1.35] tracking-[-0.02em] text-[var(--fg)] text-balance">
+              {post.data.title}
+            </p>
+          </div>
+        )
+      }
+    </div>
 
-  <h2 class="mt-2.5 text-lg font-semibold tracking-tight text-[var(--fg)] sm:text-xl">
-    <a href={postUrl} class="transition-colors group-hover:text-[var(--accent)]">
-      {post.data.title}
-    </a>
-  </h2>
-
-  <p class="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--fg-muted)]">
-    {post.data.description}
-  </p>
-
-  {
-    post.data.tags.length > 0 && (
-      <div class="mt-4 flex flex-wrap gap-1.5">
-        {post.data.tags.map((tag) => (
-          <a
-            href={withBase(`/tags/${encodeURIComponent(tag)}`)}
-            class="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--fg-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-          >
-            #{tag}
-          </a>
-        ))}
+    <div class="flex flex-1 flex-col p-6">
+      <div class="flex items-center gap-2.5 text-[0.8125rem] text-[var(--fg-subtle)]">
+        <span class="font-medium text-[var(--fg)]">{post.data.category}</span>
+        <span aria-hidden="true">·</span>
+        <time datetime={post.data.pubDate.toISOString()} class="tabular-nums">
+          {formatISODate(post.data.pubDate)}
+        </time>
       </div>
-    )
-  }
+
+      <h2 class="mt-3 text-[1.25rem] font-medium leading-[1.32] tracking-[-0.02em] text-[var(--fg)] text-balance transition-opacity group-hover:opacity-75">
+        {post.data.title}
+        {
+          post.data.draft && (
+            <span class="ms-1.5 inline-block align-middle text-[0.75rem] font-normal text-[var(--fg-subtle)]">
+              [草稿]
+            </span>
+          )
+        }
+      </h2>
+
+      <p class="mt-2.5 line-clamp-3 text-[0.9375rem] leading-[1.65] text-[var(--fg-muted)] text-pretty">
+        {post.data.description}
+      </p>
+
+      <div class="mt-auto flex items-center justify-between gap-3 pt-6 text-[0.8125rem] text-[var(--fg-subtle)]">
+        <span class="tabular-nums">{readingMinutes} 分钟阅读</span>
+        <span
+          aria-hidden="true"
+          class="inline-block text-[var(--fg-muted)] transition-transform duration-200 motion-safe:group-hover:translate-x-1"
+        >
+          →
+        </span>
+      </div>
+    </div>
+  </a>
 </article>

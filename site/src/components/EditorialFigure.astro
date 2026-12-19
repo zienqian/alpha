@@ -1,0 +1,31 @@
+---
+import { withBase } from '../utils/url';
+
+interface Props {
+  src: string;
+  alt: string;
+  caption?: string;
+}
+
+const { src, alt, caption } = Astro.props;
+const resolvedSrc = src.startsWith('http') ? src : withBase(src);
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-hidden rounded-2xl bg-white dark:border dark:border-white/10 dark:p-2">
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      class="block aspect-video w-full rounded-xl object-contain"
+    />
+  </div>
+  {
+    caption && (
+      <figcaption class="mt-3 text-center text-[0.8125rem] leading-[1.55] text-[var(--fg-subtle)] text-pretty">
+        {caption}
+      </figcaption>
+    )
+  }
+</figure>

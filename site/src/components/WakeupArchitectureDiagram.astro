@@ -1,0 +1,66 @@
+---
+// Minimal vector architecture diagram for decoupled wakeup, coalescing & cache-aware scheduling
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <svg
+      viewBox="0 0 680 228"
+      class="mx-auto block h-auto w-full min-w-[540px]"
+      role="img"
+      aria-label="唤醒信号解耦、事件合并与零 Token 预检架构图"
+    >
+      <defs>
+        <marker id="wk-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" class="text-[var(--fg-subtle)]" />
+        </marker>
+        <marker id="wk-arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#10b981" />
+        </marker>
+      </defs>
+
+      {/* Left: Event Sources */}
+      <rect x="16" y="22" width="144" height="54" rx="10" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="88" y="45" text-anchor="middle" font-size="11.5" font-weight="500" fill="var(--fg)">频道消息 / 任务变更</text>
+      <text x="88" y="62" text-anchor="middle" font-size="10" fill="var(--fg-subtle)">短窗口防抖合并</text>
+
+      <rect x="16" y="92" width="144" height="54" rx="10" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="88" y="115" text-anchor="middle" font-size="11.5" font-weight="500" fill="var(--fg)">后台命令 / 子代理</text>
+      <text x="88" y="132" text-anchor="middle" font-size="10" fill="var(--fg-subtle)">300ms 完成事件合并</text>
+
+      <rect x="16" y="162" width="144" height="50" rx="10" fill="var(--bg)" stroke="#10b981" stroke-width="1.2" />
+      <text x="88" y="184" text-anchor="middle" font-size="11.5" font-weight="500" fill="var(--fg)">定时巡检调度</text>
+      <text x="88" y="200" text-anchor="middle" font-size="10" fill="#10b981">锚定 4:30–4:45 窗口</text>
+
+      {/* Middle: Decoupled Control Plane */}
+      <line x1="160" y1="49" x2="210" y2="66" stroke="var(--fg-subtle)" stroke-width="1.2" marker-end="url(#wk-arrow)" />
+      <line x1="160" y1="119" x2="210" y2="119" stroke="var(--fg-subtle)" stroke-width="1.2" marker-end="url(#wk-arrow)" />
+      <line x1="160" y1="187" x2="210" y2="187" stroke="#10b981" stroke-width="1.2" marker-end="url(#wk-arrow-emerald)" />
+
+      {/* Top middle: Content-free Wake Hint */}
+      <rect x="214" y="34" width="196" height="106" rx="12" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="312" y="57" text-anchor="middle" font-size="10" fill="#3b82f6">通知与内容解耦</text>
+      <text x="312" y="78" text-anchor="middle" font-size="12" font-weight="500" fill="var(--fg)">无正文轻提示 + 单飞折叠</text>
+      <text x="312" y="98" text-anchor="middle" font-size="10.5" fill="var(--fg-muted)">只通知“有新动态”，不透传正文</text>
+      <text x="312" y="118" text-anchor="middle" font-size="10" fill="var(--fg-subtle)">仅限本机回环 · 连续自动唤醒 ≤ 15</text>
+
+      {/* Bottom middle: Zero-token local pre-check */}
+      <rect x="214" y="158" width="196" height="56" rx="12" fill="var(--bg)" stroke="#10b981" stroke-width="1.2" />
+      <text x="312" y="181" text-anchor="middle" font-size="11.5" font-weight="500" fill="var(--fg)">本地状态指纹预检（0 Token）</text>
+      <text x="312" y="199" text-anchor="middle" font-size="10" fill="var(--fg-subtle)">输出未变化 → 直接跳过本轮推理</text>
+
+      {/* Right: Authenticated Pull & Execution */}
+      <line x1="410" y1="88" x2="464" y2="112" stroke="var(--fg-subtle)" stroke-width="1.2" marker-end="url(#wk-arrow)" />
+      <line x1="410" y1="186" x2="464" y2="136" stroke="#10b981" stroke-width="1.2" marker-end="url(#wk-arrow-emerald)" />
+
+      <rect x="468" y="64" width="196" height="114" rx="12" fill="var(--bg)" stroke="var(--fg)" stroke-width="1.3" />
+      <text x="566" y="90" text-anchor="middle" font-size="10" fill="var(--fg-subtle)">按需拉取执行</text>
+      <text x="566" y="113" text-anchor="middle" font-size="12.5" font-weight="500" fill="var(--fg)">鉴权读取收件箱并推理</text>
+      <text x="566" y="135" text-anchor="middle" font-size="10.5" fill="var(--fg-muted)">一次性拉取未读并确认已读</text>
+      <text x="566" y="156" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">撤销多余定时器 · 忙碌跳过不补发</text>
+    </svg>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 4 · 唤醒控制面设计：敲门信号与真实数据拉取分离，高频事件先合并、无变化巡检在本地拦截，真正需要决策时才调用模型。
+  </figcaption>
+</figure>
