@@ -52,7 +52,7 @@ test("native project registration refreshes shared configuration in existing ses
   } finally { abort.abort(); await work; await fixture.dispose(); }
 });
 
-test("renaming releases the session management lock in the final SSE snapshot without waiting for a heartbeat", async () => {
+test("renaming syncs via SSE without locking session queueability", async () => {
   const fixture = await sseFixture();
   const abort = new AbortController();
   let work: Promise<void> | undefined;
@@ -66,11 +66,10 @@ test("renaming releases the session management lock in the final SSE snapshot wi
     await waitFor(() => values.at(-1)?.session.title === "renamed");
     const current = await fixture.client.request<SessionView>(path);
     expect(current.state.canQueue).toBe(true);
-    await waitFor(() => values.at(-1)?.state.canQueue === current.state.canQueue);
-    const sequence = values.at(-1)?.sequence ?? 0;
+    expect(values.every(view => view.state.canQueue === true)).toBe(true);
     await expect(fixture.client.request(path, { title: "invalid\ntitle" }, undefined, "PATCH"))
       .rejects.toMatchObject({ status: 400, code: "INVALID_TITLE" });
-    await waitFor(() => (values.at(-1)?.sequence ?? 0) > sequence && values.at(-1)?.state.canQueue === true);
+    expect((await fixture.client.request<SessionView>(path)).state.canQueue).toBe(true);
   } finally { abort.abort(); await work; await fixture.dispose(); }
 });
 

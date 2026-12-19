@@ -11,6 +11,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     contextUsage: runtime.contextUsage,
     sessionUsage: runtime.sessionUsage,
     ...(runtime.plan ? { plan: runtime.plan } : {}),
+    ...(runtime.backgroundTasks?.length ? { backgroundTasks: runtime.backgroundTasks } : {}),
     sessionTitle: runtime.sessionTitle,
     messages: runtime.messages, busy: false, closing: false,
     canSend: !runtime.unsaved && !runtime.blocked, status: "Ready", phase: "idle",
@@ -42,7 +43,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     worktree: runtime.worktree,
     skills: runtime.skills,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async send(input, requestId, attachments) {
+    async send(input, requestId, attachments, sendOptions) {
       const text = input.trimStart().startsWith("/") ? input : input.trim();
       const visibleAttachments = publicAttachments(attachments ? orderAttachmentsByInlineRefs(attachments, text) : undefined);
       if ((!text.trim() && !visibleAttachments?.length) || state.busy || !state.canSend || state.closing) return;
@@ -55,7 +56,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         // Tool results belong to the conversation, including earlier turns.
         // Clearing them here also removes them from every CLI/Web snapshot.
         messages: [...state.messages.map(message => message.completion ? { ...message, completion: undefined } : message),
-          { id: randomUUID(), role: "user", text, ...(visibleAttachments?.length ? { attachments: visibleAttachments } : {}) }],
+          { id: randomUUID(), role: "user", text, ...(visibleAttachments?.length ? { attachments: visibleAttachments } : {}), ...(sendOptions?.trigger ? { trigger: sendOptions.trigger } : {}) }],
       });
       try {
         const result = await runtime.send(text, requestId, attachments);
@@ -87,6 +88,15 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         });
       }
     },
+    getBackgroundTaskOutput(taskId, options) {
+      return runtime.getBackgroundTaskOutput?.(taskId, options) ?? Promise.resolve(undefined);
+    },
+    stopBackgroundTask(taskId) {
+      return runtime.stopBackgroundTask?.(taskId) ?? Promise.resolve(false);
+    },
+    markBackgroundTaskNotified(taskId) {
+      return runtime.markBackgroundTaskNotified?.(taskId) ?? false;
+    },
     cancel() {
       if (!state.busy) return;
       update({ status: "Stopping…", phase: "stopping", modelActivity: undefined });
@@ -107,10 +117,8 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       approvals.answer(allow);
     },
     async setTitle(title) {
-      if (state.busy || state.closing || state.settingsSaving || !runtime.setTitle) throw Object.assign(new Error("SESSION_BUSY"), { code: "SESSION_BUSY" });
-      update({ settingsSaving: true, canSend: false });
-      try { await runtime.setTitle(title); }
-      finally { update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked }); }
+      if (state.closing || !runtime.setTitle) throw Object.assign(new Error("SESSION_BUSY"), { code: "SESSION_BUSY" });
+      await runtime.setTitle(title);
     },
     async setPermissionMode(mode) {
       if (state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval || !["ask", "auto", "full"].includes(mode)) return false;

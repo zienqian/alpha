@@ -25,9 +25,24 @@ import { buildSessionHistory, type HistoryItem } from "@/features/sessions/domai
 import { buildSessionOutline } from "@/features/sessions/domain/outline";
 import { SessionOutline } from "@/features/sessions/session-outline";
 import { TraceLauncher } from "@/features/traces/trace-launcher";
-import type { CheckpointPreview, ModelActivity, RewindMode, RewindSessionResult, SessionCheckpointsSummary } from "./api";
+import type {
+  ApprovalAnswerOptions,
+  CheckpointPreview,
+  ModelActivity,
+  RewindMode,
+  RewindSessionResult,
+  SessionBackgroundTaskView,
+  SessionCheckpointsSummary,
+  SessionLoopView,
+  SessionPlan,
+  SessionView,
+} from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { InlineHtmlPreview } from "@/components/inline-html-preview";
+import { SessionApproval } from "./session-approval";
+import { SessionPlanBar } from "./session-plan";
+import { SessionRetry } from "./session-retry";
+import { TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
 
 function TurnErrorBlock({
   title,
@@ -94,7 +109,31 @@ function getHistoryItemSpacing(
 }
 
 // https://ui.shadcn.com/docs/ai-elements/radix/chat
-export const SessionContent = memo(function SessionContent({ session, busy = false, phase, connected = true, modelActivity, runStartedAt, error, notice, canMutateHistory = false, onForkAtMessage, onLoadRewindPreview, onRewindAtMessage }: {
+export const SessionContent = memo(function SessionContent({
+  session,
+  busy = false,
+  phase,
+  connected = true,
+  modelActivity,
+  runStartedAt,
+  error,
+  notice,
+  plan,
+  approval,
+  approvalDisabled = false,
+  onAnswerApproval,
+  onAllowAuto,
+  retryDisabled = false,
+  onCancelRetry,
+  backgroundTasks,
+  loops,
+  awaitingWakeup = false,
+  wakeupDisabled = false,
+  canMutateHistory = false,
+  onForkAtMessage,
+  onLoadRewindPreview,
+  onRewindAtMessage,
+}: {
   session: Session;
   busy?: boolean;
   phase?: string;
@@ -103,6 +142,17 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   runStartedAt?: number;
   error?: string;
   notice?: Notice;
+  plan?: SessionPlan;
+  approval?: SessionView["state"]["approval"];
+  approvalDisabled?: boolean;
+  onAnswerApproval?: (allow: boolean, options?: ApprovalAnswerOptions) => void;
+  onAllowAuto?: () => void;
+  retryDisabled?: boolean;
+  onCancelRetry?: () => void;
+  backgroundTasks?: readonly SessionBackgroundTaskView[];
+  loops?: readonly SessionLoopView[];
+  awaitingWakeup?: boolean;
+  wakeupDisabled?: boolean;
   canMutateHistory?: boolean;
   onForkAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
   onLoadRewindPreview?: (messageId: string, turnIndex: number, signal: AbortSignal) => Promise<SessionCheckpointsSummary | undefined>;
@@ -118,6 +168,7 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
+  const [inspectBgTaskId, setInspectBgTaskId] = useState<string | null>(null);
   useEffect(() => {
     if (!busy) {
       setLocalRunStartedAt(undefined);
@@ -354,6 +405,14 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
                       />
                     ) : (() => {
                       const blockingNote = item.message.role === "assistant" && isBlockingNoteCode(item.message.noteCode);
+                      if (item.message.role === "user" && item.message.trigger) {
+                        return (
+                          <WakeupTriggerDivider
+                            trigger={item.message.trigger}
+                            onInspectTask={taskId => setInspectBgTaskId(taskId)}
+                          />
+                        );
+                      }
                       const hasVisibleBody = Boolean(
                         item.message.content.trim()
                         || item.message.attachments?.length
@@ -433,6 +492,44 @@ export const SessionContent = memo(function SessionContent({ session, busy = fal
               <div role="alert" className="mt-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger">
                 {mutateError}
               </div>
+            )}
+            {/* In-Turn Convergence: active Turn status modules live inside the turn flow rather than stacking above the composer. */}
+            {plan && plan.items.length > 0 && (
+              <MessageScrollerItem key="in-turn-plan" messageId={`${session.id}-plan`} role="listitem" className="mt-3">
+                <SessionPlanBar key={`plan-${session.id}`} plan={plan} busy={busy} />
+              </MessageScrollerItem>
+            )}
+            {approval && onAnswerApproval && (
+              <MessageScrollerItem key="in-turn-approval" messageId={`${session.id}-approval`} role="listitem" className="mt-3">
+                <SessionApproval
+                  approval={approval}
+                  disabled={approvalDisabled}
+                  onAnswer={onAnswerApproval}
+                  onAllowAuto={onAllowAuto}
+                />
+              </MessageScrollerItem>
+            )}
+            {busy && modelActivity?.retry && onCancelRetry && (
+              <MessageScrollerItem key="in-turn-retry" messageId={`${session.id}-retry`} role="listitem" className="mt-3">
+                <SessionRetry
+                  retry={modelActivity.retry}
+                  disabled={retryDisabled}
+                  onCancel={onCancelRetry}
+                />
+              </MessageScrollerItem>
+            )}
+            {((backgroundTasks && backgroundTasks.some(task => task.status === "running")) || (loops && loops.length > 0) || Boolean(inspectBgTaskId)) && (
+              <MessageScrollerItem key="in-turn-wakeup" messageId={`${session.id}-wakeup`} role="listitem" className="mt-2.5">
+                <TurnWakeupCard
+                  sessionId={session.id}
+                  backgroundTasks={backgroundTasks}
+                  loops={loops}
+                  awaitingWakeup={awaitingWakeup}
+                  disabled={wakeupDisabled}
+                  externalInspectTaskId={inspectBgTaskId}
+                  onClearExternalInspect={() => setInspectBgTaskId(null)}
+                />
+              </MessageScrollerItem>
             )}
           </MessageScrollerContent>
         </MessageScrollerViewport>

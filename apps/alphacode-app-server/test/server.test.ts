@@ -453,9 +453,11 @@ test("session management persists renames, syncs subscribers, deletes archives a
     await fixture.client().request(`${path}/requests`, { input: "first", requestId: "manage-first" });
     await waitFor(() => fixture.calls.length === 1);
     expect((await mutate("DELETE")).status).toBe(409);
-    expect((await mutate("PATCH", "Busy")).status).toBe(409);
+    expect((await mutate("PATCH", "Running title")).status).toBe(200);
+    await waitFor(() => live.values.some(view => view.state.sessionTitle === "Running title"));
     model.text("done"); model.end();
     await waitFor(async () => !(await fixture.client().request<SessionView>(path)).requestId);
+    expect((await fixture.client().request<SessionView>(path)).session.title).toBe("Running title");
     for (const invalid of ["", " ", "x".repeat(201), "line\nbreak", 42]) expect((await mutate("PATCH", invalid)).status).toBe(400);
     expect((await mutate("PATCH", "No access", "https://other.invalid")).status).toBe(403);
     expect((await mutate("PATCH", "  手动标题 📝  ")).status).toBe(200);

@@ -40,7 +40,7 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | GET | `/api/session-creations?limit=50&after=...` | pending 创建收据的游标分页，返回 `{creations,nextCursor}`，上限 100，不读取 Git |
 | GET | `/api/session-creations/:requestId` | 收据身份、原 worktree 计划与只读恢复诊断；不包含 hash/正文/凭据 |
 | POST | `/api/session-creations/:requestId/recover` | `{}`；重新核对并接回原 worktree 会话，返回 200 SessionView；复用创建互斥，不重建资源，已删除返回 410 |
-| PATCH | `/api/sessions/:id` | `{title}`，1–200 个字符的单行标题，返回 `{session: SessionInfo}`。手动标题中止并替代自动生成，保存后通过 SSE 同步；未打开的历史直接以 revision CAS 更新，无需启动 runtime |
+| PATCH | `/api/sessions/:id` | `{title}`，1–200 个字符的单行标题，返回 `{session: SessionInfo}`。标题属于元数据，会话运行或保存期间也可随时修改：手动标题中止并替代自动生成，立即通过 SSE 同步并在存储空闲时以 revision CAS 持久化；未打开的历史直接以 revision CAS 更新，无需启动 runtime |
 | DELETE | `/api/sessions/:id` | 关闭空闲 runtime，以 revision CAS tombstone 删除档案，关闭该会话的 SSE 并通知列表；重复删除返回 `{ok:true}`。运行、排队、保存或未恢复的 pending 状态返回 `SESSION_BUSY` |
 | GET | `/api/sessions/search?q=...` | `{results: SessionSearchResult[]}`；跨项目搜索标题、路径、消息正文和工具记录，忽略大小写、按字面匹配；关键词最多 500 字符，空值返回空结果。读取历史不启动 runtime；每个会话返回匹配消息总数及最多三条上下文片段 |
 | POST | `/api/sessions` | `{projectId?}`；指定项目时在该项目中新建内存草稿，省略时自动创建并复用全局 `defaultWorkspace`（默认 `~/.alphacode/workspace`）项目，返回 SessionView；首条有效消息才落盘。显式无效 ID 不回退 |

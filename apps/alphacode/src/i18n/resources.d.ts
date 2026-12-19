@@ -37,6 +37,7 @@ export default interface Resources {
       "argEffort": "[level]",
       "argExport": "[path] [--json]",
       "argFull": "[full]",
+      "argLoop": "[interval] [PROMPT] | list | stop",
       "argMcp": "[tools]",
       "argMemory": "[on|off|list|search|pending|dream]",
       "argModel": "[MODEL]",
@@ -60,6 +61,7 @@ export default interface Resources {
       "hooks": "Inspect configured lifecycle hooks, trust status, and session activity",
       "init": "Inspect this repository and create or update AGENTS.md",
       "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
+      "loop": "Schedule a recurring or self-paced check in this session",
       "mcp": "Inspect configured MCP servers, connection status, and discovered tools",
       "memory": "Inspect, toggle (on/off), or consolidate persistent memory",
       "model": "Switch models, manage custom providers, or change reasoning effort (/models)",
@@ -388,6 +390,16 @@ export default interface Resources {
     "toolsView": {
       "compact": "Switched tool output to compact view (Ctrl+O to expand).",
       "expanded": "Switched tool output to expanded view (Ctrl+O to compact)."
+    },
+    "wakeup": {
+      "autoResumeHint": "auto-resumes · /loop stop",
+      "nextWakeup": "wakeup in {{time}}",
+      "pausedLoops_one": "{{count}} paused loop",
+      "pausedLoops_other": "{{count}} paused loops",
+      "runningDaemons_one": "{{count}} daemon",
+      "runningDaemons_other": "{{count}} daemons",
+      "runningTasks_one": "{{count}} bg task",
+      "runningTasks_other": "{{count}} bg tasks"
     },
     "welcome": {
       "description": "Explore a project, fix a bug, or build something new.",

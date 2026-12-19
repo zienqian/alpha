@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import type {
+  BackgroundCommandEvent,
   BackgroundCommandManager,
   BackgroundCommandNotification,
   BackgroundCommandOptions,
@@ -32,6 +33,9 @@ export interface AdoptBackgroundProcessParams {
   readonly child: ChildProcess;
   readonly command: string;
   readonly cwd: string;
+  readonly label?: string;
+  readonly isDaemon?: boolean;
+  readonly notificationTimeoutSeconds?: number;
   readonly startedAt: number;
   readonly initialStdout: string;
   readonly initialStderr: string;
@@ -47,6 +51,9 @@ interface ManagedTask {
   readonly taskId: string;
   readonly command: string;
   readonly cwd: string;
+  readonly label?: string;
+  readonly isDaemon: boolean;
+  readonly notificationTimeoutSeconds?: number;
   readonly pid?: number;
   readonly startedAt: number;
   readonly child: ChildProcess;
@@ -64,6 +71,7 @@ interface ManagedTask {
   truncated: boolean;
   notified: boolean;
   ttlTimer?: ReturnType<typeof setTimeout>;
+  notificationTimer?: ReturnType<typeof setTimeout>;
   stopPromise?: Promise<void>;
   readonly waiters: Set<() => void>;
 }
@@ -145,12 +153,25 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
     task.waiters.clear();
   }
 
+  function emitChanged(): void {
+    try { options?.onChanged?.([...tasks.values()].map(summaryOf)); }
+    catch { /* Observation only. */ }
+  }
+
+  function emitEvent(event: BackgroundCommandEvent): void {
+    try { options?.onEvent?.(event); }
+    catch { /* Observation only. */ }
+  }
+
   function summaryOf(task: ManagedTask): BackgroundCommandSummary {
     const end = task.endedAt ?? Date.now();
     return {
       taskId: task.taskId,
       command: task.command,
       cwd: task.cwd,
+      ...(task.label ? { label: task.label } : {}),
+      ...(task.isDaemon ? { isDaemon: true } : {}),
+      ...(task.notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds: task.notificationTimeoutSeconds } : {}),
       status: task.status,
       ...(task.pid !== undefined ? { pid: task.pid } : {}),
       startedAt: task.startedAt,
@@ -167,6 +188,10 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
       clearTimeout(task.ttlTimer);
       task.ttlTimer = undefined;
     }
+    if (task.notificationTimer) {
+      clearTimeout(task.notificationTimer);
+      task.notificationTimer = undefined;
+    }
     task.exitCode = exitCode;
     task.endedAt = Date.now();
     if (terminatedBy === 'killed') task.status = 'killed';
@@ -175,6 +200,22 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
     else task.status = 'failed';
     closeLog(task);
     notifyWaiters(task);
+    emitChanged();
+    if (!disposed && !task.notified) {
+      emitEvent({
+        type: 'exited',
+        taskId: task.taskId,
+        command: task.command,
+        cwd: task.cwd,
+        ...(task.label ? { label: task.label } : {}),
+        isDaemon: task.isDaemon,
+        status: task.status,
+        exitCode: task.exitCode,
+        elapsedMs: Math.max(0, task.endedAt - task.startedAt),
+        ...(task.outputPath ? { outputPath: task.outputPath } : {}),
+        tail: summarizeTail(task.stdout, task.stderr),
+      });
+    }
   }
 
   async function terminateTask(task: ManagedTask, reason: 'killed' | 'timed_out'): Promise<void> {
@@ -228,10 +269,18 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
         logStream = undefined;
       }
 
+      const isDaemon = Boolean(params.isDaemon);
+      const notificationTimeoutSeconds = !isDaemon && typeof params.notificationTimeoutSeconds === 'number' && Number.isFinite(params.notificationTimeoutSeconds) && params.notificationTimeoutSeconds >= 1
+        ? Math.min(3600, Math.floor(params.notificationTimeoutSeconds))
+        : undefined;
+
       const task: ManagedTask = {
         taskId,
         command: params.command,
         cwd: params.cwd,
+        ...(params.label?.trim() ? { label: params.label.trim().slice(0, 160) } : {}),
+        isDaemon,
+        ...(notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds } : {}),
         pid: params.child.pid,
         startedAt: params.startedAt,
         child: params.child,
@@ -254,7 +303,7 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
       if (params.initialStdout) writeLog(task, 'stdout', params.initialStdout);
       if (params.initialStderr) writeLog(task, 'stderr', params.initialStderr);
 
-      if (maxBackgroundTimeoutMs !== null) {
+      if (!isDaemon && maxBackgroundTimeoutMs !== null) {
         const remaining = Math.max(1000, maxBackgroundTimeoutMs - (Date.now() - params.startedAt));
         task.ttlTimer = setTimeout(() => {
           void terminateTask(task, 'timed_out');
@@ -262,7 +311,27 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
         task.ttlTimer.unref?.();
       }
 
+      if (notificationTimeoutSeconds !== undefined) {
+        task.notificationTimer = setTimeout(() => {
+          task.notificationTimer = undefined;
+          if (disposed || task.status !== 'running') return;
+          emitEvent({
+            type: 'still_running',
+            taskId: task.taskId,
+            command: task.command,
+            cwd: task.cwd,
+            ...(task.label ? { label: task.label } : {}),
+            elapsedMs: Math.max(0, Date.now() - task.startedAt),
+            timeoutSeconds: notificationTimeoutSeconds,
+            ...(task.outputPath ? { outputPath: task.outputPath } : {}),
+            tail: summarizeTail(task.stdout, task.stderr),
+          });
+        }, notificationTimeoutSeconds * 1000);
+        task.notificationTimer.unref?.();
+      }
+
       tasks.set(taskId, task);
+      emitChanged();
 
       return {
         taskId,
@@ -369,10 +438,21 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
       };
     },
 
+    markNotified(taskId: string): boolean {
+      const task = tasks.get(taskId);
+      if (!task || task.status === 'running' || task.notified) return false;
+      task.notified = true;
+      return true;
+    },
+
     consumeNotifications(): readonly BackgroundCommandNotification[] {
       const ready: BackgroundCommandNotification[] = [];
       for (const task of tasks.values()) {
         if (task.status === 'running' || task.notified) continue;
+        if (task.isDaemon && task.status !== 'failed') {
+          task.notified = true;
+          continue;
+        }
         task.notified = true;
         const end = task.endedAt ?? Date.now();
         ready.push({
@@ -397,10 +477,15 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
           clearTimeout(task.ttlTimer);
           task.ttlTimer = undefined;
         }
+        if (task.notificationTimer) {
+          clearTimeout(task.notificationTimer);
+          task.notificationTimer = undefined;
+        }
         closeLog(task);
         notifyWaiters(task);
       }
       tasks.clear();
+      emitChanged();
       if (logDirCreated) {
         await rm(logDir, { recursive: true, force: true }).catch(() => undefined);
       }

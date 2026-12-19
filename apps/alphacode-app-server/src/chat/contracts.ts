@@ -265,6 +265,52 @@ export interface ChatAttachment {
   path?: string;
 }
 
+export type SessionLoopKind = "wakeup" | "cron";
+export type SessionLoopStatus = "scheduled" | "queued" | "running" | "paused";
+export type TimerCancelCondition = "never" | "any" | `task:${string}`;
+
+export interface SessionLoopView {
+  readonly id: string;
+  readonly kind: SessionLoopKind;
+  readonly status: SessionLoopStatus;
+  readonly prompt: string;
+  readonly reason?: string;
+  readonly expression?: string;
+  readonly delaySeconds?: number;
+  readonly timerCondition?: TimerCancelCondition;
+  readonly exactTiming?: boolean;
+  readonly checkCommand?: string;
+  readonly useLoopFile?: boolean;
+  readonly runCount: number;
+  readonly maxRuns?: number;
+  readonly consecutiveFailures: number;
+  readonly createdAt: number;
+  readonly nextFireAt: number;
+  readonly expiresAt: number;
+  readonly lastRunAt?: number;
+}
+
+export interface SessionBackgroundTaskView {
+  readonly taskId: string;
+  readonly command: string;
+  readonly label?: string;
+  readonly cwd: string;
+  readonly status: "running" | "completed" | "failed" | "killed" | "timed_out";
+  readonly isDaemon: boolean;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly exitCode?: number | null;
+  readonly outputPath?: string;
+  readonly notificationTimeoutSeconds?: number;
+}
+
+export interface ChatMessageTrigger {
+  readonly kind: "background_task" | "loop" | "subagent";
+  readonly sourceIds: readonly string[];
+  readonly label: string;
+  readonly runNumber?: number;
+}
+
 export interface ChatMessage {
   /** Canonical archive identity; a streaming preview may have a different id. */
   sourceId?: string;
@@ -273,6 +319,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "tool";
   text: string;
   attachments?: readonly ChatAttachment[];
+  trigger?: ChatMessageTrigger;
   streaming?: boolean;
   note?: string;
   noteCode?: string;
@@ -343,6 +390,23 @@ export interface ChatState {
   settingsSaving: boolean;
   error?: string;
   approval?: ApprovalRequest;
+  backgroundTasks?: readonly SessionBackgroundTaskView[];
+  loops?: readonly SessionLoopView[];
+  awaitingWakeup?: boolean;
+}
+
+export interface BackgroundTaskOutputSnapshot {
+  readonly taskId: string;
+  readonly command: string;
+  readonly cwd: string;
+  readonly label?: string;
+  readonly status: SessionBackgroundTaskView["status"];
+  readonly isDaemon: boolean;
+  readonly exitCode?: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly outputPath?: string;
 }
 
 export interface Chat {
@@ -358,7 +422,10 @@ export interface Chat {
   readonly sessionId: string;
   readonly worktree?: SessionWorktree;
   subscribe(listener: (state: ChatState) => void): () => void;
-  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<void>;
+  send(input: string, requestId?: string, attachments?: readonly ChatAttachment[], options?: { readonly trigger?: ChatMessageTrigger }): Promise<void>;
+  getBackgroundTaskOutput?(taskId: string, options?: { readonly fromStart?: boolean }): Promise<BackgroundTaskOutputSnapshot | undefined>;
+  stopBackgroundTask?(taskId: string): Promise<boolean>;
+  markBackgroundTaskNotified?(taskId: string): boolean;
   cancel(): void;
   answerApproval(allow: boolean, options?: ApprovalAnswerOptions): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
@@ -385,6 +452,8 @@ export interface SessionSummary {
   readonly titleStatus?: "pending" | "ready";
   readonly updatedAt: string;
   readonly status: string;
+  readonly awaitingWakeup?: boolean;
+  readonly hasRunningDaemon?: boolean;
   readonly worktree?: SessionWorktree;
 }
 
@@ -466,6 +535,7 @@ export type ChatEvent =
   | { type: "context.usage"; usage: ContextUsage }
   | { type: "session.usage"; usage: SessionUsage }
   | { type: "plan.updated"; plan?: SessionPlan }
+  | { type: "background.tasks"; tasks: readonly SessionBackgroundTaskView[] }
   | { type: "user.commit"; sourceId: string }
   | { type: "user.message"; id: string; text: string; attachments?: readonly ChatAttachment[] }
   | { type: "session.title"; title: string; status: "pending" | "ready" }
@@ -484,6 +554,7 @@ export interface ChatRuntime {
   readonly contextUsage?: ContextUsage;
   readonly sessionUsage?: SessionUsage;
   readonly plan?: SessionPlan;
+  readonly backgroundTasks?: readonly SessionBackgroundTaskView[];
   readonly canSteer?: boolean;
   steer?(input: string, attachments?: readonly ChatAttachment[]): Promise<boolean>;
   readonly sessionTitle: string;
@@ -507,6 +578,9 @@ export interface ChatRuntime {
   setTitle?(title: string): Promise<void>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; errorDetail?: string; notice?: ChatNotice; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
+  getBackgroundTaskOutput?(taskId: string, options?: { readonly fromStart?: boolean }): Promise<BackgroundTaskOutputSnapshot | undefined>;
+  stopBackgroundTask?(taskId: string): Promise<boolean>;
+  markBackgroundTaskNotified?(taskId: string): boolean;
   cancel(): void;
   /** Drain execution and persist before resolving; a failed close may be retried. */
   close(): Promise<void>;

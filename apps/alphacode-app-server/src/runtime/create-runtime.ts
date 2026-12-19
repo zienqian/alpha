@@ -12,10 +12,10 @@ import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
-import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
+import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type BackgroundCommandManager, type BackgroundCommandSummary, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionPlan, SessionUsage } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
 import { getProviderApiKey } from "../auth-store";
 import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
@@ -56,6 +56,10 @@ import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } 
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
 import { createHtmlPreviewTools, HTML_PREVIEW_INSTRUCTIONS } from "./html-preview-tools";
+import { createLoopTools, LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
+import { loadLoopFile } from "./loop-file";
+import { loadBuiltinSkillDoc } from "../virtual-cli-agent";
+import type { SessionWakeupManager } from "../server/session-wakeup";
 import type { UsageRecorder, UsageSource } from "../usage/contracts";
 
 export type { RuntimeScheduleOptions } from "../schedule-cli";
@@ -127,6 +131,10 @@ export interface RuntimeBrowserOptions {
   readonly notifyCommand: (sessionId: string, command: string) => Promise<void> | void;
 }
 
+export interface RuntimeWakeupOptions {
+  readonly manager: SessionWakeupManager;
+}
+
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 function isOfficialOpenAiBaseUrl(baseURL: string): boolean {
@@ -167,6 +175,7 @@ export async function createRuntime(config: AppConfig, options: {
   team?: RuntimeTeamOptions;
   schedules?: RuntimeScheduleOptions;
   browser?: RuntimeBrowserOptions;
+  wakeup?: RuntimeWakeupOptions;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -184,6 +193,32 @@ export async function createRuntime(config: AppConfig, options: {
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
   let activeModel: LanguageModel | undefined;
+  let backgroundManager: BackgroundCommandManager | undefined;
+  let backgroundTasks: readonly SessionBackgroundTaskView[] = [];
+  const loopsEnabled = Boolean(options.wakeup?.manager) && !isEnvFlagEnabled(["ALPHACODE_DISABLE_LOOP", "CLAUDE_CODE_DISABLE_CRON"]);
+  const toBackgroundTaskView = (task: BackgroundCommandSummary): SessionBackgroundTaskView => ({
+    taskId: task.taskId,
+    command: task.command,
+    ...(task.label ? { label: task.label } : {}),
+    cwd: task.cwd,
+    status: task.status,
+    isDaemon: Boolean(task.isDaemon),
+    startedAt: task.startedAt,
+    ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
+    ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
+    ...(task.outputPath ? { outputPath: task.outputPath } : {}),
+    ...(task.notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds: task.notificationTimeoutSeconds } : {}),
+  });
+  const wakeupManager = loopsEnabled ? options.wakeup?.manager : undefined;
+  const loopBridge: RuntimeLoopBridge | undefined = wakeupManager ? {
+    createWakeup: input => wakeupManager.createWakeup(sessionId, input),
+    createCron: input => wakeupManager.createCron(sessionId, input),
+    listLoops: () => wakeupManager.listLoops(sessionId),
+    pauseLoop: loopId => wakeupManager.pauseLoop(sessionId, loopId),
+    resumeLoop: loopId => wakeupManager.resumeLoop(sessionId, loopId),
+    cancelLoop: loopId => wakeupManager.cancelLoop(sessionId, loopId),
+    cancelAllLoops: () => wakeupManager.cancelAllLoops(sessionId),
+  } : undefined;
   const configDir = config.configDirectory ?? globalConfigDirectory();
   const sessionId = config.sessionId ?? options.draftSessionId ?? randomUUID();
   const sessionPromptCacheKey = `alphacode:${sessionId}`;
@@ -281,6 +316,8 @@ export async function createRuntime(config: AppConfig, options: {
   let titleInput: string | undefined;
   let initialTitle: string | undefined;
   let titleStarted = false;
+  let titleManual = false;
+  let titleVersion = 0;
   let titleDirty = false;
   let titleAbort: AbortController | undefined;
   let titleWork: Promise<void> | undefined;
@@ -524,14 +561,16 @@ export async function createRuntime(config: AppConfig, options: {
     initialize = async (input) => {
       // A new CLI/Web session is only a draft until a valid prompt reaches here.
       if (!session) {
+        const createdTitle = title;
         session = await activeManager.createSession({ id: sessionId,
-          title,
+          title: createdTitle,
           metadata: {
             alphacode: { ...settings },
             ...(sessionWorktree ? { alphacodeWorktree: serializeSessionWorktree(sessionWorktree) } : {}),
           },
         });
-        initialTitle = title;
+        initialTitle = createdTitle;
+        if (title !== createdTitle) titleDirty = true;
         titleInput = input;
         emitTitle("ready");
       }
@@ -651,8 +690,10 @@ export async function createRuntime(config: AppConfig, options: {
         uploads,
         uploadScope,
       });
+      const loopTools = loopBridge ? createLoopTools(loopBridge) : [];
       const mergedExtraTools = [
         ...htmlPreviewTools,
+        ...loopTools,
         ...(mcpSession ? mcpSession.tools : []),
         ...(options.team?.extraTools ?? []),
       ];
@@ -689,10 +730,28 @@ export async function createRuntime(config: AppConfig, options: {
         commandMaxTimeoutMs: config.commandMaxTimeoutMs !== undefined
           ? config.commandMaxTimeoutMs
           : (parsePositiveEnvInt(["ALPHACODE_BASH_MAX_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"]) ?? 600_000),
-        backgroundCommands: config.backgroundCommands !== undefined
+        backgroundCommands: (config.backgroundCommands !== undefined
           ? config.backgroundCommands
-          : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]),
+          : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"])) ? { onReady: mgr => { backgroundManager = mgr; } } : false,
         onEvent: event => {
+          if (event.type === "background.changed") {
+            backgroundTasks = event.tasks.map(toBackgroundTaskView);
+            for (const listener of subscriptions.keys()) listener({ type: "background.tasks", tasks: backgroundTasks });
+            return;
+          }
+          if (event.type === "background.event") {
+            options.wakeup?.manager.notifyBackgroundEvent(sessionId, event.event);
+            return;
+          }
+          if (event.type === "subagent.background.end") {
+            options.wakeup?.manager.notifySubagentEvent(sessionId, {
+              taskId: event.taskId,
+              profile: event.profile,
+              description: event.description,
+              result: event.result,
+            });
+            return;
+          }
           if (event.type === "plan.updated") {
             sessionPlan = event.plan.items.length > 0 ? event.plan : undefined;
             planDirty = true;
@@ -830,6 +889,7 @@ export async function createRuntime(config: AppConfig, options: {
         instructions: [
           "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
           HTML_PREVIEW_INSTRUCTIONS,
+          ...(loopsEnabled ? [LOOP_INSTRUCTIONS] : []),
           ...(options.team?.extraInstructions ? [options.team.extraInstructions] : []),
         ].join("\n\n"),
         plugins: [
@@ -867,6 +927,7 @@ export async function createRuntime(config: AppConfig, options: {
             customPricing,
             onBudgetExceeded: info => {
               activeBudgetExceeded = info;
+              options.wakeup?.manager.onBudgetExceeded(sessionId);
               preparation?.abort();
               agent?.abort();
             },
@@ -943,12 +1004,12 @@ export async function createRuntime(config: AppConfig, options: {
       aborted,
     ])
       .then(generated => {
-        if (generated) { title = generated; titleDirty = title !== initialTitle; }
+        if (generated && !abort.signal.aborted && !titleManual) { title = generated; titleDirty = title !== initialTitle; }
         emitTitle("ready");
       }).finally(() => {
         clearTimeout(timeout);
         titleAbort = undefined;
-        void persistTitle();
+        if (!abort.signal.aborted) void persistTitle();
       });
   }
 
@@ -956,15 +1017,27 @@ export async function createRuntime(config: AppConfig, options: {
     if (titleSaving) return titleSaving;
     if (!session || !titleDirty || running || changing || session.state.persistence?.status === "pending") return Promise.resolve();
     const target = session;
+    const version = titleVersion;
+    const savingTitle = title;
+    const savingManual = titleManual;
     titleSaving = (async () => {
       const snapshot = await target.getSnapshot();
       if (snapshot.data.pending) return;
-      // Preserve a title changed by another writer while generation was running.
-      if (snapshot.data.title !== initialTitle) { titleDirty = false; return; }
-      await activeManager.updateSession(target.id, { title }, { expectedRevision: snapshot.revision });
-      titleDirty = false;
+      // Preserve a title changed by another writer while auto-generation was running.
+      if (!savingManual && snapshot.data.title !== initialTitle) {
+        if (titleVersion === version) titleDirty = false;
+        return;
+      }
+      if (snapshot.data.title !== savingTitle) {
+        await activeManager.updateSession(target.id, { title: savingTitle }, { expectedRevision: snapshot.revision });
+      }
+      initialTitle = savingTitle;
+      if (titleVersion === version) titleDirty = false;
     })().catch(() => { /* Optional naming must never block conversation persistence. */ })
-      .finally(() => { titleSaving = undefined; });
+      .finally(() => {
+        titleSaving = undefined;
+        if (titleDirty && titleVersion !== version) void persistTitle();
+      });
     return titleSaving;
   }
 
@@ -972,6 +1045,33 @@ export async function createRuntime(config: AppConfig, options: {
     get contextUsage() { return contextUsage; },
     get sessionUsage() { return sessionUsage; },
     get plan() { return sessionPlan; },
+    get backgroundTasks() { return backgroundTasks; },
+    async getBackgroundTaskOutput(taskId, opts) {
+      if (!backgroundManager) return undefined;
+      const out = await backgroundManager.getOutput(taskId, { block: false, fromStart: opts?.fromStart ?? true });
+      if (!out) return undefined;
+      return {
+        taskId: out.taskId,
+        command: out.command,
+        cwd: out.cwd,
+        ...(out.label ? { label: out.label } : {}),
+        status: out.status,
+        isDaemon: Boolean(out.isDaemon),
+        ...(out.exitCode !== undefined ? { exitCode: out.exitCode } : {}),
+        stdout: out.stdout,
+        stderr: out.stderr,
+        truncated: out.truncated,
+        ...(out.outputPath ? { outputPath: out.outputPath } : {}),
+      };
+    },
+    async stopBackgroundTask(taskId) {
+      if (!backgroundManager) return false;
+      const res = await backgroundManager.stop(taskId);
+      return Boolean(res);
+    },
+    markBackgroundTaskNotified(taskId) {
+      return backgroundManager?.markNotified(taskId) ?? false;
+    },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },
     get providerId() { return settings.providerId; },
@@ -982,23 +1082,50 @@ export async function createRuntime(config: AppConfig, options: {
     setTitle(value) {
       const next = value.trim();
       if (!next || next.length > 200 || displayText(next, 200) !== next) return Promise.reject(settingsError("INVALID_TITLE"));
-      if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
+      if (closing) return Promise.reject(settingsError("SESSION_BUSY"));
+      // Stop the first-message generator before taking ownership of the title.
+      titleStarted = true;
+      titleAbort?.abort();
+      const applyDeferred = () => {
+        titleVersion += 1;
+        titleManual = true;
+        title = next;
+        titleDirty = true;
+        emitTitle("ready");
+      };
+      // If the session is actively running, mutating settings, or has an unsaved turn,
+      // apply the title metadata immediately and persist it once the session store is idle.
+      if (running || changing || session?.state.persistence?.status === "pending") {
+        applyDeferred();
+        return Promise.resolve();
+      }
+      const previousTitleSaving = titleSaving;
       const work = (async () => {
-        // Stop the first-message generator before taking ownership of the title.
-        titleAbort?.abort();
         await titleWork;
-        await titleSaving;
+        await previousTitleSaving;
+        if (closing) throw settingsError("SESSION_BUSY");
+        if (running || changing || session?.state.persistence?.status === "pending") {
+          applyDeferred();
+          return;
+        }
         if (session) {
           const saved = await session.getSnapshot();
+          if (saved.data.pending) {
+            applyDeferred();
+            return;
+          }
           await activeManager.updateSession(session.id, { title: next }, { expectedRevision: saved.revision });
         }
-        titleStarted = true;
+        titleVersion += 1;
+        titleManual = true;
         titleDirty = false;
         title = initialTitle = next;
         emitTitle("ready");
       })();
-      changing = work.finally(() => { changing = undefined; });
-      return changing;
+      const settled = work.then(() => undefined, () => undefined);
+      titleSaving = settled;
+      void settled.finally(() => { if (titleSaving === settled) titleSaving = undefined; });
+      return work;
     },
     messages,
     get permissionMode() { return settings.permissionMode; },
@@ -1651,7 +1778,67 @@ export async function createRuntime(config: AppConfig, options: {
             ].join("\n"),
           };
         }
-        const preparedText = input.trim() ? await prepareSkillInput(input, loadedSkills.skills, preparation.signal) : "";
+        let loopPromptOverride: string | undefined;
+        if (!hasAttachments && command.kind === "command" && command.name === "loop") {
+          if (!loopBridge) {
+            return {
+              status: "completed",
+              localText: "Session loops are disabled in this runtime (check ALPHACODE_DISABLE_LOOP / CLAUDE_CODE_DISABLE_CRON).",
+            };
+          }
+          const rawArgs = command.arguments.trim();
+          const [subRaw = ""] = rawArgs.split(/\s+/);
+          const sub = subRaw.toLowerCase();
+          const rest = rawArgs.slice(subRaw.length).trim();
+
+          if (sub === "list" || sub === "status") {
+            const loops = loopBridge.listLoops();
+            if (!loops.length) {
+              return { status: "completed", localText: "No active session loops or wakeups." };
+            }
+            const lines = [`Session loops (${loops.length}):`];
+            for (const item of loops) {
+              const cadence = item.kind === "wakeup" ? `wakeup (${item.delaySeconds}s)` : (item.expression ?? "cron");
+              const nextIso = new Date(item.nextFireAt).toISOString();
+              lines.push(`- #${item.id} [${item.status}] ${cadence} · runs=${item.runCount}${item.maxRuns ? `/${item.maxRuns}` : ""} · next=${nextIso} — ${item.reason ?? item.prompt.slice(0, 80)}`);
+            }
+            return { status: "completed", localText: lines.join("\n") };
+          }
+          if (sub === "stop" || sub === "cancel") {
+            if (!rest || rest.toLowerCase() === "all") {
+              const removed = loopBridge.cancelAllLoops();
+              return { status: "completed", localText: removed > 0 ? `Cancelled ${removed} session loop(s).` : "No active session loops to cancel." };
+            }
+            const removed = loopBridge.cancelLoop(rest);
+            return { status: "completed", localText: removed ? `Cancelled session loop #${rest}.` : `No session loop found with id "${rest}".` };
+          }
+          if (sub === "pause") {
+            if (!rest) return { status: "completed", localText: "Usage: /loop pause <id>" };
+            const paused = loopBridge.pauseLoop(rest);
+            return { status: "completed", localText: paused ? `Paused session loop #${rest}.` : `No session loop found with id "${rest}".` };
+          }
+          if (sub === "resume") {
+            if (!rest) return { status: "completed", localText: "Usage: /loop resume <id>" };
+            const resumed = loopBridge.resumeLoop(rest);
+            return { status: "completed", localText: resumed ? `Resumed session loop #${rest}.` : `No session loop found with id "${rest}".` };
+          }
+
+          const skillDoc = await loadBuiltinSkillDoc("loop");
+          const loopFile = !rawArgs
+            ? await loadLoopFile({ cwd, configDir, projectTrusted: loadedPermissions.projectTrusted })
+            : undefined;
+          const parts = [
+            skillDoc ? `[Built-in Skill: loop]\n${skillDoc.body}` : "",
+            loopFile
+              ? `[Loaded loop.md (${loopFile.scope}: ${loopFile.path})${loopFile.truncated ? " — truncated at 25,000 bytes" : ""}]\n${loopFile.content}`
+              : "",
+            rawArgs ? `User /loop request: ${rawArgs}` : "User invoked bare /loop.",
+          ].filter(Boolean);
+          loopPromptOverride = parts.join("\n\n");
+        }
+        const preparedText = loopPromptOverride !== undefined
+          ? loopPromptOverride
+          : input.trim() ? await prepareSkillInput(input, loadedSkills.skills, preparation.signal) : "";
         if (!preparedText.trim() && !hasAttachments) throw settingsError("SESSION_INPUT_INVALID");
         if (cancelled || closing) return { status: "cancelled" };
         const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, preparedText) : attachments;

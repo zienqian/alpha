@@ -10,14 +10,14 @@ import { withBundledCommands } from "./cli-command";
 import type { DesktopCommand } from "./commands";
 import { installCliCommand } from "./install-cli";
 import { buildApplicationMenuTemplate } from "./menu";
-import { applicationContentSecurityPolicy, applicationURL, assetPath, createRendererCrashGuard, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass } from "./policy";
+import { applicationContentSecurityPolicy, applicationURL, assetPath, createRendererCrashGuard, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass, userDataDirectoryName } from "./policy";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 const rendererURL = developmentURL(process.env.VITE_DEV_SERVER_URL, app.isPackaged);
 const trustedRenderer = (url: string) => isRendererURL(url, rendererURL);
 app.setName(applicationName);
-const userData = join(app.getPath("appData"), rendererURL ? "alphacode-app-dev" : "alphacode-app");
+const userData = join(app.getPath("appData"), userDataDirectoryName(rendererURL));
 mkdirSync(userData, { recursive: true });
 app.setPath("userData", userData);
 if (process.platform === "win32") app.setAppUserModelId("com.alpha.alphacodeapp");

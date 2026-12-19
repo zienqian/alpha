@@ -62,6 +62,28 @@ it("keeps a failed rename editable, rejects blank names, and cancels with Escape
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: `${original} 的更多操作` })));
 });
 
+it("hides the leading status icon while renaming a running session and restores it afterwards", async () => {
+  const api = await setup();
+  api.info(id).status = "running";
+  api.view(id).session.status = "running";
+  api.view(id).state.busy = true;
+  await act(async () => api.publish(id));
+
+  const navigation = screen.getByRole("navigation", { name: "文件夹与会话" });
+  const item = within(navigation).getByRole("button", { name: original }).closest("li");
+  if (!item) throw new Error("Missing session list item");
+  expect(within(item).getByRole("img", { name: "正在运行…" })).toBeTruthy();
+
+  fireEvent.click(within(await menu()).getByRole("menuitem", { name: "重命名" }));
+  const input = await screen.findByRole("textbox", { name: "会话标题" });
+  expect(within(item).queryByRole("img", { name: "正在运行…" })).toBeNull();
+
+  fireEvent.change(input, { target: { value: "运行中改名" } });
+  submitTitle(input);
+  await screen.findByRole("heading", { name: "运行中改名" });
+  await waitFor(() => expect(within(item).getByRole("img", { name: "正在运行…" })).toBeTruthy());
+});
+
 it("requires confirmation and removes the active session, URL and draft while keeping its project usable", async () => {
   const api = await setup();
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "即将删除的草稿");

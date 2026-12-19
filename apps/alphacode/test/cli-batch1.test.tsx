@@ -266,7 +266,7 @@ test("local slash commands (/status, /help, /rename, /new, /resume, /exit) and i
       onChatChange={next => { activeChat = next; }}
       onExit={() => { exits++; }}
     />,
-    { width: 100, height: 46 },
+    { width: 100, height: 50 },
   );
   const input = ui.renderer.root.findDescendantById("prompt") as TextareaRenderable;
   try {

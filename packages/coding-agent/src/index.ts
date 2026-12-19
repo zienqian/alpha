@@ -31,7 +31,7 @@ export type {
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
   PlanItemStatus, PlanItem, SessionPlan,
   SubagentProfile, SubagentStatus, SubagentUsage, SubagentStats, SubagentOptions, SubagentRunInput, SubagentRunResult, SubagentRunner,
-  BackgroundCommandStatus, BackgroundCommandOptions, BackgroundCommandSummary, BackgroundCommandOutputResult, BackgroundCommandStopResult, BackgroundCommandNotification, BackgroundCommandManager,
+  BackgroundCommandStatus, BackgroundCommandEvent, BackgroundCommandOptions, BackgroundCommandSummary, BackgroundCommandOutputResult, BackgroundCommandStopResult, BackgroundCommandNotification, BackgroundCommandManager,
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
   ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,

@@ -27,6 +27,7 @@ import { useExperimentalFeatures } from "@/features/settings/experimental-featur
 import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { fetchAlfiSchedules, subscribeSchedules, type PersonalScheduleView } from "@/features/personal/api";
 import { deleteTeamChannel, fetchTeamsState, subscribeTeamsState, type TeamsStateView } from "@/features/teams/api";
+import { deleteChannelRoom, fetchChannelsState, subscribeChannelsState, type ChannelsStateView } from "@/features/channels/api";
 
 const OnboardingLanding = lazy(() => import("@/features/onboarding/onboarding-landing").then(module => ({ default: module.OnboardingLanding })));
 
@@ -34,6 +35,9 @@ const AlfiPage = lazy(() => import("@/features/personal/alfi-page").then(module 
 const SchedulesPage = lazy(() => import("@/features/personal/schedules-page").then(module => ({ default: module.SchedulesPage })));
 const ChannelPage = lazy(() => import("@/features/teams/channel-page").then(module => ({ default: module.ChannelPage })));
 const EmployeeDmPage = lazy(() => import("@/features/teams/employee-dm-page").then(module => ({ default: module.EmployeeDmPage })));
+const TasksKanbanPage = lazy(() => import("@/features/channels/tasks-kanban-page").then(module => ({ default: module.TasksKanbanPage })));
+const ChannelsActivityPage = lazy(() => import("@/features/channels/activity-page").then(module => ({ default: module.ChannelsActivityPage })));
+const ChannelWorkspacePage = lazy(() => import("@/features/channels/channel-workspace-page").then(module => ({ default: module.ChannelWorkspacePage })));
 const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 const ProjectSettingsPage = lazy(() => import("@/features/settings/project-settings-page").then(module => ({ default: module.ProjectSettingsPage })));
@@ -126,7 +130,12 @@ function WorkspaceLayout() {
   const employeeMatch = useMatch("/teams/employees/:employeeId");
   const activeChannelId = channelMatch?.params.roomId || undefined;
   const activeEmployeeId = employeeMatch?.params.employeeId || undefined;
-  const teamOpen = Boolean(activeChannelId || activeEmployeeId);
+  const raftRoomMatch = useMatch("/channels/rooms/:channelId");
+  const activeRaftChannelId = raftRoomMatch?.params.channelId ? decodeURIComponent(raftRoomMatch.params.channelId) : undefined;
+  const channelsTasksOpen = Boolean(useMatch("/channels/tasks"));
+  const channelsActivityOpen = Boolean(useMatch("/channels/activity"));
+  const channelsOpen = Boolean(activeRaftChannelId || channelsTasksOpen || channelsActivityOpen);
+  const teamOpen = Boolean(activeChannelId || activeEmployeeId || channelsOpen);
   const settingsOpen = Boolean(useMatch("/settings"));
   const projectSettingsMatch = useMatch("/projects/:projectId/settings");
   const activeProjectSettingsId = projectSettingsMatch?.params.projectId
@@ -136,13 +145,15 @@ function WorkspaceLayout() {
   const skillsOpen = Boolean(useMatch("/skills"));
   const sessionOpen = !alfiOpen && !schedulesOpen && !teamOpen && !settingsOpen && !projectSettingsOpen && !skillsOpen;
   const canvasOpen = sessionOpen;
-  const contentId = alfiOpen ? "alfi-content" : schedulesOpen ? "schedules-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : projectSettingsOpen ? "project-settings-content" : skillsOpen ? "skills-content" : "session-content";
+  const contentId = alfiOpen ? "alfi-content" : schedulesOpen ? "schedules-content" : channelsTasksOpen ? "channels-tasks-content" : channelsActivityOpen ? "channels-activity-content" : activeRaftChannelId ? "channel-workspace-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : projectSettingsOpen ? "project-settings-content" : skillsOpen ? "skills-content" : "session-content";
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
   const activeProjectSettingsFolder = activeProjectSettingsId
     ? folders.find(item => item.id === activeProjectSettingsId)
     : undefined;
   const [teamsState, setTeamsState] = useState<TeamsStateView | null>(null);
   const [teamsSubscribed, setTeamsSubscribed] = useState(false);
+  const [channelsState, setChannelsState] = useState<ChannelsStateView | null>(null);
+  const [channelsSubscribed, setChannelsSubscribed] = useState(false);
   const [scheduleItems, setScheduleItems] = useState<PersonalScheduleView[]>([]);
   const [schedulesSubscribed, setSchedulesSubscribed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -183,8 +194,23 @@ function WorkspaceLayout() {
   const runningScheduleCount = scheduleItems.filter(item => item.running).length;
 
   useEffect(() => {
-    if (teamOpen) setTeamsSubscribed(true);
-  }, [teamOpen]);
+    if (channelsOpen) setChannelsSubscribed(true);
+  }, [channelsOpen]);
+
+  useEffect(() => {
+    if (!channelsSubscribed) return;
+    let active = true;
+    void fetchChannelsState().then(data => { if (active) setChannelsState(data); }).catch(() => undefined);
+    const unsub = subscribeChannelsState(snapshot => { if (active) setChannelsState(snapshot); });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [channelsSubscribed]);
+
+  useEffect(() => {
+    if (activeChannelId || activeEmployeeId) setTeamsSubscribed(true);
+  }, [activeChannelId, activeEmployeeId]);
 
   useEffect(() => {
     if (!teamsSubscribed) return;
@@ -354,10 +380,33 @@ function WorkspaceLayout() {
         onDeleteChannel={async roomId => {
           await deleteTeamChannel(roomId);
           if (currentPath.current === `/teams/channels/${encodeURIComponent(roomId)}`) {
-            void navigate("/alfi");
+            void navigate("/channels/tasks");
           }
         }}
         onOpenEmployee={employeeId => void navigate(`/teams/employees/${encodeURIComponent(employeeId)}`)}
+        channelsState={channelsState}
+        activeRaftChannelId={activeRaftChannelId}
+        channelsTasksActive={channelsTasksOpen}
+        channelsActivityActive={channelsActivityOpen}
+        onActivateChannels={() => {
+          setChannelsSubscribed(true);
+          if (!channelsOpen) {
+            const preferred = channelsState?.channels.find(c => c.id === "onboarding")
+              ?? channelsState?.channels[0];
+            void navigate(`/channels/rooms/${encodeURIComponent(preferred?.id ?? "onboarding")}`);
+          }
+        }}
+        onOpenRaftChannel={chId => void navigate(`/channels/rooms/${encodeURIComponent(chId)}`)}
+        onDeleteRaftChannel={async chId => {
+          const res = await deleteChannelRoom(chId);
+          setChannelsState(res.state);
+          if (currentPath.current === `/channels/rooms/${encodeURIComponent(chId)}`) {
+            void navigate("/channels/tasks");
+          }
+        }}
+        onOpenChannelsTasks={() => void navigate("/channels/tasks")}
+        onOpenChannelsActivity={() => void navigate("/channels/activity")}
+        onChannelsStateChange={setChannelsState}
         onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
         onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
         onOpenUsage={() => { setSearchOpen(false); setShortcutsOpen(false); setUsageOpen(true); }}
@@ -514,6 +563,9 @@ export function App() {
             <Route index element={<SessionPage />} />
             <Route path="alfi" element={<AlfiPage />} />
             <Route path="schedules" element={<SchedulesRoute />} />
+            <Route path="channels/tasks" element={<TasksKanbanPage />} />
+            <Route path="channels/activity" element={<ChannelsActivityPage />} />
+            <Route path="channels/rooms/:channelId" element={<ChannelWorkspacePage />} />
             <Route path="teams/channels/:roomId" element={<ChannelPage />} />
             <Route path="teams/employees/:employeeId" element={<EmployeeDmPage />} />
             <Route path="settings" element={<SettingsPage />} />

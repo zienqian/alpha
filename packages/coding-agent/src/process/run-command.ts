@@ -19,7 +19,10 @@ interface ProcessOptions {
   stdin?: string;
   windowsVerbatimArguments?: boolean;
   commandLabel?: string;
+  taskLabel?: string;
   runInBackground?: boolean;
+  isDaemon?: boolean;
+  notificationTimeoutSeconds?: number;
   backgroundManager?: InternalBackgroundCommandManager;
   onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
   /** Every decoded chunk, before preview clipping. Capture failures must not alter process facts. */
@@ -121,10 +124,15 @@ export async function runProcess(executable: string, args: readonly string[], op
 
     const promoteToBackground = (autoBackgrounded: boolean): boolean => {
       if (settled || reason || adopted || !options.backgroundManager) return false;
+      const isDaemon = Boolean(options.isDaemon);
+      const notificationTimeoutSeconds = !isDaemon ? options.notificationTimeoutSeconds : undefined;
       const task = options.backgroundManager.adopt({
         child,
         command: options.commandLabel ?? [executable, ...args].join(' '),
         cwd: options.cwd,
+        ...(options.taskLabel ? { label: options.taskLabel } : {}),
+        isDaemon,
+        ...(notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds } : {}),
         startedAt,
         initialStdout: stdout,
         initialStderr: stderr,
@@ -140,6 +148,8 @@ export async function runProcess(executable: string, args: readonly string[], op
         taskId: task.taskId,
         ...(child.pid !== undefined ? { pid: child.pid } : {}),
         autoBackgrounded,
+        ...(isDaemon ? { isDaemon: true } : {}),
+        ...(notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds } : {}),
         elapsedMs: Math.max(0, Date.now() - startedAt),
         ...(autoBackgrounded && timeoutMs !== null ? { timeoutMs } : {}),
         stdout,
@@ -280,7 +290,10 @@ export async function runCommand(root: string, shell: Shell | null, input: Comma
     outputMode: 'head-tail',
     cwd,
     commandLabel: input.command,
+    taskLabel: input.description,
     runInBackground: input.runInBackground,
+    isDaemon: input.isDaemon,
+    notificationTimeoutSeconds: input.notificationTimeoutSeconds,
     timeoutMs: effectiveTimeoutMs,
     windowsVerbatimArguments: shell.family === 'cmd',
   });

@@ -20,12 +20,10 @@ import { restoreMessages } from "../runtime/history";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
 import { USAGE_SCOPE_PERSONAL, type UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
-import type { TeamsService } from "../teams/coordinator";
 import {
   describeAlfiCliActivity,
   executeAlfiConnectorCli,
   executeAlfiTaskCli,
-  executeAlfiTeamCli,
 } from "../alfi-cli";
 import { executeMemoryCli } from "../memory-cli";
 import { executeScheduleCli } from "../schedule-cli";
@@ -165,7 +163,6 @@ function buildAlfiInstructions(connectedConnectors: readonly string[], skillCata
     "- 查项目：`alphacode task projects`",
     "- 派后台 Worker：`alphacode task dispatch --title \"<标题>\" --goal \"<目标>\" --kind coding|research|personal_doc [--project <id>]`",
     "- 执行用户明确确认：`alphacode task confirm <taskId> --choice <merge|keep|allow|deny|send|cancel> [--confirm-id <id>]`",
-    "- 查团队频道：`alphacode team list` / `alphacode team read <roomId>` / `alphacode team message <roomId> --text \"<指令>\"`",
     ...(skillCatalog ? ["", skillCatalog] : []),
     "",
     "工作原则：",
@@ -177,7 +174,6 @@ function buildAlfiInstructions(connectedConnectors: readonly string[], skillCata
     "6. 合并代码分支、执行红线命令、对外发消息等确认全部通过自然对话完成，绝不要让用户去「点按钮」；用户聊完后在消息里同意或拒绝时，直接执行 `alphacode task confirm`。",
     `7. ${connectorLine}`,
     "8. 定时巡检与习惯自动化：使用 `readSkill(\"schedule\")` 和 `alphacode schedule ...` 创建/修改/暂停/恢复/删除/立即执行定时任务，并提醒用户可在左侧边栏的「定时任务」模块管理。",
-    "9. 团队频道与人事协作：使用 `readSkill(\"team\")` 和 `alphacode team launch|list|read|message|pr|autonomy|hr`；发频道指令直接用 `alphacode team message`（切勿通过 `alphacode team hr` 转达频道消息）；需要员工主动发掘 Idea 时用 `alphacode team autonomy --action configure --enabled true` 并 `alphacode team autonomy --action patrol --prefer-idea`。",
   ].join("\n");
 }
 
@@ -312,7 +308,6 @@ export function createPersonalService(options: {
   readonly usage?: UsageRecorder;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly connectorFetch?: typeof fetch;
-  readonly teamsService?: () => TeamsService | undefined;
   readonly onChanged: () => void;
 }): PersonalService {
   const store = createPersonalStore(`${options.databasePath}.personal.db`);
@@ -652,7 +647,6 @@ export function createPersonalService(options: {
       "task",
       "schedule",
       ...(optionsForTools.memoryEnabled ? ["memory"] : []),
-      "team",
       "connector",
     ];
     return createVirtualCliTools({
@@ -784,56 +778,6 @@ export function createPersonalService(options: {
               });
             }
             return connectors.call(connectorId, operation, params);
-          },
-        }),
-        team: args => executeAlfiTeamCli(args, {
-          isAvailable: () => Boolean(options.teamsService?.()),
-          launchChannel: input => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.launchChannel(input);
-          },
-          listChannels: includeArchived => options.teamsService?.()?.listChannels({ includeArchived }) ?? [],
-          readChannel: (roomId, limit) => options.teamsService?.()?.readChannel(roomId, limit),
-          sendChannelDirective: (roomId, input) => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.sendChannelDirective(roomId, input);
-          },
-          askHrDirect: request => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.askHrDirect(request);
-          },
-          managePr: async input => {
-            const teams = options.teamsService?.();
-            if (!teams) return { ok: false, error: "TEAMS_UNAVAILABLE" };
-            if (input.prNumber && input.prNumber > 0) {
-              return teams.managePr(input.prNumber, input.action, input.reason);
-            }
-            if (input.roomId) {
-              if (input.action === "status") {
-                const view = teams.getRoomView(input.roomId);
-                return { ok: Boolean(view), status: view?.room.status, branch: view?.room.worktreeBranch };
-              }
-              return teams.settleChannel(input.roomId, input.action === "merge" ? "merged" : "closed", input.reason);
-            }
-            return { ok: false, error: "PR_OR_ROOM_REQUIRED" };
-          },
-          getAutonomyConfig: () => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.getAutonomyConfig();
-          },
-          updateAutonomyConfig: patch => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.updateAutonomyConfig(patch);
-          },
-          runAutonomyPatrol: input => {
-            const teams = options.teamsService?.();
-            if (!teams) throw new Error("TEAMS_UNAVAILABLE");
-            return teams.runAutonomyPatrol({ force: true, ...input });
           },
         }),
       },
@@ -1010,7 +954,6 @@ export function createPersonalService(options: {
         "task",
         "schedule",
         ...(memoryEnabled ? ["memory"] : []),
-        "team",
         "connector",
       ]);
 

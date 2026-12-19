@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import type { Chat, ApprovalRequest, PendingSessionSettings } from "../chat/contracts";
+import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
 import { createApplication } from "../application";
 import type { AppConfig } from "../config";
@@ -64,13 +64,18 @@ import { createPersonalService } from "../personal/router";
 import { createVoiceRoutes } from "./voice";
 import { createVoiceService, type VoiceService } from "../voice/service";
 import { createTeamRoutes } from "./teams";
-import { createTeamsService, type TeamsService } from "../teams/coordinator";
+import { createTeamsService } from "../teams/coordinator";
+import { createChannelRoutes } from "./channels";
+import { createChannelsService } from "../channels/service";
 import type { GhBridge } from "../teams/gh-bridge";
 import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
-import { globalConfigDirectory } from "../global-config";
+import { defaultSkillsSettings, globalConfigDirectory } from "../global-config";
 import { createMemoryService } from "../memory/service";
 import { displayText } from "../runtime/tool-records";
+import { loadLoopFile } from "../runtime/loop-file";
+import { isProjectTrusted } from "../runtime/skills";
+import { createSessionWakeupManager } from "./session-wakeup";
 import type { ServerHandoff, SessionHandoff, UpdateStatus } from "./handoff";
 
 interface Entry {
@@ -91,7 +96,16 @@ interface Entry {
 }
 
 interface Journal extends RequestReceipt { hash: string; instanceId: string }
-interface QueuedRequest { input: string; attachments?: readonly StoredUpload[]; journal: Journal; file: string; steering?: boolean }
+interface QueuedRequest {
+  input: string;
+  attachments?: readonly StoredUpload[];
+  journal: Journal;
+  file: string;
+  steering?: boolean;
+  priority?: "normal" | "low";
+  trigger?: ChatMessageTrigger;
+  loopId?: string;
+}
 
 export interface ServerOptions {
   databasePath: string;
@@ -192,7 +206,6 @@ export async function startServer(options: ServerOptions) {
     onChanged: changed,
     onPermissionsChanged: registry.updatePermissions,
   });
-  const teamsServiceRef: { current?: TeamsService } = {};
   const personalService = createPersonalService({
     instanceId,
     databasePath: options.databasePath,
@@ -204,7 +217,6 @@ export async function startServer(options: ServerOptions) {
     usage: usageService,
     providerOverride: options.personalProvider,
     connectorFetch: options.personalConnectorFetch,
-    teamsService: () => teamsServiceRef.current,
     onChanged: () => changed("personal"),
   });
   const resolveScheduleProject = (query: string): string | undefined => {
@@ -216,12 +228,61 @@ export async function startServer(options: ServerOptions) {
     }
     return undefined;
   };
+  const sessionWakeups = createSessionWakeupManager({
+    onDeliverWakeup(sessionId, wakeup) {
+      const entry = entries.get(sessionId);
+      if (!entry || !canAccept(entry)) return false;
+      if (wakeup.loopId && entry.queue.some(item => item.loopId === wakeup.loopId)) {
+        return false;
+      }
+      const requestId = `wakeup_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      const journal: Journal = {
+        requestId,
+        hash: digest(wakeup.input),
+        status: "accepted",
+        instanceId,
+      };
+      entry.queue.push({
+        input: wakeup.input,
+        journal,
+        file: "",
+        priority: "low",
+        trigger: wakeup.trigger,
+        ...(wakeup.loopId ? { loopId: wakeup.loopId } : {}),
+      });
+      drain(entry);
+      changed(`session:${sessionId}`);
+      return true;
+    },
+    onChanged(sessionId) {
+      changed(`session:${sessionId}`);
+      changed();
+    },
+    async resolveLoopFile(sessionId) {
+      const entry = entries.get(sessionId);
+      if (!entry) return undefined;
+      const cfg = registry.configs.get(entry.projectId);
+      const trusted = cfg
+        ? await isProjectTrusted(cfg.skills ?? defaultSkillsSettings, cfg.projectRoot ?? entry.chat.workspaceRoot)
+        : false;
+      const loaded = await loadLoopFile({
+        cwd: entry.chat.workspaceRoot,
+        configDir: options.configDirectory ?? globalConfigDirectory(),
+        projectTrusted: trusted,
+      });
+      return loaded?.content;
+    },
+    markBackgroundTaskNotified(sessionId, taskId) {
+      return entries.get(sessionId)?.chat.markBackgroundTaskNotified?.(taskId) ?? false;
+    },
+  });
   const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {
     restore, trace: config.traceEnabled === false ? undefined : trace,
     usage: usageService,
     memory: { service: memoryService },
     uploads,
     browser: browserStreams,
+    wakeup: { manager: sessionWakeups },
     schedules: {
       scheduler: personalService.scheduler,
       projectId: config.sessionNamespace ?? resolveScheduleProject(config.projectRoot ?? config.workspaceRoot),
@@ -242,12 +303,6 @@ export async function startServer(options: ServerOptions) {
     usage: usageService,
     providerOverride: options.personalProvider,
     ghBridge: options.teamsGhBridge,
-    onChannelNotice: notice => {
-      personalService.pushNotice(
-        notice.message,
-        `团队频道「${notice.room.title}」(roomId=${notice.room.id}, kind=${notice.kind}${notice.room.ghPrNumber ? `, pr=#${notice.room.ghPrNumber}` : ""})`,
-      );
-    },
     onChanged: scope => {
       if (scope?.activityOnly) {
         lastActivity = Date.now();
@@ -260,7 +315,6 @@ export async function startServer(options: ServerOptions) {
       changed("teams:state");
     },
   });
-  teamsServiceRef.current = teamsService;
   const teamRoutes = createTeamRoutes({
     service: teamsService,
     onActivity: () => { lastActivity = Date.now(); },
@@ -273,6 +327,23 @@ export async function startServer(options: ServerOptions) {
       };
     },
     stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "teams:state"),
+  });
+  const channelsService = createChannelsService({
+    instanceId,
+    databasePath: options.databasePath,
+    directory: options.directory,
+    configDirectory: options.configDirectory,
+    registry,
+    memoryService,
+    trace,
+    usage: usageService,
+    providerOverride: options.personalProvider,
+    ghBridge: options.teamsGhBridge,
+    onChanged: () => changed("channels:state"),
+  });
+  const channelRoutes = createChannelRoutes({
+    service: channelsService,
+    stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "channels:state"),
   });
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
@@ -406,17 +477,26 @@ export async function startServer(options: ServerOptions) {
     const state = chat.state;
     const config = registry.configs.get(entry.projectId);
     const worktree = registry.getWorktree(chat.sessionId) ?? chat.worktree;
+    const loops = sessionWakeups.listLoops(chat.sessionId);
+    const backgroundTasks = state.backgroundTasks;
+    const hasRunningNonDaemon = Boolean(backgroundTasks?.some(t => !t.isDaemon && t.status === "running"));
+    const hasRunningDaemon = Boolean(backgroundTasks?.some(t => t.isDaemon && t.status === "running"));
+    const awaitingWakeup = hasRunningNonDaemon || sessionWakeups.hasAwaitingWakeup(chat.sessionId);
     return {
       instanceId, sequence, modelId: chat.modelId, skills: chat.skills ?? [],
       session: { id: chat.sessionId, projectId: entry.projectId, workspaceRoot: chat.workspaceRoot,
         defaultContext: config ? modelContext(config.modelId, config.contextWindow) : undefined,
         title: state.sessionTitle, titleStatus: state.titleStatus, status: state.busy ? "running" : state.canSend ? "ready" : "blocked", createdAt: entry.createdAt, updatedAt: entry.updatedAt,
+        ...(awaitingWakeup ? { awaitingWakeup: true } : {}),
+        ...(hasRunningDaemon ? { hasRunningDaemon: true } : {}),
         ...(worktree ? { worktree } : {}) },
       state: { ...state,
+        ...(loops.length > 0 ? { loops } : { loops: undefined }),
+        ...(awaitingWakeup ? { awaitingWakeup: true } : { awaitingWakeup: undefined }),
         ...(entry.pendingSettings ? { pendingSettings: { ...entry.pendingSettings } } : {}),
         canQueue: canAccept(entry),
         canSteer: canAccept(entry) && Boolean(chat.canSteer),
-        queuedRequests: entry.queue.map(({ journal, input, attachments, steering }) => ({
+        queuedRequests: entry.queue.filter(item => !item.trigger).map(({ journal, input, attachments, steering }) => ({
           requestId: journal.requestId,
           input,
           ...(attachments?.length ? { attachments: attachments.map(item => toChatAttachment(item, sessionUploadUrl(chat.sessionId, item.id))) } : {}),
@@ -586,12 +666,15 @@ export async function startServer(options: ServerOptions) {
         try {
           // send resolves only after the runtime has finished saving this turn.
           const visibleAttachments = next.attachments?.map(item => toChatAttachment(item, sessionUploadUrl(entry.chat.sessionId, item.id)));
-          entry.activeRun = entry.chat.send(next.input, next.journal.requestId, visibleAttachments);
+          entry.activeRun = entry.chat.send(next.input, next.journal.requestId, visibleAttachments, next.trigger ? { trigger: next.trigger } : undefined);
           await entry.activeRun;
-          await writeJson(next.file, { ...next.journal, status: "settled" });
+          if (next.file) await writeJson(next.file, { ...next.journal, status: "settled" });
         } finally {
           entry.requestId = undefined;
           entry.activeRun = undefined;
+          if (next.trigger) {
+            sessionWakeups.onWakeupTurnSettled(entry.chat.sessionId, next.trigger, entry.chat.state.lastRunStatus ?? "completed");
+          }
           changed(`session:${entry.chat.sessionId}`);
         }
         if (entry.pendingSettings) {
@@ -616,7 +699,7 @@ export async function startServer(options: ServerOptions) {
     const [queued] = entry.queue.splice(index, 1);
     if (!queued) return false;
     changed(`session:${entry.chat.sessionId}`);
-    await writeJson(queued.file, { ...queued.journal, status: "interrupted" });
+    if (queued.file) await writeJson(queued.file, { ...queued.journal, status: "interrupted" });
     return true;
   }
 
@@ -646,6 +729,7 @@ export async function startServer(options: ServerOptions) {
     } else if (body.action === "steer") {
       const active = entry.activeRun;
       if (!active || !canAccept(entry) || !entry.chat.canSteer || !entry.chat.steer) return fail(409, "STALE_REQUEST");
+      sessionWakeups.onUserInteraction(entry.chat.sessionId);
       queued.steering = true;
       const visibleAttachments = queued.attachments?.map(item => toChatAttachment(item, sessionUploadUrl(entry.chat.sessionId, item.id)));
       const work = entry.chat.steer(queued.input, visibleAttachments).then(async consumed => {
@@ -699,7 +783,12 @@ export async function startServer(options: ServerOptions) {
       if (!canAccept(entry)) fail(409, "SESSION_BUSY");
       const journal: Journal = { requestId, hash, status: "accepted", instanceId };
       await writeJson(file, journal);
-      entry.queue.push({ input, ...(attachments?.length ? { attachments } : {}), journal, file });
+      sessionWakeups.onUserInteraction(entry.chat.sessionId);
+      // User messages preempt low-priority automated wakeups while preserving user FIFO order.
+      const lowIndex = entry.queue.findIndex(item => item.priority === "low");
+      const userReq: QueuedRequest = { input, ...(attachments?.length ? { attachments } : {}), journal, file, priority: "normal" };
+      if (lowIndex >= 0) entry.queue.splice(lowIndex, 0, userReq);
+      else entry.queue.push(userReq);
       drain(entry);
       changed(`session:${entry.chat.sessionId}`);
       return Response.json({ requestId, status: "accepted" }, { status: 202 });
@@ -990,6 +1079,10 @@ export async function startServer(options: ServerOptions) {
         if (path.endsWith("/events")) server.timeout(request, 0);
         return teamRoutes(request, url);
       }
+      if (path.startsWith("/api/channels/")) {
+        if (path.endsWith("/events")) server.timeout(request, 0);
+        return channelRoutes(request, url);
+      }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
         revision: options.revision, managed: Boolean(options.updateStatus), updateStatus: options.updateStatus?.() });
       if (path === "/api/server/update" && request.method === "POST" && options.onUpdateRequest) {
@@ -1119,11 +1212,72 @@ export async function startServer(options: ServerOptions) {
         await webDirectory;
         return Response.json({ url: `${origin}/?session=${encodeURIComponent(entry.chat.sessionId)}` });
       }
+      const bgTaskMatch = /^\/api\/sessions\/([^/]+)\/background-tasks\/([^/]+)\/(output|stop)$/.exec(path);
+      if (bgTaskMatch?.[1] && bgTaskMatch[2] && bgTaskMatch[3]) {
+        const id = decodeURIComponent(bgTaskMatch[1]);
+        const taskId = decodeURIComponent(bgTaskMatch[2]);
+        const op = bgTaskMatch[3];
+        const entry = entries.get(id);
+        if (!entry) return fail(404, "SESSION_NOT_FOUND");
+        if (op === "output") {
+          if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+          const fromStart = url.searchParams.get("fromStart") !== "false";
+          const output = await entry.chat.getBackgroundTaskOutput?.(taskId, { fromStart });
+          if (!output) return fail(404, "TASK_NOT_FOUND");
+          return Response.json(output);
+        }
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        const stopped = await entry.chat.stopBackgroundTask?.(taskId);
+        if (!stopped) return fail(404, "TASK_NOT_FOUND");
+        changed(`session:${id}`);
+        return Response.json(snapshot(entry));
+      }
+      const loopMatch = /^\/api\/sessions\/([^/]+)\/loops(?:\/([^/]+)(?:\/(pause|resume))?)?$/.exec(path);
+      if (loopMatch?.[1]) {
+        const id = decodeURIComponent(loopMatch[1]);
+        const loopId = loopMatch[2] ? decodeURIComponent(loopMatch[2]) : undefined;
+        const loopOp = loopMatch[3];
+        const entry = entries.get(id);
+        if (!entry) return fail(404, "SESSION_NOT_FOUND");
+        if (!loopId) {
+          if (request.method === "GET") {
+            return Response.json({ loops: sessionWakeups.listLoops(id), backgroundTasks: entry.chat.state.backgroundTasks ?? [] });
+          }
+          if (request.method === "DELETE") {
+            sessionWakeups.cancelAllLoops(id);
+            return Response.json(snapshot(entry));
+          }
+          return fail(405, "METHOD_NOT_ALLOWED");
+        }
+        if (!loopOp) {
+          if (request.method !== "DELETE") return fail(405, "METHOD_NOT_ALLOWED");
+          if (!sessionWakeups.cancelLoop(id, loopId)) return fail(404, "LOOP_NOT_FOUND");
+          return Response.json(snapshot(entry));
+        }
+        if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+        const updated = loopOp === "pause"
+          ? sessionWakeups.pauseLoop(id, loopId)
+          : sessionWakeups.resumeLoop(id, loopId);
+        if (!updated) return fail(404, "LOOP_NOT_FOUND");
+        return Response.json(snapshot(entry));
+      }
+      if (/^\/api\/sessions\/([^/]+)\/wakeups$/.test(path)) {
+        if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+        const id = decodeURIComponent(path.split("/")[3] ?? "");
+        const entry = entries.get(id);
+        if (!entry) return fail(404, "SESSION_NOT_FOUND");
+        return Response.json({
+          backgroundTasks: entry.chat.state.backgroundTasks ?? [],
+          loops: sessionWakeups.listLoops(id),
+          awaitingWakeup: Boolean(snapshot(entry).state.awaitingWakeup),
+        });
+      }
       const match = /^\/api\/sessions\/([^/]+)(?:\/(events|requests|cancel|approval|permission|interaction-mode|reasoning|model|fork|rewind|checkpoints|queue|export))?$/.exec(path);
       if (match?.[1]) {
         const id = decodeURIComponent(match[1]);
         const action = match[2];
-        if (!action && (request.method === "PATCH" || request.method === "DELETE")) return manageSession(id, request);
+        if (!action && request.method === "PATCH") return renameSession(id, request);
+        if (!action && request.method === "DELETE") return deleteSession(id);
         const entry = await open(id);
         if (managing.has(id)) fail(409, "SESSION_BUSY");
         if (removingProjects.has(entry.projectId)) fail(409, "PROJECT_BUSY");
@@ -1234,7 +1388,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|channels(?:\/[^/]+(?:\/[^/]+)?)?\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);
@@ -1508,6 +1662,7 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
         entry.unsubscribe();
         entries.delete(id);
+        sessionWakeups.clearSession(id);
         await removeSessionWorktree(worktree, { deleteBranch: true });
         cleanedUp = true;
       }
@@ -1575,6 +1730,7 @@ export async function startServer(options: ServerOptions) {
       await entry.chat.close();
       entry.unsubscribe();
       entries.delete(id);
+      sessionWakeups.clearSession(id);
       await removeSessionWorktree(worktree, { deleteBranch });
       const updated: SessionWorktree = {
         ...worktree,
@@ -1880,6 +2036,7 @@ export async function startServer(options: ServerOptions) {
         await entry.chat.close();
         entry.unsubscribe();
         entries.delete(entry.chat.sessionId);
+        sessionWakeups.clearSession(entry.chat.sessionId);
         changed(`session:${entry.chat.sessionId}`);
       }
       // Unregister only: local files, saved conversations and traces remain recoverable.
@@ -1893,13 +2050,55 @@ export async function startServer(options: ServerOptions) {
     }
   }
 
-  async function manageSession(id: string, request: Request) {
+  async function renameSession(id: string, request: Request) {
+    const title = requiredString(await jsonBody(request), "title", 200).trim();
+    if (displayText(title, 200) !== title) fail(400, "INVALID_TITLE");
+    if (managing.has(id)) return fail(409, "SESSION_BUSY");
+    await opening.get(id);
+    if (managing.has(id)) return fail(409, "SESSION_BUSY");
+    const entry = entries.get(id);
+    if (entry) {
+      if (removingProjects.has(entry.projectId)) fail(409, "PROJECT_BUSY");
+      if (entry.chat.state.closing) return fail(409, "SESSION_BUSY");
+      const setTitle = entry.chat.setTitle;
+      if (!setTitle) return fail(409, "SESSION_BUSY");
+      await setTitle.call(entry.chat, title);
+      return Response.json({ session: snapshot(entry).session });
+    }
+    managing.add(id);
+    try {
+      await opening.get(id);
+      const reopened = entries.get(id);
+      if (reopened) {
+        if (removingProjects.has(reopened.projectId)) fail(409, "PROJECT_BUSY");
+        if (reopened.chat.state.closing) return fail(409, "SESSION_BUSY");
+        const setTitle = reopened.chat.setTitle;
+        if (!setTitle) return fail(409, "SESSION_BUSY");
+        await setTitle.call(reopened.chat, title);
+        return Response.json({ session: snapshot(reopened).session });
+      }
+      const found = await registry.find(id);
+      if (!found) return fail(404, "SESSION_NOT_FOUND");
+      if (removingProjects.has(found.projectId)) fail(409, "PROJECT_BUSY");
+      const key = { namespace: found.projectId, id };
+      const saved = await registry.store.read(key);
+      if (!saved) return fail(404, "SESSION_NOT_FOUND");
+      const updatedAt = new Date().toISOString();
+      const result = await registry.store.compareAndSet(key, saved.revision, { ...saved.data, title, updatedAt });
+      if (!result.applied) fail(409, "SESSION_CONFLICT");
+      changed(`session:${id}`);
+      const config = registry.configs.get(found.projectId);
+      if (!config) return fail(404, "PROJECT_NOT_FOUND");
+      return Response.json({ session: { id, projectId: found.projectId, workspaceRoot: config.workspaceRoot, title, titleStatus: "ready", createdAt: saved.data.createdAt, updatedAt,
+        status: saved.data.turns.at(-1)?.historyStatus === "blocked" ? "blocked" : "ready", defaultContext: modelContext(config.modelId, config.contextWindow) } });
+    } finally { managing.delete(id); }
+  }
+
+  async function deleteSession(id: string) {
     if (managing.has(id)) return fail(409, "SESSION_BUSY");
     managing.add(id);
     changed(`session:${id}`);
     try {
-      const title = request.method === "PATCH" ? requiredString(await jsonBody(request), "title", 200).trim() : undefined;
-      if (title !== undefined && displayText(title, 200) !== title) fail(400, "INVALID_TITLE");
       await opening.get(id);
       const entry = entries.get(id);
       const state = entry?.chat.state;
@@ -1907,61 +2106,43 @@ export async function startServer(options: ServerOptions) {
       const found = await registry.find(id);
       const owner = entry?.projectId ?? found?.projectId;
       if (owner && removingProjects.has(owner)) fail(409, "PROJECT_BUSY");
-      if (title === undefined) creations.deleteSession(id);
+      creations.deleteSession(id);
       if (!entry && !found) {
-        if (title === undefined) { await removeContext(id); return Response.json({ ok: true }); } // Safe retry after a lost delete acknowledgement.
-        return fail(404, "SESSION_NOT_FOUND");
-      }
-      if (title !== undefined && entry) {
-        const setTitle = entry.chat.setTitle;
-        if (!setTitle) return fail(409, "SESSION_BUSY");
-        await setTitle.call(entry.chat, title);
-        return Response.json({ session: snapshot(entry).session });
+        await removeContext(id);
+        return Response.json({ ok: true }); // Safe retry after a lost delete acknowledgement.
       }
       const projectId = entry?.projectId ?? found?.projectId;
       if (!projectId) return fail(404, "SESSION_NOT_FOUND");
       const key = { namespace: projectId, id };
-      const worktreeToClean = title === undefined ? (registry.getWorktree(id) ?? entry?.chat.worktree) : undefined;
-      if (title === undefined && entry) {
+      const worktreeToClean = registry.getWorktree(id) ?? entry?.chat.worktree;
+      if (entry) {
         // Closing drains optional title writes before tombstoning the archive.
         await entry.chat.close();
         entry.unsubscribe();
         entries.delete(id);
+        sessionWakeups.clearSession(id);
         changed(`session:${id}`);
       }
       const saved = await registry.store.read(key);
       if (!saved) {
-        if (title === undefined) {
-          await removeContext(id, projectId);
-          if (worktreeToClean) {
-            await removeSessionWorktree(worktreeToClean, { deleteBranch: true }).catch(() => undefined);
-            await registry.deleteWorktree(id);
-          }
-          return Response.json({ ok: true });
-        }
-        return fail(404, "SESSION_NOT_FOUND");
-      }
-      if (saved.data.pending) fail(409, "SESSION_BUSY");
-      const archiveWorktree = title === undefined
-        ? (worktreeToClean ?? parseSessionWorktree(saved.data.metadata.alphacodeWorktree))
-        : undefined;
-      const updatedAt = new Date().toISOString();
-      const result = await registry.store.compareAndSet(key, saved.revision,
-        title === undefined ? null : { ...saved.data, title, updatedAt });
-      if (!result.applied) fail(409, "SESSION_CONFLICT");
-      changed(`session:${id}`);
-      if (title === undefined) {
         await removeContext(id, projectId);
-        if (archiveWorktree) {
-          await removeSessionWorktree(archiveWorktree, { deleteBranch: true }).catch(() => undefined);
+        if (worktreeToClean) {
+          await removeSessionWorktree(worktreeToClean, { deleteBranch: true }).catch(() => undefined);
           await registry.deleteWorktree(id);
         }
         return Response.json({ ok: true });
       }
-      const config = registry.configs.get(projectId);
-      if (!config) return fail(404, "PROJECT_NOT_FOUND");
-      return Response.json({ session: { id, projectId, workspaceRoot: config.workspaceRoot, title, titleStatus: "ready", createdAt: saved.data.createdAt, updatedAt,
-        status: saved.data.turns.at(-1)?.historyStatus === "blocked" ? "blocked" : "ready", defaultContext: modelContext(config.modelId, config.contextWindow) } });
+      if (saved.data.pending) fail(409, "SESSION_BUSY");
+      const archiveWorktree = worktreeToClean ?? parseSessionWorktree(saved.data.metadata.alphacodeWorktree);
+      const result = await registry.store.compareAndSet(key, saved.revision, null);
+      if (!result.applied) fail(409, "SESSION_CONFLICT");
+      changed(`session:${id}`);
+      await removeContext(id, projectId);
+      if (archiveWorktree) {
+        await removeSessionWorktree(archiveWorktree, { deleteBranch: true }).catch(() => undefined);
+        await registry.deleteWorktree(id);
+      }
+      return Response.json({ ok: true });
     } finally { managing.delete(id); changed(`session:${id}`); }
   }
 
@@ -1972,13 +2153,17 @@ export async function startServer(options: ServerOptions) {
         startedAt: message.tool.startedAt === undefined ? undefined : message.tool.startedAt - performance.timeOrigin,
         finishedAt: message.tool.finishedAt === undefined ? undefined : message.tool.finishedAt - performance.timeOrigin,
       } }) } };
-      await createEntry(saved.projectId, saved.persisted ? saved.sessionId : undefined, restore);
+      const restoredEntry = await createEntry(saved.projectId, saved.persisted ? saved.sessionId : undefined, restore);
+      if (saved.loops?.length) {
+        sessionWakeups.restoreSessionLoops(restoredEntry.chat.sessionId, saved.loops);
+      }
     }
     if (options.restore?.webEnabled && options.enableWeb) webDirectory = Promise.resolve(await options.enableWeb());
   } catch (error) {
     detachTrace();
     for (const entry of entries.values()) { entry.unsubscribe(); await entry.chat.close(); }
     await teamsService.close();
+    await channelsService.close();
     await personalService.close();
     if (ownsVoiceService) await voiceService.close();
     await memoryService.close();
@@ -2045,12 +2230,13 @@ export async function startServer(options: ServerOptions) {
     scheduleUsageBackfill();
     triggerEagerVoiceWarmup();
   }
-  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && [...entries.values()].every(entry => {
+  const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && !channelsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
-    return !entry.admission && !entry.queue.length && !entry.requestId && !entry.pendingSettings && !entry.applyingPendingSettings && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
+    const hasRunningBg = Boolean(state.backgroundTasks?.some(t => t.status === "running"));
+    return !hasRunningBg && !entry.admission && !entry.queue.length && !entry.requestId && !entry.pendingSettings && !entry.applyingPendingSettings && !state.busy && !state.closing && !state.settingsSaving && !state.approval && state.titleStatus !== "pending" && state.canSend;
   });
   const idle = setInterval(() => {
-    if (!closed && !stopping && !updating && !streams.size && !openTeamRoomClosers.size && settled() && !personalService.scheduler.hasPendingSchedules() && Date.now() - lastActivity >= idleMs) {
+    if (!closed && !stopping && !updating && !streams.size && !openTeamRoomClosers.size && settled() && !personalService.scheduler.hasPendingSchedules() && !sessionWakeups.hasPendingWork() && Date.now() - lastActivity >= idleMs) {
       void close().then(() => options.onIdle?.()).catch(() => { console.error("SERVER_IDLE_CLOSE_FAILED"); });
     }
   }, Math.min(idleMs, 1000));
@@ -2065,6 +2251,7 @@ export async function startServer(options: ServerOptions) {
       eagerWarmupTimer = undefined;
     }
     personalService.scheduler.setSuspended(true);
+    sessionWakeups.close();
     stopping ??= (async () => {
       while (operations > 0) await Bun.sleep(10);
       await Promise.all([...opening.values()].map(work => work.catch(() => undefined)));
@@ -2075,6 +2262,7 @@ export async function startServer(options: ServerOptions) {
       }
       await Promise.all([...running]);
       await teamsService.close();
+    await channelsService.close();
       await personalService.close();
       if (ownsVoiceService) await voiceService.close();
       await memoryService.close();
@@ -2101,23 +2289,27 @@ export async function startServer(options: ServerOptions) {
     // do not block this handoff; their clients reconnect to the same address.
     updating = true;
     personalService.scheduler.setSuspended(true);
+    sessionWakeups.setSuspended(true);
     try {
       const sessions: SessionHandoff[] = [];
       for (const entry of entries.values()) {
         const state = snapshot(entry).state;
+        const loops = sessionWakeups.exportSessionLoops(entry.chat.sessionId);
         sessions.push({ projectId: entry.projectId, sessionId: entry.chat.sessionId,
           createdAt: entry.createdAt,
           updatedAt: entry.updatedAt,
           persisted: Boolean(await registry.find(entry.chat.sessionId)),
-          state: { messages: state.messages, permissionMode: state.permissionMode, lastRunStatus: state.lastRunStatus, notice: state.notice, error: state.error } });
+          state: { messages: state.messages, permissionMode: state.permissionMode, lastRunStatus: state.lastRunStatus, notice: state.notice, error: state.error },
+          ...(loops.length > 0 ? { loops } : {}) });
       }
       return { credentials: [...registry.credentials], sessions, webEnabled: Boolean(webDirectory) };
-    } catch (error) { updating = false; personalService.scheduler.setSuspended(false); throw error; }
+    } catch (error) { updating = false; personalService.scheduler.setSuspended(false); sessionWakeups.setSuspended(false); throw error; }
   }
   return { origin, token, instanceId, close, prepareReload,
     canReload: () => !closed && !stopping && !updating && settled(), resume: () => {
       updating = false;
       personalService.scheduler.setSuspended(false);
+      sessionWakeups.setSuspended(false);
       scheduleUsageBackfill();
       triggerEagerVoiceWarmup();
     } };

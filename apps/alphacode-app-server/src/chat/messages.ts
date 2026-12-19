@@ -52,6 +52,8 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
       return { ...state, sessionUsage: event.usage };
     case "plan.updated":
       return { ...state, plan: event.plan };
+    case "background.tasks":
+      return { ...state, backgroundTasks: event.tasks.length > 0 ? event.tasks : undefined };
     case "user.commit": {
       const idx = state.messages.findLastIndex(message => message.role === "user" && !message.sourceId);
       if (idx < 0) return state;

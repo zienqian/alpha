@@ -25,6 +25,12 @@ export function developmentURL(value: string | undefined, packaged: boolean) {
   throw new Error("INVALID_DEVELOPMENT_URL");
 }
 
+export function userDataDirectoryName(development?: string): string {
+  if (!development) return "alphacode-app";
+  const port = new URL(development).port;
+  return port ? `alphacode-app-dev-${port}` : "alphacode-app-dev";
+}
+
 export function isRendererURL(value: string, development?: string) {
   if (!development) return isApplicationURL(value);
   try {

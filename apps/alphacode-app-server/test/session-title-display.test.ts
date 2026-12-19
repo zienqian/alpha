@@ -172,3 +172,35 @@ test("saved titles are sanitized for display without changing the stored title",
     await app.dispose();
   }
 });
+
+test("manual titles can be saved while a run is active and persist once the turn finishes", async () => {
+  const stream = controlledStream();
+  let finishTitle!: (response: Response) => void;
+  const app = await fixture(() => stream.response, () => new Promise(resolve => { finishTitle = resolve; }));
+  const database = new Database(app.config.databasePath);
+  let resumed: Chat | undefined;
+  try {
+    const sending = app.chat.send("long running task");
+    await waitFor(() => app.chat.state.busy && app.chat.state.titleStatus === "pending");
+    await app.chat.setTitle!("Renamed while running");
+    expect(app.chat.state.busy).toBe(true);
+    expect(app.chat.state.sessionTitle).toBe("Renamed while running");
+    expect(app.chat.state.titleStatus).toBe("ready");
+    finishTitle(titleResponse("late auto title"));
+    await app.chat.setTitle!("Final running title");
+    expect(app.chat.state.sessionTitle).toBe("Final running title");
+    stream.text("done"); stream.end();
+    await sending;
+    expect(app.chat.state.error).toBeUndefined();
+    expect(app.chat.state.sessionTitle).toBe("Final running title");
+    expect(archive(database, app.chat.sessionId).title).toBe("Final running title");
+    await app.chat.close();
+    resumed = await createApplication({ ...app.config, sessionId: app.chat.sessionId });
+    expect(resumed.state.sessionTitle).toBe("Final running title");
+  } finally {
+    stream.end();
+    await resumed?.close();
+    database.close();
+    await app.dispose();
+  }
+});

@@ -113,7 +113,7 @@ func main() {
 	if envGW := os.Getenv("HANDS_GATEWAY_URL"); envGW != "" {
 		handsGatewayURL = envGW
 	}
-	teamsSvc := service.NewTeamsService(log, teamsRepo, workspaceRepo, nodeRepo, hub, settingsSvc, personalSvc, brain, handsGatewayURL)
+	teamsSvc := service.NewTeamsService(log, teamsRepo, workspaceRepo, nodeRepo, hub, settingsSvc, brain, handsGatewayURL)
 
 	sessionSvc := service.NewSessionService(service.SessionServiceDeps{
 		Log:              log,

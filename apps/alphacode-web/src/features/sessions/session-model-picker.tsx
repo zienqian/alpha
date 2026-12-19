@@ -47,6 +47,9 @@ export function SessionModelPicker({
   permissionPending = false,
   onPermissionChange,
   permissionSaving = false,
+  variant = "composer",
+  popoverSide = "top",
+  popoverAlign = "end",
 }: {
   modelId?: string;
   providerId?: string;
@@ -62,6 +65,9 @@ export function SessionModelPicker({
   permissionPending?: boolean;
   onPermissionChange?: (mode: PermissionMode) => void;
   permissionSaving?: boolean;
+  variant?: "composer" | "field";
+  popoverSide?: "top" | "bottom";
+  popoverAlign?: "start" | "end";
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -78,14 +84,15 @@ export function SessionModelPicker({
   const catalogQuery = useQuery({
     queryKey: providerCatalogQueryKey,
     queryFn: ({ signal }) => getProviderCatalog(signal),
-    enabled: open,
+    enabled: open || variant === "field",
     retry: false,
     staleTime: 30_000,
   });
   const catalog = catalogQuery.data;
 
-  const effectiveModelId = modelId ?? catalog?.defaultModelId;
-  const effectiveProviderId = modelId !== undefined ? providerId : catalog?.defaultProviderId;
+  const normalizedModelId = modelId?.trim() || undefined;
+  const effectiveModelId = normalizedModelId ?? catalog?.defaultModelId;
+  const effectiveProviderId = normalizedModelId !== undefined ? (providerId?.trim() || undefined) : catalog?.defaultProviderId;
 
   const groups = useMemo(
     () => buildPickerProviderGroups({
@@ -240,57 +247,92 @@ export function SessionModelPicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip open={!open && tooltipOpen} onOpenChange={setTooltipOpen}>
+      <Tooltip open={variant === "composer" && !open && tooltipOpen} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild disabled={disabled}>
-            <InputGroupButton
-              size="sm"
-              disabled={disabled}
-              aria-label={title}
-              aria-busy={isSaving}
-              className={cn(
-                "h-7.5 min-w-0 max-w-48 shrink gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:text-foreground @[540px]:max-w-64",
-                open && "bg-accent text-foreground",
-              )}
-            >
-              {isSaving ? (
-                <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-              ) : triggerIconHint ? (
-                <ProviderIcon
-                  hint={triggerIconHint}
-                  label={activeProviderSummary?.name ?? effectiveProviderId}
-                  className="size-4 opacity-85"
-                />
-              ) : null}
-              <span className="-translate-y-[0.5px] truncate leading-[1.35] font-normal">
-                {saving
-                  ? t("sessions:modelPicker.saving")
-                  : permissionSaving
-                    ? t("settings:permissions.saving")
-                    : triggerLabel}
-              </span>
-              {!isSaving && reasoningEffort !== "off" && (
-                <span className="-translate-y-[0.5px] shrink-0 text-[0.6875rem] leading-[1.35] opacity-75">· {reasoningEffort}</span>
-              )}
-              {!isSaving && (pending || permissionPending) && (
-                <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-              )}
-              <ChevronDown className="size-3.5 shrink-0 translate-y-[0.5px] opacity-60" aria-hidden="true" />
-            </InputGroupButton>
+            {variant === "field" ? (
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={title}
+                aria-busy={isSaving}
+                className={cn(
+                  "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left text-xs text-foreground transition-colors hover:bg-muted/40 focus-visible:border-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+                  open && "border-foreground",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  {triggerIconHint ? (
+                    <ProviderIcon
+                      hint={triggerIconHint}
+                      label={activeProviderSummary?.name ?? effectiveProviderId}
+                      className="size-4 shrink-0 opacity-85"
+                    />
+                  ) : null}
+                  <span className="truncate font-mono text-xs">
+                    {effectiveModelId ?? t("sessions:modelPicker.placeholder")}
+                  </span>
+                  {reasoningEffort !== "off" && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
+                      {reasoningEffort}
+                    </span>
+                  )}
+                </span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </button>
+            ) : (
+              <InputGroupButton
+                size="sm"
+                disabled={disabled}
+                aria-label={title}
+                aria-busy={isSaving}
+                className={cn(
+                  "h-7.5 min-w-0 max-w-48 shrink gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:text-foreground @[540px]:max-w-64",
+                  open && "bg-accent text-foreground",
+                )}
+              >
+                {isSaving ? (
+                  <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                ) : triggerIconHint ? (
+                  <ProviderIcon
+                    hint={triggerIconHint}
+                    label={activeProviderSummary?.name ?? effectiveProviderId}
+                    className="size-4 opacity-85"
+                  />
+                ) : null}
+                <span className="-translate-y-[0.5px] truncate leading-[1.35] font-normal">
+                  {saving
+                    ? t("sessions:modelPicker.saving")
+                    : permissionSaving
+                      ? t("settings:permissions.saving")
+                      : triggerLabel}
+                </span>
+                {!isSaving && reasoningEffort !== "off" && (
+                  <span className="-translate-y-[0.5px] shrink-0 text-[0.6875rem] leading-[1.35] opacity-75">· {reasoningEffort}</span>
+                )}
+                {!isSaving && (pending || permissionPending) && (
+                  <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                )}
+                <ChevronDown className="size-3.5 shrink-0 translate-y-[0.5px] opacity-60" aria-hidden="true" />
+              </InputGroupButton>
+            )}
           </PopoverTrigger>
         </TooltipTrigger>
         <TooltipContent>{title}</TooltipContent>
       </Tooltip>
       <PopoverContent
-        side="top"
-        align="end"
+        side={popoverSide}
+        align={popoverAlign}
         sideOffset={8}
         collisionPadding={12}
         onOpenAutoFocus={event => {
           event.preventDefault();
           searchInputRef.current?.focus();
         }}
-        className="w-[468px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl p-0"
+        className={cn(
+          "w-[468px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl p-0",
+          variant === "field" && "z-[60]",
+        )}
       >
         <div className="flex flex-col overflow-hidden rounded-t-2xl sm:flex-row">
           {/* Left provider rail + middle searchable model list */}

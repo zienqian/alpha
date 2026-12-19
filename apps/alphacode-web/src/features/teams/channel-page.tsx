@@ -366,7 +366,7 @@ export function ChannelPage() {
     try {
       await deleteTeamChannel(roomId);
       deleteCachedTeamRoom(roomId);
-      if (activeRoom.current === roomId) void navigate("/alfi");
+      if (activeRoom.current === roomId) void navigate("/channels/tasks");
     } catch (error) {
       await refreshRoom();
       throw error;

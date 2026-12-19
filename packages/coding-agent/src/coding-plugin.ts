@@ -119,6 +119,7 @@ export function createCodingPlugin<C>(
     },
     async dispose() {
       state.plans.clear(); state.observations.clear(); state.skillReads.clear();
+      (context.subagentRunner as { dispose?: () => void } | undefined)?.dispose?.();
       await context.backgroundCommands?.dispose();
     },
   };

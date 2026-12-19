@@ -1,6 +1,9 @@
-import type { ChatState } from "../chat/contracts";
+import type { ChatState, SessionLoopView } from "../chat/contracts";
 
 export type RestoredChat = Pick<ChatState, "messages" | "lastRunStatus" | "notice" | "error" | "permissionMode">;
+export interface SessionLoopSnapshot extends SessionLoopView {
+  readonly lastCheckHash?: string;
+}
 export interface SessionHandoff {
   projectId: string;
   sessionId: string;
@@ -9,6 +12,7 @@ export interface SessionHandoff {
   updatedAt?: string;
   persisted: boolean;
   state: RestoredChat;
+  loops?: SessionLoopSnapshot[];
 }
 
 // IPC only. Never write this to a file: credentials and draft conversations

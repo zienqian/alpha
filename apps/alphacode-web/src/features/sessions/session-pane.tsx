@@ -7,10 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { sessionErrorMessage, worktreeErrorMessage } from "./api";
-import { SessionApproval } from "./session-approval";
-import { SessionPlanBar } from "./session-plan";
+
 import { SessionQueue } from "./session-queue";
-import { SessionRetry } from "./session-retry";
 import { SlashCommandPalette, useSlashCommandPalette, type SlashPaletteAction } from "./slash-command-palette";
 import {
   FileMentionPalette,
@@ -211,17 +209,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const selectedProjectName = selectedFolder?.name ?? t("workspace:defaultWorkspace");
   const [welcomeBefore = "", welcomeAfter = ""] = t("workspace:welcome", { project: WELCOME_PROJECT_SLOT }).split(WELCOME_PROJECT_SLOT);
   const composer = <>
-    {workspace.busy && view?.state.modelActivity?.retry && <SessionRetry retry={view.state.modelActivity.retry}
-      disabled={!workspace.connected || workspace.actions.controlling || !view.requestId || view.state.phase === "stopping"}
-      onCancel={workspace.actions.cancel} />}
     {(workspace.actionError || worktreeSlashError) && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs leading-[1.5] text-status-danger">
       <p className="min-w-0 flex-1">{workspace.actionError ?? worktreeSlashError}</p>
       {workspace.actions.pending?.status === "uncertain" && <Button size="sm" variant="outline" disabled={!workspace.connected} onClick={workspace.actions.retry}>{t("sessions:retrySend")}</Button>}
     </div>}
-    {view?.state.approval && <SessionApproval approval={view.state.approval}
-      disabled={!workspace.connected || workspace.actions.controlling || !view.approvalId} onAnswer={workspace.actions.approve}
-      onAllowAuto={workspace.permissionMode === "ask" ? workspace.approveWithAuto : undefined} />}
-    <SessionPlanBar key={`plan-${selectedSessionId}`} plan={view?.state.plan} busy={workspace.busy} />
     <SessionQueue key={selectedSessionId} requests={view?.state.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling}
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
@@ -320,6 +311,17 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
           <ErrorBoundary variant="page" scope="session-content" resetKeys={[selectedSessionId]}>
             <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity} runStartedAt={view?.state.activeRunStartedAt}
               error={view?.state.error} notice={view?.state.notice}
+              plan={view?.state.plan}
+              approval={view?.state.approval}
+              approvalDisabled={!workspace.connected || workspace.actions.controlling || !view?.approvalId}
+              onAnswerApproval={workspace.actions.approve}
+              onAllowAuto={workspace.permissionMode === "ask" ? workspace.approveWithAuto : undefined}
+              retryDisabled={!workspace.connected || workspace.actions.controlling || !view?.requestId || view?.state.phase === "stopping"}
+              onCancelRetry={workspace.actions.cancel}
+              backgroundTasks={view?.state.backgroundTasks}
+              loops={view?.state.loops}
+              awaitingWakeup={Boolean(view?.state.awaitingWakeup)}
+              wakeupDisabled={!workspace.connected || workspace.actions.controlling}
               canMutateHistory={workspace.canMutateHistory}
               onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex + 1 }) : undefined}
               onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}

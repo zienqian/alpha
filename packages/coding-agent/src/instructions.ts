@@ -79,11 +79,11 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
       } else {
         const maxTimeoutMs = context.commandMaxTimeoutMs ?? Math.max(context.commandTimeoutMs, 600_000);
         sections.push(context.backgroundCommands
-          ? `The foreground command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms. Commands exceeding the foreground deadline are automatically moved to the background rather than killed; set runInBackground: true to launch long-running commands (such as dev servers or long builds) in the background immediately.`
+          ? `The foreground command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms. Commands exceeding the foreground deadline are automatically moved to the background rather than killed; set runInBackground: true for long-running commands, isDaemon: true for indefinite services (dev servers, watchers), and notificationTimeoutSeconds to receive a still-running reminder.`
           : `The command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms.`);
       }
       if (tools.includes(taskOutputTool) || tools.includes(taskStopTool)) {
-        sections.push('Use task_output to check status/output or wait for background commands (omit taskId to list active tasks), and use task_stop to terminate any background command that is stuck, unintended, or no longer needed.');
+        sections.push('Background tasks notify you automatically when they finish—do NOT poll task_output in a loop or run shell sleep to wait. Finish your turn (or do independent work) and wait for the wakeup notification. Use task_output on demand to inspect logs or list active tasks, and task_stop to terminate any background command that is stuck or no longer needed.');
       }
     } else sections.push('run_command is unavailable because no shell is configured. Use available file tools and report checks that could not be executed.');
   }

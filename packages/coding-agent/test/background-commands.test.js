@@ -190,3 +190,110 @@ test('completed background commands inject a one-time notification and agent.clo
   }
   await gone(leakedPid);
 });
+
+test('reactive background events emit exited, still_running, and daemon semantics while task_output defaults to non-blocking', async () => {
+  await using f = await fixture({
+    'slow-exit.cjs': "console.log('started'); setTimeout(() => { console.log('all-done'); process.exit(0); }, 1400);",
+    'daemon-bg.cjs': "console.log('daemon-up'); setInterval(() => {}, 1000);",
+  });
+  const events = [];
+  let bgManager;
+  const model = fakeModel(
+    request(call('run_command', {
+      command: scriptCommand('slow-exit.cjs'),
+      runInBackground: true,
+      notificationTimeoutSeconds: 10,
+      description: 'Run slow exit script',
+    })),
+    request(call('run_command', {
+      command: scriptCommand('daemon-bg.cjs'),
+      runInBackground: true,
+      isDaemon: true,
+      description: 'Start daemon server',
+    })),
+    request(call('task_output', { taskId: 'bg_1' })),
+    answer('launched'),
+  );
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    model,
+    backgroundCommands: {
+      onReady: mgr => { bgManager = mgr; },
+    },
+    onEvent: event => {
+      if (event.type === 'background.event' || event.type === 'background.changed') {
+        events.push(event);
+      }
+    },
+    approve: () => 'allow',
+  });
+  try {
+    const out = await agent.prompt('launch background and daemon');
+    assert.equal(out.status, 'completed');
+    const toolResults = results(agent);
+    assert.equal(toolResults[0].data.data.taskId, 'bg_1');
+    assert.equal(toolResults[1].data.data.isDaemon, true);
+    // Non-blocking default returns immediately while bg_1 is still running.
+    assert.equal(toolResults[2].data.data.status, 'running');
+    assert.equal(toolResults[2].data.data.timedOutWaiting, undefined);
+
+    // Wait for bg_1 to finish and verify reactive background.event fired.
+    for (let i = 0; i < 40; i++) {
+      if (events.some(e => e.type === 'background.event' && e.event.type === 'exited' && e.event.taskId === 'bg_1')) break;
+      await pause(100);
+    }
+    const exitEv = events.find(e => e.type === 'background.event' && e.event.type === 'exited' && e.event.taskId === 'bg_1');
+    assert.ok(exitEv, 'expected reactive exited event for bg_1');
+    assert.equal(exitEv.event.exitCode, 0);
+    assert.equal(exitEv.event.isDaemon, false);
+    assert.match(exitEv.event.tail, /all-done/);
+    assert.equal(bgManager.markNotified('bg_1'), true);
+    assert.equal(bgManager.markNotified('bg_1'), false);
+    assert.equal(bgManager.consumeNotifications().length, 0);
+  } finally {
+    await agent.close();
+  }
+});
+
+test('delegate_task with runInBackground returns immediately and emits subagent.background.end on completion', async () => {
+  await using f = await fixture({
+    'hello.txt': 'world',
+  });
+  const bgEnds = [];
+  const parentModel = fakeModel(
+    request(call('delegate_task', {
+      description: 'Inspect hello',
+      prompt: 'Summarize hello.txt',
+      profile: 'explore',
+      runInBackground: true,
+    })),
+    answer('parent ended turn'),
+  );
+  const exploreModel = fakeModel(
+    answer('subagent explored hello.txt successfully'),
+  );
+  const agent = await createCodingAgent({
+    cwd: f.cwd,
+    model: parentModel,
+    subagents: { exploreModel },
+    onEvent: event => {
+      if (event.type === 'subagent.background.end') bgEnds.push(event);
+    },
+    approve: () => 'allow',
+  });
+  try {
+    const out = await agent.prompt('delegate async');
+    assert.equal(out.status, 'completed');
+    const firstResult = results(agent)[0].data;
+    assert.equal(firstResult.ok, true);
+    assert.equal(firstResult.data.background, true);
+    assert.match(firstResult.data.taskId, /^sub_/);
+    for (let i = 0; i < 40 && bgEnds.length === 0; i++) await pause(50);
+    assert.equal(bgEnds.length, 1);
+    assert.equal(bgEnds[0].taskId, firstResult.data.taskId);
+    assert.equal(bgEnds[0].result.ok, true);
+    assert.match(bgEnds[0].result.summary, /hello\.txt/);
+  } finally {
+    await agent.close();
+  }
+});

@@ -41,9 +41,25 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
   const shell = options.hands
     ? (options.hands.shell ?? null)
     : selectShell({ configured: options.shell });
+  const bgOpts = typeof options.backgroundCommands === 'object' ? options.backgroundCommands : undefined;
   const backgroundManager = !options.hands && options.backgroundCommands
-    ? createBackgroundCommandManager(typeof options.backgroundCommands === 'object' ? options.backgroundCommands : undefined)
+    ? createBackgroundCommandManager({
+      ...bgOpts,
+      onEvent(event) {
+        bgOpts?.onEvent?.(event);
+        try { void Promise.resolve(options.onEvent?.(Object.freeze({ type: 'background.event', event }))).catch(() => { /* Observation only. */ }); }
+        catch { /* Observation only. */ }
+      },
+      onChanged(tasks) {
+        bgOpts?.onChanged?.(tasks);
+        try { void Promise.resolve(options.onEvent?.(Object.freeze({ type: 'background.changed', tasks }))).catch(() => { /* Observation only. */ }); }
+        catch { /* Observation only. */ }
+      },
+    })
     : undefined;
+  if (backgroundManager) {
+    try { bgOpts?.onReady?.(backgroundManager); } catch { /* Observation only. */ }
+  }
   const hands = options.hands ?? createLocalHandsBackend(
     options.cwd,
     shell,

@@ -13,6 +13,8 @@ export interface SessionInfo {
   createdAt?: string;
   updatedAt: string;
   status: string;
+  awaitingWakeup?: boolean;
+  hasRunningDaemon?: boolean;
   worktree?: SessionWorktree;
 }
 

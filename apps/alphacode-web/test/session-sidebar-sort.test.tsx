@@ -62,7 +62,7 @@ const sampleFolders: SessionFolder[] = [
   },
 ];
 
-function renderSidebar(folders: SessionFolder[] = sampleFolders) {
+function renderSidebar(folders: SessionFolder[] = sampleFolders, onNewSession: () => void = vi.fn()) {
   return render(
     <AppProviders>
       <SidebarProvider>
@@ -72,7 +72,7 @@ function renderSidebar(folders: SessionFolder[] = sampleFolders) {
           onDeleteProject={vi.fn().mockResolvedValue(undefined)}
           selectedSessionId="a-latest"
           onSelectSession={vi.fn()}
-          onNewSession={vi.fn()}
+          onNewSession={onNewSession}
           onRenameSession={vi.fn().mockResolvedValue(undefined)}
           onDeleteSession={vi.fn().mockResolvedValue(undefined)}
           creatingIds={{}}
@@ -295,5 +295,30 @@ describe("SessionSidebar Codex-style organize & sort menu", () => {
     expect(within(nav).getByText("Alpha")).toBeTruthy();
     const mergedTitleBtn = within(nav).getByRole("button", { name: "Build dashboard" });
     expect(mergedTitleBtn.querySelector("span")?.className).toContain("truncate");
+  });
+
+  it("keeps a 新建对话 entry in the 最近 section that starts a default workspace conversation", async () => {
+    const onNewSession = vi.fn();
+    renderSidebar([
+      ...sampleFolders,
+      {
+        id: "default-ws",
+        name: "默认工作区",
+        path: "/home/test/.alphacode/workspace",
+        isDefaultWorkspace: true,
+        sessions: [
+          {
+            id: "recent-1",
+            title: "默认工作区会话",
+            description: "",
+            messages: [],
+            updatedAt: "2026-12-12T10:00:00.000Z",
+          },
+        ],
+      },
+    ], onNewSession);
+    const recentSection = screen.getByRole("region", { name: "最近" });
+    fireEvent.click(within(recentSection).getByRole("button", { name: "新建对话" }));
+    expect(onNewSession).toHaveBeenCalledWith("default-ws");
   });
 });

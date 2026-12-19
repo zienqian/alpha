@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createBackend, forwardRequest, parseDescriptor, resolveFastPathDescriptor, tryDiscoverBackend } from "../src/backend";
 import { buildApplicationMenuTemplate } from "../src/menu";
-import { applicationContentSecurityPolicy, assetPath, createRendererCrashGuard, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, type DesktopCommand } from "../src/policy";
+import { applicationContentSecurityPolicy, assetPath, createRendererCrashGuard, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, userDataDirectoryName, type DesktopCommand } from "../src/policy";
 
 test('document links map from the trusted desktop origin to a browser route without exposing credentials', () => {
   const path = '/api/sessions/s/files?path=C%3A%2Fdoc.html&mode=open&replyId=reply#section';
@@ -35,6 +35,9 @@ test("development navigation is limited to the selected loopback origin and disa
   for (const invalid of ["https://evil.test/", "http://localhost:5173/", "http://127.0.0.1/", `${url}?token=secret`]) {
     expect(() => developmentURL(invalid, false)).toThrow("INVALID_DEVELOPMENT_URL");
   }
+  expect(userDataDirectoryName(undefined)).toBe("alphacode-app");
+  expect(userDataDirectoryName("http://127.0.0.1:15173/")).toBe("alphacode-app-dev-15173");
+  expect(userDataDirectoryName("http://127.0.0.1:15174/")).toBe("alphacode-app-dev-15174");
 });
 
 test("only the application's scheme and host can reach the desktop bridge", () => {

@@ -29,6 +29,7 @@ export const commands = [
   { name: "/instructions", description: "chat:commands.instructions", allowWhileBusy: false },
   { name: "/mcp", description: "chat:commands.mcp", argumentHintKey: "chat:commands.argMcp", allowWhileBusy: false },
   { name: "/cost", description: "chat:commands.cost", allowWhileBusy: false },
+  { name: "/loop", description: "chat:commands.loop", argumentHintKey: "chat:commands.argLoop", allowWhileBusy: false },
   { name: "/web", description: "chat:commands.web", allowWhileBusy: true },
   { name: "/exit", description: "chat:commands.exit", aliases: ["/quit"], allowWhileBusy: true },
 ] as const;

@@ -132,6 +132,8 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
     : clampPositiveInt(opts.timeoutMs, DEFAULT_TIMEOUT_MS, 1_000, 1_800_000);
 
   let activeCount = 0;
+  let bgSeq = 0;
+  const bgControllers = new Set<AbortController>();
   // Serialize interactive approvals across concurrent general subagents so prompts never collide.
   let approvalQueue: Promise<unknown> = Promise.resolve();
   const parentApprove = config.parentApprove;
@@ -144,18 +146,12 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
     }
     : undefined;
 
-  return async (input: SubagentRunInput, callContext): Promise<SubagentRunResult> => {
+  async function executeSubagent(
+    input: SubagentRunInput,
+    callContext: Parameters<SubagentRunner>[1],
+    effectiveSignal: AbortSignal,
+  ): Promise<SubagentRunResult> {
     const startedAt = Date.now();
-    if (activeCount >= maxConcurrent) {
-      return {
-        ok: false,
-        code: 'SUBAGENT_CONCURRENCY_LIMIT',
-        status: 'failed',
-        summary: `Maximum concurrent subagents (${maxConcurrent}) reached. Wait for active subagents to finish before delegating more tasks.`,
-        stats: { durationMs: 0, modelCalls: 0, toolCalls: 0, filesChanged: 0 },
-      };
-    }
-
     activeCount++;
     const defaultBudget = input.profile === 'explore' ? exploreDefault : generalDefault;
     const maxModelCalls = clampPositiveInt(input.maxTurns, defaultBudget, 1, maxModelCallsLimit);
@@ -252,8 +248,8 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
         timer = setTimeout(() => timeoutController.abort(), timeoutMs);
       }
       const combinedSignal = timeoutController
-        ? AbortSignal.any([callContext.signal, timeoutController.signal])
-        : callContext.signal;
+        ? AbortSignal.any([effectiveSignal, timeoutController.signal])
+        : effectiveSignal;
 
       const runResult = await child.prompt(input.prompt, { signal: combinedSignal });
       const durationMs = Math.max(0, Date.now() - startedAt);
@@ -291,7 +287,7 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
           stats,
         };
       }
-      const timedOut = Boolean(timeoutController?.signal.aborted && !callContext.signal.aborted);
+      const timedOut = Boolean(timeoutController?.signal.aborted && !effectiveSignal.aborted);
       return {
         ok: false,
         code: timedOut ? 'SUBAGENT_TIMEOUT' : status === 'cancelled' ? 'SUBAGENT_CANCELLED' : 'SUBAGENT_FAILED',
@@ -301,8 +297,8 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
       };
     } catch (cause) {
       const durationMs = Math.max(0, Date.now() - startedAt);
-      const timedOut = Boolean(timeoutController?.signal.aborted && !callContext.signal.aborted);
-      const cancelled = callContext.signal.aborted || timedOut;
+      const timedOut = Boolean(timeoutController?.signal.aborted && !effectiveSignal.aborted);
+      const cancelled = effectiveSignal.aborted || timedOut;
       const status: SubagentStatus = cancelled ? 'cancelled' : 'failed';
       const stats: SubagentStats = Object.freeze({
         durationMs,
@@ -335,7 +331,55 @@ export function createSubagentRunner(config: CreateSubagentRunnerOptions): Subag
         try { await child.close(); } catch { /* Best-effort cleanup of child agent resources. */ }
       }
     }
+  }
+
+  const runner: SubagentRunner = async (input: SubagentRunInput, callContext): Promise<SubagentRunResult> => {
+    if (activeCount >= maxConcurrent) {
+      return {
+        ok: false,
+        code: 'SUBAGENT_CONCURRENCY_LIMIT',
+        status: 'failed',
+        summary: `Maximum concurrent subagents (${maxConcurrent}) reached. Wait for active subagents to finish before delegating more tasks.`,
+        stats: { durationMs: 0, modelCalls: 0, toolCalls: 0, filesChanged: 0 },
+      };
+    }
+
+    if (input.runInBackground) {
+      const taskId = `sub_${++bgSeq}`;
+      const controller = new AbortController();
+      bgControllers.add(controller);
+      void executeSubagent(input, callContext, controller.signal)
+        .then(outcome => {
+          config.emitParentEvent({
+            type: 'subagent.background.end',
+            taskId,
+            profile: input.profile,
+            description: input.description,
+            result: outcome,
+          });
+        })
+        .finally(() => {
+          bgControllers.delete(controller);
+        });
+      return {
+        ok: true,
+        background: true,
+        taskId,
+        status: 'completed',
+        summary: `Subagent "${input.description}" started in the background (taskId: ${taskId}). The system will notify you automatically when it finishes—do not poll.`,
+        stats: { durationMs: 0, modelCalls: 0, toolCalls: 0, filesChanged: 0 },
+      };
+    }
+
+    return executeSubagent(input, callContext, callContext.signal);
   };
+
+  return Object.assign(runner, {
+    dispose() {
+      for (const controller of bgControllers) controller.abort();
+      bgControllers.clear();
+    },
+  });
 }
 
 export const prepareDelegateTask: Prepare = async (_context, args) => {
@@ -364,6 +408,7 @@ export const delegateTaskTool = createTool({
     prompt: z.string().trim().min(1).max(MAX_PROMPT_CHARS),
     profile: z.enum(SUBAGENT_PROFILES).optional(),
     maxTurns: z.number().int().min(1).max(30).optional(),
+    runInBackground: z.boolean().optional().describe('Set to true to run this subagent asynchronously in the background. When it finishes, the system notifies you automatically; end your turn or continue independent work instead of polling.'),
   }),
   async execute(args, ctx: ToolContext<CodingContext>) {
     checkSignal(ctx.signal);
@@ -383,6 +428,7 @@ export const delegateTaskTool = createTool({
         description,
         prompt: args.prompt.trim(),
         ...(args.maxTurns !== undefined ? { maxTurns: args.maxTurns } : {}),
+        ...(args.runInBackground ? { runInBackground: true } : {}),
       },
       {
         agentId: ctx.agentId,
@@ -392,6 +438,19 @@ export const delegateTaskTool = createTool({
         signal: ctx.signal,
       },
     );
+    if (outcome.background) {
+      return result(ctx, {
+        ok: true,
+        data: {
+          background: true,
+          taskId: outcome.taskId ?? 'sub_bg',
+          profile,
+          description,
+          status: 'running',
+          hint: outcome.summary,
+        },
+      });
+    }
     const usagePayload = outcome.stats.usage
       ? {
         inputTokens: outcome.stats.usage.inputTokens,

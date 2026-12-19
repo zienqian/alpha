@@ -144,7 +144,12 @@ function parseCronField(
   return values.size > 0 ? { values, wildcard } : undefined;
 }
 
-export function parseScheduleExpression(raw: string): ParseScheduleResult {
+export interface ParseScheduleOptions {
+  readonly minIntervalMinutes?: number;
+}
+
+export function parseScheduleExpression(raw: string, options?: ParseScheduleOptions): ParseScheduleResult {
+  const effectiveMinInterval = options?.minIntervalMinutes ?? minIntervalMinutes;
   const normalized = raw.trim().replace(/\s+/g, " ");
   if (!normalized || normalized.length > 120) {
     return { ok: false, error: "Schedule expression is empty or too long." };
@@ -161,10 +166,10 @@ export function parseScheduleExpression(raw: string): ParseScheduleResult {
     const amount = Number(intervalMatch[1]);
     const isHour = intervalMatch[2].startsWith("h");
     const minutes = isHour ? amount * 60 : amount;
-    if (!Number.isFinite(minutes) || minutes < minIntervalMinutes || minutes > maxIntervalMinutes) {
+    if (!Number.isFinite(minutes) || minutes < effectiveMinInterval || minutes > maxIntervalMinutes) {
       return {
         ok: false,
-        error: `Interval must be between ${minIntervalMinutes}m and ${maxIntervalMinutes / 60}h.`,
+        error: `Interval must be between ${effectiveMinInterval}m and ${maxIntervalMinutes / 60}h.`,
       };
     }
     const canonical = isHour ? `every ${amount}h` : `every ${amount}m`;
@@ -253,7 +258,7 @@ export function parseScheduleExpression(raw: string): ParseScheduleResult {
       domWildcard: daysOfMonth.wildcard,
       dowWildcard: daysOfWeek.wildcard,
     };
-    const error = validateCronCalendar(parsed);
+    const error = validateCronCalendar(parsed, effectiveMinInterval);
     return error ? { ok: false, error } : parsed;
   }
 
@@ -310,29 +315,30 @@ function timesOfDay(parsed: CronSchedule): number[] {
 // Cache only validation outcomes: callers can never mutate cached field sets.
 // Bound it because expressions come from API requests and model tool calls.
 const calendarValidation = new Map<string, string | null>();
-function validateCronCalendar(parsed: CronSchedule): string | undefined {
-  const cached = calendarValidation.get(parsed.canonical);
+function validateCronCalendar(parsed: CronSchedule, minGapMinutes: number = minIntervalMinutes): string | undefined {
+  const cacheKey = `${minGapMinutes}:${parsed.canonical}`;
+  const cached = calendarValidation.get(cacheKey);
   if (cached !== undefined) return cached ?? undefined;
-  const error = checkCronCalendar(parsed);
+  const error = checkCronCalendar(parsed, minGapMinutes);
   if (calendarValidation.size >= 256) {
     const oldest = calendarValidation.keys().next().value;
     if (oldest !== undefined) calendarValidation.delete(oldest);
   }
-  calendarValidation.set(parsed.canonical, error ?? null);
+  calendarValidation.set(cacheKey, error ?? null);
   return error;
 }
 
-function checkCronCalendar(parsed: CronSchedule): string | undefined {
+function checkCronCalendar(parsed: CronSchedule, minGapMinutes: number): string | undefined {
   const times = timesOfDay(parsed);
-  const tooFrequent = `Scheduled occurrences must be at least ${minIntervalMinutes} minutes apart.`;
+  const tooFrequent = `Scheduled occurrences must be at least ${minGapMinutes} minutes apart.`;
   let previousTime: number | undefined;
   for (const time of times) {
-    if (previousTime !== undefined && time - previousTime < minIntervalMinutes) return tooFrequent;
+    if (previousTime !== undefined && time - previousTime < minGapMinutes) return tooFrequent;
     previousTime = time;
   }
   const first = times[0] ?? 0;
   const last = times.at(-1) ?? 0;
-  const checkAdjacentDays = 1440 + first - last < minIntervalMinutes;
+  const checkAdjacentDays = 1440 + first - last < minGapMinutes;
   let previousDay: number | undefined;
   // Gregorian dates and weekdays repeat every 400 years. Include the first
   // date of the next cycle to validate a short gap across the cycle boundary.
@@ -346,9 +352,9 @@ function checkCronCalendar(parsed: CronSchedule): string | undefined {
   return previousDay === undefined ? "Schedule has no matching calendar date." : undefined;
 }
 
-export function computeNextRunAt(raw: string, from: Date = new Date()): string | undefined {
+export function computeNextRunAt(raw: string, from: Date = new Date(), options?: ParseScheduleOptions): string | undefined {
   if (!Number.isFinite(from.getTime())) return undefined;
-  const parsed = parseScheduleExpression(raw);
+  const parsed = parseScheduleExpression(raw, options);
   if (!parsed.ok) return undefined;
 
   if (parsed.kind === "interval") {

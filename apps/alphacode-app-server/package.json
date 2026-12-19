@@ -105,6 +105,7 @@
     "dev": "bun --no-env-file --conditions=alpha-source src/main.ts",
     "start": "bun --no-env-file dist/main.js",
     "build": "bun --bun run tsrs -p tsconfig.json",
+    "channels:bridge": "bun src/channels/bridge-cli.ts",
     "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit && bun --bun run tsrs -p test/tsconfig.json --noEmit",
     "lint": "bun --bun run eslint src test",
     "test": "bun test ./test --timeout 30000"

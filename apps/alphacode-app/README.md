@@ -35,7 +35,7 @@ bun run package:app
 
 工具链使用已有的 [Vite](https://vite.dev/guide/features.html#hot-module-replacement) / `@vitejs/plugin-react`，桌面开发新增 [vite-plugin-electron](https://github.com/electron-vite/vite-plugin-electron)（支持 Vite 8）。主进程重启和不兼容的 React 更新仍可能重置页面状态；Vite 整页刷新前会尝试暂存可安全保存的文字草稿，不保存附件或未确认的发送。
 
-浏览器开发使用 `bun run dev:web`，同样自动代理真实 API/SSE。默认仅监听 `127.0.0.1:5173`；端口被占用会明确失败，可用 `bun run dev:app --port 5174` 或 `bun run dev:web --port 5174` 指定其他端口。`--database` 可在两种模式下选择数据库。
+浏览器开发使用 `bun run dev:web`，同样自动代理真实 API/SSE，默认监听 `127.0.0.1:5173`（端口被占用时明确失败，可用 `bun run dev:web --port 5174` 指定）。桌面开发 `bun run dev:app` 默认使用独立的 `127.0.0.1:15173`，避免与 Web 的 `5173` 冲突；未显式传入 `--port` 时，若端口被占用会自动切换到下一个可用端口，传入 `bun run dev:app --port <port>` 时仍严格绑定指定端口。`--database` 可在两种模式下选择数据库。
 
 共享后端的源码监视范围由首次启动它的目录决定。如果该数据库正在被发行版 sidecar 使用，需要先结束旧服务，或通过 `--database` 选择独立开发库，才能监视仓库中的后端源码；前端 HMR 不受此影响。
 
@@ -75,7 +75,7 @@ bun run dev:app --database C:/work/sessions.db
 或由已运行的 CLI 服务持有。退出桌面应用不会杀掉 CLI 共用的服务；服务自行处理空闲退出。
 
 开发模式支持 `ALPHACODE_APP_REPOSITORY` 和 `ALPHACODE_APP_BUN`。发行版使用随包携带的资源。
-单实例模式下再次启动会聚焦现有窗口；切换数据库需先退出对应应用。开发窗口使用独立的 `alphacode-app-dev` 偏好目录，可以与已安装的发行版同时运行，避免单实例锁把开发启动转到旧窗口。
+单实例模式下再次启动会聚焦现有窗口；切换数据库需先退出对应应用。开发窗口按开发服务端口使用独立的 `alphacode-app-dev-<port>` 偏好目录，既可以与已安装的发行版同时运行，也不会因为已有开发实例占用单实例锁或缓存目录而无法启动。
 发行版主题/语言保存在固定的 `alphacode-app://app` 来源，开发版使用 Vite 的本地来源。发行版桌面偏好保存在系统应用数据目录的 `alphacode-app` 子目录；两者的会话仍存储在所选的共享 App Server 数据库中。
 
 ## 桌面边界

@@ -1,4 +1,4 @@
-import type { ChatAttachment, HistoryMessage, ProjectInfo, SessionInfo, SessionView, SessionWorktree, ToolRecord } from "@/features/sessions/api";
+import type { ChatAttachment, ChatMessageTrigger, HistoryMessage, ProjectInfo, SessionInfo, SessionView, SessionWorktree, ToolRecord } from "@/features/sessions/api";
 
 export interface SessionMessage {
   sourceId?: string;
@@ -6,6 +6,7 @@ export interface SessionMessage {
   role: HistoryMessage["role"];
   content: string;
   attachments?: readonly ChatAttachment[];
+  trigger?: ChatMessageTrigger;
   note?: string;
   noteCode?: string;
   noteParams?: Record<string, string | number>;
@@ -22,6 +23,8 @@ export interface Session {
   title: string;
   titleStatus?: "pending" | "ready";
   status?: string;
+  awaitingWakeup?: boolean;
+  hasRunningDaemon?: boolean;
   createdAt?: string;
   updatedAt?: string;
   description: string;
@@ -37,6 +40,8 @@ export function sessionSummary(info: SessionInfo): Session {
     title: (info.title ?? "").trim(),
     titleStatus: info.titleStatus,
     status: info.status,
+    ...(info.awaitingWakeup ? { awaitingWakeup: true } : {}),
+    ...(info.hasRunningDaemon ? { hasRunningDaemon: true } : {}),
     ...(info.createdAt ? { createdAt: info.createdAt } : {}),
     ...(info.updatedAt ? { updatedAt: info.updatedAt } : {}),
     description: "",

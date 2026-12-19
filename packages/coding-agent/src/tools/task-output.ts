@@ -22,10 +22,10 @@ export const prepareTaskOutput: Prepare = async (context, args) => {
 export const taskOutputTool = createTool({
   name: 'task_output',
   effect: 'read',
-  description: 'Inspect output and status of a background command started or auto-backgrounded by run_command. Pass taskId to wait for completion (block: true by default) or poll immediately (block: false). Omit taskId to list all background commands in this session.',
+  description: 'Inspect output and status of a background command started or auto-backgrounded by run_command. Defaults to non-blocking inspection (block: false). Do NOT poll this tool in a loop to wait for completion—the system notifies you automatically when background tasks exit. Omit taskId to list all background commands in this session.',
   input: z.strictObject({
     taskId: z.string().trim().min(1).max(64).optional().describe('Background task ID returned by run_command (e.g. "bg_1"). Omit to list all background commands.'),
-    block: z.boolean().optional().describe('When true (default), wait up to timeoutMs for the task to finish before returning. Set false to check immediately.'),
+    block: z.boolean().optional().describe('When false (default), returns immediately with current status and buffered output. Set true only when a brief synchronous wait is strictly required.'),
     timeoutMs: z.int().positive().max(600_000).optional().describe('Maximum wait time in ms when block is true (default 30000, max 600000).'),
     fromStart: z.boolean().optional().describe('When true, return buffered output from the start instead of only new output since the last check.'),
   }),
@@ -37,7 +37,7 @@ export const taskOutputTool = createTool({
       return result(ctx, { ok: true, data: { tasks: manager.list().map(task => ({ ...task })) } }, 'compact');
     }
     const output = await manager.getOutput(taskId, {
-      block: args.block ?? true,
+      block: args.block ?? false,
       timeoutMs: args.timeoutMs,
       fromStart: args.fromStart,
       signal: ctx.signal,

@@ -129,7 +129,7 @@ func TestFullLocalAgentParityE2E(t *testing.T) {
 	hub.AttachService(nodeSvc)
 	settingsSvc := service.NewSettingsService(usRepo, provRepo, govRepo, skillRepo, memRepo, brain)
 	personalSvc := service.NewPersonalService(log, personalRepo, wsRepo, settingsSvc, brain)
-	teamsSvc := service.NewTeamsService(log, teamsRepo, wsRepo, nodeRepo, hub, settingsSvc, personalSvc, brain, "http://127.0.0.1:8080")
+	teamsSvc := service.NewTeamsService(log, teamsRepo, wsRepo, nodeRepo, hub, settingsSvc, brain, "http://127.0.0.1:8080")
 	sessSvc := service.NewSessionService(service.SessionServiceDeps{
 		Log: log, Sessions: sessRepo, Runs: runRepo, Messages: msgRepo, Approvals: appRepo,
 		Events: evtRepo, Agents: agentRepo, Workspaces: wsRepo, Nodes: nodeRepo,

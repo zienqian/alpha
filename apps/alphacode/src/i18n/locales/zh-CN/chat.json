@@ -23,6 +23,13 @@
     "cancelled": "已停止",
     "failed": "运行失败"
   },
+  "wakeup": {
+    "runningTasks_other": "{{count}} 个后台任务",
+    "runningDaemons_other": "{{count}} 个常驻服务",
+    "pausedLoops_other": "{{count}} 个已暂停循环",
+    "nextWakeup": "{{time}} 后唤醒",
+    "autoResumeHint": "完成后自动继续 · /loop stop"
+  },
   "welcome": {
     "tagline": "从这里开始编程。",
     "title": "你想构建什么？",
@@ -59,6 +66,7 @@
     "argPermissions": "[allow|ask|deny|remove|clear|test]",
     "argMcp": "[tools]",
     "argExport": "[路径] [--json]",
+    "argLoop": "[间隔] [提示词] | list | stop",
     "new": "在当前工作区开启新会话",
     "resume": "浏览并切换到历史会话",
     "model": "切换模型、配置自定义 Provider 或推理强度（/models）",
@@ -85,6 +93,7 @@
     "instructions": "查看当前生效的 AGENTS.md 指令、@import 与路径规则",
     "mcp": "查看已配置的 MCP 服务、连接状态与发现的工具",
     "cost": "查看本会话预估费用、Token 明细与缓存节省",
+    "loop": "在当前会话内开启定时或自定节奏巡检循环",
     "compact": "压缩较早的上下文",
     "help": "查看全部命令与快捷键",
     "exit": "保存并退出 AlphaCode"

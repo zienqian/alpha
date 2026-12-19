@@ -30,7 +30,7 @@ bun run link:dev
 
 | 命令 | 说明 |
 | --- | --- |
-| `bun run dev:app` | 启动 Electron 桌面客户端，自动连接 Vite 与共享 App Server；前端热更新，主进程变更自动重启 |
+| `bun run dev:app` | 启动 Electron 桌面客户端，自动连接 Vite（默认 `127.0.0.1:15173`，冲突时自动顺延可用端口）与共享 App Server；前端热更新，主进程变更自动重启 |
 | `bun run dev:web` | 启动浏览器开发服务（`127.0.0.1:5173`），带真实 API / SSE 代理 |
 | `bun run dev:server` | 独立启动本地 App Server（源码模式） |
 | `bun run build:app` | 构建 Web 页面、Electron 主进程与 preload |

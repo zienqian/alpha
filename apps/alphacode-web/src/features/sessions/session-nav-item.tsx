@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from "@/components/ui/alert-dialog";
 import { Check, Download, GitBranch, GitFork, PanelsTopLeft, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
@@ -12,12 +12,13 @@ import { SessionApiError } from "./api";
 import { SessionTitle } from "./session-title";
 import type { Session } from "./types";
 
-export function SessionNavItem({ session, active, disabled, projectName, manualReorder, onSelect, onRename, onDelete, onFork, onExport, onAddToCanvas }: {
+export function SessionNavItem({ session, active, disabled, projectName, manualReorder, statusIndicator, onSelect, onRename, onDelete, onFork, onExport, onAddToCanvas }: {
   session: Session;
   active: boolean;
   disabled?: boolean;
   projectName?: string;
   manualReorder?: boolean;
+  statusIndicator?: ReactNode;
   onSelect: () => void;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -95,6 +96,7 @@ export function SessionNavItem({ session, active, disabled, projectName, manualR
             ) : null}
           </button>
         </SidebarMenuSubButton>
+        {statusIndicator}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button ref={menu} variant="ghost" size="icon-sm" disabled={disabled}

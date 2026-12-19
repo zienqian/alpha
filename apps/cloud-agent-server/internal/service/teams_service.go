@@ -47,7 +47,6 @@ type teamsService struct {
 	nodes           repository.NodeRepository
 	nodeChecker     NodeDisconnector
 	settings        SettingsService
-	personal        PersonalService
 	brain           brainclient.Client
 	handsGatewayURL string
 
@@ -64,7 +63,6 @@ func NewTeamsService(
 	nodes repository.NodeRepository,
 	nodeChecker NodeDisconnector,
 	settings SettingsService,
-	personal PersonalService,
 	brain brainclient.Client,
 	handsGatewayURL string,
 ) TeamsService {
@@ -75,7 +73,6 @@ func NewTeamsService(
 		nodes:           nodes,
 		nodeChecker:     nodeChecker,
 		settings:        settings,
-		personal:        personal,
 		brain:           brain,
 		handsGatewayURL: handsGatewayURL,
 		cancels:         make(map[string]context.CancelFunc),
@@ -607,9 +604,6 @@ func (s *teamsService) runChannelPipeline(ownerID, roomID, directive string) {
 	if ctx.Err() == nil {
 		if room.Kind == "channel" {
 			room.Status = "awaiting_review"
-			if s.personal != nil {
-				_ = s.personal.PushNotice(bg, ownerID, fmt.Sprintf("团队频道「%s」已完成本轮协作，等待你的评审。", room.Title), "teams:"+room.ID)
-			}
 		} else {
 			room.Status = "active"
 		}

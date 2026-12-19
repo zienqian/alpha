@@ -1,11 +1,14 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ArrowDownUp, BadgeCheck, BarChart3, Calendar, CalendarClock, Check, Folder, FolderOpen, GripVertical, Hash, Keyboard, List, Minimize2, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { ArrowDownUp, BadgeCheck, BarChart3, Bell, Calendar, CalendarClock, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, Hash, KanbanSquare, Keyboard, List, Lock, Minimize2, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import { AnimatedHammerIcon, AnimatedIconSwap, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
 import { runTeamRoutine, type TeamsStateView } from "@/features/teams/api";
+import type { ChannelsStateView } from "@/features/channels/api";
+import { ChannelAvatar } from "@/features/channels/agent-avatar";
+import { ConnectAgentDialog, CreateRaftChannelDialog } from "@/features/channels/channel-dialogs";
 import { TeamAvatar } from "@/features/teams/team-avatar";
 import { DeleteChannelDialog } from "@/features/teams/delete-channel-dialog";
 import { NewChannelDialog } from "@/features/teams/new-channel-dialog";
@@ -86,6 +89,16 @@ interface SessionSidebarProps {
   onOpenChannel?: (roomId: string) => void;
   onDeleteChannel?: (roomId: string) => Promise<void> | void;
   onOpenEmployee?: (employeeId: string) => void;
+  channelsState?: ChannelsStateView | null;
+  activeRaftChannelId?: string;
+  channelsTasksActive?: boolean;
+  channelsActivityActive?: boolean;
+  onActivateChannels?: () => void;
+  onOpenRaftChannel?: (channelId: string) => void;
+  onDeleteRaftChannel?: (channelId: string) => Promise<void> | void;
+  onOpenChannelsTasks?: () => void;
+  onOpenChannelsActivity?: () => void;
+  onChannelsStateChange?: (state: ChannelsStateView) => void;
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
   onOpenShortcuts?: () => void;
@@ -98,12 +111,16 @@ interface SessionSidebarProps {
   themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
   const [deleteChannel, setDeleteChannel] = useState<{ id: string; title: string }>();
   const [newChannelOpen, setNewChannelOpen] = useState(false);
+  const [createRaftChannelOpen, setCreateRaftChannelOpen] = useState(false);
+  const [channelsSectionOpen, setChannelsSectionOpen] = useState(true);
+  const [dmsSectionOpen, setDmsSectionOpen] = useState(true);
+  const [connectAgentOpen, setConnectAgentOpen] = useState(false);
   const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
   const [, setUnreadTick] = useState(0);
   const searchOpen = controlledSearchOpen ?? uncontrolledSearchOpen;
@@ -112,7 +129,8 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     if (onSearchOpenChange) onSearchOpenChange(resolved);
     else setUncontrolledSearchOpen(resolved);
   };
-  const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (activeChannelId || activeEmployeeId ? "channels" : "projects"));
+  const inRaftChannels = Boolean(activeRaftChannelId || channelsTasksActive || channelsActivityActive);
+  const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (inRaftChannels || activeChannelId || activeEmployeeId ? "channels" : "projects"));
   const [sortPreferences, updateSortPreferences] = useSidebarSortPreferences();
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [dragState, setDragState] = useState<
@@ -165,8 +183,8 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   }, [compact]);
 
   useEffect(() => {
-    if (activeChannelId || activeEmployeeId) setSidebarTab("channels");
-  }, [activeChannelId, activeEmployeeId]);
+    if (inRaftChannels || activeChannelId || activeEmployeeId) setSidebarTab("channels");
+  }, [inRaftChannels, activeChannelId, activeEmployeeId]);
 
   useEffect(() => subscribeTeamUnread(() => setUnreadTick(v => v + 1)), []);
 
@@ -379,23 +397,25 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         {dropPos === "before" && <span aria-hidden="true" className="pointer-events-none absolute inset-x-2 top-0 z-10 h-0.5 rounded-full bg-foreground/70" />}
         <SessionNavItem session={session} active={sessionActive} disabled={creatingIds[session.id]}
           projectName={projectName} manualReorder={isManualSort}
+          statusIndicator={statusKind ? (
+            <span role="img"
+              aria-label={statusLabel}
+              title={statusLabel}
+              className="pointer-events-none absolute start-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center">
+              <AnimatedIconSwap
+                activeKey={statusKind}
+                items={[
+                  { key: "approval", node: <TraceSummaryIcon variant="approval" className="size-3.5" /> },
+                  { key: "failed", node: <TraceSummaryIcon variant="error" className="size-3.5 text-status-danger" /> },
+                  { key: "running", node: <AnimatedHammerIcon className={cn("size-3.5", sessionActive ? "text-sidebar-accent-foreground" : "text-(--sidebar-muted)")} /> },
+                  { key: "completed", node: <BadgeCheck className="size-3.5 text-status-success" aria-hidden="true" /> },
+                ]}
+              />
+            </span>
+          ) : undefined}
           onSelect={() => { markRead(session.id); onSelectSession(session.id); setOpenMobile(false); }}
           onAddToCanvas={onAddToCanvas ? () => { markRead(session.id); onAddToCanvas(session.id); setOpenMobile(false); } : undefined}
           onRename={onRenameSession} onDelete={onDeleteSession} onFork={onForkSession} onExport={onExportSession} />
-        {statusKind && <span role="img"
-          aria-label={statusLabel}
-          title={statusLabel}
-          className="pointer-events-none absolute start-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center">
-          <AnimatedIconSwap
-            activeKey={statusKind}
-            items={[
-              { key: "approval", node: <TraceSummaryIcon variant="approval" className="size-3.5" /> },
-              { key: "failed", node: <TraceSummaryIcon variant="error" className="size-3.5 text-status-danger" /> },
-              { key: "running", node: <AnimatedHammerIcon className={cn("size-3.5", sessionActive ? "text-sidebar-accent-foreground" : "text-(--sidebar-muted)")} /> },
-              { key: "completed", node: <BadgeCheck className="size-3.5 text-status-success" aria-hidden="true" /> },
-            ]}
-          />
-        </span>}
         {dropPos === "after" && <span aria-hidden="true" className="pointer-events-none absolute inset-x-2 bottom-0 z-10 h-0.5 rounded-full bg-foreground/70" />}
       </SidebarMenuSubItem>
     );
@@ -473,11 +493,11 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         <SidebarContent className="items-center gap-1.5 px-1.5 py-2.5 group-data-[collapsible=icon]:overflow-y-auto" style={{ scrollbarWidth: "none" }}>
           <div className="rail-divider" />
           <nav aria-label={t("workspace:folders")} className="flex flex-col gap-1.5">
-            {onOpenChannel && <Tooltip><TooltipTrigger asChild>
+            {(onOpenChannel || onOpenRaftChannel) && <Tooltip><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
                 aria-label={t("workspace:teamsTabChannels")}
-                data-active={Boolean(activeChannelId || activeEmployeeId)}
-                onClick={() => { setSidebarTab("channels"); onActivateTeams?.(); setOpen(true); }}><Hash aria-hidden="true" /></Button>
+                data-active={Boolean(activeChannelId || activeEmployeeId || activeRaftChannelId || channelsTasksActive || channelsActivityActive)}
+                onClick={() => { setSidebarTab("channels"); onActivateChannels?.(); onActivateTeams?.(); setOpen(true); }}><Hash aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{t("workspace:teamsTabChannels")}</TooltipContent></Tooltip>}
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {projectFolders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
@@ -535,7 +555,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         </div>
       </SidebarHeader>
       <SidebarContent className="relative overflow-hidden pt-2.5">
-        {onOpenChannel && (
+        {(onOpenChannel || onOpenRaftChannel) && (
           <div className="px-(--sidebar-inset) pb-2">
             <div className="grid grid-cols-2 gap-0.5 rounded-[9px] bg-(--sidebar-hover) p-0.5" role="group">
               <button
@@ -554,7 +574,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
               <button
                 type="button"
                 aria-pressed={sidebarTab === "channels"}
-                onClick={() => { setSidebarTab("channels"); onActivateTeams?.(); }}
+                onClick={() => { setSidebarTab("channels"); onActivateChannels?.(); onActivateTeams?.(); }}
                 className={cn(
                   "flex h-6.5 items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium transition-colors",
                   sidebarTab === "channels"
@@ -563,7 +583,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                 )}
               >
                 <span>{t("workspace:teamsTabChannels")}</span>
-                {(teamsState?.openPrCount ?? 0) > 0 && (
+                {((channelsState?.unreadActivityCount ?? 0) > 0 || (teamsState?.openPrCount ?? 0) > 0) && (
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-status-success" />
                 )}
               </button>
@@ -571,7 +591,177 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           </div>
         )}
         <ScrollArea type="auto" className="sidebar-scroll-fade min-h-0 flex-1" viewportClassName="[&>div]:block!" scrollbarClassName="w-1.5 border-0">
-        {sidebarTab === "channels" && onOpenChannel ? (
+        {sidebarTab === "channels" && onOpenRaftChannel ? (
+          <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
+            <SidebarGroupContent className="space-y-4">
+              {/* Top Utility Items (clean Raft-style navigation) */}
+              <div className="space-y-0.5 pt-1">
+                {onOpenChannelsActivity && (
+                  <button
+                    type="button"
+                    onClick={() => { onOpenChannelsActivity(); setOpenMobile(false); }}
+                    aria-current={channelsActivityActive ? "page" : undefined}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Bell className="size-3.5 text-(--sidebar-muted)" aria-hidden="true" />
+                      <span>动态</span>
+                    </span>
+                    {(channelsState?.unreadActivityCount ?? 0) > 0 && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-semibold tabular-nums text-primary-foreground">
+                        {channelsState!.unreadActivityCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                {onOpenChannelsTasks && (
+                  <button
+                    type="button"
+                    onClick={() => { onOpenChannelsTasks(); setOpenMobile(false); }}
+                    aria-current={channelsTasksActive ? "page" : undefined}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <KanbanSquare className="size-3.5 text-(--sidebar-muted)" aria-hidden="true" />
+                      <span>任务看板</span>
+                    </span>
+                    {(channelsState?.tasks.length ?? 0) > 0 && (
+                      <span className="rounded-full bg-(--sidebar-hover) px-1.5 font-mono text-[10px] tabular-nums text-(--sidebar-muted)">
+                        {channelsState!.tasks.length}
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Channels (Public # & Private 🔒) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-(--sidebar-muted)">
+                  <button
+                    type="button"
+                    onClick={() => setChannelsSectionOpen(v => !v)}
+                    className="inline-flex items-center gap-1 transition-colors hover:text-sidebar-foreground"
+                  >
+                    {channelsSectionOpen ? <ChevronDown className="size-3" aria-hidden="true" /> : <ChevronRight className="size-3" aria-hidden="true" />}
+                    <span>频道</span>
+                    <span className="font-mono text-[10px] tabular-nums opacity-70">{channelsState?.channels.length ?? 0}</span>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-5 text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+                    aria-label="新建频道"
+                    title="新建频道"
+                    onClick={() => setCreateRaftChannelOpen(true)}
+                  >
+                    <Plus className="size-3" aria-hidden="true" />
+                  </Button>
+                </div>
+                {channelsSectionOpen && (channelsState?.channels ?? []).map(ch => (
+                  <div key={ch.id} className="group/ch relative flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => { onOpenRaftChannel(ch.id); setOpenMobile(false); }}
+                      aria-current={activeRaftChannelId === ch.id ? "page" : undefined}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground",
+                        ch.id !== "all" && onDeleteRaftChannel && "pe-8",
+                      )}
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
+                        {ch.kind === "private" ? (
+                          <Lock className="size-3.5 shrink-0 text-(--sidebar-muted)" aria-hidden="true" />
+                        ) : (
+                          <Hash className="size-3.5 shrink-0 text-(--sidebar-muted)" aria-hidden="true" />
+                        )}
+                        <span className="truncate">{ch.title}</span>
+                      </span>
+                      {ch.unreadCount > 0 && (
+                        <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-semibold tabular-nums text-primary-foreground group-hover/ch:opacity-0">
+                          {ch.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                    {ch.id !== "all" && onDeleteRaftChannel && (
+                      <button
+                        type="button"
+                        aria-label={`删除频道 ${ch.title}`}
+                        onClick={e => { e.stopPropagation(); void onDeleteRaftChannel(ch.id); }}
+                        className="absolute end-1.5 top-1/2 flex size-5.5 -translate-y-1/2 items-center justify-center rounded-md text-(--sidebar-muted) opacity-0 transition-opacity hover:bg-(--sidebar-hover) hover:text-destructive focus-visible:opacity-100 group-hover/ch:opacity-100"
+                      >
+                        <Trash2 aria-hidden="true" className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Direct Messages & Persistent Peer Agents (Raft live status inline) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-(--sidebar-muted)">
+                  <button
+                    type="button"
+                    onClick={() => setDmsSectionOpen(v => !v)}
+                    className="inline-flex items-center gap-1 transition-colors hover:text-sidebar-foreground"
+                  >
+                    {dmsSectionOpen ? <ChevronDown className="size-3" aria-hidden="true" /> : <ChevronRight className="size-3" aria-hidden="true" />}
+                    <span>私信</span>
+                    <span className="font-mono text-[10px] tabular-nums opacity-70">{channelsState?.agents.length ?? 0}</span>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-5 text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+                    aria-label="创建 Agent"
+                    title="创建 Agent"
+                    onClick={() => setConnectAgentOpen(true)}
+                  >
+                    <Plus className="size-3" aria-hidden="true" />
+                  </Button>
+                </div>
+                {dmsSectionOpen && (channelsState?.agents ?? []).map(ag => {
+                  const runtimeShort = ag.runtime === "claude-code"
+                    ? "Claude Code"
+                    : ag.runtime === "codex"
+                      ? "Codex"
+                      : ag.runtime === "opencode"
+                        ? "OpenCode"
+                        : ag.runtime === "external"
+                          ? "External"
+                          : "AlphaCode";
+                  const roleTag = ag.isOnboarding ? "引导搭档" : undefined;
+                  const rightMeta = ag.presence === "working" && ag.statusText
+                    ? ag.statusText
+                    : ag.model
+                      ? ag.model.split("/").pop() ?? ag.model
+                      : runtimeShort;
+                  return (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      onClick={() => { onOpenRaftChannel(ag.dmChannelId); setOpenMobile(false); }}
+                      aria-current={activeRaftChannelId === ag.dmChannelId ? "page" : undefined}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-(--sidebar-hover) aria-[current=page]:bg-(--sidebar-hover) aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
+                        <ChannelAvatar kind="agent" seed={ag.handle} label={ag.displayName} presence={ag.presence} size="sm" />
+                        <span className="shrink-0 truncate font-medium">{ag.displayName}</span>
+                        {roleTag && (
+                          <span className="min-w-0 truncate text-[11px] font-normal text-(--sidebar-muted)">
+                            {roleTag}
+                          </span>
+                        )}
+                      </span>
+                      <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] font-normal text-(--sidebar-muted)">
+                        {rightMeta}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : sidebarTab === "channels" && onOpenChannel ? (
           <SidebarGroup className="px-(--sidebar-inset) py-0 pb-6">
             <div className="mb-1 flex items-center justify-between gap-2">
               <SidebarGroupLabel className="h-7 px-2.5 text-[0.75rem] font-medium text-(--sidebar-muted)">{t("workspace:teamsTabChannels")}</SidebarGroupLabel>
@@ -996,10 +1186,21 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                   )}
                   {defaultWorkspaceFolder && recentSessions.length > 0 && (
                     <section aria-label={t("workspace:sidebarSort.recentSection")} className={projectFolders.length > 0 ? "mt-4" : "mt-0.5"}>
-                      <div className="mb-1 flex items-center justify-between px-2.5">
-                        <span className="text-[0.75rem] font-medium text-(--sidebar-muted)">
+                      <div className="mb-1 flex items-center justify-between gap-1.5">
+                        <span className="flex h-7 items-center px-2.5 text-[0.75rem] font-medium text-(--sidebar-muted)">
                           {t("workspace:sidebarSort.recentSection")}
                         </span>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button variant="ghost" size="icon-sm"
+                              className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
+                              aria-label={t("workspace:newConversation")}
+                              onClick={() => startSession(defaultWorkspaceFolder.path ? defaultWorkspaceFolder.id : undefined)}>
+                              <Plus aria-hidden="true" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom">{t("workspace:newConversation")}</TooltipContent>
+                        </Tooltip>
                       </div>
                       <SidebarMenu className="gap-0.5">
                         {recentSessions.map((session) => renderSessionItem(session, defaultWorkspaceFolder.id))}
@@ -1051,6 +1252,30 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       </SidebarFooter>
       </>}
     </Sidebar>
+    {createRaftChannelOpen && onOpenRaftChannel && (
+      <CreateRaftChannelDialog
+        open={createRaftChannelOpen}
+        agents={channelsState?.agents ?? []}
+        onClose={() => setCreateRaftChannelOpen(false)}
+        onCreated={(ch, nextState) => {
+          onChannelsStateChange?.(nextState);
+          onOpenRaftChannel(ch.id);
+          setOpenMobile(false);
+        }}
+      />
+    )}
+    {connectAgentOpen && onOpenRaftChannel && (
+      <ConnectAgentDialog
+        open={connectAgentOpen}
+        runtimes={channelsState?.runtimes}
+        onClose={() => setConnectAgentOpen(false)}
+        onCreated={(ag, nextState) => {
+          onChannelsStateChange?.(nextState);
+          onOpenRaftChannel(ag.dmChannelId);
+          setOpenMobile(false);
+        }}
+      />
+    )}
     {deleteChannel && onDeleteChannel && <DeleteChannelDialog title={deleteChannel.title}
       onDelete={() => onDeleteChannel(deleteChannel.id)} onClose={() => setDeleteChannel(undefined)} />}
     {newChannelOpen && onOpenChannel && <NewChannelDialog

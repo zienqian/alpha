@@ -108,6 +108,65 @@ export interface CleanupSessionWorktreeResponse extends SessionWorktreeResponse 
   readonly view: SessionView;
 }
 
+export type SessionLoopKind = "wakeup" | "cron";
+export type SessionLoopStatus = "scheduled" | "queued" | "running" | "paused";
+
+export interface SessionLoopView {
+  readonly id: string;
+  readonly kind: SessionLoopKind;
+  readonly status: SessionLoopStatus;
+  readonly prompt: string;
+  readonly reason?: string;
+  readonly expression?: string;
+  readonly delaySeconds?: number;
+  readonly timerCondition?: string;
+  readonly exactTiming?: boolean;
+  readonly checkCommand?: string;
+  readonly useLoopFile?: boolean;
+  readonly runCount: number;
+  readonly maxRuns?: number;
+  readonly consecutiveFailures: number;
+  readonly createdAt: number;
+  readonly nextFireAt: number;
+  readonly expiresAt: number;
+  readonly lastRunAt?: number;
+}
+
+export interface SessionBackgroundTaskView {
+  readonly taskId: string;
+  readonly command: string;
+  readonly label?: string;
+  readonly cwd: string;
+  readonly status: "running" | "completed" | "failed" | "killed" | "timed_out";
+  readonly isDaemon: boolean;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly exitCode?: number | null;
+  readonly outputPath?: string;
+  readonly notificationTimeoutSeconds?: number;
+}
+
+export interface BackgroundTaskOutputSnapshot {
+  readonly taskId: string;
+  readonly command: string;
+  readonly cwd: string;
+  readonly label?: string;
+  readonly status: SessionBackgroundTaskView["status"];
+  readonly isDaemon: boolean;
+  readonly exitCode?: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly outputPath?: string;
+}
+
+export interface ChatMessageTrigger {
+  readonly kind: "background_task" | "loop" | "subagent";
+  readonly sourceIds: readonly string[];
+  readonly label: string;
+  readonly runNumber?: number;
+}
+
 export interface SessionInfo {
   worktree?: SessionWorktree;
   defaultContext?: ContextUsage;
@@ -118,6 +177,8 @@ export interface SessionInfo {
   titleStatus?: "pending" | "ready";
   createdAt?: string;
   updatedAt: string;
+  awaitingWakeup?: boolean;
+  hasRunningDaemon?: boolean;
   status: string;
 }
 
@@ -201,6 +262,7 @@ export interface HistoryMessage {
   role: "user" | "assistant" | "tool";
   text: string;
   attachments?: readonly ChatAttachment[];
+  trigger?: ChatMessageTrigger;
   note?: string;
   noteCode?: string;
   noteParams?: Record<string, string | number>;
@@ -248,6 +310,9 @@ export interface SessionView {
     error?: string;
     notice?: Notice;
     lastRunStatus?: string;
+    backgroundTasks?: readonly SessionBackgroundTaskView[];
+    loops?: readonly SessionLoopView[];
+    awaitingWakeup?: boolean;
   };
 }
 
@@ -356,6 +421,19 @@ export const mergeSessionWorktree = (id: string, options?: { readonly commitMess
   requestJson<MergeSessionWorktreeResponse>(`${sessionPath(id)}/worktree/merge`, AbortSignal.timeout(30_000), options ?? {});
 export const cleanupSessionWorktree = (id: string, options?: { readonly deleteBranch?: boolean }) =>
   requestJson<CleanupSessionWorktreeResponse>(`${sessionPath(id)}/worktree/cleanup`, AbortSignal.timeout(30_000), options ?? {});
+
+export const getBackgroundTaskOutput = (sessionId: string, taskId: string, fromStart = true, signal: AbortSignal = AbortSignal.timeout(15_000)) =>
+  requestJson<BackgroundTaskOutputSnapshot>(`${sessionPath(sessionId)}/background-tasks/${encodeURIComponent(taskId)}/output?fromStart=${fromStart ? "true" : "false"}`, signal);
+export const stopBackgroundTask = (sessionId: string, taskId: string) =>
+  requestJson<SessionView>(`${sessionPath(sessionId)}/background-tasks/${encodeURIComponent(taskId)}/stop`, AbortSignal.timeout(15_000), {});
+export const pauseSessionLoop = (sessionId: string, loopId: string) =>
+  requestJson<SessionView>(`${sessionPath(sessionId)}/loops/${encodeURIComponent(loopId)}/pause`, AbortSignal.timeout(15_000), {});
+export const resumeSessionLoop = (sessionId: string, loopId: string) =>
+  requestJson<SessionView>(`${sessionPath(sessionId)}/loops/${encodeURIComponent(loopId)}/resume`, AbortSignal.timeout(15_000), {});
+export const cancelSessionLoop = (sessionId: string, loopId: string) =>
+  requestJson<SessionView>(`${sessionPath(sessionId)}/loops/${encodeURIComponent(loopId)}`, AbortSignal.timeout(15_000), undefined, "DELETE");
+export const cancelAllSessionLoops = (sessionId: string) =>
+  requestJson<SessionView>(`${sessionPath(sessionId)}/loops`, AbortSignal.timeout(15_000), undefined, "DELETE");
 
 export type SessionExportFormat = "markdown" | "json";
 

@@ -306,6 +306,16 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
         action: { kind: "permissions" },
       },
       {
+        id: "cmd:loop",
+        group: "command",
+        name: "loop",
+        description: t("sessions:slash.commands.loop"),
+        argumentHint: t("sessions:slash.commands.loopHint"),
+        disabled: !options.canSendCommand,
+        tabFill: "/loop ",
+        action: { kind: "insert", text: "/loop " },
+      },
+      {
         id: "cmd:settings",
         group: "command",
         name: "settings",
@@ -485,6 +495,7 @@ function CommandIcon({ name, group }: { name: string; group: SlashPaletteItem["g
     case "instructions": return <FileText className={iconClass} aria-hidden="true" />;
     case "mcp": return <Plug className={iconClass} aria-hidden="true" />;
     case "cost": return <Coins className={iconClass} aria-hidden="true" />;
+    case "loop": return <CalendarClock className={iconClass} aria-hidden="true" />;
     case "compact": return <Minimize2 className={iconClass} aria-hidden="true" />;
     case "new": return <Plus className={iconClass} aria-hidden="true" />;
     case "worktree": return <GitBranchPlus className={iconClass} aria-hidden="true" />;

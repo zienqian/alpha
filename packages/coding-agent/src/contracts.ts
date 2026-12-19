@@ -94,6 +94,7 @@ export interface SubagentRunInput {
   readonly description: string;
   readonly prompt: string;
   readonly maxTurns?: number;
+  readonly runInBackground?: boolean;
 }
 export interface SubagentRunResult {
   readonly ok: boolean;
@@ -102,12 +103,39 @@ export interface SubagentRunResult {
   readonly summary: string;
   readonly warning?: string;
   readonly stats: SubagentStats;
+  readonly background?: boolean;
+  readonly taskId?: string;
 }
 export type SubagentRunner = (
   input: SubagentRunInput,
   context: CodingCallContext,
 ) => Promise<SubagentRunResult>;
 export type BackgroundCommandStatus = 'running' | 'completed' | 'failed' | 'killed' | 'timed_out';
+export type BackgroundCommandEvent =
+  | {
+      readonly type: 'exited';
+      readonly taskId: string;
+      readonly command: string;
+      readonly cwd: string;
+      readonly label?: string;
+      readonly isDaemon: boolean;
+      readonly status: Exclude<BackgroundCommandStatus, 'running'>;
+      readonly exitCode: number | null;
+      readonly elapsedMs: number;
+      readonly outputPath?: string;
+      readonly tail: string;
+    }
+  | {
+      readonly type: 'still_running';
+      readonly taskId: string;
+      readonly command: string;
+      readonly cwd: string;
+      readonly label?: string;
+      readonly elapsedMs: number;
+      readonly timeoutSeconds: number;
+      readonly outputPath?: string;
+      readonly tail: string;
+    };
 export interface BackgroundCommandOptions {
   /** Maximum concurrent running background commands per session. Default: 16. */
   readonly maxConcurrent?: number;
@@ -115,11 +143,20 @@ export interface BackgroundCommandOptions {
   readonly maxBackgroundTimeoutMs?: number | null;
   /** Maximum in-memory output bytes retained per channel for background commands. Default: 262144 (256 KiB). */
   readonly maxOutputBytes?: number;
+  /** Event callback fired when a background task exits or exceeds its notification timeout. */
+  readonly onEvent?: (event: BackgroundCommandEvent) => void;
+  /** Observation callback fired whenever the background task list or status changes. */
+  readonly onChanged?: (tasks: readonly BackgroundCommandSummary[]) => void;
+  /** Optional callback receiving the session's BackgroundCommandManager handle once created. */
+  readonly onReady?: (manager: BackgroundCommandManager) => void;
 }
 export interface BackgroundCommandSummary {
   readonly taskId: string;
   readonly command: string;
   readonly cwd: string;
+  readonly label?: string;
+  readonly isDaemon?: boolean;
+  readonly notificationTimeoutSeconds?: number;
   readonly status: BackgroundCommandStatus;
   readonly pid?: number;
   readonly startedAt: number;
@@ -159,6 +196,7 @@ export interface BackgroundCommandManager {
     options?: { readonly block?: boolean; readonly timeoutMs?: number; readonly fromStart?: boolean; readonly signal?: AbortSignal },
   ): Promise<BackgroundCommandOutputResult | undefined>;
   stop(taskId: string): Promise<BackgroundCommandStopResult | undefined>;
+  markNotified(taskId: string): boolean;
   consumeNotifications(): readonly BackgroundCommandNotification[];
   dispose(): Promise<void>;
 }
@@ -170,6 +208,8 @@ export type CodingEvent =
       readonly beforeContent?: string | null; readonly afterContent?: string }
   | { readonly type: 'plan.updated'; readonly runId: string; readonly callId: string;
       readonly plan: SessionPlan }
+  | { readonly type: 'background.changed'; readonly tasks: readonly BackgroundCommandSummary[] }
+  | { readonly type: 'background.event'; readonly event: BackgroundCommandEvent }
   | { readonly type: 'subagent.start'; readonly runId: string; readonly assistantId: string; readonly callId: string;
       readonly profile: SubagentProfile; readonly description: string }
   | { readonly type: 'subagent.progress'; readonly runId: string; readonly assistantId: string; readonly callId: string;
@@ -177,7 +217,9 @@ export type CodingEvent =
       readonly modelCalls: number; readonly toolCalls: number; readonly filesChanged: number }
   | { readonly type: 'subagent.end'; readonly runId: string; readonly assistantId: string; readonly callId: string;
       readonly profile: SubagentProfile; readonly description: string; readonly status: SubagentStatus;
-      readonly stats: SubagentStats };
+      readonly stats: SubagentStats }
+  | { readonly type: 'subagent.background.end'; readonly taskId: string; readonly profile: SubagentProfile;
+      readonly description: string; readonly result: SubagentRunResult };
 export interface CodingControls {
   /** Default: read/search/edit/create allow; command ask; custom deny. */
   readonly policy?: CodingPolicy;
@@ -403,12 +445,16 @@ export interface CommandInput {
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly runInBackground?: boolean;
+  readonly isDaemon?: boolean;
+  readonly notificationTimeoutSeconds?: number;
+  readonly description?: string;
 }
 export type CommandOutcome =
   | { readonly status: 'exited'; readonly exitCode: number;
       readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputIncomplete: boolean }
   | { readonly status: 'backgrounded'; readonly taskId: string; readonly pid?: number;
-      readonly autoBackgrounded: boolean; readonly elapsedMs: number; readonly timeoutMs?: number;
+      readonly autoBackgrounded: boolean; readonly isDaemon?: boolean; readonly notificationTimeoutSeconds?: number;
+      readonly elapsedMs: number; readonly timeoutMs?: number;
       readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputPath?: string }
   | { readonly status: 'not_started'; readonly code: string }
   | { readonly status: 'unknown'; readonly code: string };

@@ -921,9 +921,8 @@ test("v2 Lifecycle Abort: closing a channel mid-flight aborts active turns and n
   }
 }, 20_000);
 
-test("v2 Adaptive Doc Channel + Hired Specialist + Consolidated proposal.md + Alfi Direct Channel Control", async () => {
+test("v2 Adaptive Doc Channel + Hired Specialist + Consolidated proposal.md + Direct Channel Mention (Alfi Decoupled)", async () => {
   const ghBridge = createMockGhBridge();
-  let alfiStep = 0;
   let capturedChannelId = "";
 
   const fx = await teamsServerFixture(body => {
@@ -941,26 +940,8 @@ test("v2 Adaptive Doc Channel + Hired Specialist + Consolidated proposal.md + Al
       return textResponse("已招聘 RSI 架构研究专家 沈砚 加入团队。");
     }
 
-    // 2) Alfi direct channel inspection & directive flow (2-tool virtual CLI)
-    if (promptText.includes("你是 Alfi") && promptText.includes("看看方案频道")) {
-      expect(body.tools.map(t => t.function.name).sort()).toEqual(["readSkill", "run_cli"]);
-      alfiStep++;
-      if (alfiStep === 1) {
-        return toolResponse("run_cli", { command: "alphacode team list" });
-      }
-      if (alfiStep === 2) {
-        return toolResponse("run_cli", { command: `alphacode team read "${capturedChannelId}" --limit 10` });
-      }
-      if (alfiStep === 3) {
-        return toolResponse("run_cli", {
-          command: `alphacode team message "${capturedChannelId}" --text "请 @沈砚 补充一下分阶段灰度验收指标"`,
-        });
-      }
-      return textResponse("我看过「Alpha RSI 演进方案」频道了，完整方案已沉淀，我也已经让沈砚补充灰度验收指标。");
-    }
-
-    // 3) Doc channel turns: PM -> 沈砚 -> Coder -> QA -> Directive follow-up
-    if (promptText.includes("补充一下分阶段灰度验收指标") && !promptText.includes("你是 Alfi")) {
+    // 2) Doc channel turns: PM -> 沈砚 -> Coder -> QA -> Direct user mention follow-up
+    if (promptText.includes("补充一下分阶段灰度验收指标")) {
       return textResponse("沈砚补充：Phase 0 离线回放通过率 >= 95%，Phase 1 影子运行零回退。");
     }
     if (promptText.includes("这是一个方案/架构/调研类频道")) {
@@ -1028,11 +1009,13 @@ test("v2 Adaptive Doc Channel + Hired Specialist + Consolidated proposal.md + Al
     expect(proposalHttp.artifact.id).toBe(proposalArt!.id);
     expect(proposalHttp.content).toContain("沈砚");
 
-    // Alfi directly inspects & messages the existing channel (without going through HR!)
-    await client.request("/api/personal/alfi/messages", { input: "帮我看看方案频道进展，顺便让沈砚补个灰度验收指标" });
+    // User messages the channel directly with @mention (no Alfi relay!)
+    await client.request(`/api/teams/rooms/${encodeURIComponent(capturedChannelId)}/messages`, {
+      content: "请 @沈砚 补充一下分阶段灰度验收指标",
+    });
     await waitFor(async () => {
       const view = await client.request<TeamRoomView>(`/api/teams/rooms/${encodeURIComponent(capturedChannelId)}`);
-      return view.messages.some(m => m.authorKind === "alfi" && m.content.includes("灰度验收指标"))
+      return view.messages.some(m => m.authorKind === "user" && m.content.includes("灰度验收指标"))
         && view.messages.some(m => m.authorId === specialist!.id && m.content.includes("95%"));
     }, 15_000);
   } finally {

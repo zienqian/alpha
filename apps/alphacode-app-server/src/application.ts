@@ -3,7 +3,7 @@ import { createApprovals } from "./chat/approval";
 import { createChat } from "./chat/controller";
 import type { Chat } from "./chat/contracts";
 import type { AppConfig } from "./config";
-import { createRuntime, type RuntimeBrowserOptions, type RuntimeMemoryOptions, type RuntimeScheduleOptions } from "./runtime/create-runtime";
+import { createRuntime, type RuntimeBrowserOptions, type RuntimeMemoryOptions, type RuntimeScheduleOptions, type RuntimeWakeupOptions } from "./runtime/create-runtime";
 import type { SessionHandoff } from "./server/handoff";
 import type { RuntimeTrace } from "./runtime/trace-bridge";
 import type { UploadStore } from "./uploads";
@@ -18,6 +18,7 @@ export async function createApplication(config: AppConfig, options: {
   uploads?: UploadStore;
   schedules?: RuntimeScheduleOptions;
   browser?: RuntimeBrowserOptions;
+  wakeup?: RuntimeWakeupOptions;
 } = {}): Promise<Chat> {
   const approvals = createApprovals();
   const runtime = await createRuntime(config, {
@@ -29,6 +30,7 @@ export async function createApplication(config: AppConfig, options: {
     uploads: options.uploads,
     schedules: options.schedules,
     browser: options.browser,
+    wakeup: options.wakeup,
     draftSessionId: options.restore && !options.restore.persisted ? options.restore.sessionId : undefined,
   });
   return createChat(runtime, approvals, options.restore?.state);
