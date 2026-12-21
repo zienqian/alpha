@@ -8,10 +8,33 @@ function isBackendStatus(value: unknown): value is BackendStatus {
   return state === "starting" || state === "ready" || state === "error";
 }
 
+const platform = process.platform;
+const translucent = process.argv.includes("--alphacode-translucent");
+
+function applyDesktopDataset() {
+  const root = document.documentElement;
+  if (!root) return;
+  root.dataset.desktop = platform;
+  if (translucent) root.dataset.translucent = "true";
+  else delete root.dataset.translucent;
+}
+
+if (typeof document !== "undefined") {
+  if (document.documentElement) applyDesktopDataset();
+  else window.addEventListener("DOMContentLoaded", applyDesktopDataset, { once: true });
+}
+
+ipcRenderer.on("desktop:fullscreen", (_event, fullscreen: unknown) => {
+  const root = typeof document !== "undefined" ? document.documentElement : null;
+  if (!root) return;
+  if (fullscreen === true) root.dataset.desktopFullscreen = "true";
+  else delete root.dataset.desktopFullscreen;
+});
+
 // Expose only specific native capabilities; filesystem access stays in the host.
 contextBridge.exposeInMainWorld("alphacodeDesktop", {
-  platform: process.platform,
-  translucent: process.argv.includes("--alphacode-translucent"),
+  platform,
+  translucent,
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("project:select-directory"),
   notify: (notification: { sessionId: string; title: string; kind: "completed" | "approval" | "failed" }) => {
     ipcRenderer.send("session:notify", notification);

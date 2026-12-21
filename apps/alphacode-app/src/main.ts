@@ -211,6 +211,17 @@ async function createWindow() {
   });
   created.once("closed", () => { notifications.forEach(notification => notification.close()); notifications.clear(); });
   created.once("ready-to-show", () => { if (saved.maximized) created.maximize(); created.show(); });
+  created.webContents.on("preload-error", (_event, preloadPath, error) => {
+    console.error(`[alphacode-app] Preload script failed (${preloadPath}):`, error);
+  });
+  if (process.platform === "darwin") {
+    const syncFullscreen = (fullscreen: boolean) => {
+      if (!created.isDestroyed()) created.webContents.send("desktop:fullscreen", fullscreen);
+    };
+    created.on("enter-full-screen", () => syncFullscreen(true));
+    created.on("leave-full-screen", () => syncFullscreen(false));
+    created.webContents.on("did-finish-load", () => syncFullscreen(created.isFullScreen()));
+  }
   created.on("page-title-updated", event => { event.preventDefault(); created.setTitle(applicationName); });
   created.on("close", () => {
     const state = { ...created.getNormalBounds(), maximized: created.isMaximized(), ...(savedTheme ? { theme: savedTheme } : {}) };

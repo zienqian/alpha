@@ -1051,21 +1051,21 @@
 }
 
 /* Native desktop window-control insets sit unlayered above Tailwind padding utilities
- * so px-* utilities never push toolbar icons under Windows/Linux WCO or macOS traffic lights. */
-:root[data-desktop="darwin"] .workspace-sidebar .sidebar-brand-row {
-  padding-inline-start: 82px;
+ * so px-* utilities never push toolbar icons under Windows/Linux WCO or macOS traffic lights.
+ * On macOS, reserve the top 44px traffic-light bar above the sidebar header in both expanded
+ * and collapsed states so the brand row, search, and toggle never collide with window controls.
+ * Even if the preload bridge is absent, env(titlebar-area-x) is non-zero only when left-side
+ * native controls (macOS traffic lights) are active. */
+.workspace-sidebar .sidebar-drag-header {
+  padding-top: min(var(--window-header-height), calc(env(titlebar-area-x, 0px) * 100));
 }
 
-:root[data-desktop="darwin"] [data-slot="sidebar"][data-state="collapsed"] .sidebar-drag-header {
-  padding-top: 36px;
+:root[data-desktop="darwin"]:not([data-desktop-fullscreen="true"]) .workspace-sidebar .sidebar-drag-header {
+  padding-top: var(--window-header-height);
 }
 
-:root[data-desktop="darwin"] [data-slot="sidebar"][data-state="collapsed"] .sidebar-brand-row {
-  padding-inline-start: 6px;
-}
-
-:root[data-desktop="darwin"] [data-slot="sidebar"][data-state="collapsed"] ~ .workspace-canvas .workspace-toolbar {
-  padding-inline-start: 34px;
+:root[data-desktop="darwin"]:not([data-desktop-fullscreen="true"]) [data-slot="sidebar"][data-state="collapsed"] ~ .workspace-canvas .workspace-toolbar {
+  padding-inline-start: max(38px, calc(env(titlebar-area-x, 78px) - 56px + 16px));
 }
 
 :root[data-desktop="win32"] .workspace-toolbar,

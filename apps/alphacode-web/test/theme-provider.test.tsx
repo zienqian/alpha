@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { detectDesktopPlatform, syncDesktopAppearance } from "@/components/desktop-titlebar";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 
 afterEach(() => {
@@ -72,5 +73,23 @@ describe("ThemeProvider", () => {
     act(() => result.current.setTheme("light"));
     expect(listeners.size).toBe(0);
     expect(document.documentElement.classList.contains("light")).toBe(true);
+  });
+
+  it("falls back to Electron user-agent detection for macOS desktop insets without affecting browsers", () => {
+    vi.stubGlobal("alphacodeDesktop", undefined);
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) AlphaCode/0.1.10 Chrome/136.0.0.0 Electron/45.3.1 Safari/537.36",
+    );
+    expect(detectDesktopPlatform()).toBe("darwin");
+    syncDesktopAppearance();
+    expect(document.documentElement.dataset.desktop).toBe("darwin");
+
+    delete document.documentElement.dataset.desktop;
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+    );
+    expect(detectDesktopPlatform()).toBeUndefined();
+    syncDesktopAppearance();
+    expect(document.documentElement.dataset.desktop).toBeUndefined();
   });
 });

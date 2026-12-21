@@ -51,11 +51,24 @@ export function desktopColor(value: string): string | undefined {
   return `#${Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(channel => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
+export function detectDesktopPlatform(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (window.alphacodeDesktop?.platform) return window.alphacodeDesktop.platform;
+  if (typeof navigator === "undefined") return undefined;
+  const ua = navigator.userAgent ?? "";
+  if (!/\bElectron\//.test(ua)) return undefined;
+  if (/\bMacintosh\b|\bMac OS X\b/i.test(ua)) return "darwin";
+  if (/\bWindows\b/i.test(ua)) return "win32";
+  if (/\bLinux\b/i.test(ua)) return "linux";
+  return undefined;
+}
+
 export function syncDesktopAppearance(theme?: ThemeMode) {
+  const root = document.documentElement;
+  const platform = detectDesktopPlatform();
+  if (platform) root.dataset.desktop = platform;
   const desktop = window.alphacodeDesktop;
   if (!desktop) return;
-  const root = document.documentElement;
-  root.dataset.desktop = desktop.platform;
   if (desktop.translucent) root.dataset.translucent = "true";
   else delete root.dataset.translucent;
   const styles = getComputedStyle(root);
@@ -69,7 +82,7 @@ export function syncDesktopAppearance(theme?: ThemeMode) {
 
 export function DesktopTitlebar() {
   useEffect(() => {
-    if (!window.alphacodeDesktop) return;
+    if (!detectDesktopPlatform()) return;
     syncDesktopAppearance();
     // CSS hot updates do not rerun the theme provider. Refresh native window
     // controls after Vite applies styles so their foreground stays synchronized.
