@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Alfi icon · 基于实测的重画</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { color: var(--foreground); font-family: var(--font-sans, "Inter", "PingFang SC", system-ui, sans-serif); -webkit-font-smoothing: antialiased; }
+
+  .w {
+    --side: #f4f4f5; --row: #ffffff; --ink: #191b1f; --ink2: #3d424a; --ink3: #8d939e; --hair: #e8e9ed;
+    display: flex; flex-direction: column; gap: 12px; padding: 2px 0 4px;
+  }
+  .w[data-theme="dark"] { --side: #17181c; --row: #23262c; --ink: #f0f2f4; --ink2: #b7bdc7; --ink3: #7e8593; --hair: #2a2d35; }
+
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .eyebrow { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; letter-spacing: .11em; text-transform: uppercase; color: var(--muted-foreground); }
+  h1 { font-size: 17px; line-height: 1.32; letter-spacing: -.02em; font-weight: 640; margin: 4px 0 0; }
+  h1 span { color: var(--muted-foreground); font-weight: 480; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--card); flex-shrink: 0; }
+  .seg button { border: 0; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11.5px; padding: 4px 10px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--secondary); color: var(--foreground); font-weight: 560; }
+
+  .cols { display: grid; grid-template-columns: 258px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .panel { border: 1px solid var(--border); border-radius: 11px; padding: 10px; background: var(--card); }
+  .label { font-size: 10.5px; color: var(--muted-foreground); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .label b { font-weight: 550; color: var(--foreground); }
+  .label code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; }
+
+  .side { background: var(--side); border-radius: 8px; padding: 5px; }
+  .srow { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 7px; border-radius: 6px; font-size: 12.5px; color: var(--ink2); }
+  .srow.on { background: var(--row); color: var(--ink); font-weight: 550; box-shadow: 0 1px 2px oklch(0 0 0 / .05); }
+  .srow .ic { display: inline-flex; flex-shrink: 0; }
+  .srow:not(.on) .ic { color: var(--ink3); }
+  .srow kbd { margin-inline-start: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 9.5px; color: var(--ink3); }
+
+  .truth { display: flex; gap: 16px; margin-top: 9px; }
+  .truth figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .truth canvas { width: 64px; height: 64px; image-rendering: pixelated; }
+  .truth figcaption { font-size: 9.5px; color: var(--muted-foreground); }
+  .truth figcaption i { font-style: normal; color: var(--var, inherit); }
+
+  .right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .ladder { display: flex; align-items: flex-end; gap: 20px; color: var(--foreground); }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .cell span { font-size: 9.5px; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--border); background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11.5px; padding: 4px 9px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .chip[aria-pressed="true"] { border-color: var(--ring); color: var(--foreground); background: var(--secondary); font-weight: 550; }
+  .chip svg { display: block; }
+
+  .bars { display: flex; flex-direction: column; gap: 5px; }
+  .bar { display: grid; grid-template-columns: 96px minmax(0, 1fr) 34px; align-items: center; gap: 8px; font-size: 10.5px; color: var(--muted-foreground); }
+  .bar .track { position: relative; height: 7px; border-radius: 99px; background: var(--secondary); overflow: hidden; }
+  .bar .fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--muted-foreground); }
+  .bar.us .fill { background: var(--foreground); }
+  .bar .v { text-align: end; font-family: var(--font-mono, ui-monospace, monospace); }
+  .band { font-size: 10px; color: var(--muted-foreground); margin-top: 4px; }
+
+  pre { margin: 0; padding: 8px 9px; border-radius: 8px; max-height: 152px; overflow: auto;
+    background: var(--code-background, var(--secondary)); font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px; line-height: 1.6; color: var(--ink2); white-space: pre-wrap; word-break: break-word; }
+
+  .foot { display: flex; gap: 8px; align-items: baseline; font-size: 12px; line-height: 1.55; color: var(--muted-foreground); border-top: 1px solid var(--border); padding-top: 9px; }
+  .foot b { color: var(--foreground); font-weight: 600; }
+  .tag { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="w" data-theme="light" id="w">
+  <div class="top">
+    <div>
+      <div class="eyebrow">Alfi icon · 实测 5 家 · lucide 1.75 · 16px</div>
+      <h1>把脸留给 44px 吉祥物，16px 只留 Alfi 的轮廓 <span>— 通用笑脸在图标集里已经有了</span></h1>
+    </div>
+    <div class="seg" role="group" aria-label="主题">
+      <button type="button" data-theme-btn="light" aria-pressed="true">浅色</button>
+      <button type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+    </div>
+  </div>
+
+  <div class="cols">
+    <section class="panel">
+      <div class="label"><span><b>侧栏实景</b> · 16px</span></div>
+      <div class="side">
+        <div class="srow on"><span class="ic" id="ic-row"></span><span>Alfi</span></div>
+        <div class="srow"><span class="ic" data-l="square-pen"></span><span>新对话</span></div>
+        <div class="srow"><span class="ic" data-l="calendar-clock"></span><span>定时任务</span></div>
+        <div class="srow"><span class="ic" data-l="search"></span><span>搜索</span><kbd>⌘K</kbd></div>
+        <div class="srow"><span class="ic" data-l="blocks"></span><span>技能市场</span></div>
+        <div class="srow"><span class="ic" data-l="settings"></span><span>设置</span></div>
+      </div>
+      <div class="truth">
+        <figure><canvas id="px-old" width="64" height="64"></canvas><figcaption>现在</figcaption></figure>
+        <figure><canvas id="px-new" width="64" height="64"></canvas><figcaption>建议 · 4×</figcaption></figure>
+      </div>
+    </section>
+
+    <div class="right">
+      <div class="panel">
+        <div class="label"><span><b>尺寸阶梯</b></span><span>1 个形状，3 个尺寸</span></div>
+        <div class="ladder" id="ladder"></div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><span><b>微调</b></span><span>只有这两处值得动</span></div>
+        <div class="chips" id="chips"></div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><span><b>16px 墨量实测</b></span><span>canvas 光栅化，阈值 0.35</span></div>
+        <div class="bars" id="bars"></div>
+        <div class="band">lucide 现役图标区间 0.23–0.44，中位 0.32；建议值 0.25 在区间内偏轻，和 Search 0.23 同一档</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <section class="panel" style="margin:0">
+      <div class="label"><span><b>替换</b></span><code>alfi-avatar.tsx › AlfiMiniIcon</code></div>
+      <pre id="code"></pre>
+    </section>
+    <div class="foot" style="grid-column:2">
+      <span class="tag">建议</span>
+      <span><b>身份来自轮廓，不来自五官。</b>16px 下 <code>lucide-smile</code> 和上一版「线性笑脸」几乎同形（墨量 0.297 / 0.238），换它只是把同一张通用脸擦干净。这个 Glyph 直接降采样自现有 44px 吉祥物，描边按 48→24 等比落到 1.75，所以和旁边图标天然同重；脸留给 44px 头像，那里眼睛和嘴都还画得开。</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  const MASCOT = "M4.41 8.68C4.41 4.56 6.94 2.35 9.15 5.83C10.86 5.2 13.14 5.2 14.85 5.83C17.06 2.35 19.59 4.56 19.59 8.68C21.81 10.58 22.76 13.11 22.12 15.96C21.37 19.44 17.38 21.65 12 21.65C6.62 21.65 2.63 19.44 1.88 15.96C1.24 13.11 2.19 10.58 4.41 8.68Z";
+  const OLD = (ink = "#111") => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${ink}" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.75" fill="${ink}" fill-opacity="0.1"/><circle cx="9.6" cy="11.2" r="1.2" fill="${ink}" stroke="none"/><circle cx="14.4" cy="11.2" r="1.2" fill="${ink}" stroke="none"/><path d="M9.6 15.2C11 16.1 13 16.1 14.4 15.2"/></svg>`;
+
+  const ink = () =>
+    getComputedStyle(document.getElementById("w")).getPropertyValue("--ink").trim() || "#111";
+
+  const LUCIDE = {
+    "square-pen": '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z"/>',
+    "calendar-clock": '<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="5.5"/>',
+    "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+    "blocks": '<path d="M10 22V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1.5"/>',
+    "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'
+  };
+
+  const state = { mouth: false, stroke: 1.75 };
+
+  function alfi(px, { color = "currentColor" } = {}) {
+    const eyes = `<circle cx="9.6" cy="11.6" r="1.35" fill="${color}" stroke="none"/>`
+      + `<circle cx="14.4" cy="11.6" r="1.35" fill="${color}" stroke="none"/>`;
+    const mouth = state.mouth
+      ? `<path d="M10.7 14.5c.45.85 2.15.85 2.6 0" stroke-width="${(state.stroke * 0.86).toFixed(2)}"/>`
+      : "";
+    return `<svg width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${state.stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${MASCOT}"/>${eyes}${mouth}</svg>`;
+  }
+
+  const lucide = (name, px = 16) =>
+    `<svg width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LUCIDE[name]}</svg>`;
+
+  // --- pixel truth: rasterise at 16px, then blow up with nearest-neighbour
+  function pixelTruth(canvas, svgString, size = 16, scale = 4) {
+    const svg = /xmlns=/.test(svgString)
+      ? svgString
+      : svgString.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    const img = new Image();
+    img.onload = () => {
+      const tmp = document.createElement("canvas");
+      tmp.width = size; tmp.height = size;
+      const tctx = tmp.getContext("2d");
+      tctx.drawImage(img, 0, 0, size, size);
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(tmp, 0, 0, size * scale, size * scale);
+    };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  const BARS = [
+    ["claude · 星芒", 0.211, ""],
+    ["gemini · 四角星", 0.238, ""],
+    ["chatgpt · 结", 0.371, ""],
+    ["lucide 中位", 0.32, ""],
+    ["Alfi 现在", 0.211, "us"],
+    ["Alfi 建议", 0.25, "us"]
+  ];
+
+  function render() {
+    document.getElementById("ic-row").innerHTML = alfi(16);
+    document.querySelectorAll("[data-l]").forEach(el => { el.innerHTML = lucide(el.dataset.l, 16); });
+
+    document.getElementById("ladder").innerHTML = [16, 24, 44]
+      .map(px => `<div class="cell">${alfi(px)}<span>${px}px${px === 44 ? " · 头像" : ""}</span></div>`)
+      .join("");
+
+    const chips = [
+      ["笑弧", "mouth", state.mouth],
+      ["描边 1.6", "s1.6", state.stroke === 1.6],
+      ["描边 1.75", "s1.75", state.stroke === 1.75],
+      ["描边 2", "s2", state.stroke === 2]
+    ];
+    document.getElementById("chips").innerHTML = chips
+      .map(([label, key, on]) => `<button type="button" class="chip" data-chip="${key}" aria-pressed="${on}">${label}</button>`)
+      .join("");
+
+    document.getElementById("bars").innerHTML = BARS.map(([name, v, cls]) =>
+      `<div class="bar ${cls}"><span>${name}</span><span class="track"><span class="fill" style="width:${(v / 0.45 * 100).toFixed(0)}%"></span></span><span class="v">${v.toFixed(2)}</span></div>`
+    ).join("");
+
+    const parts = [
+      `  <path d="${MASCOT}"/>`,
+      `  <circle cx="9.6" cy="11.6" r="1.35" fill="currentColor" stroke="none"/>`,
+      `  <circle cx="14.4" cy="11.6" r="1.35" fill="currentColor" stroke="none"/>`,
+    ];
+    if (state.mouth) parts.push(`  <path d="M10.7 14.5c.45.85 2.15.85 2.6 0" stroke-width="${(state.stroke * 0.86).toFixed(2)}"/>`);
+    document.getElementById("code").textContent =
+      `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"\n` +
+      `     stroke="currentColor" stroke-width="${state.stroke}"\n` +
+      `     stroke-linecap="round" stroke-linejoin="round">\n` +
+      parts.join("\n") +
+      `\n</svg>`;
+
+    pixelTruth(document.getElementById("px-old"), OLD(ink()));
+    pixelTruth(document.getElementById("px-new"), alfi(16, { color: ink() }));
+  }
+
+  document.getElementById("chips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-chip]");
+    if (!b) return;
+    const key = b.dataset.chip;
+    if (key === "mouth") state.mouth = !state.mouth;
+    else state.stroke = Number(key.slice(1));
+    render();
+  });
+
+  document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("w").dataset.theme = btn.dataset.themeBtn;
+      document.querySelectorAll("[data-theme-btn]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+      render();
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>

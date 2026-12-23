@@ -17,13 +17,15 @@
 <p>
   <a href="https://github.com/zienqian/alpha/releases"><img src="https://img.shields.io/github/v/release/zienqian/alpha?display_name=tag&style=flat-square&label=release&labelColor=18181b&color=2563eb" alt="Release" /></a>
   <a href="https://github.com/zienqian/alpha/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zienqian/alpha/ci.yml?branch=main&style=flat-square&label=ci&labelColor=18181b&color=16a34a" alt="CI" /></a>
-  <a href="https://zienqian.github.io/alpha/"><img src="https://img.shields.io/badge/blog-Alpha%20Notes-2563eb?style=flat-square&labelColor=18181b" alt="Alpha Notes" /></a>
+  <a href="https://zienqian.github.io/alpha/"><img src="https://img.shields.io/badge/papers-Alpha%20Papers-2563eb?style=flat-square&labelColor=18181b" alt="Alpha Papers" /></a>
 </p>
 
 <p>
   <a href="https://github.com/zienqian/alpha/releases"><strong>下载应用</strong></a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#为什么选择-alphacode">产品亮点</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#architecture--design-highlights">Architecture &amp; Design</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#开始使用">开始使用</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -58,6 +60,45 @@
 
 ### 权限透明，自带模型
 每一次关键操作和命令执行都支持按档位审批，随时查看上下文消耗与费用；直接接入你自己的模型服务即可使用，没有账号绑定，也没有额外抽成。
+
+<br />
+
+## Architecture & Design Highlights
+
+面向工程师的系统设计概览：AlphaCode 采用**多端共享本地 App Server + 可组合 ADK 微内核 + 零 SDK Provider** 的严格单向分层架构，全部状态与协作机制均以确定性系统边界约束，而非依赖提示词祈祷。
+
+### CLI ↔ Web / Worktree 30 秒实时协作流
+
+<div align="center">
+  <img src="docs/assets/cli-web-worktree-demo.gif" alt="AlphaCode 30 秒 CLI ↔ Web 与 Worktree 隔离协作演示" width="100%" />
+  <br />
+  <sub>01 CLI 启动隔离 Worktree（<code>main</code> 零污染）→ 02 敲 <code>/web</code> 经 SSE Snapshot v2 秒切同会话 → 03 网页端 Mid-Run Steer 与工具审批实时回传终端 → 04 Diff 审查与一键合并回 <code>main</code></sub>
+</div>
+
+<br />
+
+### 分层架构与依赖边界
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.png" />
+    <img src="docs/assets/architecture-light.png" alt="AlphaCode 分层架构与严格单向依赖图" width="100%" />
+  </picture>
+</div>
+
+- **单向依赖契约**：`apps/*` → `apps/alphacode-app-server` → `packages/adk`（唯一业务入口 `@alpha/adk/core`）及正交扩展包 → `packages/provider`（零第三方 SDK 依赖），由 Nx Tags 与 ESLint 强制检验，基础包零反向依赖。
+- **共享本地执行面**：CLI（OpenTUI + React）、Web（React + Vite）、Electron 桌面端与 VS Code 扩展共用 `127.0.0.1` 本地 App Server 的 HTTP/SSE Snapshot v2 协议，支持同会话快照编码复用、背压折叠与客户端断连保活。
+- **本地优先持久化**：Session 归档、Context 摘要检查点与 Artifact 产物基于 Bun 内置 `bun:sqlite` 零原生编译落盘；全局配置、项目指令与长期记忆均为可读可迁移的明文 YAML / Markdown。
+
+### 核心设计笔记与工程深度文档
+
+| 主题 | 核心机制与取舍 | 文档与论文入口 |
+| :--- | :--- | :--- |
+| **Raft Channels · 多 Agent 并发与唤醒控制** | 面向推理延迟远大于日志写入间隔（10⁴×）的去中心化频道：以**乐观新鲜度闸门（Freshness Gate）**与单次有界重检解决并发写偏斜、**因果深度界**阻止无限对话滚雪球、**无正文 Wake-Hint + 4:30–4:45 缓存对齐调度**消除轮询冷缓存悬崖。 | **[研究论文 · Alpha Papers](https://zienqian.github.io/alpha/posts/how-we-built-raft-channels/)**<br />[架构演进方案 (`docs/raft-channel-research-and-architecture.md`)](docs/raft-channel-research-and-architecture.md) |
+| **ADK 微内核与正交扩展架构** | `@alpha/adk/core` 只固定 Run/Turn 状态机、4× 并发只读工具调度、原生 Mid-Run Steer 纠偏与可纠正 Schema 校验；通过 `provideRunBoundary` / `provideModelContext` / hooks 组合外部能力，内核不反向依赖存储、UI 或具体协议。 | **[微内核设计 (`docs/adk-kernel-extension-architecture.md`)](docs/adk-kernel-extension-architecture.md)**<br />[ADK API 与运行约定 (`packages/adk/README.md`)](packages/adk/README.md) |
+| **Context 预算管理与不可变 Artifact 回读** | 完整 Session 事实归档与模型工作集投影彻底分离：每次模型调用前按 Token 预算触发结构化工作摘要检查点，结合 `@alpha/adk-artifact` 的 SHA-256 `context://` 不可变引用按需分页回读，压缩永不改写历史事实。 | **[上下文管理设计 (`docs/context-management-design.md`)](docs/context-management-design.md)**<br />[`@alpha/adk-context`](packages/adk-context/README.md) · [`@alpha/adk-artifact`](packages/adk-artifact/README.md) |
+| **App Server 协议、Worktree 恢复与零 SDK Provider** | 跨会话 SSE 范围隔离与编码复用、基于 `requestId` 的幂等创建与 Git Worktree 崩溃对账恢复、零第三方 SDK 依赖的 OpenAI / Anthropic / Codex 协议适配。 | **[App Server 协议与恢复 (`apps/alphacode-app-server/README.md`)](apps/alphacode-app-server/README.md)**<br />[`@alpha/provider`](packages/provider/README.md) · [开发者指南 (`docs/development.md`)](docs/development.md) |
 
 <br />
 
@@ -108,7 +149,7 @@ bun run dev:app
 ## 更多资料
 
 - **[开发者指南](docs/development.md)** — 项目结构、技术架构、模块文档、本地测试与发版说明
-- **[Alpha Notes](https://zienqian.github.io/alpha/)** — 产品背后的设计与工程笔记
+- **[Alpha Papers](https://zienqian.github.io/alpha/)** — 多 Agent 并发控制、唤醒调度与系统架构研究论文（首篇：[异步多 Agent 频道中的状态漂移与唤醒控制](https://zienqian.github.io/alpha/posts/how-we-built-raft-channels/)）
 - **[GitHub Releases](https://github.com/zienqian/alpha/releases)** — 历史版本下载与更新记录
 
 <br />

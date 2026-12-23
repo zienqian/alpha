@@ -12,7 +12,7 @@
 | **人机交互** | 1. 99% 只读/个人工作区/Worktree 内任务**静默自动放行，零弹窗**<br>2. 仅极少数不可逆动作（如合并到 main、`git push`、删工作区外文件）由 Alfi 在**对话里发一句短气泡 + 2 颗无框轻药丸**（或直接打字回复） | 模态审批弹窗、复杂风险评估面板、多 Bot 创建与头像配置 |
 | **幕后引擎** | 1. **Alfi Router**（常驻轻模型，只持有控制面工具，永远 1~2 秒内秒回）<br>2. **隔离 Worker**（复用标准 `Session` + `createCodingAgent`，按任务自动选个人工作区 / 零拷贝只读 / `git worktree`）<br>3. **Chain-of-Recall**（Router 仅持短存根，按需读取上下文）<br>4. **External Watchdog**（卡死超时检测 + 重启恢复） | 云端 VM / Computer Use、GitHub/飞书外部 Webhook、语音实时流 |
 
-> **定稿交互原型**：[personal-agent-final.html](../personal-agent-final.html)
+> **定稿交互原型**：[personal-agent-final.html](./prototypes/personal-agent-final.html)
 
 ---
 

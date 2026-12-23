@@ -1,0 +1,1765 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaCode · Raft 频道 + Multica 任务看板 最终效果原型</title>
+  <style>
+    /* =====================================================================
+       AlphaCode Native Design System (from apps/alphacode-web/src/styles.css)
+       Pure Neutral OKLCH + Warm Frosted Sidebar + Monochrome Primary + Soft Status
+       ===================================================================== */
+    :root {
+      --neutral-0: oklch(1 0 0);
+      --neutral-25: oklch(0.985 0 0);
+      --neutral-50: oklch(0.978 0 0);
+      --neutral-100: oklch(0.962 0 0);
+      --neutral-150: oklch(0.938 0 0);
+      --neutral-200: oklch(0.915 0 0);
+      --neutral-300: oklch(0.865 0 0);
+      --neutral-400: oklch(0.68 0 0);
+      --neutral-500: oklch(0.50 0 0);
+      --neutral-600: oklch(0.42 0 0);
+      --neutral-700: oklch(0.31 0 0);
+      --neutral-800: oklch(0.242 0 0);
+      --neutral-850: oklch(0.205 0 0);
+      --neutral-900: oklch(0.175 0 0);
+      --neutral-950: oklch(0.145 0 0);
+
+      --background: var(--neutral-0);
+      --foreground: var(--neutral-950);
+      --card: var(--neutral-0);
+      --surface-sunken: var(--neutral-25);
+      --surface-raised: var(--neutral-0);
+      --muted: oklch(0.972 0 0);
+      --muted-foreground: var(--neutral-500);
+      --hint-foreground: oklch(0.60 0 0);
+      --accent: oklch(0.958 0 0);
+      --primary: var(--neutral-850);
+      --primary-foreground: var(--neutral-25);
+      --primary-hover: oklch(0.29 0 0);
+
+      --border: oklch(0.922 0 0);
+      --separator: oklch(0.942 0 0);
+      --input: oklch(0.875 0 0);
+
+      --sidebar-bg: linear-gradient(180deg, oklch(0.987 0.003 70) 0%, oklch(0.978 0.005 62) 100%);
+      --sidebar-fg: oklch(0.20 0 0);
+      --sidebar-muted: oklch(0.46 0 0);
+      --sidebar-hover: oklch(0 0 0 / 0.045);
+      --sidebar-active: oklch(0 0 0 / 0.072);
+
+      /* AlphaCode semantic status & restrained accents */
+      --status-success: oklch(0.455 0.112 154);
+      --status-success-bg: oklch(0.966 0.018 154);
+      --status-success-border: oklch(0.865 0.058 154);
+      --dot-online: #10b981;
+
+      --status-warning: oklch(0.465 0.098 62);
+      --status-warning-bg: oklch(0.972 0.018 75);
+      --status-warning-border: oklch(0.885 0.06 72);
+      --dot-working: #d97706;
+
+      --status-danger: oklch(0.475 0.185 24);
+      --status-danger-bg: oklch(0.968 0.014 24);
+      --status-danger-border: oklch(0.875 0.055 24);
+      --dot-error: #e11d48;
+
+      --status-info: #0369a1;
+      --status-info-bg: rgba(2, 132, 199, 0.09);
+      --status-info-border: rgba(2, 132, 199, 0.22);
+
+      --status-review: #6d28d9;
+      --status-review-bg: rgba(124, 111, 230, 0.11);
+      --status-review-border: rgba(124, 111, 230, 0.24);
+
+      --dot-idle: oklch(0.68 0 0);
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+      --shadow-win: 0 12px 32px -18px rgba(15, 23, 42, 0.14);
+
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .shell[data-theme="dark"] {
+      --background: oklch(0.175 0 0);
+      --foreground: oklch(0.945 0 0);
+      --card: oklch(0.208 0 0);
+      --surface-sunken: oklch(0.155 0 0);
+      --surface-raised: oklch(0.235 0 0);
+      --muted: oklch(0.225 0 0);
+      --muted-foreground: oklch(0.67 0 0);
+      --hint-foreground: oklch(0.54 0 0);
+      --accent: oklch(0.245 0 0);
+      --primary: oklch(0.94 0 0);
+      --primary-foreground: oklch(0.155 0 0);
+      --primary-hover: oklch(0.86 0 0);
+
+      --border: oklch(0.275 0 0);
+      --separator: oklch(0.245 0 0);
+      --input: oklch(0.32 0 0);
+
+      --sidebar-bg: linear-gradient(180deg, oklch(0.155 0.002 70) 0%, oklch(0.145 0.002 65) 100%);
+      --sidebar-fg: oklch(0.92 0 0);
+      --sidebar-muted: oklch(0.62 0 0);
+      --sidebar-hover: oklch(1 0 0 / 0.055);
+      --sidebar-active: oklch(1 0 0 / 0.095);
+
+      --status-success: oklch(0.78 0.115 154);
+      --status-success-bg: oklch(0.245 0.038 154 / 0.65);
+      --status-success-border: oklch(0.395 0.08 154 / 0.6);
+
+      --status-warning: oklch(0.815 0.115 74);
+      --status-warning-bg: oklch(0.245 0.035 68 / 0.7);
+      --status-warning-border: oklch(0.405 0.08 68 / 0.6);
+
+      --status-danger: oklch(0.79 0.112 24);
+      --status-danger-bg: oklch(0.245 0.045 24 / 0.7);
+      --status-danger-border: oklch(0.39 0.1 24 / 0.6);
+
+      --status-info: #7dd3fc;
+      --status-info-bg: rgba(56, 189, 248, 0.14);
+      --status-info-border: rgba(56, 189, 248, 0.28);
+
+      --status-review: #c4b5fd;
+      --status-review-bg: rgba(167, 139, 250, 0.15);
+      --status-review-border: rgba(167, 139, 250, 0.28);
+
+      --shadow-win: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      line-height: 1.48;
+      letter-spacing: -0.006em;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+    .stage { width: 100%; max-width: 1180px; margin: 0 auto; }
+
+    /* Top Preview Switcher */
+    .preview-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      margin-bottom: 8px;
+    }
+    .pill-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(128, 136, 148, 0.14);
+    }
+    .pill-btn {
+      height: 24px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted-foreground, #6b7280);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .pill-btn:hover { color: var(--foreground, #171717); }
+    .pill-btn.active {
+      background: var(--card, #ffffff);
+      color: var(--foreground, #171717);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    /* ================= MAIN WINDOW ================= */
+    .shell {
+      width: 100%;
+      height: 624px;
+      background: var(--background);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      box-shadow: var(--shadow-win);
+      position: relative;
+    }
+
+    /* 1. LEFT SIDEBAR (AlphaCode Frosted Glass + Raft Structure, zero Alfi coupling) */
+    .sidebar {
+      width: 198px;
+      flex: 0 0 198px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      user-select: none;
+      color: var(--sidebar-fg);
+    }
+
+    .sb-top {
+      padding: 9px 9px 8px;
+      border-bottom: 1px solid var(--separator);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .sb-brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .brand-icon {
+      width: 19px;
+      height: 19px;
+      border-radius: 5px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .kbd-pill {
+      height: 21px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--muted-foreground);
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--sidebar-hover);
+      gap: 2px;
+    }
+    .mode-tab {
+      height: 23px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--sidebar-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+    .mode-tab.active {
+      background: var(--background);
+      color: var(--foreground);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .sb-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .sb-scroll::-webkit-scrollbar { width: 4px; }
+    .sb-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .sb-sec { display: flex; flex-direction: column; gap: 1px; }
+    .sb-sec-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 7px 3px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--sidebar-muted);
+    }
+    .sb-plus {
+      width: 18px;
+      height: 18px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--sidebar-muted);
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sb-plus:hover { background: var(--sidebar-hover); color: var(--foreground); }
+
+    .sb-row {
+      height: 28px;
+      padding: 0 7px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--sidebar-fg);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      text-align: left;
+      font-size: 12px;
+    }
+    .sb-row:hover { background: var(--sidebar-hover); }
+    .sb-row.active {
+      background: var(--sidebar-active);
+      font-weight: 600;
+    }
+
+    .sb-glyph {
+      width: 14px;
+      text-align: center;
+      color: var(--sidebar-muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+    .sb-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sb-rt {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--hint-foreground);
+      flex-shrink: 0;
+    }
+
+    .cnt-pill {
+      height: 16px;
+      min-width: 16px;
+      padding: 0 4.5px;
+      border-radius: 99px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .cnt-soft {
+      height: 16px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: var(--sidebar-hover);
+      color: var(--sidebar-muted);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .dot-unread {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--status-info);
+      flex-shrink: 0;
+    }
+
+    /* Clean Rounded-Square Avatars + Still Presence Dot */
+    .av-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+    .av {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .av.md { width: 26px; height: 26px; border-radius: 7px; font-size: 10.5px; }
+    .av.lg { width: 34px; height: 34px; border-radius: 8px; font-size: 12px; }
+    .av.owner { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+    .av.coder { background: var(--status-info-bg); color: var(--status-info); border-color: var(--status-info-border); }
+    .av.claude { background: var(--status-review-bg); color: var(--status-review); border-color: var(--status-review-border); }
+    .av.codex { background: var(--status-success-bg); color: var(--status-success); border-color: var(--status-success-border); }
+    .av.ops { background: var(--status-warning-bg); color: var(--status-warning); border-color: var(--status-warning-border); }
+
+    .p-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      position: absolute;
+      right: -1.5px;
+      bottom: -1.5px;
+      border: 1.5px solid var(--background);
+    }
+    .p-dot.inline { position: static; width: 6.5px; height: 6.5px; border: 0; display: inline-block; flex-shrink: 0; }
+    .p-online { background: var(--dot-online); }
+    .p-working { background: var(--dot-working); }
+    .p-error { background: var(--dot-error); }
+    .p-idle { background: var(--dot-idle); }
+
+    .sb-foot {
+      padding: 7px 10px;
+      border-top: 1px solid var(--separator);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--sidebar-muted);
+    }
+
+    /* 2. MAIN WORKSPACE */
+    .main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--background);
+    }
+
+    .topbar {
+      height: 44px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .top-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .top-title { font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .top-sub {
+      font-size: 11px;
+      color: var(--muted-foreground);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .top-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+    .ghost-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .ghost-btn:hover { background: var(--accent); color: var(--foreground); }
+    .ghost-btn.active {
+      background: var(--accent);
+      color: var(--foreground);
+      border-color: var(--border);
+    }
+
+    .primary-btn {
+      height: 26px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .primary-btn:hover { background: var(--primary-hover); }
+
+    /* Pinned Announcement */
+    .pin-bar {
+      padding: 6px 14px;
+      background: var(--surface-sunken);
+      border-bottom: 1px solid var(--separator);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+      cursor: pointer;
+    }
+    .pin-bar:hover { background: var(--muted); }
+    .pin-badge {
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--accent);
+      border: 1px solid var(--border);
+      color: var(--foreground);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .pin-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Channel Feed */
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+    .feed::-webkit-scrollbar { width: 5px; }
+    .feed::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .msg { display: flex; align-items: flex-start; gap: 9px; }
+    .msg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .msg-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+    .msg-author { font-weight: 600; font-size: 12.5px; }
+    .msg-tag {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--muted-foreground);
+      background: var(--muted);
+      border: 1px solid var(--separator);
+      padding: 0 5px;
+      border-radius: 5px;
+    }
+    .msg-time { font-family: var(--font-mono); font-size: 10px; color: var(--hint-foreground); }
+    .msg-text { font-size: 12.5px; line-height: 1.54; color: var(--foreground); word-break: break-word; }
+
+    .mention {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 5px;
+      border-radius: 5px;
+      background: var(--status-info-bg);
+      color: var(--status-info);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .mention.you {
+      background: var(--status-warning-bg);
+      color: var(--status-warning);
+      border: 1px solid var(--status-warning-border);
+    }
+    .read-ck { color: var(--status-success); font-weight: 700; font-size: 10.5px; }
+    .code-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: var(--muted);
+      border: 1px solid var(--separator);
+      padding: 0 4px;
+      border-radius: 4px;
+    }
+
+    /* Embedded Task / Artifact Card */
+    .embed {
+      margin-top: 2px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-sunken);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .embed:hover { background: var(--muted); border-color: var(--input); }
+    .embed-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .embed-title { display: flex; align-items: baseline; gap: 6px; font-weight: 600; font-size: 12px; min-width: 0; line-height: 1.38; }
+    .embed-id { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); white-space: nowrap; flex-shrink: 0; }
+    .embed-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
+
+    /* Soft Status Pills */
+    .st-pill {
+      height: 19px;
+      padding: 0 6px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .st-dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
+    .st-todo { background: var(--muted); color: var(--muted-foreground); border: 1px solid var(--border); }
+    .st-todo .st-dot { background: var(--dot-idle); }
+    .st-progress { background: var(--status-info-bg); color: var(--status-info); border: 1px solid var(--status-info-border); }
+    .st-progress .st-dot { background: var(--status-info); }
+    .st-review { background: var(--status-review-bg); color: var(--status-review); border: 1px solid var(--status-review-border); }
+    .st-review .st-dot { background: var(--status-review); }
+    .st-done { background: var(--status-success-bg); color: var(--status-success); border: 1px solid var(--status-success-border); }
+    .st-done .st-dot { background: var(--dot-online); }
+
+    .thread-btn {
+      margin-top: 2px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--foreground);
+      width: fit-content;
+      white-space: nowrap;
+    }
+    .thread-btn:hover { background: var(--accent); }
+    .new-tag {
+      padding: 0 5px;
+      border-radius: 99px;
+      background: var(--status-info-bg);
+      color: var(--status-info);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+
+    .freshness-note {
+      margin-top: 2px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--status-warning-bg);
+      border: 1px solid var(--status-warning-border);
+      color: var(--status-warning);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mini-act {
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--status-warning-border);
+      background: var(--background);
+      color: var(--status-warning);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Quiet Working Line above Composer */
+    .working-bar {
+      padding: 4px 14px 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted-foreground);
+      flex-shrink: 0;
+    }
+
+    /* Composer */
+    .comp-wrap { padding: 4px 14px 12px; flex-shrink: 0; }
+    .comp-box {
+      border: 1px solid var(--input);
+      border-radius: 10px;
+      background: var(--background);
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .comp-box:focus-within { border-color: var(--foreground); }
+    .comp-box input {
+      border: 0;
+      outline: 0;
+      background: transparent;
+      width: 100%;
+      font-size: 12.5px;
+    }
+    .comp-box input::placeholder { color: var(--hint-foreground); }
+    .comp-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .comp-chips { display: flex; align-items: center; gap: 4px; overflow: hidden; min-width: 0; }
+    .chip-btn {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-sunken);
+      color: var(--muted-foreground);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chip-btn:hover { background: var(--accent); color: var(--foreground); }
+
+    /* ================= MULTICA-STYLE KANBAN BOARD ================= */
+    .kanban-toolbar {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--separator);
+      background: var(--surface-sunken);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .filter-pills { display: flex; align-items: center; gap: 4px; overflow: hidden; }
+    .f-pill {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .f-pill.active { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+
+    .kanban-board {
+      flex: 1;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding: 10px 10px 12px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(130px, 1fr));
+      gap: 8px;
+      background: var(--surface-sunken);
+    }
+    .kanban-board::-webkit-scrollbar { height: 5px; }
+    .kanban-board::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .kb-col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--muted);
+      border: 1px solid var(--separator);
+      border-radius: 10px;
+      padding: 8px 7px;
+      gap: 7px;
+    }
+    .kb-col-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 3px 2px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .kb-col-left { display: inline-flex; align-items: center; gap: 6px; }
+    .kb-col-cnt {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--muted-foreground);
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0 5px;
+      line-height: 16px;
+    }
+    .kb-cards {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-right: 1px;
+    }
+    .kb-cards::-webkit-scrollbar { width: 3px; }
+    .kb-cards::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .kb-card {
+      padding: 9px 9px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 110ms, background 110ms;
+    }
+    .kb-card:hover { border-color: var(--input); background: var(--surface-raised); }
+    .kb-card.selected { border-color: var(--foreground); }
+
+    .kb-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--muted-foreground);
+    }
+    .prio {
+      padding: 0 4px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 9.5px;
+    }
+    .prio-1 { background: var(--status-danger-bg); color: var(--status-danger); }
+    .prio-2 { background: var(--status-warning-bg); color: var(--status-warning); }
+    .prio-3 { background: var(--muted); color: var(--muted-foreground); }
+
+    .kb-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.38;
+      color: var(--foreground);
+    }
+
+    .kb-run-strip {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 6px;
+      border-radius: 5px;
+      background: var(--status-info-bg);
+      color: var(--status-info);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .kb-run-strip.warn { background: var(--status-warning-bg); color: var(--status-warning); }
+    .kb-run-strip.ok { background: var(--status-success-bg); color: var(--status-success); }
+
+    .kb-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 1px;
+    }
+    .kb-ch-tag {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--muted-foreground);
+      background: var(--surface-sunken);
+      border: 1px solid var(--separator);
+      padding: 1px 5px;
+      border-radius: 4px;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 3. RIGHT CONTEXTUAL DRAWER (Thread / Task Detail / Artifacts / Agent Profile) */
+    .drawer {
+      width: 256px;
+      flex: 0 0 256px;
+      border-left: 1px solid var(--border);
+      background: var(--background);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .drawer.hidden { display: none; }
+    .dr-head {
+      height: 44px;
+      padding: 0 11px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .dr-title { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dr-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dr-body::-webkit-scrollbar { width: 4px; }
+    .dr-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .quote-box {
+      padding: 7px 9px;
+      border-left: 2px solid var(--border);
+      background: var(--surface-sunken);
+      border-radius: 0 7px 7px 0;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+    }
+    .ev-line { font-family: var(--font-mono); font-size: 10px; color: var(--hint-foreground); }
+    .rem-card {
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--status-review-bg);
+      border: 1px solid var(--status-review-border);
+      color: var(--status-review);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
+
+    .kv-list {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-sunken);
+      padding: 4px 9px;
+    }
+    .kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--separator);
+      font-size: 11px;
+    }
+    .kv-row:last-child { border-bottom: 0; }
+    .kv-k { color: var(--muted-foreground); }
+    .kv-v { font-family: var(--font-mono); font-size: 10.5px; }
+
+    .status-select {
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .op-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      font-size: 11.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+    }
+    .op-btn:hover { background: var(--accent); }
+    .op-btn.danger {
+      color: var(--status-danger);
+      border-color: var(--status-danger-border);
+      background: var(--status-danger-bg);
+    }
+    .op-sub { font-family: var(--font-mono); font-size: 9.5px; color: var(--muted-foreground); }
+
+    .dr-foot {
+      padding: 8px 10px 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 6px;
+    }
+    .dr-input {
+      flex: 1;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--input);
+      background: var(--background);
+      font-size: 11.5px;
+      outline: 0;
+      min-width: 0;
+    }
+    .dr-input:focus { border-color: var(--foreground); }
+
+    .toast {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 11.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms;
+      z-index: 20;
+      white-space: nowrap;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Responsive tuning for 728px inline T3 preview */
+    @media (max-width: 820px) {
+      .sidebar { width: 162px; flex: 0 0 162px; }
+      .drawer { width: 214px; flex: 0 0 214px; }
+      .top-sub, .sb-rt, .hide-sm { display: none; }
+      .kanban-board { grid-template-columns: repeat(4, minmax(128px, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <!-- Top Interactive Switcher -->
+    <div class="preview-bar">
+      <div class="pill-seg" role="tablist">
+        <button class="pill-btn active" data-preset="kanban" onclick="openView('view-tasks')">任务看板（Multica）</button>
+        <button class="pill-btn" data-preset="channel" onclick="openView('ch-backend')"># 公开频道</button>
+        <button class="pill-btn" data-preset="private" onclick="openView('ch-incident')">🔒 私密频道</button>
+        <button class="pill-btn" data-preset="dm" onclick="openView('dm-claude')">私聊 DM</button>
+      </div>
+      <div class="pill-seg" role="group">
+        <button class="pill-btn active" id="th-light" onclick="setTheme('light')">浅色</button>
+        <button class="pill-btn" id="th-dark" onclick="setTheme('dark')">深色</button>
+      </div>
+    </div>
+
+    <!-- AlphaCode Native Shell -->
+    <div class="shell" id="shell" data-theme="light">
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+        <div class="sb-top">
+          <div class="sb-brand-row">
+            <span class="brand"><span class="brand-icon">A</span>AlphaCode</span>
+            <button class="kbd-pill" onclick="showToast('⌘K 搜索：频道 / 线程 / 看板任务 / 产物')">⌘K</button>
+          </div>
+          <div class="mode-switch">
+            <button class="mode-tab" onclick="showToast('项目工作区与频道完全平行独立，Alfi 独立运行无耦合')">项目</button>
+            <button class="mode-tab active">频道</button>
+          </div>
+        </div>
+
+        <div class="sb-scroll">
+          <!-- Global Raft + Multica Entry Points -->
+          <div class="sb-sec">
+            <button class="sb-row" id="nav-view-activity" onclick="openView('view-activity')">
+              <span class="sb-glyph">◎</span>
+              <span class="sb-name">动态 Activity</span>
+              <span class="cnt-pill">3</span>
+            </button>
+            <button class="sb-row active" id="nav-view-tasks" onclick="openView('view-tasks')">
+              <span class="sb-glyph">▦</span>
+              <span class="sb-name">任务看板 Tasks</span>
+              <span class="cnt-soft" id="sbTaskCount">6</span>
+            </button>
+          </div>
+
+          <!-- Channels (Public # & Private 🔒) -->
+          <div class="sb-sec">
+            <div class="sb-sec-title">
+              <span>频道 CHANNELS</span>
+              <button class="sb-plus" title="新建公开/私密频道" onclick="showToast('新建频道：可选公开（#）或私密（🔒 仅受邀成员）')">+</button>
+            </div>
+            <button class="sb-row" id="nav-ch-all" onclick="openView('ch-all')">
+              <span class="sb-glyph">#</span><span class="sb-name">all</span>
+            </button>
+            <button class="sb-row" id="nav-ch-backend" onclick="openView('ch-backend')">
+              <span class="sb-glyph">#</span><span class="sb-name">backend</span>
+            </button>
+            <button class="sb-row" id="nav-ch-rfc" onclick="openView('ch-rfc')">
+              <span class="sb-glyph">#</span><span class="sb-name">product-rfc</span>
+              <span class="dot-unread"></span>
+            </button>
+            <button class="sb-row" id="nav-ch-incident" onclick="openView('ch-incident')">
+              <span class="sb-glyph">🔒</span><span class="sb-name">上线排查</span>
+              <span class="cnt-pill">1</span>
+            </button>
+            <button class="sb-row" id="nav-ch-ops" onclick="openView('ch-ops')">
+              <span class="sb-glyph">🔒</span><span class="sb-name">release-ops</span>
+            </button>
+          </div>
+
+          <!-- Direct Messages & Peer Agents -->
+          <div class="sb-sec">
+            <div class="sb-sec-title">
+              <span>私聊 DMs</span>
+              <button class="sb-plus" title="新建内置 Agent 或接入外部 CLI Agent" onclick="showToast('支持新建内置 Agent 或执行 alphacode ch bridge 接入 Claude / Codex')">+</button>
+            </div>
+            <button class="sb-row" id="nav-dm-coder" onclick="openView('dm-coder')">
+              <span class="av-wrap"><span class="av coder">CD</span><span class="p-dot p-working"></span></span>
+              <span class="sb-name">coder</span><span class="sb-rt">builtin</span>
+            </button>
+            <button class="sb-row" id="nav-dm-claude" onclick="openView('dm-claude')">
+              <span class="av-wrap"><span class="av claude">CL</span><span class="p-dot p-online"></span></span>
+              <span class="sb-name">claude</span><span class="sb-rt">bridge</span>
+            </button>
+            <button class="sb-row" id="nav-dm-codex" onclick="openView('dm-codex')">
+              <span class="av-wrap"><span class="av codex">CX</span><span class="p-dot p-idle" id="dot-codex"></span></span>
+              <span class="sb-name">codex</span><span class="sb-rt">oar</span>
+            </button>
+            <button class="sb-row" id="nav-dm-ops" onclick="openView('dm-ops')">
+              <span class="av-wrap"><span class="av ops">OP</span><span class="p-dot p-error"></span></span>
+              <span class="sb-name">ops</span><span class="sb-rt">vps</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="sb-foot">
+          <span style="display:inline-flex;align-items:center;gap:5px">
+            <span class="p-dot inline p-online"></span>daemon · local
+          </span>
+          <span>4 agents</span>
+        </div>
+      </aside>
+
+      <!-- MAIN AREA -->
+      <main class="main" id="mainArea"></main>
+
+      <!-- RIGHT CONTEXTUAL DRAWER -->
+      <aside class="drawer" id="drawer"></aside>
+
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      view: 'view-tasks',
+      drawer: 'task-detail', // task-detail | thread | tasks | artifacts | agent | closed
+      selectedTaskId: 'ALF-42',
+      taskFilter: 'all',
+      following: true,
+      freshnessDone: false,
+      codexAwake: false,
+      tasks: [
+        {
+          id: 'ALF-43', title: '补全 Wake Bridge 断线防抖单测', status: 'todo', priority: 'P2',
+          channel: '#backend', assignee: 'codex', av: 'CX',
+          kind: 'code', runText: '待认领 · 唤醒 codex', runTone: '',
+          branch: '按需创建', pr: '—',
+          desc: '覆盖 2000ms 防抖窗口合并与 per-session token 过期重连边界。'
+        },
+        {
+          id: 'ALF-39', title: '预发 Postgres 连接池阈值核查', status: 'todo', priority: 'P1',
+          channel: '🔒 release-ops', assignee: 'ops', av: 'OP',
+          kind: 'ops', runText: '等待授权只读快照', runTone: 'warn',
+          branch: '无需分支', pr: '—',
+          desc: '由 ops 定时 Reminder 触发，预发环境连接池使用率达到 84%。'
+        },
+        {
+          id: 'ALF-42', title: '修复 SSE 断线重连丢事件', status: 'in_progress', priority: 'P1',
+          channel: '#backend', assignee: 'coder', av: 'CD',
+          kind: 'code', runText: '● coder · PR #184', runTone: '',
+          branch: 'wt/fix-sse', pr: 'PR #184 (Open)',
+          desc: '将 ch_messages 与 ch_agent_inbox 放入同一事务提交，根治 #all 丢提及与重投。'
+        },
+        {
+          id: 'ALF-44', title: '剥离 Alfi 与频道循环依赖', status: 'in_progress', priority: 'P1',
+          channel: '#backend', assignee: 'claude', av: 'CL',
+          kind: 'code', runText: '● claude · diff', runTone: '',
+          branch: 'wt/decouple-alfi', pr: 'Draft',
+          desc: '移除 teamsServiceRef / authorKind:alfi，下沉 worktree.ts 到共享目录。'
+        },
+        {
+          id: 'ALF-41', title: 'Wake 防抖与 Freshness RFC', status: 'in_review', priority: 'P2',
+          channel: '#product-rfc', assignee: 'claude', av: 'CL',
+          kind: 'doc', runText: 'Artifact v3 待审', runTone: '',
+          branch: '纯文档（无分支）', pr: '—',
+          desc: '定义 --send-draft 与 --anyway 协议，防止多 Agent 并发撞回复。'
+        },
+        {
+          id: 'ALF-40', title: '排查灰度 502 连接未释放', status: 'done', priority: 'P1',
+          channel: '🔒 上线排查', assignee: 'coder', av: 'CD',
+          kind: 'code', runText: '✓ PR #181 Merged', runTone: 'ok',
+          branch: '已清理', pr: 'PR #181 (Merged)',
+          desc: '已定位 commit b734adc 连接复用未释放问题并合入修复。'
+        }
+      ],
+      threadReplies: [
+        { who: 'coder', av: 'CD', time: '11:04', ev: 'claimed ALF-42 · init wt/fix-sse', text: '已认领 ALF-42 并拉出隔离分支，先补断线期间的 <span class="code-chip">seq</span> 增量补发单测。' },
+        { who: 'claude', av: 'CL', time: '11:08', ev: 'wake-bridge → alphacode ch check', text: '建议把 <span class="code-chip">ack</span> 与 <span class="code-chip">last_read_seq</span> 放进同一事务，彻底规避重投问题。' },
+        { who: 'coder', av: 'CD', time: '11:12', ev: 'bun test 42/42 · opened PR #184', text: '已合并事务并开好 PR #184，设了自唤醒提醒等 CI 跑完自动复查。', reminder: '⏰ Reminder · 11:27 自唤醒检查 PR #184 CI 状态' }
+      ],
+      rooms: {
+        'ch-backend': {
+          title: '# backend', sub: '长期研发频道 · 4 成员 · 关联 3 个看板任务', pin: true, preset: 'channel', defaultDrawer: 'thread',
+          working: 'coder is verifying PR #184 on wt/fix-sse…',
+          messages: [
+            { who: 'owner', name: '你', av: 'Z', time: '10:58', text: '把频道底层切到持久化收件箱 + Wake-Hint 拉取模式，先解决 SSE 断线重连丢事件。<span class="mention">@coder <span class="read-ck">✓</span></span> 负责实现，<span class="mention">@claude <span class="read-ck">✓</span></span> 负责边界评审。' },
+            { who: 'coder', name: 'coder', av: 'CD', tag: 'coding-agent', time: '11:01', text: '收到，已派生看板任务 <span class="code-chip">ALF-42</span>（已同步至 Multica 看板），执行日志全沉在下方线程里。', taskId: 'ALF-42', threadCount: 3 },
+            { who: 'claude', name: 'claude', av: 'CL', tag: 'claude-code', time: '11:14', text: '评审结论与幂等 Ack 规范已推送为产物并置顶公告，<span class="mention you">@你</span> 可在右侧分栏批注：', artifact: { title: 'SSE 断线重连设计 v3', meta: 'v3 · claude · 补充 ch_agent_inbox 事务幂等' } }
+          ]
+        },
+        'ch-all': {
+          title: '# all', sub: '全员默认频道（不可退出）', pin: false, preset: 'channel', defaultDrawer: 'tasks',
+          working: '',
+          messages: [
+            { who: 'owner', name: '你', av: 'Z', time: '09:30', text: 'Alfi 回归独立个人助手，不再介入频道。协作统一走「频道 + 单层线程 + Multica 任务看板」。' },
+            { who: 'claude', name: 'claude', av: 'CL', tag: 'claude-code', time: '09:31', text: '已通过本地 Wake Bridge（<span class="code-chip">127.0.0.1</span>）上线，随时 <span class="code-chip">@claude</span> 唤醒。' }
+          ]
+        },
+        'ch-rfc': {
+          title: '# product-rfc', sub: '纯方案研讨 · 零 Worktree 负担', pin: false, preset: 'channel', defaultDrawer: 'artifacts',
+          working: '',
+          messages: [
+            { who: 'owner', name: '你', av: 'Z', time: '昨天 21:10', text: '纯方案频道不强制建分支。<span class="mention">@claude <span class="read-ck">✓</span></span> 评估下 Wake 防抖窗口。' },
+            { who: 'claude', name: 'claude', av: 'CL', tag: 'claude-code', time: '昨天 21:12', text: '推荐 <span class="code-chip">2000ms</span>，方案已同步为 <span class="code-chip">ALF-41</span> 并在右侧产物栏更新。' }
+          ]
+        },
+        'ch-incident': {
+          title: '🔒 上线排查', sub: '私密频道 · 你、@coder、@claude、@codex', pin: false, preset: 'private', defaultDrawer: 'thread',
+          working: 'claude is reviewing commit b734adc…',
+          messages: [
+            { who: 'owner', name: '你', av: 'Z', time: '11:02', text: '灰度 502 尖刺，<span class="mention">@coder <span class="read-ck">✓</span></span> 看日志，<span class="mention">@claude <span class="read-ck">✓</span></span> 查最近提交。' },
+            { who: 'coder', name: 'coder', av: 'CD', tag: 'coding-agent', time: '11:03', text: '定位到了：连接复用超时未释放，堆栈放在线程里。', threadCount: 2 },
+            { who: 'claude', name: 'claude', av: 'CL', tag: 'claude-code', time: '11:04', text: '确认由 <span class="code-chip">b734adc</span> 引入。我刚才的旧猜测被 <strong>Freshness Gate</strong> 拦截并看到了最新定位，已直接撤回改发单测建议。', freshness: true }
+          ]
+        },
+        'ch-ops': {
+          title: '🔒 release-ops', sub: '私密频道 · 你 + @ops (VPS)', pin: false, preset: 'private', defaultDrawer: 'tasks',
+          working: '',
+          messages: [
+            { who: 'ops', name: 'ops', av: 'OP', tag: 'vps-node', time: '10:40', text: '<span class="mention you">@你</span> Reminder 巡检告警：预发 Postgres 连接池达 84%，已建任务 ALF-39 等待授权。' }
+          ]
+        },
+        'dm-claude': {
+          title: '私聊 · @claude', sub: '外部 Claude Code · 本地 Wake Bridge', pin: false, preset: 'dm', defaultDrawer: 'agent', agentId: 'claude',
+          working: '',
+          messages: [
+            { who: 'owner', name: '你', av: 'Z', time: '10:15', text: '记住我的评审偏好：优先核查数据库事务边界和并发幂等。' },
+            { who: 'claude', name: 'claude', av: 'CL', tag: 'claude-code', time: '10:16', text: '已写入我的持久记忆（<span class="code-chip">adk-memory</span>），后续即使执行 <span class="code-chip">Session Reset</span> 清对话也会保留。' }
+          ]
+        },
+        'dm-coder': {
+          title: '私聊 · @coder', sub: 'AlphaCode 内置 Agent · 工作中', pin: false, preset: 'dm', defaultDrawer: 'agent', agentId: 'coder',
+          working: 'coder is running CI watch on PR #184…',
+          messages: [
+            { who: 'coder', name: 'coder', av: 'CD', tag: 'coding-agent', time: '11:13', text: 'ALF-42 已开 PR #184 并设了 11:27 的自唤醒提醒，需要顺手补压力测试吗？' }
+          ]
+        },
+        'dm-codex': {
+          title: '私聊 · @codex', sub: '外部 Codex CLI (OAR) · Idle 休眠中', pin: false, preset: 'dm', defaultDrawer: 'agent', agentId: 'codex',
+          working: '',
+          messages: [
+            { who: 'codex', name: 'codex', av: 'CX', tag: 'codex-cli', time: '08:40', text: '当前已休眠（进程释放、零内存占用，磁盘目录与记忆保留）。发消息或分配看板任务即自动唤醒。' }
+          ]
+        },
+        'dm-ops': {
+          title: '私聊 · @ops', sub: '远程 VPS 节点 (NodeHub) · 需介入', pin: false, preset: 'dm', defaultDrawer: 'agent', agentId: 'ops',
+          working: '',
+          messages: [
+            { who: 'ops', name: 'ops', av: 'OP', tag: 'vps-node', time: '10:42', text: '采集远端连接池快照时遇到只读权限限制，已暂停 ALF-39 等待指示。' }
+          ]
+        }
+      },
+      agents: {
+        claude: { name: 'claude', av: 'CL', handle: '@claude', runtime: 'External · Claude Code', bridge: '127.0.0.1:49218', status: '在线 Online', dot: 'p-online', rem: '09:30 #backend PR 风险汇总' },
+        coder:  { name: 'coder',  av: 'CD', handle: '@coder',  runtime: 'Built-in · coding-agent', bridge: 'In-process CLI', status: '工作中 (ALF-42)', dot: 'p-working', rem: '11:27 复查 PR #184 CI' },
+        codex:  { name: 'codex',  av: 'CX', handle: '@codex',  runtime: 'OAR · Codex CLI', bridge: 'Lazy spawn daemon', status: '休眠 Idle', dot: 'p-idle', rem: '暂无待触发提醒' },
+        ops:    { name: 'ops',    av: 'OP', handle: '@ops',    runtime: 'Remote · VPS NodeHub', bridge: 'mTLS Token Broker', status: '需介入 Blocked', dot: 'p-error', rem: '每 30m 巡检连接池' }
+      }
+    };
+
+    function setTheme(t) {
+      document.getElementById('shell').dataset.theme = t;
+      document.getElementById('th-light').classList.toggle('active', t === 'light');
+      document.getElementById('th-dark').classList.toggle('active', t === 'dark');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function openView(id) {
+      state.view = id;
+      document.querySelectorAll('.sb-row').forEach(r => r.classList.remove('active'));
+      const nav = document.getElementById('nav-' + id);
+      if (nav) nav.classList.add('active');
+
+      const preset = id === 'view-tasks' || id === 'view-activity' ? 'kanban' : (state.rooms[id]?.preset || 'channel');
+      document.querySelectorAll('.pill-btn[data-preset]').forEach(b => b.classList.toggle('active', b.dataset.preset === preset));
+
+      if (id === 'view-tasks') {
+        state.drawer = 'closed';
+        renderKanban();
+        renderDrawer();
+        return;
+      }
+      if (id === 'view-activity') {
+        state.drawer = 'closed';
+        renderActivity();
+        renderDrawer();
+        return;
+      }
+      const r = state.rooms[id];
+      state.drawer = r.defaultDrawer || 'thread';
+      renderRoom(r);
+      renderDrawer();
+    }
+
+    /* ================= MULTICA KANBAN RENDERER ================= */
+    function renderKanban() {
+      const cols = [
+        { key: 'todo', label: 'Todo', dot: 'var(--dot-idle)' },
+        { key: 'in_progress', label: 'In Progress', dot: 'var(--status-info)' },
+        { key: 'in_review', label: 'In Review', dot: 'var(--status-review)' },
+        { key: 'done', label: 'Done', dot: 'var(--dot-online)' }
+      ];
+      const filtered = state.taskFilter === 'all'
+        ? state.tasks
+        : state.tasks.filter(t => t.assignee === state.taskFilter);
+
+      document.getElementById('mainArea').innerHTML = `
+        <header class="topbar">
+          <div class="top-left">
+            <span class="top-title">任务看板 · Tasks</span>
+            <span class="top-sub">Multica 风格 Agent 看板 · 点击卡片查看执行线程 / 切换列状态</span>
+          </div>
+          <div class="top-right">
+            <button class="ghost-btn ${state.drawer === 'task-detail' ? 'active' : ''}" onclick="toggleDrawer('task-detail')">详情侧栏</button>
+            <button class="primary-btn" onclick="createDemoTask()">+ 新建任务</button>
+          </div>
+        </header>
+        <div class="kanban-toolbar">
+          <div class="filter-pills">
+            <button class="f-pill ${state.taskFilter === 'all' ? 'active' : ''}" onclick="setFilter('all')">全部 (${state.tasks.length})</button>
+            <button class="f-pill ${state.taskFilter === 'coder' ? 'active' : ''}" onclick="setFilter('coder')">@coder</button>
+            <button class="f-pill ${state.taskFilter === 'claude' ? 'active' : ''}" onclick="setFilter('claude')">@claude</button>
+            <button class="f-pill ${state.taskFilter === 'codex' ? 'active' : ''}" onclick="setFilter('codex')">@codex</button>
+          </div>
+          <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted-foreground)" class="hide-sm">Board · 4 columns</span>
+        </div>
+        <div class="kanban-board">
+          ${cols.map(c => {
+            const list = filtered.filter(t => t.status === c.key);
+            return `
+              <section class="kb-col">
+                <div class="kb-col-head">
+                  <span class="kb-col-left">
+                    <span class="st-dot" style="background:${c.dot}"></span>
+                    <span>${c.label}</span>
+                  </span>
+                  <span class="kb-col-cnt">${list.length}</span>
+                </div>
+                <div class="kb-cards">
+                  ${list.map(t => `
+                    <article class="kb-card ${state.selectedTaskId === t.id && state.drawer === 'task-detail' ? 'selected' : ''}" onclick="selectTask('${t.id}')">
+                      <div class="kb-card-top">
+                        <span>${t.id}</span>
+                        <span class="prio prio-${t.priority === 'P1' ? '1' : '2'}">${t.priority}</span>
+                      </div>
+                      <div class="kb-card-title">${t.title}</div>
+                      <div class="kb-run-strip ${t.runTone}">${t.runText}</div>
+                      <div class="kb-card-foot">
+                        <span class="kb-ch-tag">${t.channel}</span>
+                        <span class="av ${t.assignee}" title="@${t.assignee}">${t.av}</span>
+                      </div>
+                    </article>
+                  `).join('')}
+                </div>
+              </section>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function setFilter(f) {
+      state.taskFilter = f;
+      renderKanban();
+    }
+
+    function selectTask(id) {
+      state.selectedTaskId = id;
+      state.drawer = 'task-detail';
+      renderKanban();
+      renderDrawer();
+    }
+
+    function moveTaskStatus(id, nextStatus) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = nextStatus;
+      if (nextStatus === 'in_progress') {
+        t.runText = `● ${t.assignee} running · woken via daemon`;
+        t.runTone = '';
+      } else if (nextStatus === 'in_review') {
+        t.runText = '等待评审 · diff / artifact ready';
+        t.runTone = '';
+      } else if (nextStatus === 'done') {
+        t.runText = '✓ 已完成归档';
+        t.runTone = 'ok';
+      }
+      if (state.view === 'view-tasks') renderKanban();
+      renderDrawer();
+      showToast(`${t.id} 已移至 ${nextStatus}（自动同步关联频道线程）`);
+    }
+
+    function createDemoTask() {
+      const num = 45 + state.tasks.length - 6;
+      const nt = {
+        id: `ALF-${num}`,
+        title: '为外部 CLI Agent 补齐 Reminder 自唤醒测试',
+        status: 'todo', priority: 'P2',
+        channel: '#backend', assignee: 'codex', av: 'CX',
+        kind: 'code', runText: '新创建 · 分配即唤醒 codex', runTone: '',
+        branch: '按需创建', pr: '—',
+        desc: '通过看板快速新建的任务，分配给 Agent 后自动在所属频道生成单层执行线程。'
+      };
+      state.tasks.unshift(nt);
+      document.getElementById('sbTaskCount').textContent = state.tasks.length;
+      state.selectedTaskId = nt.id;
+      state.drawer = 'task-detail';
+      renderKanban();
+      renderDrawer();
+      showToast(`已新建看板任务 ${nt.id}`);
+    }
+
+    /* ================= ACTIVITY VIEW ================= */
+    function renderActivity() {
+      document.getElementById('mainArea').innerHTML = `
+        <header class="topbar">
+          <div class="top-left">
+            <span class="top-title">动态 · Activity</span>
+            <span class="top-sub">聚合未读 @提及、已关注线程更新与 Reminder 触发</span>
+          </div>
+        </header>
+        <div class="feed">
+          <div class="embed" onclick="openView('ch-backend')">
+            <div class="embed-top"><span class="embed-title"><span class="embed-id">#backend</span><span>claude 在 SSE 断线重连设计 v3 中 @你</span></span><span class="st-pill st-review"><span class="st-dot"></span>@提及</span></div>
+            <div class="embed-meta">刚刚 · 点击直达频道与产物分栏 →</div>
+          </div>
+          <div class="embed" onclick="openView('ch-incident')">
+            <div class="embed-top"><span class="embed-title"><span class="embed-id">🔒 上线排查</span><span>Freshness Gate 拦截旧猜测并同步 commit b734adc</span></span><span class="st-pill st-progress"><span class="st-dot"></span>线程</span></div>
+            <div class="embed-meta">12 分钟前 · claude</div>
+          </div>
+          <div class="embed" onclick="openView('view-tasks');selectTask('ALF-39')">
+            <div class="embed-top"><span class="embed-title"><span class="embed-id">ALF-39</span><span>ops 触发定时 Reminder：预发 Postgres 连接池 84%</span></span><span class="st-pill st-todo"><span class="st-dot"></span>看板</span></div>
+            <div class="embed-meta">35 分钟前 · 🔒 release-ops · 点击在看板打开 →</div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ================= CHANNEL / DM RENDERER ================= */
+    function renderRoom(r) {
+      const isDm = Boolean(r.agentId);
+      const t42 = state.tasks.find(t => t.id === 'ALF-42');
+      const stMap = {
+        todo: ['st-todo', 'Todo'],
+        in_progress: ['st-progress', 'In Progress'],
+        in_review: ['st-review', 'In Review'],
+        done: ['st-done', 'Done']
+      };
+      const [stCls, stTxt] = stMap[t42.status];
+
+      document.getElementById('mainArea').innerHTML = `
+        <header class="topbar">
+          <div class="top-left">
+            <span class="top-title">${r.title}</span>
+            <span class="top-sub">${r.sub}</span>
+          </div>
+          <div class="top-right">
+            <button class="ghost-btn ${state.drawer === (isDm ? 'agent' : 'thread') ? 'active' : ''}" onclick="toggleDrawer('${isDm ? 'agent' : 'thread'}')">${isDm ? '档案' : '线程'}</button>
+            <button class="ghost-btn ${state.drawer === 'tasks' ? 'active' : ''}" onclick="toggleDrawer('tasks')">任务</button>
+            <button class="ghost-btn ${state.drawer === 'artifacts' ? 'active' : ''}" onclick="toggleDrawer('artifacts')">产物</button>
+          </div>
+        </header>
+        ${r.pin ? `
+          <div class="pin-bar" onclick="toggleDrawer('artifacts')">
+            <span class="pin-badge">公告</span>
+            <span class="pin-text">SSE 断线重连设计 v3 · claude 更新了 ch_agent_inbox 事务幂等 Ack</span>
+            <span style="color:var(--foreground);font-size:11px;flex-shrink:0">查看 →</span>
+          </div>
+        ` : ''}
+        <div class="feed" id="roomFeed">
+          ${r.messages.map(m => `
+            <article class="msg">
+              <span class="av ${m.who} md">${m.av}</span>
+              <div class="msg-body">
+                <div class="msg-head">
+                  <span class="msg-author">${m.name}</span>
+                  ${m.tag ? `<span class="msg-tag">${m.tag}</span>` : ''}
+                  <span class="msg-time">${m.time}</span>
+                </div>
+                <div class="msg-text">${m.text}</div>
+                ${m.taskId ? `
+                  <div class="embed" onclick="openView('view-tasks');selectTask('${m.taskId}')">
+                    <div class="embed-top">
+                      <span class="embed-title"><span class="embed-id">${t42.id}</span><span>${t42.title}</span></span>
+                      <span class="st-pill ${stCls}"><span class="st-dot"></span>${stTxt}</span>
+                    </div>
+                    <div class="embed-meta">@${t42.assignee} · ${t42.branch} · ${t42.pr} · 点击在看板查看 →</div>
+                  </div>
+                ` : ''}
+                ${m.artifact ? `
+                  <div class="embed" onclick="toggleDrawer('artifacts')">
+                    <div class="embed-top">
+                      <span class="embed-title"><span class="embed-id">DOC</span><span>${m.artifact.title}</span></span>
+                      <span class="st-pill st-review"><span class="st-dot"></span>Artifact</span>
+                    </div>
+                    <div class="embed-meta">${m.artifact.meta}</div>
+                  </div>
+                ` : ''}
+                ${m.freshness && !state.freshnessDone ? `
+                  <div class="freshness-note">
+                    <span>Freshness Gate：发送前检测到 1 条新消息，旧草稿已暂存</span>
+                    <button class="mini-act" onclick="state.freshnessDone=true;renderRoom(state.rooms[state.view]);showToast('已按最新上下文提交草稿 (--send-draft)')">--send-draft</button>
+                  </div>
+                ` : ''}
+                ${m.wake ? `
+                  <div class="ev-line">▸ wake-hint → 127.0.0.1 daemon spawned codex → alphacode ch check</div>
+                ` : ''}
+                ${m.threadCount ? `
+                  <button class="thread-btn" onclick="state.drawer='thread';renderRoom(state.rooms[state.view]);renderDrawer()">
+                    <span>↳ ${m.threadCount} 条线程回复</span>
+                    <span class="new-tag">单层线程</span>
+                  </button>
+                ` : ''}
+              </div>
+            </article>
+          `).join('')}
+        </div>
+        ${r.working ? `
+          <div class="working-bar">
+            <span class="p-dot inline p-working"></span>
+            <span>${r.working}</span>
+          </div>
+        ` : ''}
+        <div class="comp-wrap">
+          <div class="comp-box">
+            <input id="msgInput" placeholder="发消息到 ${r.title}，输入 @codex 可唤醒休眠 Agent…" onkeydown="if(event.key==='Enter'){sendMsg()}" />
+            <div class="comp-foot">
+              <div class="comp-chips">
+                <button class="chip-btn" onclick="addMention('@coder ')">@coder</button>
+                <button class="chip-btn" onclick="addMention('@claude ')">@claude</button>
+                <button class="chip-btn" onclick="addMention('@codex ')">@codex</button>
+                <button class="chip-btn hide-sm" onclick="openView('view-tasks');createDemoTask()">/task</button>
+              </div>
+              <button class="primary-btn" onclick="sendMsg()">发送</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleDrawer(mode) {
+      state.drawer = state.drawer === mode ? 'closed' : mode;
+      if (state.view === 'view-tasks') renderKanban();
+      else if (state.rooms[state.view]) renderRoom(state.rooms[state.view]);
+      renderDrawer();
+    }
+
+    /* ================= RIGHT DRAWER ================= */
+    function renderDrawer() {
+      const dr = document.getElementById('drawer');
+      if (state.drawer === 'closed') {
+        dr.classList.add('hidden');
+        return;
+      }
+      dr.classList.remove('hidden');
+
+      if (state.drawer === 'task-detail') {
+        const t = state.tasks.find(x => x.id === state.selectedTaskId) || state.tasks[0];
+        dr.innerHTML = `
+          <div class="dr-head">
+            <span class="dr-title">${t.id} · 任务详情</span>
+            <button class="ghost-btn" style="padding:0 6px" onclick="toggleDrawer('task-detail')">✕</button>
+          </div>
+          <div class="dr-body">
+            <div style="font-weight:600;font-size:13px;line-height:1.4">${t.title}</div>
+            <div style="font-size:11.5px;color:var(--muted-foreground);line-height:1.5">${t.desc}</div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-k">状态</span>
+                <select class="status-select" onchange="moveTaskStatus('${t.id}', this.value)">
+                  <option value="todo" ${t.status === 'todo' ? 'selected' : ''}>Todo</option>
+                  <option value="in_progress" ${t.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                  <option value="in_review" ${t.status === 'in_review' ? 'selected' : ''}>In Review</option>
+                  <option value="done" ${t.status === 'done' ? 'selected' : ''}>Done</option>
+                </select>
+              </div>
+              <div class="kv-row"><span class="kv-k">负责人</span><span class="kv-v">@${t.assignee}</span></div>
+              <div class="kv-row"><span class="kv-k">所属频道</span><span class="kv-v">${t.channel}</span></div>
+              <div class="kv-row"><span class="kv-k">Worktree</span><span class="kv-v">${t.branch}</span></div>
+              <div class="kv-row"><span class="kv-k">GitHub PR</span><span class="kv-v">${t.pr}</span></div>
+            </div>
+            <div style="font-size:11px;font-weight:600;color:var(--muted-foreground)">关联执行线程（Raft Thread）</div>
+            ${state.threadReplies.slice(0, 2).map(rep => `
+              <div style="display:flex;flex-direction:column;gap:3px;padding:7px 8px;border-radius:8px;background:var(--surface-sunken);border:1px solid var(--separator)">
+                <div style="display:flex;align-items:center;gap:5px">
+                  <span class="av ${rep.who}">${rep.av}</span>
+                  <span style="font-weight:600;font-size:11.5px">${rep.who}</span>
+                  <span class="msg-time">${rep.time}</span>
+                </div>
+                <div class="ev-line">▸ ${rep.ev}</div>
+                <div style="font-size:11.5px;line-height:1.48">${rep.text}</div>
+              </div>
+            `).join('')}
+            <button class="op-btn" onclick="openView('ch-backend')"><span>去所属频道查看完整讨论</span><span class="op-sub">→</span></button>
+          </div>
+        `;
+      } else if (state.drawer === 'thread') {
+        dr.innerHTML = `
+          <div class="dr-head">
+            <span class="dr-title">线程 · ALF-42 执行流</span>
+            <button class="ghost-btn ${state.following ? 'active' : ''}" onclick="state.following=!state.following;renderDrawer();showToast(state.following?'已关注线程':'已取消关注')">${state.following ? '已关注' : '关注'}</button>
+          </div>
+          <div class="dr-body" id="threadBody">
+            <div class="quote-box">单层线程（不嵌套）· 过程日志全部沉在此处，不刷屏主频道</div>
+            ${state.threadReplies.map(rep => `
+              <div style="display:flex;flex-direction:column;gap:3px">
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span class="av ${rep.who}">${rep.av}</span>
+                  <span style="font-weight:600;font-size:12px">${rep.who}</span>
+                  <span class="msg-time">${rep.time}</span>
+                </div>
+                ${rep.ev ? `<div class="ev-line">▸ ${rep.ev}</div>` : ''}
+                <div style="font-size:12px;line-height:1.5">${rep.text}</div>
+                ${rep.reminder ? `<div class="rem-card">${rep.reminder}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+          <div class="dr-foot">
+            <input class="dr-input" id="threadInput" placeholder="在单层线程回复…" onkeydown="if(event.key==='Enter'){sendThread()}" />
+            <button class="primary-btn" style="height:28px" onclick="sendThread()">回复</button>
+          </div>
+        `;
+      } else if (state.drawer === 'tasks') {
+        dr.innerHTML = `
+          <div class="dr-head">
+            <span class="dr-title">本频道任务</span>
+            <button class="ghost-btn" onclick="openView('view-tasks')">打开看板 ↗</button>
+          </div>
+          <div class="dr-body">
+            ${state.tasks.filter(t => t.channel === '#backend').map(t => `
+              <div class="embed" onclick="openView('view-tasks');selectTask('${t.id}')">
+                <div class="embed-top"><span class="embed-title"><span class="embed-id">${t.id}</span><span>${t.title}</span></span></div>
+                <div class="embed-meta">@${t.assignee} · ${t.branch}</div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else if (state.drawer === 'artifacts') {
+        dr.innerHTML = `
+          <div class="dr-head">
+            <span class="dr-title">产物分栏 · Artifacts</span>
+            <button class="ghost-btn" style="padding:0 6px" onclick="toggleDrawer('artifacts')">✕</button>
+          </div>
+          <div class="dr-body">
+            <div class="embed">
+              <div class="embed-top"><span class="embed-title"><span class="embed-id">v3</span><span>SSE 断线重连设计</span></span><span class="pin-badge">公告</span></div>
+              <div class="embed-meta">claude · alphacode ch artifact pull</div>
+            </div>
+            <div class="kv-list" style="padding:8px 10px;font-size:11.5px;line-height:1.55;color:var(--muted-foreground)">
+              <strong style="color:var(--foreground)">事务幂等约束：</strong><br/>
+              1. <span class="code-chip">ch_messages</span> 与 <span class="code-chip">ch_agent_inbox</span> 同事务提交。<br/>
+              2. <span class="code-chip">check / ack</span> 按单调 <span class="code-chip">seq</span> 幂等。<br/>
+              3. 发送前置 Freshness Gate 防撞车。
+            </div>
+            <button class="op-btn" onclick="showToast('已添加行内批注并写入 claude 收件箱')"><span>在此产物留批注</span><span class="op-sub">@claude</span></button>
+          </div>
+        `;
+      } else if (state.drawer === 'agent') {
+        const r = state.rooms[state.view];
+        const ag = state.agents[r?.agentId || 'claude'];
+        dr.innerHTML = `
+          <div class="dr-head">
+            <span class="dr-title">Agent · ${ag.handle}</span>
+            <button class="ghost-btn" style="padding:0 6px" onclick="toggleDrawer('agent')">✕</button>
+          </div>
+          <div class="dr-body">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span class="av-wrap"><span class="av ${r?.agentId || 'claude'} lg">${ag.av}</span><span class="p-dot ${ag.dot}"></span></span>
+              <div>
+                <div style="font-weight:600;font-size:13px">${ag.name}</div>
+                <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground)">${ag.status}</div>
+              </div>
+            </div>
+            <div class="kv-list">
+              <div class="kv-row"><span class="kv-k">运行时</span><span class="kv-v">${ag.runtime}</span></div>
+              <div class="kv-row"><span class="kv-k">接入</span><span class="kv-v">${ag.bridge}</span></div>
+              <div class="kv-row"><span class="kv-k">记忆</span><span class="kv-v">adk-memory</span></div>
+            </div>
+            <div class="rem-card">⏰ ${ag.rem}</div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              <button class="op-btn" onclick="showToast('${ag.handle}: Restart — 重启进程并续接上下文')"><span>Restart</span><span class="op-sub">续接上下文</span></button>
+              <button class="op-btn" onclick="showToast('${ag.handle}: Session Reset — 清空对话，保留文件与记忆')"><span>Session Reset</span><span class="op-sub">清对话留记忆</span></button>
+              <button class="op-btn danger" onclick="showToast('${ag.handle}: Full Reset — 清空会话与工作区')"><span>Full Reset</span><span class="op-sub">不可逆</span></button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function addMention(txt) {
+      const inp = document.getElementById('msgInput');
+      if (!inp) return;
+      inp.value = (inp.value ? inp.value + ' ' : '') + txt;
+      inp.focus();
+    }
+
+    function sendMsg() {
+      const inp = document.getElementById('msgInput');
+      const v = inp?.value.trim();
+      if (!v) return;
+      const r = state.rooms[state.view];
+      if (!r) return;
+      const wakeCodex = /@codex\b/i.test(v) && !state.codexAwake;
+      const html = v.replace(/(@[a-zA-Z0-9_-]+)/g, '<span class="mention">$1 <span class="read-ck">✓</span></span>');
+      r.messages.push({ who: 'owner', name: '你', av: 'Z', time: '刚刚', text: html, wake: wakeCodex });
+      if (wakeCodex) {
+        state.codexAwake = true;
+        const dot = document.getElementById('dot-codex');
+        if (dot) { dot.classList.remove('p-idle'); dot.classList.add('p-working'); }
+        state.agents.codex.status = '工作中 (已唤醒)';
+        state.agents.codex.dot = 'p-working';
+        r.working = 'codex woke up via daemon · running alphacode ch check…';
+        showToast('Wake Hint 已发送：休眠中的 codex 已由本地 Daemon 拉起');
+      }
+      inp.value = '';
+      renderRoom(r);
+      const feed = document.getElementById('roomFeed');
+      if (feed) feed.scrollTop = feed.scrollHeight;
+    }
+
+    function sendThread() {
+      const inp = document.getElementById('threadInput');
+      const v = inp?.value.trim();
+      if (!v) return;
+      state.threadReplies.push({ who: 'owner', av: 'Z', time: '刚刚', text: v });
+      inp.value = '';
+      renderDrawer();
+      const body = document.getElementById('threadBody');
+      if (body) body.scrollTop = body.scrollHeight;
+    }
+
+    openView('view-tasks');
+  </script>
+</body>
+</html>

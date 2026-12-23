@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Alfi 图标 · 线性同族方案</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body {
+    color: var(--foreground, #17191c);
+    font-family: var(--font-sans, "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { display: flex; flex-direction: column; gap: 14px; padding: 2px 0 6px; }
+
+  /* ---- local stage palette (light / dark) ---- */
+  .wrap {
+    --side-bg: #f4f4f5; --row-on: #ffffff; --ink: #1a1c1f; --ink2: #3f444c; --ink3: #8b909b;
+    --hair: #e7e8ec; --hover: #ebecef;
+  }
+  .wrap[data-theme="dark"] {
+    --side-bg: #17181c; --row-on: #23262c; --ink: #f0f2f4; --ink2: #b6bcc6; --ink3: #7d8492;
+    --hair: #2a2d35; --hover: #24272e;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--muted-foreground, #8b909b);
+  }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  h1 { font-size: 16px; line-height: 1.35; letter-spacing: -.015em; font-weight: 620; margin: 3px 0 0; }
+  h1 em { font-style: normal; color: var(--muted-foreground, #8b909b); font-weight: 500; }
+
+  .seg { display: inline-flex; border: 1px solid var(--border, #e6e8ec); border-radius: 7px; overflow: hidden; flex-shrink: 0; background: var(--card, #fff); }
+  .seg button { border: 0; background: transparent; color: var(--muted-foreground, #6b7280); font: inherit; font-size: 11.5px; padding: 4px 10px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--secondary, #ededf0); color: var(--foreground, #17191c); font-weight: 550; }
+
+  /* ---- option tiles ---- */
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .tile {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 0;
+    padding: 9px 10px 10px; border-radius: 10px; cursor: pointer; text-align: left;
+    border: 1px solid var(--border, #e6e8ec); background: var(--card, #fff); color: inherit;
+    font: inherit; transition: border-color .14s ease, background-color .14s ease;
+  }
+  .tile:hover { border-color: var(--ring, #b9bdc6); }
+  .tile[aria-pressed="true"] { border-color: var(--foreground, #17191c); box-shadow: inset 0 0 0 1px var(--foreground, #17191c); }
+  .tile-glyph { display: flex; height: 30px; align-items: center; color: var(--foreground, #17191c); }
+  .tile-name { font-size: 12px; font-weight: 570; letter-spacing: -.01em; margin-top: 6px; }
+  .tile-mini {
+    display: flex; align-items: center; gap: 6px; margin-top: 5px; padding: 3px 6px 3px 5px;
+    border-radius: 6px; font-size: 11.5px; color: var(--ink2, #3f444c); background: var(--side-bg, #f4f4f5);
+  }
+  .tile-meta { font-size: 10.5px; color: var(--muted-foreground, #8b909b); margin-top: 6px; line-height: 1.45; }
+  .pill {
+    font-size: 9.5px; font-weight: 600; letter-spacing: .04em; padding: 1px 5px; border-radius: 999px;
+    background: var(--foreground, #17191c); color: var(--background, #fff); margin-inline-start: auto;
+  }
+
+  /* ---- two-column body ---- */
+  .cols { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .panel { border: 1px solid var(--border, #e6e8ec); border-radius: 11px; padding: 10px; background: var(--card, #fff); }
+  .panel-label { font-size: 10.5px; color: var(--muted-foreground, #8b909b); margin-bottom: 7px; letter-spacing: .01em; }
+
+  .side { background: var(--side-bg, #f4f4f5); border-radius: 8px; padding: 5px; }
+  .srow {
+    display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 7px;
+    border-radius: 6px; font-size: 12.5px; color: var(--ink2, #3f444c);
+  }
+  .srow.active { background: var(--row-on, #fff); color: var(--ink, #1a1c1f); font-weight: 550; box-shadow: 0 1px 2px oklch(0 0 0 / .05); }
+  .sicon { display: inline-flex; flex-shrink: 0; }
+  .srow:not(.active) .sicon { color: var(--ink3, #8b909b); }
+  .srow kbd, .srow .cnt {
+    margin-inline-start: auto; font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px; color: var(--ink3, #8b909b);
+  }
+  .srow .cnt { font-family: inherit; font-size: 10px; background: oklch(0 0 0 / .05); padding: 1px 5px; border-radius: 999px; }
+  .wrap[data-theme="dark"] .srow .cnt { background: oklch(1 0 0 / .08); }
+
+  .right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .rail { display: flex; gap: 4px; }
+  .rail-btn {
+    display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+    border-radius: 7px; color: var(--ink3, #8b909b); background: var(--side-bg, #f4f4f5);
+  }
+  .rail-btn.on { color: var(--ink, #1a1c1f); background: var(--row-on, #fff); box-shadow: 0 1px 2px oklch(0 0 0 / .06); }
+  .sizes { display: flex; align-items: flex-end; gap: 14px; color: var(--foreground, #17191c); }
+  .size-cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .size-cell span { font-size: 9.5px; color: var(--muted-foreground, #8b909b); font-family: var(--font-mono, ui-monospace, monospace); }
+  .stack { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .note { font-size: 12px; line-height: 1.6; color: var(--muted-foreground, #8b909b); margin: 0; }
+  .note b { color: var(--foreground, #17191c); font-weight: 600; }
+  pre {
+    margin: 0; padding: 8px 9px; border-radius: 8px; overflow: auto; max-height: 150px;
+    background: var(--code-background, var(--secondary, #f4f5f7));
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.5px; line-height: 1.65; color: var(--ink2, #3f444c); white-space: pre-wrap; word-break: break-word;
+  }
+  .footer {
+    display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.55;
+    color: var(--muted-foreground, #8b909b); border-top: 1px solid var(--border, #e6e8ec); padding-top: 10px;
+  }
+  .footer b { color: var(--foreground, #17191c); font-weight: 600; }
+  .tag { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; padding: 2px 6px; border: 1px solid var(--border, #e6e8ec); border-radius: 999px; color: var(--muted-foreground, #8b909b); flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="wrap" data-theme="light" id="stage">
+
+  <div class="head">
+    <div>
+      <div class="eyebrow">Alfi icon · 24 grid · stroke 1.75 · currentColor</div>
+      <h1>把 Alfi 换成线性同族 <em>— 现状是「实心浅底圆」，在 16px 的 lucide 队列里最重</em></h1>
+    </div>
+    <div class="seg" role="group" aria-label="主题">
+      <button type="button" data-theme-btn="light" aria-pressed="true">浅色</button>
+      <button type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+    </div>
+  </div>
+
+  <div class="tiles" role="group" aria-label="图标方案" id="tiles"></div>
+
+  <div class="cols">
+    <section class="panel">
+      <div class="panel-label">侧栏实景 · 16px</div>
+      <div class="side">
+        <div class="srow active"><span class="sicon" data-glyph="16"></span><span>Alfi</span></div>
+        <div class="srow"><span class="sicon" data-lucide="pen"></span><span>新对话</span></div>
+        <div class="srow"><span class="sicon" data-lucide="clock"></span><span>定时任务</span><span class="cnt">2</span></div>
+        <div class="srow"><span class="sicon" data-lucide="search"></span><span>搜索</span><kbd>⌘K</kbd></div>
+        <div class="srow"><span class="sicon" data-lucide="blocks"></span><span>技能市场</span></div>
+        <div class="srow"><span class="sicon" data-lucide="gear"></span><span>设置</span></div>
+      </div>
+    </section>
+
+    <div class="right">
+      <div class="panel">
+        <div class="panel-label">收起态 / 头像尺寸</div>
+        <div class="stack">
+          <div class="rail">
+            <span class="rail-btn on"><span data-glyph="16"></span></span>
+            <span class="rail-btn"><span data-lucide="pen"></span></span>
+            <span class="rail-btn"><span data-lucide="search"></span></span>
+            <span class="rail-btn"><span data-lucide="gear"></span></span>
+          </div>
+          <div class="sizes">
+            <div class="size-cell"><span data-glyph="16"></span><span>16</span></div>
+            <div class="size-cell"><span data-glyph="20"></span><span>20</span></div>
+            <div class="size-cell"><span data-glyph="26"></span><span>26</span></div>
+            <div class="size-cell"><span data-glyph="40"></span><span>40</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel" style="display:flex;flex-direction:column;gap:8px">
+        <div class="panel-label" style="margin:0">替换位置 · <code style="font-size:10.5px">alfi-avatar.tsx › AlfiMiniIcon</code></div>
+        <p class="note" id="note"></p>
+        <pre id="code"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="tag">建议</span>
+    <span><b>默认 A：线性笑脸</b>。外形还是那个 Alfi，但换成 1.75 描边的空芯圆，和旁边 <code>SquarePen / Search / Settings</code> 同一族；嫌 16px 里双眼挤就选 <b>B 弧笑脸</b>（去掉圆环，留双眼 + 笑弧，最通透）。C 更像「助理」，代价是 16px 略密；D 最像 AI，但会丢掉表情。</span>
+  </div>
+</div>
+
+<script>
+  // 24 viewBox · 与 apps/alphacode-web/src/styles.css 的 --icon-stroke-width: 1.75 对齐
+  const GLYPHS = {
+    current: {
+      name: "现状", meta: "实心 10% 底 · 1.6 描边", rec: false,
+      note: "圆内有一层 10% 的实底，在 16px 下读成一个灰色饼；眼睛是 1.2 半径的实心点，比旁边 lucide 的描边重一档。",
+      sw: 1.6,
+      body: `<circle cx="12" cy="12" r="8.75" fill="currentColor" fill-opacity="0.1" />
+  <circle cx="9.6" cy="11.2" r="1.2" fill="currentColor" stroke="none" />
+  <circle cx="14.4" cy="11.2" r="1.2" fill="currentColor" stroke="none" />
+  <path d="M9.6 15.2C11 16.1 13 16.1 14.4 15.2" />`
+    },
+    a: {
+      name: "A 线性笑脸", meta: "空芯圆环 · 点眼 · 浅笑", rec: true,
+      note: "外形不变，去掉实底、描边统一到 1.75，眼睛改成随描边缩放的圆头点，笑弧压到 3.4 宽——16px 下和方形、放大镜、齿轮的视觉重量一致。",
+      body: `<circle cx="12" cy="12" r="8.75" />
+  <path d="M9.45 10.95h.01" stroke-width="2.1" />
+  <path d="M14.55 10.95h.01" stroke-width="2.1" />
+  <path d="M8.55 13.85c.6 1.55 1.95 2.5 3.45 2.5s2.85-.95 3.45-2.5" />`
+    },
+    b: {
+      name: "B 弧笑脸", meta: "无圆环 · 双眼 + 笑弧", rec: false,
+      note: "最轻的一版：没有外轮廓，只有两个点和一道弧。16px 下最清楚，但少了「这是个实体/头像」的边界感，需要接受它在图标队列里更「符号」而不是「人」。",
+      body: `<path d="M7.35 10.6h.01" stroke-width="2.4" />
+  <path d="M16.65 10.6h.01" stroke-width="2.4" />
+  <path d="M5.85 14.15c.85 2.6 3.15 4.1 6.15 4.1s5.3-1.5 6.15-4.1" />`
+    },
+    c: {
+      name: "C 气泡脸", meta: "对话气泡 · 内嵌小表情", rec: false,
+      note: "语义最强：一眼是「能对话的助理」。代价是 16px 时气泡轮廓 + 五官五个元素叠在一起，比其它图标密，缩小后容易糊成一个带缺口的圆。",
+      body: `<path d="M12 3.4c-4.9 0-8.9 3.35-8.9 7.5 0 2.45 1.4 4.6 3.6 5.95l-.75 3.05c-.09.38.31.66.64.46l3.35-1.95c.66.13 1.35.19 2.06.19 4.9 0 8.9-3.35 8.9-7.5S16.9 3.4 12 3.4Z" />
+  <path d="M9.5 10.55h.01" stroke-width="2" />
+  <path d="M14.5 10.55h.01" stroke-width="2" />
+  <path d="M9.15 13.5c.55 1.2 1.6 1.9 2.85 1.9s2.3-.7 2.85-1.9" />`
+    },
+    d: {
+      name: "D 星芒", meta: "四点星 · 纯 AI 符号", rec: false,
+      note: "最不「Alfi」的一版：不再有表情，纯粹表示 AI。可以直接复用现成的 sparkle 语汇，但会和「AI 思考中」的动画图标撞语义。",
+      body: `<path d="M11.1 4.35c.55-1.35 2.45-1.35 3 0l1.28 3.14c.14.35.41.62.76.76l3.14 1.28c1.35.55 1.35 2.45 0 3l-3.14 1.28c-.35.14-.62.41-.76.76l-1.28 3.14c-.55 1.35-2.45 1.35-3 0l-1.28-3.14a1.6 1.6 0 0 0-.76-.76l-3.14-1.28c-1.35-.55-1.35-2.45 0-3l3.14-1.28c.35-.14.62-.41.76-.76Z" />`
+    }
+  };
+
+  const LUCIDE = {
+    pen: `<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z" />`,
+    clock: `<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" /><path d="M16 2v4M8 2v4M3 10h5" /><path d="M17.5 17.5 16 16.3V14" /><circle cx="16" cy="16" r="5.5" />`,
+    search: `<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />`,
+    blocks: `<path d="M10 22V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H2" /><rect x="14" y="2" width="8" height="8" rx="1.5" />`,
+    gear: `<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" />`
+  };
+
+  function svg(key, px) {
+    const g = GLYPHS[key];
+    return `<svg width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${g.sw || 1.75}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${g.body}</svg>`;
+  }
+
+  const ORDER = ["current", "a", "b", "c", "d"];
+  const stage = document.getElementById("stage");
+  const tiles = document.getElementById("tiles");
+  const note = document.getElementById("note");
+  const code = document.getElementById("code");
+  let pick = "a";
+
+  tiles.innerHTML = ORDER.map(key => {
+    const g = GLYPHS[key];
+    return `<button type="button" class="tile" data-key="${key}" aria-pressed="${key === pick}">
+      <span class="tile-glyph">${svg(key, 30)}</span>
+      <span class="tile-name">${g.name}${g.rec ? '<span class="pill">建议</span>' : ""}</span>
+      <span class="tile-mini">${svg(key, 16)}<span>Alfi</span></span>
+      <span class="tile-meta">${g.meta}</span>
+    </button>`;
+  }).join("");
+
+  function render() {
+    document.querySelectorAll("[data-glyph]").forEach(el => {
+      el.innerHTML = svg(pick, Number(el.dataset.glyph));
+    });
+    document.querySelectorAll("[data-lucide]").forEach(el => {
+      el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LUCIDE[el.dataset.lucide]}</svg>`;
+    });
+    tiles.querySelectorAll(".tile").forEach(t => t.setAttribute("aria-pressed", String(t.dataset.key === pick)));
+    const g = GLYPHS[pick];
+    note.innerHTML = `<b style="color:inherit">${g.name}</b>：${g.note}`;
+    const indent = g.body.split("\n").map(l => "  " + l.trim()).join("\n");
+    code.textContent = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"\n  stroke-width="${g.sw || 1.75}" stroke-linecap="round"\n  stroke-linejoin="round">\n${indent}\n</svg>`;
+  }
+
+  tiles.addEventListener("click", e => {
+    const t = e.target.closest(".tile");
+    if (!t) return;
+    pick = t.dataset.key;
+    render();
+  });
+
+  document.querySelectorAll("[data-theme-btn]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      stage.dataset.theme = btn.dataset.themeBtn;
+      document.querySelectorAll("[data-theme-btn]").forEach(b =>
+        b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>

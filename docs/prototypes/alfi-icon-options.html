@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Alfi 图标 · 面性改线性</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body {
+    color: var(--foreground, #17191c);
+    font-family: var(--font-sans, "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    --m-bg:#fff; --m-side:#f7f7f8; --m-ink:#17191c; --m-ink2:#4b515b; --m-ink3:#838995;
+    --m-line:#ebebef; --m-hover:#eceef1; --m-active:#e9eaee; --m-surface:#f4f5f7; --m-sky:#0099f7;
+    display: flex; flex-direction: column; gap: 26px; padding: 4px 0 10px;
+  }
+  .page[data-mt="dark"] {
+    --m-bg:#131417; --m-side:#181a1e; --m-ink:#f1f3f5; --m-ink2:#b4bac4; --m-ink3:#7d8492;
+    --m-line:#262932; --m-hover:#242830; --m-active:#2a2e38; --m-surface:#20232a; --m-sky:#1ea4ff;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase;
+    color: var(--muted-foreground, #838995);
+  }
+  h1 { font-size: 21px; line-height: 1.3; letter-spacing: -.02em; font-weight: 650; margin: 7px 0 9px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 3px; letter-spacing: -.01em; }
+  .lede { font-size: 13px; line-height: 1.68; color: var(--muted-foreground, #4b515b); max-width: 66ch; margin: 0; }
+  .lede b { color: var(--foreground, #17191c); font-weight: 600; }
+  .lede code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+  .chip {
+    font-family: var(--font-mono, ui-monospace, monospace); font-size: 10.5px; padding: 3px 8px;
+    border: 1px solid var(--border, #e6e8ec); border-radius: 999px;
+    color: var(--muted-foreground, #6b7280); background: var(--card, #fff);
+  }
+  .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 11px; }
+  .sec-head p { margin: 0; font-size: 12px; color: var(--muted-foreground, #838995); }
+
+  .seg { display: inline-flex; border: 1px solid var(--border, #e6e8ec); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+  .seg button {
+    border: 0; background: var(--card, #fff); color: var(--muted-foreground, #6b7280);
+    font: inherit; font-size: 11.5px; padding: 5px 11px; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--m-active); color: var(--m-ink); font-weight: 550; }
+
+  .mock { background: var(--m-side); border: 1px solid var(--m-line); border-radius: 12px; padding: 6px; }
+  .srow {
+    display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 9px; border-radius: 7px;
+    color: var(--m-ink2); font-size: 12.5px;
+  }
+  .srow.active { background: var(--m-active); color: var(--m-ink); font-weight: 550; }
+  .sicon { display: inline-flex; flex-shrink: 0; color: inherit; }
+  .skey {
+    margin-left: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px;
+    color: var(--m-ink3); letter-spacing: .03em; white-space: nowrap;
+  }
+  .skey.now { color: #b4453a; }
+  .page[data-mt="dark"] .skey.now { color: #ff9a8b; }
+
+  .grid { display: grid; gap: 12px; }
+  .grid.cards { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .grid.rails { grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); }
+
+  .card {
+    border: 1px solid var(--border, #e6e8ec); border-radius: 13px; background: var(--card, #fff);
+    padding: 13px; display: flex; flex-direction: column; gap: 11px;
+  }
+  .card.pick { border-color: var(--primary, #0099f7); box-shadow: 0 0 0 1px var(--primary, #0099f7) inset; }
+  .card-top { display: flex; align-items: center; gap: 11px; }
+  .tile {
+    width: 54px; height: 54px; border-radius: 13px; border: 1px solid var(--m-line);
+    background: var(--m-surface); color: var(--m-ink); display: grid; place-items: center; flex-shrink: 0;
+  }
+  .card-id { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; color: var(--muted-foreground, #838995); letter-spacing: .07em; }
+  .card-name { font-size: 13px; font-weight: 600; margin: 1px 0 0; }
+  .tag {
+    display: inline-block; font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
+    background: var(--m-sky); color: #fff; vertical-align: 1px; margin-left: 5px;
+  }
+  .tag.soft { background: transparent; color: var(--muted-foreground, #838995); border: 1px solid var(--border, #e6e8ec); }
+  .note { font-size: 11.5px; line-height: 1.6; color: var(--muted-foreground, #6b7280); margin: 0; }
+  .sizes { display: flex; align-items: flex-end; gap: 14px; color: var(--m-ink2); }
+  .sizes > span:not(.inline-wrap) { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .sizes em { font-style: normal; font-family: var(--font-mono, ui-monospace, monospace); font-size: 9.5px; color: var(--m-ink3); }
+  .inline-wrap { margin-left: auto; display: flex; align-items: center; }
+  .inline-row {
+    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px 0 9px; border-radius: 7px;
+    background: var(--m-hover); color: var(--m-ink); font-size: 12.5px; font-weight: 550;
+  }
+  pre {
+    margin: 0; font-family: var(--font-mono, ui-monospace, Menlo, monospace); font-size: 10px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-all; color: var(--muted-foreground, #6b7280);
+    background: var(--code-background, rgba(127,127,127,.08)); border: 1px solid var(--border, #e6e8ec);
+    border-radius: 8px; padding: 7px 8px;
+  }
+  .copy {
+    align-self: flex-start; border: 1px solid var(--border, #e6e8ec); background: var(--card, #fff);
+    color: var(--muted-foreground, #6b7280); font: inherit; font-size: 10.5px; padding: 3px 9px;
+    border-radius: 6px; cursor: pointer;
+  }
+  .copy:hover { color: var(--foreground, #17191c); border-color: var(--m-ink3); }
+
+  .mock.wide { padding: 7px; }
+  .rail { display: flex; align-items: center; gap: 5px; padding: 4px 6px; }
+  .rail .ib { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--m-ink3); position: relative; }
+  .rail .ib.on { background: var(--m-active); color: var(--m-ink); }
+  .rail .ib.on::after {
+    content: ""; position: absolute; left: -3px; top: 8px; width: 2px; height: 10px;
+    border-radius: 2px; background: var(--m-sky);
+  }
+
+  .verdict {
+    display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+    border: 1px solid var(--border, #e6e8ec); border-radius: 13px; padding: 14px; background: var(--card, #fff);
+  }
+  .kv { font-size: 11.5px; line-height: 1.7; color: var(--muted-foreground, #6b7280); margin: 6px 0 0; }
+  .kv b { color: var(--foreground, #17191c); font-weight: 600; }
+  .kv code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10.5px; }
+  .weights { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 13px; margin-top: 11px; color: var(--m-ink); }
+  .weights figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .weights figcaption { font-family: var(--font-mono, ui-monospace, monospace); font-size: 9.5px; color: var(--m-ink3); }
+  .foot { font-size: 11px; line-height: 1.7; color: var(--muted-foreground, #838995); max-width: 72ch; margin: 12px 0 0; }
+  .foot code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10.5px; }
+</style>
+</head>
+<body>
+<div class="page" data-mt="light">
+
+  <header>
+    <div class="eyebrow">Alfi icon · 24 grid · 1.75 stroke · currentColor</div>
+    <h1>把 Alfi 从「面性」改回「线性」</h1>
+    <p class="lede">
+      现在侧栏里的 Alfi 是<b>实心浅蓝圆 + 深色眼睛 + 蓝色嘴角</b>，是整条侧栏里唯一的彩色面性图标；
+      旁边的搜索、项目、频道、设置都是 1.75 描边、不填充、跟随文字颜色的线性图标，所以它在 16px 下更重、更像一张贴纸。
+      下面 5 个候选都按同一套规格画（24 网格、圆头圆角、单一 currentColor），可以直接替换
+      <code>alfiMini()</code>。
+    </p>
+    <div class="chips">
+      <span class="chip">16 / 20 / 24 px</span>
+      <span class="chip">stroke 1.75</span>
+      <span class="chip">fill: none</span>
+      <span class="chip">round cap + join</span>
+      <span class="chip">无第二颜色</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="sec-head">
+      <div>
+        <h2>同一行 · 真实尺寸（16px）</h2>
+        <p>和截图里完全一样的场景：同字号、同底色、同一列。</p>
+      </div>
+      <div class="seg" role="group" aria-label="预览主题">
+        <button type="button" data-theme="light" aria-pressed="true">浅色</button>
+        <button type="button" data-theme="dark" aria-pressed="false">深色</button>
+      </div>
+    </div>
+    <div class="mock wide" id="strip"></div>
+    <p class="foot" style="margin-top:8px">
+      <span style="color:#c0392b">✕</span> 第一行是现在的 <code>alfiMini()</code>：实心 #DCE8FB 圆在 #f7f7f8 侧栏底上对比只有约 1.1:1，轮廓几乎看不见，只剩一抹蓝色嘴角 —— 它其实没画出轮廓，只是占了个位置。
+    </p>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <div>
+        <h2>5 个候选</h2>
+        <p>每个都有真实尺寸（16 / 20 / 32）、选中态和可直接粘的 SVG。</p>
+      </div>
+    </div>
+    <div class="grid cards" id="cards"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <div>
+        <h2>放进侧栏看</h2>
+        <p>和邻居图标排在一起：不抢视线、不破坏节奏，选中态只靠文字色区分。</p>
+      </div>
+    </div>
+    <div class="grid rails" id="rails"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <div>
+        <h2>建议怎么落地</h2>
+        <p>推荐 A；其它几个适合的场景写在右边。</p>
+      </div>
+    </div>
+    <div class="verdict">
+      <div>
+        <div class="card-name">A · 线性笑脸</div>
+        <p class="kv">
+          <b>语义不变</b>：还是「一个友好的助手」，只是把实心圆换成 1.75 描边，和搜索 / 设置同一光学重量。<br />
+          <b>改动最小</b>：只换 <code>alfiMini()</code> 里的一个 SVG 字符串，尺寸、调用点、布局都不用动。
+        </p>
+        <div class="weights" id="weights"></div>
+      </div>
+      <div>
+        <div class="card-name">什么情况下选别的</div>
+        <p class="kv">
+          <b>B 气泡笑脸</b>：想让图标自己解释「可以对话」，代价是多一条尾巴，16px 下细节更密。<br />
+          <b>C 星芒</b>：要纯 AI 符号、彻底不要人脸，但会丢掉「Alfi 有表情」这件事。<br />
+          <b>D 圆角方脸</b>：更产品化，可方块和侧栏其它圆角矩形图标容易混。<br />
+          <b>E 气泡星芒</b>：信息量最大，小尺寸最密。
+        </p>
+      </div>
+    </div>
+    <p class="foot">
+      落地时有三处引用：<code>alfiMini()</code>（侧栏 / 收起态按钮）、<code>alfiHero()</code>（空对话页大图标）、以及消息头像。
+      大图标别直接把 16px 版本放大 —— hero 可以保留柔和填充，只把 16–20px 的小尺寸统一成线性，这样既统一，又不至于让空对话页太单薄。
+    </p>
+  </section>
+</div>
+
+<script>
+  const G = (body, size, sw = 1.75) =>
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+  const ICONS = [
+    {
+      id: "face", letter: "A", name: "线性笑脸", tag: "推荐", pick: true,
+      note: "只留 1.75 描边，眼睛用 1px 小圆点保持重心。16px 下和搜索、设置完全同重。",
+      body: '<circle cx="12" cy="12" r="8.6"/><path d="M8.6 13.4s1.4 2 3.4 2 3.4-2 3.4-2"/><circle cx="9.5" cy="9.9" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="9.9" r="1" fill="currentColor" stroke="none"/>'
+    },
+    {
+      id: "chat", letter: "B", name: "气泡笑脸", tag: "语义更强",
+      note: "加一条左下尾巴，读作「可以聊天的助手」。嘴巴收到 0.95，避免小尺寸粘连。",
+      body: '<path d="M7.4 4.2h9.2a4.2 4.2 0 0 1 4.2 4.2v4.2a4.2 4.2 0 0 1-4.2 4.2h-5.9l-4 4.2v-4.2h.7a4.2 4.2 0 0 1-4.2-4.2V8.4a4.2 4.2 0 0 1 4.2-4.2z"/><path d="M9.4 12.7s1.1 1.7 2.6 1.7 2.6-1.7 2.6-1.7"/><circle cx="9.7" cy="9.5" r=".95" fill="currentColor" stroke="none"/><circle cx="14.3" cy="9.5" r=".95" fill="currentColor" stroke="none"/>'
+    },
+    {
+      id: "spark", letter: "C", name: "星芒", tag: "纯 AI 符号",
+      note: "四角星，没有脸。最「AI 产品」的写法，缩到 16px 依然立得住，但个性最弱。",
+      body: '<path d="M12 3q.6 8.4 9 9-8.4.6-9 9-.6-8.4-9-9 8.4-.6 9-9z"/>'
+    },
+    {
+      id: "squircle", letter: "D", name: "圆角方脸", tag: "几何同族",
+      note: "脸放进 5.4 圆角方块，和侧栏那批圆角矩形图标同一族；比圆形更「产品」，少一点 emoji 味。",
+      body: '<rect x="3.4" y="3.4" width="17.2" height="17.2" rx="5.4"/><path d="M8.6 13.4s1.4 2 3.4 2 3.4-2 3.4-2"/><circle cx="9.5" cy="9.9" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="9.9" r="1" fill="currentColor" stroke="none"/>'
+    },
+    {
+      id: "chatspark", letter: "E", name: "气泡星芒", tag: "无脸方案",
+      note: "气泡里放一颗缩小的星芒，兼顾「对话」和「AI」。信息量最大，16px 下也最密。",
+      body: '<path d="M7.4 4.2h9.2a4.2 4.2 0 0 1 4.2 4.2v4.2a4.2 4.2 0 0 1-4.2 4.2h-5.9l-4 4.2v-4.2h.7a4.2 4.2 0 0 1-4.2-4.2V8.4a4.2 4.2 0 0 1 4.2-4.2z"/><path d="M11.9 6.9q.4 3.5 3.5 3.5-3.1.4-3.5 3.5-.4-3.1-3.5-3.5 3.1-.4 3.5-3.5z"/>'
+    }
+  ];
+
+  const NOW = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#DCE8FB"/><circle cx="9.5" cy="11.4" r="1.25" fill="#1E293B"/><circle cx="14.5" cy="11.4" r="1.25" fill="#1E293B"/><path d="M9.5 15.2C10.8 16 13.2 16 14.5 15.2" stroke="#0099F7" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+  const NB = {
+    search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    hash: '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
+  };
+
+  // 1) 真实尺寸对照
+  const stripRow = (icon, key, isNow) =>
+    `<div class="srow"><span class="sicon">${icon}</span><span>Alfi</span>` +
+    `<span class="skey${isNow ? " now" : ""}">${key}</span></div>`;
+
+  document.getElementById("strip").innerHTML =
+    stripRow(NOW, "当前 · 面性", true) +
+    ICONS.map(ic => stripRow(G(ic.body, 16), ic.letter + " · " + ic.name, false)).join("");
+
+  // 2) 候选卡片
+  document.getElementById("cards").innerHTML = ICONS.map(ic => {
+    const code = G(ic.body, 16).replace(' aria-hidden="true"', "");
+    return `
+      <article class="card${ic.pick ? " pick" : ""}">
+        <div class="card-top">
+          <div class="tile">${G(ic.body, 34)}</div>
+          <div>
+            <div class="card-id">候选 ${ic.letter}</div>
+            <div class="card-name">${ic.name}<span class="tag${ic.pick ? "" : " soft"}">${ic.tag}</span></div>
+          </div>
+        </div>
+        <p class="note">${ic.note}</p>
+        <div class="sizes">
+          <span>${G(ic.body, 16)}<em>16</em></span>
+          <span>${G(ic.body, 20)}<em>20</em></span>
+          <span>${G(ic.body, 32)}<em>32</em></span>
+          <span class="inline-wrap"><span class="inline-row">${G(ic.body, 16)}<span>Alfi</span></span></span>
+        </div>
+        <pre>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>
+        <button class="copy" type="button" data-svg="${code.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">复制 SVG</button>
+      </article>`;
+  }).join("");
+
+  // 3) 整列侧栏
+  const col = ic => `
+    <div class="mock">
+      <div class="srow"><span class="sicon">${G(NB.search, 15)}</span><span>搜索</span><span class="skey">⌘K</span></div>
+      <div class="srow active"><span class="sicon">${G(ic.body, 15)}</span><span>Alfi</span></div>
+      <div class="srow"><span class="sicon">${G(NB.folder, 15)}</span><span>项目</span></div>
+      <div class="srow"><span class="sicon">${G(NB.hash, 15)}</span><span>频道</span></div>
+      <div class="srow"><span class="sicon">${G(NB.gear, 15)}</span><span>设置</span></div>
+    </div>`;
+
+  document.getElementById("rails").innerHTML = ICONS.map(ic =>
+    `<div><div class="card-id" style="padding:0 2px 5px">${ic.letter} · ${ic.name}</div>${col(ic)}</div>`
+  ).join("");
+
+  // 4) 描边档位 + 收起态
+  document.getElementById("weights").innerHTML =
+    `<figure>${G(ICONS[0].body, 16, 1.6)}<figcaption>1.6</figcaption></figure>
+     <figure>${G(ICONS[0].body, 16, 1.75)}<figcaption>1.75 采用</figcaption></figure>
+     <figure>${G(ICONS[0].body, 16, 2)}<figcaption>2.0 偏重</figcaption></figure>
+     <div class="rail mock">
+       <span class="ib">${G(NB.search, 15)}</span>
+       <span class="ib on">${G(ICONS[0].body, 15)}</span>
+       <span class="ib">${G(NB.folder, 15)}</span>
+     </div>`;
+
+  // 主题切换
+  document.querySelectorAll(".seg button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelector(".page").dataset.mt = btn.dataset.theme;
+      document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  // 复制
+  document.querySelectorAll(".copy").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const svg = btn.dataset.svg.replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+      try { await navigator.clipboard.writeText(svg); btn.textContent = "已复制"; }
+      catch { btn.textContent = "请手动选中上方代码"; }
+      setTimeout(() => (btn.textContent = "复制 SVG"), 1600);
+    });
+  });
+</script>
+</body>
+</html>

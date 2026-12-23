@@ -2,7 +2,7 @@
 
 > **核心定位**：延续 AlphaCode「本地优先、极简克制、对话即控制面」的设计哲学，在现有 **Personal Agent（「你的 Alfi」）+ Skills + `@alpha/adk-memory` + Worktree** 底座之上，构建一支**自组织、可沉淀、与 GitHub（`gh`）原生闭环**的个人 AI 团队。
 >
-> **定稿 UI 原型**：[agent-teams-ui-design.html](../agent-teams-ui-design.html)
+> **定稿 UI 原型**：[agent-teams-ui-design.html](./prototypes/agent-teams-ui-design.html)
 
 ---
 
