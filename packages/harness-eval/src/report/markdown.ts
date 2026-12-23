@@ -15,8 +15,8 @@ export function renderMarkdownReport(report: EvalReport): string {
   // 1. Scorecard
   lines.push('## 1. Harness Scorecard');
   lines.push('');
-  lines.push('| Harness | Model | Pass | Avg Calls | Avg Tools | Input / Output Tokens | Cache Read (Hit%) | Retries | Avg TTFT | Redundant Reads (Post-Cmd) | Tool Errors | Loop/Repeat-Fail | Shell Fallbacks | Avg Latency |');
-  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| Harness | Model | Pass | Avg Calls | Avg Tools | Input / Output Tokens | Cache Read (Hit%) | Retries | Avg TTFT | Micro-Prune (Saved / Cmp) | Redundant Reads (Post-Cmd) | Tool Errors | Loop/Repeat-Fail | Shell Fallbacks | Avg Latency |');
+  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const agg of report.aggregates) {
     const cacheStr = agg.totalCacheReadTokens === null
       ? 'N/A'
@@ -24,9 +24,10 @@ export function renderMarkdownReport(report: EvalReport): string {
     const callsStr = agg.avgModelCalls === 0 && agg.avgToolCalls > 0 ? 'N/A' : String(agg.avgModelCalls);
     const ttftStr = agg.avgFirstTextMs === null ? '-' : `${agg.avgFirstTextMs} ms`;
     const loopStr = `${agg.totalLoopGuardBlocks}/${agg.totalRepeatedFailingCalls}`;
+    const pruneStr = `${agg.totalMicrocompactEvents ?? 0} (-${agg.totalMicroPruneTokensSaved ?? 0}t / ${agg.totalLlmCompactions ?? 0} cmp)`;
     lines.push(
       `| ${agg.harness} | ${agg.model} | ${agg.passedRuns}/${agg.totalRuns} (${pct(agg.passRate)}) | ${callsStr} | ${agg.avgToolCalls}`
-      + ` | ${agg.totalInputTokens} / ${agg.totalOutputTokens} | ${cacheStr} | ${agg.totalRetries} | ${ttftStr}`
+      + ` | ${agg.totalInputTokens} / ${agg.totalOutputTokens} | ${cacheStr} | ${agg.totalRetries} | ${ttftStr} | ${pruneStr}`
       + ` | ${agg.totalRedundantReads} (${agg.totalPostCommandRereads}) | ${agg.totalToolErrors} | ${loopStr} | ${agg.totalShellFallbacks} | ${agg.avgWallClockMs} ms |`,
     );
   }

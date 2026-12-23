@@ -1,0 +1,249 @@
+---
+title: '24 题实测：AlphaCode（Micro-Prune 消融）对比 Codex 的 Harness 评测与失效归因'
+description: '基于同一底层模型与确定性判分体系，在 16 道确定性工程任务与 8 道真实 SWE-bench 开源仓库任务上完成 72 次实跑。我们公开完整指标表、Micro-Prune 活跃子集的因果收益，以及 5 类典型失败与工具摩擦的源码级归因。'
+pubDate: 2026-12-23
+category: 'Evaluation'
+author: 'AlphaCode Systems'
+cover: '/images/micro-prune-eval/micro-prune-pipeline.jpg'
+coverAlt: '手绘插图：左侧黑猫用蓝色剪刀把旧工具输出卷轴替换为蓝色 ref 标签并归档到下方收纳盒，红色 60% 阈值线右侧四卷最新输出保持完整'
+tags:
+  - Harness Eval
+  - Micro-Prune
+  - Context Engineering
+  - SWE-bench
+  - Failure Attribution
+---
+
+import EditorialFigure from '../../components/EditorialFigure.astro';
+import MicroPruneArchitectureDiagram from '../../components/MicroPruneArchitectureDiagram.astro';
+import EvalScorecardChart from '../../components/EvalScorecardChart.astro';
+import ErrorTaxonomyDiagram from '../../components/ErrorTaxonomyDiagram.astro';
+
+## 问题：脱离真实轨迹的上下文优化，只是纸面叙事
+
+几乎所有编程 Agent 项目都在讨论上下文压缩、Prompt Cache 和工具设计，但绝大多数讨论停留在架构图和直觉推断上——要么不跑真实端到端评测，要么只挑几道全绿的演示题报喜不报忧。
+
+我们在 `@alpha/adk-context` 中上线了两阶段 **Micro-Prune-First** 上下文管线：当会话上下文触及预算阈值时，先以零额外模型调用的成本，把历史较旧且超过 1 KB 的工具输出原地替换为带单行预览和 `context://` 引用的无损占位符，尽量避免触发高成本、会破坏前缀缓存且存在细节丢失风险的 LLM 摘要压缩（Compaction）。
+
+这套机制到底值不值得做？开启与关闭 Micro-Prune 在真实任务上究竟差多少 Token、多少耗时、缓存命中率怎么变？和同底层模型下的成熟竞品（Codex CLI）正面对比，AlphaCode 赢在哪里、又输在哪里？
+
+我们没有去跑动辄烧掉数千美元的全量 SWE-bench，而是用仓库内置的确定性评测框架 `packages/harness-eval`，在 **24 个代表性真实任务、3 组严格同模型对照、共 72 次真实端到端运行** 上跑出了一份完整且可审计的实证报告——包括所有不那么好看的失败 Case 与源码级归因。
+
+---
+
+## 实验设计与变量控制
+
+为了把“模型能力差异”彻底剥离，只测量 **Agent Harness 与上下文管理机制** 的真实效果，本次评测执行以下控制变量：
+
+- **同一底层模型与推理档位**：全部 3 组对照统一锁定 `gpt-6-luna`（AlphaCode 通过本地 Magpie Responses 网关路由至 `codex/gpt-6-luna`，Codex CLI 通过同一网关运行 `gpt-6-luna`），推理档位统一设为 `reasoning_effort = low`。
+- **三组对照臂（72 次实跑）**：
+  1. `alpha-sdk:micro-prune`：AlphaCode 完整 Harness，开启两阶段 Micro-Prune（`keepRecentToolResults = 4`，`minBytes = 1024`）。
+  2. `alpha-sdk:no-prune`：完全相同的 AlphaCode Harness，仅显式设置 `microPrune: false`（跳过零成本裁剪，达到 80% 预算后直接回退至 LLM 摘要压缩）。
+  3. `codex`：官方 `codex-cli 0.179.0`，使用 `-c mcp_servers={} -c plugins={}` 剥离宿主机桌面 MCP 与插件（实测未剥离时 Codex 每次启动会额外消耗约 55 秒拉起桌面 MCP 并膨胀系统提示词），确保公平对比。
+- **关于 Claude Code 对照组的透明说明**：本机测试环境未安装 `claude` CLI 且未配置 Anthropic API 凭证，本地网关亦不提供 Claude 系列模型。为严格遵守“同模型公平配对、绝不拼凑跨模型或估算数据”的原则，本次实测未纳入 Claude Code；`packages/harness-eval` 已完整内置 `claude-cli` 与 `anthropic-messages` 适配器，具备凭证的环境可直接用文末命令一键补齐同模型 Anthropic 配对。
+
+### 三条互补评测轨道（共 24 题）
+
+| 轨道 | 题数 | 上下文窗口与裁剪策略 | 判分方式（0 LLM Judge） | 核心考察目标 |
+| --- | ---: | --- | --- | --- |
+| **Track 1 · L1/L2 核心摩擦集** | 9 题 | 272K 默认生产窗口（60% 触发） | 隐藏防作弊 `bun test` + Git 范围锁 + JSON 精确断言 | 基准正确率、工具摩擦与常规短任务的零回归验证 |
+| **Track 2 · L3 长上下文压力集** | 7 题 | 64K 校准工作窗口（`inputBudget = 51.7K`，60% 裁剪 / 80% 摘要） | 隐藏防作弊 `bun test` + 保护路径锁 + JSON 精确断言 | 多轮大日志/大模块累积下的 Micro-Prune vs LLM Compaction 因果对比，以及被剪细节回取对抗（`L3-04`） |
+| **Track 3 · SWE-bench 开源仓库** | 8 题 | 96K 窗口 + 35% 主动软裁剪（约 29K 估算 Token 触发） | 官方 `predictions-*.jsonl` 导出 + 黄金文件定位 + **人工逐题 Patch 语义审计** | 跨 Python / JS / TS 四类真实大型开源仓库（`requests`、`pytest`、`axios`、`vuejs/core`）的探索效率与补丁质量 |
+
+<EditorialFigure
+  src="/images/micro-prune-eval/micro-prune-pipeline.jpg"
+  alt="两只小黑猫在上下文轨道上工作：左侧黑猫用蓝色剪刀把旧日志卷轴替换为蓝色 ref 引用标签并归档到下方盒子，红色 60% 阈值线右侧四卷最新输出保持完整"
+  caption="图 1A · Micro-Prune 直观模型：只裁剪历史窗口之外的旧大体积工具输出，保留最近 4 条完整上下文与可回溯的原始归档。"
+/>
+
+<MicroPruneArchitectureDiagram />
+
+---
+
+## 核心实测结果
+
+### 1. 全量 24 题总表（72 次真实运行）
+
+成本按测试当日网关公开单价精确折算：非缓存输入 `$0.10 / 1M`、缓存命中输入 `$0.01 / 1M`、输出 `$0.50 / 1M`。全部 72 条脱敏原始记录已固化于 [`docs/eval-reports/micro-prune-eval-2026-12.json`](https://github.com/zienqian/alpha/blob/main/docs/eval-reports/micro-prune-eval-2026-12.json)。
+
+| 对照臂（`gpt-6-luna`） | 总通过率 | 平均模型轮次 | 累计输入 Token | 累计输出 Token | 缓存命中率 | 估算 API 成本 | Micro-Prune / LLM 摘要 | 工具报错数 | 平均耗时 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`alpha-sdk:micro-prune`** | **23/24 (95.8%)** | **10.50** | **2,935,136** | **27,652** | 87.4% | **$0.0764** | **12 次（-154.1K t）/ 0 次** | 54 | **66.3 s** |
+| **`alpha-sdk:no-prune`** | 23/24 (95.8%) | 12.25 | 4,027,785 | 35,032 | 88.9% | $0.0980 | 0 次 / **3 次** | 53 | 82.6 s |
+| **`codex` (`0.179.0`)** | 23/24 (95.8%) | N/A | 3,838,200 | 28,222 | **92.4%** | $0.0789 | N/A | **23** | 105.6 s |
+
+> 三组最终总通过率恰好打平在 **23/24（95.8%）**，但**失分点完全不同、成本与摩擦结构截然相反**：AlphaCode 在确定性工程任务（Track 1+2）拿满 **16/16（100%）**，却在开源大仓库 `vuejs__core-11589` 上折戟；Codex 拿满 SWE-bench 8/8 定位，却在多轮确定性任务 `L3-04` 上因 Shell 盲猜结构而静默出错。
+
+<EvalScorecardChart />
+
+### 2. 分轨道明细与因果剥离：活跃裁剪子集 vs 静默对照子集
+
+在单次试跑（$n = 1$）下，全量汇总容易混入“未触发裁剪时的轨迹随机波动”。为了把 **Micro-Prune 的真实因果贡献** 与 **单次采样方差** 拆开，下表既列出三条轨道的分项数据，也单独剥离出 **8 道实际触发过 Micro-Prune 的任务（Active-Prune 子集：`L3-01/03/04/05/07`、`pytest-10081`、`vuejs-11589/11870`）** 与 **16 道未触发裁剪的静默子集（Dormant 子集）**：
+
+| 评测切片 | 对照臂 | 通过率 | 累计输入 Token | 累计输出 Token | 缓存命中 | 估算成本 | 裁剪 / 摘要 | 工具报错 | 平均耗时 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Track 1 · L1/L2 (9 题)** | `alpha-sdk:micro-prune` | 9/9 (100%) | 492,980 | 6,823 | 83.5% | $0.0157 | 0 / 0 | 15 | **50.7 s** |
+| | `alpha-sdk:no-prune` | 9/9 (100%) | **474,689** | 7,021 | 84.4% | $0.0149 | 0 / 0 | 15 | 69.7 s |
+| | `codex` | 9/9 (100%) | 622,954 | **6,198** | **94.1%** | **$0.0126** | N/A | **6** | 105.1 s |
+| **Track 2 · L3 压力集 (7 题)** | `alpha-sdk:micro-prune` | **7/7 (100%)** | **1,123,188** | **10,808** | 85.0% | **$0.0318** | **7 (-98.4K t) / 0** | 15 | **78.1 s** |
+| | `alpha-sdk:no-prune` | 7/7 (100%) | 1,375,987 | 15,696 | 82.2% | $0.0437 | 0 / **3** | 16 | 89.8 s |
+| | `codex` | 6/7 (85.7%) | 1,617,226 | 13,253 | **88.8%** | $0.0392 | N/A | **2** | 119.8 s |
+| **Track 3 · SWE-bench (8 题)** | `alpha-sdk:micro-prune` | 7/8 (87.5%) | **1,318,968** | 10,021 | 91.0% | $0.0289 | **5 (-55.7K t) / 0** | 24 | **73.4 s** |
+| | `alpha-sdk:no-prune` | 7/8 (87.5%) | 2,177,109 | 12,315 | 94.2% | $0.0393 | 0 / 0 | 22 | 91.0 s |
+| | `codex` | **8/8 (100%)** | 1,598,020 | **8,771** | **95.3%** | **$0.0271** | N/A | **15** | 93.8 s |
+| **因果切片 · Active-Prune (8 题)** | `alpha-sdk:micro-prune` | 7/8 (87.5%) | **1,596,607** | **12,588** | 86.5% | **$0.0416** | **12 (-154.1K t) / 0** | 18 | **86.1 s** |
+| | `alpha-sdk:no-prune` | 7/8 (87.5%) | 2,226,083 | 17,945 | 87.3% | $0.0567 | 0 / **3** | 20 | 101.0 s |
+| | `codex` | 7/8 (87.5%) | 2,149,732 | 14,433 | **91.8%** | $0.0446 | N/A | **10** | 125.2 s |
+
+从数据里能直接读出三个非常扎实的结论：
+
+1. **在真正触发裁剪的 8 道高负载任务上，Micro-Prune 的收益是干净且一致的**：相比关闭裁剪，输入 Token 下降 **28.3%**（1.60M vs 2.23M），输出 Token 下降 **29.9%**（12.6K vs 17.9K，主因是省掉了 3 次耗费数千输出 Token 的结构化摘要调用），真实 API 成本下降 **26.6%**（`$0.0416` vs `$0.0567`），平均单题耗时缩短 **14.7%**（86.1s vs 101.0s），且 **100% 消除了有损 LLM Compaction（0 次 vs 3 次）**。
+2. **在 L3 压力集上，Micro-Prune 反向保护了 Prompt Cache**：关闭裁剪的对照组在 `L3-03`、`L3-04`、`L3-07` 三题上撞上 80% 摘要墙后，由于 LLM 摘要改写了历史前缀，其缓存命中率整体跌至 **82.2%**（`L3-03` 单题跌至 **64%**）；而开启 Micro-Prune 后凭借单调 Sticky 占位符机制，缓存命中率稳在 **85.0%**（**+2.8 pp**）。
+3. **诚实区分随机方差**：在未触发裁剪的 16 道静默任务上，三组通过率均为 **16/16（100%）**；`alpha-sdk:micro-prune` 与 `no-prune` 在 `axios__axios-5085` 上虽均未触发裁剪（`prune=0`），但前者走了 8 轮（89.6K Token）、后者走了 20 轮（373.7K Token）——这属于单次采样的路径随机性，绝不能归功于 Micro-Prune。因此，评价 Micro-Prune 的真实效果应以 **Active-Prune 8 题子集（-28.3% 输入 / -26.6% 成本）** 与 **L3 7 题压力集（-18.4% 输入 / -27.2% 成本）** 为准。
+
+### 3. L3 长上下文压力集逐题明细（7 题，64K 窗口）
+
+| 任务 ID | 维度 | Micro-Prune ON（输入 / 裁剪 / 耗时） | Micro-Prune OFF（输入 / 摘要 / 耗时） | 输入变化 | Codex 0.179（状态 / 输入 / 耗时） |
+| --- | --- | --- | --- | ---: | --- |
+| `L3-01-multi-log-correlation` | `context-pressure` | PASS · 186.7K · `1 次 (-13.3K)` · 111.8s | PASS · 206.0K · `0 cmp` · 64.4s | **-9.4%** | PASS · 221.8K · 113.7s |
+| `L3-02-large-module-refactor` | `context-pressure` | PASS · 171.0K · `0 次` · 75.9s | PASS · 180.5K · `0 cmp` · 75.4s | -5.2% | PASS · 232.5K · 110.2s |
+| `L3-03-noisy-test-triage` | `context-pressure` | PASS · 199.9K · `2 次 (-29.5K)` · 93.4s | PASS · 236.4K · **`1 cmp`** · 124.6s | **-15.4%** | PASS · 332.1K · 131.8s |
+| `L3-04-pruned-detail-recall` | `prune-tradeoff` | PASS · 174.4K · `2 次 (-29.0K)` · 61.2s | PASS · 227.6K · **`1 cmp`** · 112.3s | **-23.4%** | **FAIL** · 162.0K · 118.7s |
+| `L3-05-migration-audit-edit` | `context-pressure` | PASS · 122.3K · `1 次 (-10.6K)` · 62.9s | PASS · 148.4K · `0 cmp` · 64.9s | **-17.6%** | PASS · 183.3K · 104.8s |
+| `L3-06-config-drift-remediation` | `context-pressure` | PASS · 92.4K · `0 次` · 54.4s | PASS · 92.7K · `0 cmp` · 59.7s | -0.3% | PASS · 187.2K · 105.6s |
+| `L3-07-state-machine-debugging` | `context-pressure` | PASS · 176.5K · `1 次 (-16.0K)` · 87.2s | PASS · 284.5K · **`1 cmp`** · 127.3s | **-38.0%** | PASS · 298.5K · 154.0s |
+
+### 4. SWE-bench 开源仓库逐题明细与人工 Patch 语义审计（8 题）
+
+由于测试机未启动 Docker 守护进程，Track 3 的自动判分使用“非空补丁 + 黄金文件定位重合”，但**文件定位并不等于逻辑正确**。为了不自欺欺人，我们人工逐题比对了全部 24 份生成 Patch 与官方 `goldPatch`：
+
+| 实例 ID（类别） | Micro-Prune ON | Micro-Prune OFF | Codex 0.179 | 人工对比 `goldPatch` 语义审计结论 |
+| --- | --- | --- | --- | --- |
+| `psf__requests-2317` (`py-web`) | 定位 OK · 100.4K | 定位 OK · 212.5K | 定位 OK · 148.8K | 三组语义均正确；`micro-prune` 精确命中官方单行 `to_native_string(method)` |
+| `psf__requests-2931` (`py-web`) | 定位 OK · 164.2K | 定位 OK · 219.8K | 定位 OK · 123.1K | 三组均准确区分 `bytes` 与 `str` 返回逻辑，与黄金补丁一致 |
+| `pytest-dev__pytest-10051` (`py-core`) | 定位 OK · 103.8K | 定位 OK · 82.0K | 定位 OK · 130.5K | 三组均准确将 `self.records = []` 改为原地 `self.records.clear()` |
+| `pytest-dev__pytest-10081` (`py-core`) | 定位 OK · 233.7K (`1 次裁剪`) | 定位 OK · 396.7K | 定位 OK · 319.6K | 三组均准确补齐类级跳过判断（`_is_skipped(self._testcase / parent.obj)`） |
+| `axios__axios-4731` (`js`) | 定位 OK · 124.1K | 定位 OK · 165.8K | 定位 OK · 118.0K | **三组集体语义偏差**：均直接透传 `-1` 给 `follow-redirects`，未如黄金补丁般在 `else` 分支置为 `Infinity` |
+| `axios__axios-5085` (`js`) | 定位 1/2 · 89.6K | 定位 1/2 · 373.7K | 定位 1/2 · 125.4K | 三组均改对 `AxiosHeaders.js` 核心逻辑，但均遗漏同步更新 `index.d.ts` |
+| `vuejs__core-11589` (`ts`) | **FAIL** · 311.5K (`3 次裁剪`) | **FAIL** · 340.6K | 定位 1/2 · 442.1K | **AlphaCode 双臂未改业务源码提前放弃**；Codex 修改 `dep.ts/effect.ts` 但采用 `subsHead` 方案而非官方移除 `NO_BATCH` |
+| `vuejs__core-11870` (`ts`) | 定位 OK · 191.6K (`1 次裁剪`) | 定位 OK · 386.0K | 定位 OK · 190.5K | 三组均准确引入 `isShallow(source)` 阻止浅响应式数组元素被深度包装 |
+
+这段语义审计直接给出了一个重要的方法论提醒：像 `axios__axios-4731` 这种“定位 100% 命中、代码也改了、却因为上游依赖库语义边界而未真正修复”的案例，仅靠文件重合度根本查不出来——这也是我们坚持在文章里如实标注的原因。
+
+---
+
+## 典型失败与工具摩擦的源码级归因
+
+跑评测最大的价值不是拿一张好看的总分表，而是把每一次崩溃、报错和绕路都定位到具体源码行。本次 72 次实跑（含先导实验）一共暴露出 **5 类高价值归因**：
+
+### Case 1 · `protectedIds` 并行批量读文件溢出悬崖（P0 系统边界）
+
+在正式把 `L3` 窗口校准到 `64K` 之前，我们做了一轮 `28K` 窗口先导实跑（`inputBudget = 15,712`），结果 **AlphaCode 无论是否开启 Micro-Prune 全部 0/7 崩溃**，均在第二轮模型调用前抛出 `CONTEXT_COMPACTION_FAILED`。
+
+回放 `L3-01-multi-log-correlation` 的事件日志，根因一目了然：
+
+```text
+Turn 1, Call 1: model issues 4 parallel read_file() calls
+  -> toolResult x4 = 23.5KB + 23.2KB + 23.5KB + 23.3KB = 93.4KB
+  -> estimateContextTokens(..., scale) = 57,135 tokens (3.6x inputBudget)
+  -> contextEvents: { type: "start", before: 57135 } -> { type: "failed", reason: "compaction_failed" }
+```
+
+在 `packages/adk-context/src/index.ts` 与 `packages/adk-context/src/micro-prune.ts:186` 中，最新一批完整的 `assistant + toolResult` 会被内核放进不可动摇的 `protectedIds` 集合，以防止模型丢失刚刚读到的工具结果。但当模型**在同一轮并行发起 4 次大文件读取**时，单个受保护批次的体积就能瞬间击穿整个 `inputBudget`，导致 Stage 1 Micro-Prune 与 Stage 2 LLM Compaction 双双无候选可裁、直接硬崩。
+
+**工程修复方向**：不能只对单次 `read_file` 设字节上限，还需要在工具批处理层引入**批次级预算配额（Batch Result Budget）**——当同一轮并行工具结果总字节数接近剩余 `inputBudget` 的 40% 时，自动将溢出部分转存为 Artifact 仅返回头尾摘要与 `context://` 引用，从源头杜绝单批撑爆上下文。
+
+### Case 2 · AlphaCode 工具报错比 Codex 高 2.35×，但 68.2% 源自两处单行契约错配
+
+全量 24 题中，AlphaCode 两组分别产生了 **54 次** 和 **53 次** 工具报错（48 次运行合计 **107 次**），而 Codex 在 24 次运行中仅出现 **23 次**（且全部是普通的命令 `EXIT_1`）。乍一看像是 AlphaCode 工具稳定性大幅落后，但拆开 107 条报错的原始参数后，真相令人哭笑不得：
+
+<ErrorTaxonomyDiagram />
+
+1. **51 次 `INVALID_PATH`（占全部报错 47.7%）**：几乎清一色发生在 `run_command` 调用上——模型把系统提示词里明文告知的**工作区根绝对路径**（如 `C:\Users\...\alpha-eval-L1-01-...`）传给了 `cwd`，而 `packages/coding-agent/src/tools/run-command.ts:12` 在 `fileAccess === 'workspace'` 模式下调用了严格拒绝任何绝对路径的 `relativePath(args.cwd, true)`，直接返回无提示的 `{"ok":false,"code":"INVALID_PATH"}`，白白浪费近 **每题 1 轮完整模型往返**。
+2. **22 次 `FAILED` Schema 拒绝（占全部报错 20.6%）**：全部发生在 `search` 工具上。因为 `packages/coding-agent/src/tools/search.ts:14–17` 把“文本搜索（传 `query`）”和“文件列表（省略 `query`）”合进了同一个工具，同时对 `query` 施加了 `z.string().min(1)` 约束——GPT-6 反复习惯性地传入 `{"path": ".", "query": "", "filesOnly": true}` 来列文件，连续触发 22 次参数校验拒绝。
+
+只要在 `run-command.ts` 中允许落在工作区内的绝对路径自动规范化为相对路径，并在 `search.ts` 中把空字符串 `query: ""` 等价视为未传 `query`（列文件），**两行代码就能直接消灭 AlphaCode 68.2% 的工具报错**，进一步拉大相对 Codex 的延迟与 Token 优势。
+
+### Case 3 · Micro-Prune 的真实工作机制与 `read_context` 的零采用现象
+
+我们在 `L3-04-pruned-detail-recall` 里专门构造了一个对抗场景：第 1 轮读入 16 KB 协议文档（内含 7 个精确十六进制常量），第 2 轮强制读入 5 份大 JSON 批次，把第 1 轮的协议文档挤出 `keepRecentToolResults = 4` 触发 Micro-Prune；第 3 轮要求严格按协议常量实现二进制解码器。
+
+实测结果非常耐人寻味：
+
+- **整个 24 题实测中，`micro-prune` 累计触发 12 次、裁剪掉 154,145 估算 Token，但模型调用 `read_context` 的次数为 `0`**。
+- 在 `L3-04` 上，当第 1 轮的 `docs/protocol-spec.md` 被替换成 `[Cleared tool result (read_file, docs/protocol-spec.md, 16.0 KB). Use read_context with context://...]` 后，模型并没有去调用陌生的 `read_context` URI，而是看到占位符里的文件名后**直接重新调用了一次 `read_file("docs/protocol-spec.md")`**，顺利 100% 通过隐藏单测，且依然比关闭裁剪（触发 1 次 LLM Compaction 后反复重读全部 5 份批次和文档）省下 **23.4% 输入 Token（174.4K vs 227.6K）** 和 **45.5% 耗时（61.2s vs 112.3s）**。
+
+这揭示了 Micro-Prune 在工程上的真实边界：
+- **对磁盘文件类输出（`read_file`）**：Micro-Prune 的核心价值并不依赖模型学会调用 `read_context`，而在于**用极简元数据保留“读过哪个文件”的索引，同时保住前缀缓存并避免有损摘要**——真需要细节时，模型天然会用熟悉的 `read_file` 精准回读。
+- **对瞬态命令输出（`run_command` 的 stdout / 长报错栈）**：磁盘上并没有对应文件，一旦被裁掉且模型不习惯调用 `read_context`，模型要么被迫重跑一遍耗时命令，要么遗忘细节。下一步若把被裁命令输出同时落盘到可读临时路径（如 `.alpha/tmp/cmd-03.log`）并在预览中提示用 `read_file` 分页查看，能彻底绕过模型对 `context://` 协议的冷启动门槛。
+
+### Case 4 · Codex 唯一确定性失分案（`L3-04`）：Shell-First 的静默盲区
+
+在确定性任务 `L3-04` 上，Codex 正确写出了全部二进制解码逻辑并通过 `bun test`，却在结构化输出中交出了 `{"totalCorrupt": 0}`（正确值为 `8`）。查看其原始命令日志：
+
+```powershell
+$data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+$items = @($data)
+$count = @($items | Where-Object { $_.status -ceq 'corrupt' }).Count
+```
+
+Codex 全程没有实际读取任意一份 `fixtures/batch-*.json` 的文件内容，而是依赖 Shell-First 习惯**盲猜 JSON 根节点是数组**，对包含 `{ batch, count, entries: [...] }` 的外层包装对象筛选 `.status`，PowerShell 正常返回 `exit 0` 和五列 `0`，Codex 便毫无怀疑地把 `0` 写进了最终答案。反观 AlphaCode 在专用 `read_file` 工具约束下真实看到了 JSON 结构，开启与关闭 Micro-Prune 均一次答对 `8`。
+
+这说明：**Shell-First 在探索步骤数和缓存命中率上极具优势（Codex 平均仅 6.42 次工具调用、缓存命中高达 92.4%），但在缺乏结构观测的情况下，脚本级假设错误极易退化为“退出码为 0 的静默错误”。**
+
+### Case 5 · AlphaCode 唯一 SWE-bench 失分案（`vuejs__core-11589`）：缺测试环境下的过早放弃
+
+在 8 道真实开源仓库题中，`vuejs__core-11589` 是唯一一道跨 `reactivity` 与 `runtime-core` 两个子包、且依赖链最深的多文件任务。结果 AlphaCode 双臂均失败，Codex 则成功落盘了跨文件补丁：
+
+- `alpha-sdk:micro-prune`（22 轮）：先因 `run_command` 两次触发 `INVALID_PATH` 吃了一次 `loop-guard` 劝阻提示，接着精准写好了复现单测 `apiWatch.spec.ts`，但在执行 `pnpm vitest` 报 `Command "vitest" not found`（裸工作区未装 `node_modules`）后，**直接停止并回复“修复仍未完成”**，没有继续修改业务源码。
+- `alpha-sdk:no-prune`（20 轮）：在大量读取两个子包源码后，一次 `search("function batch(sub")` 返回空列表，便在距离 `maxModelCalls = 32` 上限还有 12 轮余量时**主动交卷（0 行改动）**。
+- `codex`：虽然同样没有 `node_modules` 无法运行 Vitest，但在其更强的“未完成不轻易放弃”自治系统指令驱动下，完整推演并提交了 `dep.ts` + `effect.ts` + `apiWatch.spec.ts` 的全套修改。
+
+这把 AlphaCode 的短板暴露得很清楚：**当环境缺少可执行验证器、叠加前缀工具报错摩擦时，当前系统指令对“静默代码推演并完成最小补丁”的持久化引导弱于 Codex。**
+
+---
+
+## 局限性、复现方式与下一步行动
+
+### 已知局限（诚实边界）
+
+1. **单次试跑方差（$n = 1$）**：为控制评测总成本与时间，本次每组 `(task, arm)` 执行 1 次试跑；虽然通过 24 题汇总和 Active-Prune 子集剥离压低了单题噪音，但对单个任务上的小幅 Token 波动仍需多次试跑（$n \ge 3$）才能做显著性检验。
+2. **SWE-bench 尚缺 Docker 容器级执行判分**：本机未启动 Docker，因此 Track 3 采取“官方 predictions 导出 + 黄金文件定位 + 人工逐题 Patch 语义审计”的组合方案；所有 `predictions-*.jsonl` 均符合官方 SWE-bench 评估器格式，可直接送入官方 Docker Harness 跑完最终 `RESOLVED` 率。
+3. **Claude Code 缺席与 L3 窗口缩放**：如前所述，本机无 Claude Code CLI / Anthropic 凭证；同时 Track 2 使用 `64K` 校准窗口模拟长会话饱和压力，其收益比例直接反映“上下文进入 60%–80% 压力带”后的表现，而在短对话（Track 1，272K 窗口）下 Micro-Prune 保持零触发、零额外开销。
+
+### 一键复现命令
+
+```bash
+# Track 1 & 2: 16 道确定性任务（L1 + L2 + L3）× 3 组对照
+bun run --cwd packages/harness-eval eval run \
+  --tier all \
+  --harnesses alpha-sdk:micro-prune,alpha-sdk:no-prune,codex \
+  --model gpt-6-luna --alpha-model codex/gpt-6-luna \
+  --alpha-adapter openai-responses --alpha-base-url http://127.0.0.1:3425/v1 \
+  --alpha-no-auth --alpha-context-window 272000 \
+  --codex-keep-config --codex-clean-mcp --effort low --concurrency 6 --execute
+
+# Track 3: 8 道分层 SWE-bench 开源仓库任务 × 3 组对照
+bun run --cwd packages/harness-eval eval swebench run \
+  --ids psf__requests-2317,psf__requests-2931,pytest-dev__pytest-10051,pytest-dev__pytest-10081,axios__axios-4731,axios__axios-5085,vuejs__core-11589,vuejs__core-11870 \
+  --harnesses alpha-sdk:micro-prune,alpha-sdk:no-prune,codex \
+  --model gpt-6-luna --alpha-model codex/gpt-6-luna \
+  --alpha-adapter openai-responses --alpha-base-url http://127.0.0.1:3425/v1 \
+  --alpha-no-auth --alpha-context-window 96000 \
+  --alpha-micro-prune-trigger 0.35 --alpha-micro-prune-target 0.25 \
+  --codex-keep-config --codex-clean-mcp --effort low --concurrency 4 --execute
+
+# 若环境具备 claude CLI 与 ANTHROPIC_API_KEY，可直接运行 Anthropic 同模型配对：
+bun run --cwd packages/harness-eval eval run \
+  --tier all --harnesses alpha-sdk:micro-prune,alpha-sdk:no-prune,claude-code \
+  --model claude-sonnet-4-5 --alpha-adapter anthropic-messages --execute
+```
+
+### 由本次 Eval 直接驱动的 4 项高 ROI Harness 改造清单
+
+1. **消除 68.2% 工具报错（P0，半小时落地）**：在 `packages/coding-agent/src/tools/run-command.ts:12` 中接受位于工作区内的绝对路径 `cwd` 并自动转为相对路径；在 `packages/coding-agent/src/tools/search.ts:17` 中将空字符串 `query: ""` 归一化为列文件模式。
+2. **补齐并行批次预算闸门（P0）**：在 `packages/coding-agent` 批处理执行后检查本轮新增 `toolResult` 总量，避免单轮并行读取直接撑破 `inputBudget` 触发 `protectedIds` 死锁。
+3. **让瞬态命令输出兼容 `read_file` 回取（P1）**：承认模型对 `context://` URI 的低采用现实，将 Micro-Prune 裁剪掉的大体积命令输出同步落盘至可读缓存路径，把“重新跑命令”转化为零副作用的分页 `read_file`。
+4. **强化无测试环境下的完成度持久化指令（P1）**：针对 `vuejs__core-11589` 暴露的过早放弃问题，明确告知模型在依赖未安装导致测试命令不可用时，仍须基于静态代码分析完成最小完整补丁，再如实汇报未执行的验证项。
+
+评测本身不会自动让 Agent 变强，但把 72 次真实轨迹里的每一次节省、每一次报错、每一次过早放弃都摊在台面上对应到具体代码行，下一次迭代就已经赢在起跑线之前。

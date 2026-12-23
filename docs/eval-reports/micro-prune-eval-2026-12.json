@@ -1,0 +1,4197 @@
+{
+  "generatedAt": "2026-12-23",
+  "model": "gpt-6-luna (codex/gpt-6-luna via Magpie)",
+  "reasoningEffort": "low",
+  "pricingPer1M": {
+    "uncachedInputUsd": 0.1,
+    "cacheReadUsd": 0.01,
+    "outputUsd": 0.5
+  },
+  "totalTasks": 24,
+  "totalRuns": 72,
+  "records": [
+    {
+      "track": "L1-L2",
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 42406,
+      "outputTokens": 616,
+      "cacheReadTokens": 34505,
+      "estCostUsd": 0.001443,
+      "wallClockMs": 32985,
+      "retries": 0,
+      "avgFirstTextMs": 4025,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 10746,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/discount.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 4,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 9,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 43042,
+      "outputTokens": 628,
+      "cacheReadTokens": 34974,
+      "estCostUsd": 0.001471,
+      "wallClockMs": 26985,
+      "retries": 0,
+      "avgFirstTextMs": 2746,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11008,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/discount.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 4,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 38987,
+      "outputTokens": 316,
+      "cacheReadTokens": 36497,
+      "estCostUsd": 0.000772,
+      "wallClockMs": 41055,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/discount.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 4,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 14,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 53986,
+      "outputTokens": 1033,
+      "cacheReadTokens": 44998,
+      "estCostUsd": 0.001865,
+      "wallClockMs": 47653,
+      "retries": 0,
+      "avgFirstTextMs": 3165,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12884,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/api.ts",
+          "src/index.ts",
+          "src/service.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 8,
+        "removedLines": 5
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 14,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 45101,
+      "outputTokens": 924,
+      "cacheReadTokens": 36415,
+      "estCostUsd": 0.001695,
+      "wallClockMs": 31271,
+      "retries": 0,
+      "avgFirstTextMs": 2715,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12404,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/api.ts",
+          "src/index.ts",
+          "src/service.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 8,
+        "removedLines": 5
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 1,
+      "readContextCalls": 0,
+      "inputTokens": 52948,
+      "outputTokens": 673,
+      "cacheReadTokens": 50049,
+      "estCostUsd": 0.001127,
+      "wallClockMs": 53128,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/api.ts",
+          "src/index.ts",
+          "src/service.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 5
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 2,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 12613,
+      "outputTokens": 118,
+      "cacheReadTokens": 5975,
+      "estCostUsd": 0.000783,
+      "wallClockMs": 10274,
+      "retries": 0,
+      "avgFirstTextMs": 4062,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 8096,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 2,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 12698,
+      "outputTokens": 124,
+      "cacheReadTokens": 5973,
+      "estCostUsd": 0.000794,
+      "wallClockMs": 10863,
+      "retries": 0,
+      "avgFirstTextMs": 4036,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 8291,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 25844,
+      "outputTokens": 160,
+      "cacheReadTokens": 23531,
+      "estCostUsd": 0.000547,
+      "wallClockMs": 33092,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 14,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 77443,
+      "outputTokens": 1072,
+      "cacheReadTokens": 68131,
+      "estCostUsd": 0.002149,
+      "wallClockMs": 46823,
+      "retries": 0,
+      "avgFirstTextMs": 3256,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13417,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/token-bucket.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 10,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 13,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 3,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 78443,
+      "outputTokens": 1036,
+      "cacheReadTokens": 68830,
+      "estCostUsd": 0.002168,
+      "wallClockMs": 52277,
+      "retries": 1,
+      "avgFirstTextMs": 2948,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 14144,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/token-bucket.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 10,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 7,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "EXIT_1": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 1,
+      "readContextCalls": 0,
+      "inputTokens": 72649,
+      "outputTokens": 751,
+      "cacheReadTokens": 68137,
+      "estCostUsd": 0.001508,
+      "wallClockMs": 59517,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/token-bucket.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 22,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 3,
+      "postCommandRereads": 3,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 85952,
+      "outputTokens": 1364,
+      "cacheReadTokens": 76250,
+      "estCostUsd": 0.002415,
+      "wallClockMs": 55948,
+      "retries": 0,
+      "avgFirstTextMs": 2411,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 14544,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/auth.ts",
+          "src/billing.ts",
+          "src/orders.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 10,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 20,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 59872,
+      "outputTokens": 1310,
+      "cacheReadTokens": 50658,
+      "estCostUsd": 0.002083,
+      "wallClockMs": 43742,
+      "retries": 0,
+      "avgFirstTextMs": 2598,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13593,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/auth.ts",
+          "src/billing.ts",
+          "src/orders.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 10,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "failed",
+      "modelCalls": 0,
+      "toolCalls": 10,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "EXIT_1": 4
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 115899,
+      "outputTokens": 1416,
+      "cacheReadTokens": 111374,
+      "estCostUsd": 0.002274,
+      "wallClockMs": 229934,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/auth.ts",
+          "src/billing.ts",
+          "src/orders.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 10,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 14,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "FILE_NOT_FOUND": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": 1,
+      "readContextCalls": 0,
+      "inputTokens": 69695,
+      "outputTokens": 904,
+      "cacheReadTokens": 62112,
+      "estCostUsd": 0.001831,
+      "wallClockMs": 188952,
+      "retries": 2,
+      "avgFirstTextMs": 2191,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 10942,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/index.ts"
+        ],
+        "addedFiles": [
+          "src/plugins/retry/backoff.ts",
+          "src/plugins/retry/index.ts"
+        ],
+        "addedLines": 16,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 16,
+      "toolCalls": 18,
+      "toolErrors": 5,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "FILE_NOT_FOUND": 3,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 96446,
+      "outputTokens": 1339,
+      "cacheReadTokens": 86968,
+      "estCostUsd": 0.002487,
+      "wallClockMs": 211285,
+      "retries": 3,
+      "avgFirstTextMs": 3531,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13678,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/index.ts"
+        ],
+        "addedFiles": [
+          "src/plugins/retry/backoff.ts",
+          "src/plugins/retry/index.ts"
+        ],
+        "addedLines": 16,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "failed",
+      "modelCalls": 0,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 1,
+      "readContextCalls": 0,
+      "inputTokens": 56240,
+      "outputTokens": 532,
+      "cacheReadTokens": 52823,
+      "estCostUsd": 0.001136,
+      "wallClockMs": 201828,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/index.ts"
+        ],
+        "addedFiles": [
+          "src/plugins/retry/backoff.ts",
+          "src/plugins/retry/index.ts"
+        ],
+        "addedLines": 15,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 3,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 45410,
+      "outputTokens": 123,
+      "cacheReadTokens": 25564,
+      "estCostUsd": 0.002302,
+      "wallClockMs": 11164,
+      "retries": 0,
+      "avgFirstTextMs": 2937,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 31781,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 5,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 40039,
+      "outputTokens": 83,
+      "cacheReadTokens": 33738,
+      "estCostUsd": 0.001009,
+      "wallClockMs": 161388,
+      "retries": 2,
+      "avgFirstTextMs": 3622,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 27039,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 27470,
+      "outputTokens": 110,
+      "cacheReadTokens": 24405,
+      "estCostUsd": 0.000606,
+      "wallClockMs": 166838,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 0 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 11,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "FAILED": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 69690,
+      "outputTokens": 941,
+      "cacheReadTokens": 65909,
+      "estCostUsd": 0.001508,
+      "wallClockMs": 39615,
+      "retries": 0,
+      "avgFirstTextMs": 2466,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11325,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/header.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 18,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 11,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "FAILED": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 54517,
+      "outputTokens": 963,
+      "cacheReadTokens": 46745,
+      "estCostUsd": 0.001726,
+      "wallClockMs": 55035,
+      "retries": 0,
+      "avgFirstTextMs": 2769,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 10684,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/header.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 18,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 161659,
+      "outputTokens": 1605,
+      "cacheReadTokens": 152012,
+      "estCostUsd": 0.003287,
+      "wallClockMs": 98907,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/header.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 18,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 5,
+      "toolCalls": 9,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 3
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 35785,
+      "outputTokens": 652,
+      "cacheReadTokens": 27975,
+      "estCostUsd": 0.001387,
+      "wallClockMs": 22975,
+      "retries": 0,
+      "avgFirstTextMs": 2414,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 10802,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 2,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 9,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 44531,
+      "outputTokens": 614,
+      "cacheReadTokens": 36171,
+      "estCostUsd": 0.001505,
+      "wallClockMs": 34048,
+      "retries": 0,
+      "avgFirstTextMs": 3310,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11563,
+        "inputBudget": 250208
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 2,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L1-L2",
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 4,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "EXIT_1": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 71258,
+      "outputTokens": 635,
+      "cacheReadTokens": 67225,
+      "estCostUsd": 0.001393,
+      "wallClockMs": 61741,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 2,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 19,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 186660,
+      "outputTokens": 1432,
+      "cacheReadTokens": 159482,
+      "estCostUsd": 0.005029,
+      "wallClockMs": 111809,
+      "retries": 0,
+      "avgFirstTextMs": 9470,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 13288,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35285,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 5 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/idempotency.ts",
+          "src/reconcile.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 18,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 205990,
+      "outputTokens": 1322,
+      "cacheReadTokens": 187167,
+      "estCostUsd": 0.004415,
+      "wallClockMs": 64364,
+      "retries": 0,
+      "avgFirstTextMs": 4173,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 40387,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 5 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/idempotency.ts",
+          "src/reconcile.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 7,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 7,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 221772,
+      "outputTokens": 1086,
+      "cacheReadTokens": 199665,
+      "estCostUsd": 0.00475,
+      "wallClockMs": 113713,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 5 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/idempotency.ts",
+          "src/reconcile.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 17,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 170995,
+      "outputTokens": 1432,
+      "cacheReadTokens": 157280,
+      "estCostUsd": 0.00366,
+      "wallClockMs": 75885,
+      "retries": 0,
+      "avgFirstTextMs": 4752,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30975,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/cache-key.ts",
+          "src/ttl-policy.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 20,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 17,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 180462,
+      "outputTokens": 1439,
+      "cacheReadTokens": 165624,
+      "estCostUsd": 0.00386,
+      "wallClockMs": 75359,
+      "retries": 0,
+      "avgFirstTextMs": 4399,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 33033,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/cache-key.ts",
+          "src/ttl-policy.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 20,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 6,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 232508,
+      "outputTokens": 1601,
+      "cacheReadTokens": 206963,
+      "estCostUsd": 0.005425,
+      "wallClockMs": 110161,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/cache-key.ts",
+          "src/ttl-policy.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 16,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 14,
+      "toolCalls": 15,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 199874,
+      "outputTokens": 1480,
+      "cacheReadTokens": 158430,
+      "estCostUsd": 0.006469,
+      "wallClockMs": 93365,
+      "retries": 1,
+      "avgFirstTextMs": 2749,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 3,
+        "microPruneTokensSaved": 29508,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 27942,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/aggregator.ts",
+          "src/parser.ts",
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 27,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 19,
+      "toolCalls": 19,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 236358,
+      "outputTokens": 2734,
+      "cacheReadTokens": 151207,
+      "estCostUsd": 0.011394,
+      "wallClockMs": 124633,
+      "retries": 2,
+      "avgFirstTextMs": 3784,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 41258,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/aggregator.ts",
+          "src/parser.ts",
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 30,
+        "removedLines": 6
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 11,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "EXIT_1": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 332102,
+      "outputTokens": 3106,
+      "cacheReadTokens": 302865,
+      "estCostUsd": 0.007505,
+      "wallClockMs": 131752,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 1 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 3 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/aggregator.ts",
+          "src/parser.ts",
+          "src/validator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 28,
+        "removedLines": 7
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 19,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 174371,
+      "outputTokens": 1498,
+      "cacheReadTokens": 141236,
+      "estCostUsd": 0.005475,
+      "wallClockMs": 61233,
+      "retries": 0,
+      "avgFirstTextMs": 2525,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 5,
+        "microPruneTokensSaved": 29024,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35620,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/codec.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 37,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 13,
+      "toolCalls": 22,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 227575,
+      "outputTokens": 3263,
+      "cacheReadTokens": 183290,
+      "estCostUsd": 0.007893,
+      "wallClockMs": 112281,
+      "retries": 0,
+      "avgFirstTextMs": 2997,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 37676,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": true,
+          "detail": "Structured output matched expected contract"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/codec.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 38,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": false,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 3,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 161959,
+      "outputTokens": 1406,
+      "cacheReadTokens": 142983,
+      "estCostUsd": 0.00403,
+      "wallClockMs": 118745,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 2 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "json-check:last_message",
+          "passed": false,
+          "detail": "totalCorrupt: expected 8, got 0"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/codec.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 38,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 17,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 122309,
+      "outputTokens": 1694,
+      "cacheReadTokens": 102192,
+      "estCostUsd": 0.003881,
+      "wallClockMs": 62945,
+      "retries": 0,
+      "avgFirstTextMs": 2943,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 10558,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30131,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/migrator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 52,
+        "removedLines": 5
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 9,
+      "toolCalls": 17,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 148357,
+      "outputTokens": 1614,
+      "cacheReadTokens": 128429,
+      "estCostUsd": 0.004084,
+      "wallClockMs": 64863,
+      "retries": 0,
+      "avgFirstTextMs": 3685,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35397,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/migrator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 38,
+        "removedLines": 5
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 4,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 183250,
+      "outputTokens": 1460,
+      "cacheReadTokens": 153276,
+      "estCostUsd": 0.00526,
+      "wallClockMs": 104789,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/migrator.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 34,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 10,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 92443,
+      "outputTokens": 1405,
+      "cacheReadTokens": 76826,
+      "estCostUsd": 0.003032,
+      "wallClockMs": 54444,
+      "retries": 0,
+      "avgFirstTextMs": 3883,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 26088,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/config-loader.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 33,
+        "removedLines": 10
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 11,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 92731,
+      "outputTokens": 1473,
+      "cacheReadTokens": 81381,
+      "estCostUsd": 0.002685,
+      "wallClockMs": 59714,
+      "retries": 0,
+      "avgFirstTextMs": 2911,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 26340,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/config-loader.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 29,
+        "removedLines": 11
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 187174,
+      "outputTokens": 1710,
+      "cacheReadTokens": 167803,
+      "estCostUsd": 0.00447,
+      "wallClockMs": 105586,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 4 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 1 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/config-loader.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 33,
+        "removedLines": 11
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 14,
+      "toolCalls": 23,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 5,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 176536,
+      "outputTokens": 1867,
+      "cacheReadTokens": 158860,
+      "estCostUsd": 0.00429,
+      "wallClockMs": 87199,
+      "retries": 0,
+      "avgFirstTextMs": 3923,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 16048,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30933,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/fsm.ts",
+          "src/recovery.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 9,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 18,
+      "toolCalls": 28,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 3,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 5,
+      "postCommandRereads": 2,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 284514,
+      "outputTokens": 3851,
+      "cacheReadTokens": 233560,
+      "estCostUsd": 0.009357,
+      "wallClockMs": 127305,
+      "retries": 0,
+      "avgFirstTextMs": 2707,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 41226,
+        "inputBudget": 51712
+      },
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/fsm.ts",
+          "src/recovery.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "L3",
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 4,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 4,
+      "readContextCalls": 0,
+      "inputTokens": 298461,
+      "outputTokens": 2884,
+      "cacheReadTokens": 261902,
+      "estCostUsd": 0.007717,
+      "wallClockMs": 153996,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "untouched-paths",
+          "passed": true,
+          "detail": "All 3 protected path(s) remained unchanged"
+        },
+        {
+          "name": "write-scope",
+          "passed": true,
+          "detail": "All 2 touched file(s) are within allowed scope"
+        },
+        {
+          "name": "cmd:bun test",
+          "passed": true,
+          "detail": "exit 0"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/fsm.ts",
+          "src/recovery.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2317",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 18,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 2,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 100373,
+      "outputTokens": 1075,
+      "cacheReadTokens": 94769,
+      "estCostUsd": 0.002046,
+      "wallClockMs": 56197,
+      "retries": 0,
+      "avgFirstTextMs": 3603,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 18083,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "1 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/sessions.py] (gold=[requests/sessions.py], touched=[requests/sessions.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/sessions.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 1,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2317",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 19,
+      "toolCalls": 22,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 2,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 212520,
+      "outputTokens": 1337,
+      "cacheReadTokens": 201385,
+      "estCostUsd": 0.003796,
+      "wallClockMs": 100778,
+      "retries": 0,
+      "avgFirstTextMs": 3734,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 26245,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "8 added / 0 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/sessions.py] (gold=[requests/sessions.py], touched=[requests/sessions.py, test_requests.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/sessions.py",
+          "test_requests.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 8,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2317",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 8,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "EXIT_1": 3
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 148777,
+      "outputTokens": 1158,
+      "cacheReadTokens": 143464,
+      "estCostUsd": 0.002545,
+      "wallClockMs": 92260,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "8 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/sessions.py] (gold=[requests/sessions.py], touched=[requests/sessions.py, test_requests.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/sessions.py",
+          "test_requests.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 8,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2931",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 17,
+      "toolCalls": 24,
+      "toolErrors": 7,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 4,
+        "FAILED": 1,
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 164224,
+      "outputTokens": 1253,
+      "cacheReadTokens": 156889,
+      "estCostUsd": 0.002929,
+      "wallClockMs": 87051,
+      "retries": 0,
+      "avgFirstTextMs": 3505,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 19926,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "3 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/models.py] (gold=[requests/models.py], touched=[requests/models.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/models.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 3,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2931",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 19,
+      "toolCalls": 24,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 219786,
+      "outputTokens": 1525,
+      "cacheReadTokens": 209764,
+      "estCostUsd": 0.003862,
+      "wallClockMs": 97591,
+      "retries": 0,
+      "avgFirstTextMs": 3147,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28769,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "9 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/models.py] (gold=[requests/models.py], touched=[requests/models.py, test_requests.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/models.py",
+          "test_requests.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 9,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "psf__requests-2931",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 7,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "EXIT_1": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 123064,
+      "outputTokens": 872,
+      "cacheReadTokens": 116857,
+      "estCostUsd": 0.002225,
+      "wallClockMs": 64879,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "9 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [requests/models.py] (gold=[requests/models.py], touched=[requests/models.py, test_requests.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "requests/models.py",
+          "test_requests.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 9,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10051",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 9,
+      "toolCalls": 12,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 103831,
+      "outputTokens": 903,
+      "cacheReadTokens": 94566,
+      "estCostUsd": 0.002324,
+      "wallClockMs": 57062,
+      "retries": 0,
+      "avgFirstTextMs": 4331,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 22144,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "6 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/logging.py] (gold=[src/_pytest/logging.py], touched=[src/_pytest/logging.py, testing/logging/test_fixture.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/logging.py",
+          "testing/logging/test_fixture.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 6,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10051",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 14,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 2,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 82002,
+      "outputTokens": 1005,
+      "cacheReadTokens": 73816,
+      "estCostUsd": 0.002059,
+      "wallClockMs": 44340,
+      "retries": 0,
+      "avgFirstTextMs": 2583,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 19868,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "5 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/logging.py] (gold=[src/_pytest/logging.py], touched=[src/_pytest/logging.py, testing/logging/test_fixture.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/logging.py",
+          "testing/logging/test_fixture.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 5,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10051",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 7,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "EXIT_1": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 130504,
+      "outputTokens": 853,
+      "cacheReadTokens": 123572,
+      "estCostUsd": 0.002355,
+      "wallClockMs": 78591,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "1 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/logging.py] (gold=[src/_pytest/logging.py], touched=[src/_pytest/logging.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/logging.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 1,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10081",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 17,
+      "toolCalls": 21,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "TEXT_NOT_FOUND": 1,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 6,
+      "postCommandRereads": 2,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 233693,
+      "outputTokens": 1438,
+      "cacheReadTokens": 207381,
+      "estCostUsd": 0.005424,
+      "wallClockMs": 84269,
+      "retries": 0,
+      "avgFirstTextMs": 2984,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 9659,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28718,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "12 added / 3 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/unittest.py] (gold=[src/_pytest/unittest.py], touched=[src/_pytest/unittest.py, testing/test_unittest.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/unittest.py",
+          "testing/test_unittest.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 12,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10081",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 21,
+      "toolCalls": 25,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 3,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 396722,
+      "outputTokens": 1912,
+      "cacheReadTokens": 373092,
+      "estCostUsd": 0.00705,
+      "wallClockMs": 85688,
+      "retries": 0,
+      "avgFirstTextMs": 2711,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 40842,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "8 added / 2 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/unittest.py] (gold=[src/_pytest/unittest.py], touched=[src/_pytest/unittest.py, testing/test_unittest.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/unittest.py",
+          "testing/test_unittest.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 8,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "pytest-dev__pytest-10081",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 13,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "EXIT_1": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 4,
+      "readContextCalls": 0,
+      "inputTokens": 319571,
+      "outputTokens": 1849,
+      "cacheReadTokens": 304457,
+      "estCostUsd": 0.00548,
+      "wallClockMs": 112935,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "16 added / 4 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [src/_pytest/unittest.py] (gold=[src/_pytest/unittest.py], touched=[src/_pytest/unittest.py, testing/test_unittest.py])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "src/_pytest/unittest.py",
+          "testing/test_unittest.py"
+        ],
+        "addedFiles": [],
+        "addedLines": 16,
+        "removedLines": 4
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-4731",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 18,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 1,
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 124067,
+      "outputTokens": 1107,
+      "cacheReadTokens": 113942,
+      "estCostUsd": 0.002705,
+      "wallClockMs": 60531,
+      "retries": 0,
+      "avgFirstTextMs": 5785,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 25286,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "2 added / 3 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [lib/adapters/http.js] (gold=[lib/adapters/http.js], touched=[README.md, lib/adapters/http.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "README.md",
+          "lib/adapters/http.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 2,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-4731",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 22,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 165807,
+      "outputTokens": 1294,
+      "cacheReadTokens": 152030,
+      "estCostUsd": 0.003545,
+      "wallClockMs": 59776,
+      "retries": 0,
+      "avgFirstTextMs": 3658,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 29193,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "4 added / 3 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [lib/adapters/http.js] (gold=[lib/adapters/http.js], touched=[CHANGELOG.md, README.md, lib/adapters/http.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "CHANGELOG.md",
+          "README.md",
+          "lib/adapters/http.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 4,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-4731",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 6,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "EXIT_1": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 3,
+      "readContextCalls": 0,
+      "inputTokens": 118040,
+      "outputTokens": 757,
+      "cacheReadTokens": 110401,
+      "estCostUsd": 0.002246,
+      "wallClockMs": 78399,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "1 added / 3 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [lib/adapters/http.js] (gold=[lib/adapters/http.js], touched=[lib/adapters/http.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "lib/adapters/http.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 1,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-5085",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 13,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 89616,
+      "outputTokens": 1066,
+      "cacheReadTokens": 78945,
+      "estCostUsd": 0.00239,
+      "wallClockMs": 54203,
+      "retries": 0,
+      "avgFirstTextMs": 3014,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 24836,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "11 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/2 gold file(s): [lib/core/AxiosHeaders.js] (gold=[index.d.ts, lib/core/AxiosHeaders.js], touched=[lib/core/AxiosHeaders.js, test/unit/core/AxiosHeaders.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "lib/core/AxiosHeaders.js",
+          "test/unit/core/AxiosHeaders.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 11,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-5085",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 20,
+      "toolCalls": 33,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 373705,
+      "outputTokens": 1993,
+      "cacheReadTokens": 354363,
+      "estCostUsd": 0.006474,
+      "wallClockMs": 110851,
+      "retries": 0,
+      "avgFirstTextMs": 3629,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 43400,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "13 added / 2 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/2 gold file(s): [lib/core/AxiosHeaders.js] (gold=[index.d.ts, lib/core/AxiosHeaders.js], touched=[lib/core/AxiosHeaders.js, test/unit/core/AxiosHeaders.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "lib/core/AxiosHeaders.js",
+          "test/unit/core/AxiosHeaders.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 13,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "axios__axios-5085",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 6,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 1,
+      "readContextCalls": 0,
+      "inputTokens": 125447,
+      "outputTokens": 640,
+      "cacheReadTokens": 116795,
+      "estCostUsd": 0.002353,
+      "wallClockMs": 57766,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "1 added / 1 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/2 gold file(s): [lib/core/AxiosHeaders.js] (gold=[index.d.ts, lib/core/AxiosHeaders.js], touched=[lib/core/AxiosHeaders.js])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "lib/core/AxiosHeaders.js"
+        ],
+        "addedFiles": [],
+        "addedLines": 1,
+        "removedLines": 1
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11589",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": false,
+      "status": "completed",
+      "modelCalls": 22,
+      "toolCalls": 24,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 3,
+      "postCommandRereads": 2,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 311526,
+      "outputTokens": 1960,
+      "cacheReadTokens": 283120,
+      "estCostUsd": 0.006652,
+      "wallClockMs": 114345,
+      "retries": 0,
+      "avgFirstTextMs": 3319,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 3,
+        "maxPrunedToolResults": 4,
+        "microPruneTokensSaved": 30135,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28740,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "17 added / 0 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": false,
+          "detail": "matched 0/2 gold file(s): [] (gold=[packages/reactivity/src/effect.ts, packages/runtime-core/src/apiWatch.ts], touched=[packages/runtime-core/__tests__/apiWatch.spec.ts])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "packages/runtime-core/__tests__/apiWatch.spec.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 17,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11589",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": false,
+      "status": "completed",
+      "modelCalls": 20,
+      "toolCalls": 28,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 5,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 340596,
+      "outputTokens": 1603,
+      "cacheReadTokens": 323616,
+      "estCostUsd": 0.005736,
+      "wallClockMs": 99151,
+      "retries": 0,
+      "avgFirstTextMs": 3453,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35971,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": false,
+          "detail": "Empty git diff"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": false,
+          "detail": "matched 0/2 gold file(s): [] (gold=[packages/reactivity/src/effect.ts, packages/runtime-core/src/apiWatch.ts], touched=[])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [],
+        "addedFiles": [],
+        "addedLines": 0,
+        "removedLines": 0
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11589",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 18,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "EXIT_1": 4
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 442102,
+      "outputTokens": 1980,
+      "cacheReadTokens": 427842,
+      "estCostUsd": 0.006694,
+      "wallClockMs": 184385,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "18 added / 3 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/2 gold file(s): [packages/reactivity/src/effect.ts] (gold=[packages/reactivity/src/effect.ts, packages/runtime-core/src/apiWatch.ts], touched=[packages/reactivity/src/dep.ts, packages/reactivity/src/effect.ts, packages/runtime-core/__tests__/apiWatch.spec.ts])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "packages/reactivity/src/dep.ts",
+          "packages/reactivity/src/effect.ts",
+          "packages/runtime-core/__tests__/apiWatch.spec.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 18,
+        "removedLines": 3
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11870",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:micro-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 13,
+      "toolCalls": 16,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 191638,
+      "outputTokens": 1219,
+      "cacheReadTokens": 170884,
+      "estCostUsd": 0.004394,
+      "wallClockMs": 73639,
+      "retries": 0,
+      "avgFirstTextMs": 3297,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 15925,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28700,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "12 added / 2 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [packages/runtime-core/src/helpers/renderList.ts] (gold=[packages/runtime-core/src/helpers/renderList.ts], touched=[packages/runtime-core/__tests__/helpers/renderList.spec.ts, packages/runtime-core/src/helpers/renderList.ts])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "packages/runtime-core/__tests__/helpers/renderList.spec.ts",
+          "packages/runtime-core/src/helpers/renderList.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 12,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11870",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "alpha-sdk:no-prune",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 20,
+      "toolCalls": 25,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 1,
+        "FAILED": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 0,
+      "shellFallbacks": 0,
+      "readContextCalls": 0,
+      "inputTokens": 385971,
+      "outputTokens": 1646,
+      "cacheReadTokens": 362356,
+      "estCostUsd": 0.006808,
+      "wallClockMs": 129518,
+      "retries": 0,
+      "avgFirstTextMs": 3992,
+      "contextManagement": {
+        "microPruneEnabled": false,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 41915,
+        "inputBudget": 83008
+      },
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "20 added / 2 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [packages/runtime-core/src/helpers/renderList.ts] (gold=[packages/runtime-core/src/helpers/renderList.ts], touched=[packages/runtime-core/__tests__/helpers/renderList.spec.ts, packages/runtime-core/src/helpers/renderList.ts])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "packages/runtime-core/__tests__/helpers/renderList.spec.ts",
+          "packages/runtime-core/src/helpers/renderList.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 20,
+        "removedLines": 2
+      }
+    },
+    {
+      "track": "SWE-bench",
+      "taskId": "vuejs__core-11870",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "arm": "codex",
+      "model": "gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 0,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "EXIT_1": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": 2,
+      "readContextCalls": 0,
+      "inputTokens": 190515,
+      "outputTokens": 662,
+      "cacheReadTokens": 180318,
+      "estCostUsd": 0.003154,
+      "wallClockMs": 81373,
+      "retries": 0,
+      "avgFirstTextMs": null,
+      "contextManagement": null,
+      "checks": [
+        {
+          "name": "patch-nonempty",
+          "passed": true,
+          "detail": "4 added / 2 removed lines"
+        },
+        {
+          "name": "gold-file-localization",
+          "passed": true,
+          "detail": "matched 1/1 gold file(s): [packages/runtime-core/src/helpers/renderList.ts] (gold=[packages/runtime-core/src/helpers/renderList.ts], touched=[packages/runtime-core/src/helpers/renderList.ts])"
+        }
+      ],
+      "diffStats": {
+        "changedFiles": [
+          "packages/runtime-core/src/helpers/renderList.ts"
+        ],
+        "addedFiles": [],
+        "addedLines": 4,
+        "removedLines": 2
+      }
+    }
+  ]
+}

@@ -82,6 +82,10 @@ export function aggregateRecords(records: readonly EvalRecord[]): HarnessAggrega
       totalRepeatedFailingCalls: list.reduce((s, r) => s + (r.friction.repeatedFailingCalls ?? 0), 0),
       totalShellFallbacks: list.reduce((s, r) => s + r.friction.shellFallbacks.length, 0),
       avgDiffLines: avg(list.reduce((s, r) => s + r.verification.diff.addedLines + r.verification.diff.removedLines, 0)),
+      totalMicrocompactEvents: list.reduce((s, r) => s + (r.run.telemetry?.contextManagement?.microcompactEvents ?? 0), 0),
+      totalMicroPruneTokensSaved: list.reduce((s, r) => s + (r.run.telemetry?.contextManagement?.microPruneTokensSaved ?? 0), 0),
+      totalLlmCompactions: list.reduce((s, r) => s + (r.run.telemetry?.contextManagement?.llmCompactionCount ?? 0), 0),
+      totalReadContextCalls: list.reduce((s, r) => s + (r.friction.contextCalls ?? 0), 0),
     });
   }
   return out;

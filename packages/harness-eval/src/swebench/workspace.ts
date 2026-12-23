@@ -1,6 +1,6 @@
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { SandboxDiffSummary } from '../contracts';
 import type { SweBenchInstance } from './pool';
 
@@ -65,6 +65,23 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+const repoInitLocks = new Map<string, Promise<void>>();
+
+async function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = repoInitLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const tail = prev.then(() => gate, () => gate);
+  repoInitLocks.set(key, tail);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (repoInitLocks.get(key) === tail) repoInitLocks.delete(key);
+  }
+}
+
 /**
  * Ensures a shared bare clone of `owner/repo` exists under `<cacheRoot>/repos`
  * and contains `baseCommit`, then checks out an isolated detached worktree in temp storage.
@@ -74,56 +91,62 @@ export async function createSweBenchWorkspace(
   cacheRoot: string,
   onProgress?: (line: string) => void,
 ): Promise<SweBenchWorkspace> {
-  const reposDir = join(cacheRoot, 'repos');
+  const reposDir = resolve(cacheRoot, 'repos');
   await mkdir(reposDir, { recursive: true });
   const repoSlug = instance.repo.replace('/', '__');
   const bareDir = join(reposDir, `${repoSlug}.git`);
   const remoteUrl = `https://github.com/${instance.repo}.git`;
 
-  if (!(await pathExists(bareDir))) {
-    let cloned = false;
-    let lastErr = '';
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      onProgress?.(`[git] bare cloning ${instance.repo} (blobless, attempt ${attempt}/3)...`);
-      const clone = await execGit(['-c', 'http.version=HTTP/1.1', 'clone', '--filter=blob:none', '--bare', remoteUrl, bareDir], reposDir, 180_000);
-      if (clone.exitCode === 0) {
-        cloned = true;
-        break;
+  await withRepoLock(bareDir, async () => {
+    if (!(await pathExists(bareDir))) {
+      let cloned = false;
+      let lastErr = '';
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        onProgress?.(`[git] bare cloning ${instance.repo} (blobless, attempt ${attempt}/3)...`);
+        const sslArgs = process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [];
+        const clone = await execGit([...sslArgs, '-c', 'http.version=HTTP/1.1', 'clone', '--filter=blob:none', '--bare', remoteUrl, bareDir], reposDir, 180_000);
+        if (clone.exitCode === 0) {
+          cloned = true;
+          break;
+        }
+        lastErr = clone.stderr.trim();
+        await rm(bareDir, { recursive: true, force: true });
+        if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
       }
-      lastErr = clone.stderr.trim();
-      await rm(bareDir, { recursive: true, force: true });
-      if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
+      if (!cloned) {
+        throw new Error(`Failed to clone ${remoteUrl}: ${lastErr}`);
+      }
     }
-    if (!cloned) {
-      throw new Error(`Failed to clone ${remoteUrl}: ${lastErr}`);
-    }
-  }
 
-  // Verify baseCommit exists locally; fetch if needed
-  const hasCommit = await execGit(['cat-file', '-e', `${instance.baseCommit}^{commit}`], bareDir, 15_000);
-  if (hasCommit.exitCode !== 0) {
-    let fetchedOk = false;
-    let lastErr = '';
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      onProgress?.(`[git] fetching commit ${instance.baseCommit.slice(0, 10)} for ${instance.repo} (attempt ${attempt}/3)...`);
-      const fetched = await execGit(['-c', 'http.version=HTTP/1.1', 'fetch', 'origin', instance.baseCommit], bareDir, 120_000);
-      if (fetched.exitCode === 0) {
-        fetchedOk = true;
-        break;
+    // Verify baseCommit exists locally; fetch if needed
+    const hasCommit = await execGit(['cat-file', '-e', `${instance.baseCommit}^{commit}`], bareDir, 15_000);
+    if (hasCommit.exitCode !== 0) {
+      let fetchedOk = false;
+      let lastErr = '';
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        onProgress?.(`[git] fetching commit ${instance.baseCommit.slice(0, 10)} for ${instance.repo} (attempt ${attempt}/3)...`);
+        const sslArgs = process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [];
+        const fetched = await execGit([...sslArgs, '-c', 'http.version=HTTP/1.1', 'fetch', 'origin', instance.baseCommit], bareDir, 120_000);
+        if (fetched.exitCode === 0) {
+          fetchedOk = true;
+          break;
+        }
+        lastErr = fetched.stderr.trim();
+        if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
       }
-      lastErr = fetched.stderr.trim();
-      if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
+      if (!fetchedOk) {
+        throw new Error(`Failed to fetch ${instance.baseCommit} from ${remoteUrl}: ${lastErr}`);
+      }
     }
-    if (!fetchedOk) {
-      throw new Error(`Failed to fetch ${instance.baseCommit} from ${remoteUrl}: ${lastErr}`);
-    }
-  }
+  });
 
   const safeId = instance.instanceId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const worktreeDir = await mkdtemp(join(tmpdir(), `alpha-swebench-${safeId}-`));
   await rm(worktreeDir, { recursive: true, force: true });
 
-  const add = await execGit(['worktree', 'add', '--detach', '--force', worktreeDir, instance.baseCommit], bareDir, 120_000);
+  const add = await withRepoLock(bareDir, () =>
+    execGit(['worktree', 'add', '--detach', '--force', worktreeDir, instance.baseCommit], bareDir, 120_000),
+  );
   if (add.exitCode !== 0) {
     throw new Error(`Failed to create worktree for ${instance.instanceId}: ${add.stderr.trim()}`);
   }
@@ -186,7 +209,7 @@ export async function createSweBenchWorkspace(
       }
     },
     async cleanup(): Promise<void> {
-      await execGit(['worktree', 'remove', '--force', worktreeDir], bareDir, 30_000);
+      await withRepoLock(bareDir, () => execGit(['worktree', 'remove', '--force', worktreeDir], bareDir, 30_000));
       await rm(worktreeDir, { recursive: true, force: true });
     },
   };

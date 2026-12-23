@@ -1,0 +1,49 @@
+---
+// Minimal vector chart attributing AlphaCode's 107 tool errors vs Codex's 23 tool errors across 72 runs
+const alphaCategories = [
+  { label: 'INVALID_PATH（run_command 拒绝对路径 cwd）', count: 51, pct: 47.7, color: '#e11d48' },
+  { label: 'FAILED（search 拒空字符串 query: ""）', count: 22, pct: 20.6, color: '#f97316' },
+  { label: 'COMMAND_EXIT_NONZERO（测试失败 / 缺运行器）', count: 21, pct: 19.6, color: '#2563eb' },
+  { label: 'FILE_NOT_FOUND（探测性读取不存在路径）', count: 12, pct: 11.2, color: 'var(--fg-muted)' },
+  { label: 'TEXT_NOT_FOUND（edit_file 文本不匹配）', count: 1, pct: 0.9, color: 'var(--fg-subtle)' },
+];
+---
+
+<figure class="not-prose my-10">
+  <div class="rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <div class="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+      <div>
+        <p class="text-[0.875rem] font-medium text-[var(--fg)]">AlphaCode 工具报错根因拆解（48 次实跑共 107 次报错）</p>
+        <p class="text-[0.75rem] text-[var(--fg-subtle)]">对比 Codex 24 次实跑仅 23 次报错（全部为命令 EXIT_1）· 68.2% 的 AlphaCode 报错源自两处单行工具契约错配</p>
+      </div>
+    </div>
+
+    {/* Stacked distribution bar */}
+    <div class="mb-5 flex h-4 w-full overflow-hidden rounded-full border border-[var(--border)] bg-[var(--bg)]">
+      {alphaCategories.map((cat) => (
+        <div
+          title={`${cat.label}: ${cat.count} (${cat.pct}%)`}
+          style={`width: ${cat.pct}%; background-color: ${cat.color};`}
+          class="h-full border-r border-[var(--bg)] last:border-r-0"
+        />
+      ))}
+    </div>
+
+    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      {alphaCategories.map((cat) => (
+        <div class="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[0.75rem]">
+          <span class="flex items-center gap-2 text-[var(--fg-muted)]">
+            <span class="h-2.5 w-2.5 shrink-0 rounded-xs" style={`background-color: ${cat.color};`} />
+            <span>{cat.label}</span>
+          </span>
+          <span class="shrink-0 font-medium tabular-nums text-[var(--fg)]">
+            {cat.count} ({cat.pct}%)
+          </span>
+        </div>
+      ))}
+    </div>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 3 · 工具错误归因分布：AlphaCode 双组累计 107 次工具报错中，有 73 次（68.2%）并非模型逻辑错误，而是工作区路径规范与 search 空查询校验引起的“低级协议摩擦”。
+  </figcaption>
+</figure>

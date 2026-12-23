@@ -1,0 +1,105 @@
+---
+// Editorial vector comparison chart for 24-task / 72-run evaluation across tracks & active-prune subset
+const groups = [
+  {
+    label: '全量 24 题',
+    sub: '72 次实跑总计',
+    bars: [
+      { arm: 'Micro-Prune', tokensM: 2.94, latencyS: 66.3, color: '#2563eb' },
+      { arm: 'No-Prune', tokensM: 4.03, latencyS: 82.6, color: '#e11d48' },
+      { arm: 'Codex 0.179', tokensM: 3.84, latencyS: 105.6, color: 'var(--fg-muted)' },
+    ],
+    maxTok: 4.3,
+  },
+  {
+    label: '活跃裁剪子集 (n=8)',
+    sub: '仅含实际触发裁剪任务',
+    bars: [
+      { arm: 'Micro-Prune', tokensM: 1.60, latencyS: 86.1, color: '#2563eb' },
+      { arm: 'No-Prune', tokensM: 2.23, latencyS: 101.0, color: '#e11d48' },
+      { arm: 'Codex 0.179', tokensM: 2.15, latencyS: 125.2, color: 'var(--fg-muted)' },
+    ],
+    maxTok: 2.45,
+  },
+  {
+    label: 'L3 压力集 (n=7)',
+    sub: '64K 窗口 · 确定性测试',
+    bars: [
+      { arm: 'Micro-Prune', tokensM: 1.12, latencyS: 78.1, color: '#2563eb' },
+      { arm: 'No-Prune', tokensM: 1.38, latencyS: 89.8, color: '#e11d48' },
+      { arm: 'Codex 0.179', tokensM: 1.62, latencyS: 119.8, color: 'var(--fg-muted)' },
+    ],
+    maxTok: 1.8,
+  },
+  {
+    label: 'SWE-bench (n=8)',
+    sub: '4 类开源仓库 · 96K/35%',
+    bars: [
+      { arm: 'Micro-Prune', tokensM: 1.32, latencyS: 73.4, color: '#2563eb' },
+      { arm: 'No-Prune', tokensM: 2.18, latencyS: 91.0, color: '#e11d48' },
+      { arm: 'Codex 0.179', tokensM: 1.60, latencyS: 93.8, color: 'var(--fg-muted)' },
+    ],
+    maxTok: 2.4,
+  },
+];
+---
+
+<figure class="not-prose my-10">
+  <div class="rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-[0.875rem] font-medium text-[var(--fg)]">三组对照累计输入 Token（百万）与平均单题耗时（秒）</p>
+        <p class="text-[0.75rem] text-[var(--fg-subtle)]">统一模型 GPT-6 Luna · reasoning_effort=low · 越短越优</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 text-[0.75rem] text-[var(--fg-muted)]">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-xs bg-[#2563eb]"></span>
+          AlphaCode (Micro-Prune ON)
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-xs bg-[#e11d48]"></span>
+          AlphaCode (Micro-Prune OFF)
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-xs bg-[var(--fg-muted)]"></span>
+          Codex CLI 0.179
+        </span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {groups.map((group) => (
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4">
+          <div class="mb-3 flex items-baseline justify-between gap-2">
+            <span class="text-[0.8125rem] font-medium text-[var(--fg)]">{group.label}</span>
+            <span class="text-[0.6875rem] text-[var(--fg-subtle)]">{group.sub}</span>
+          </div>
+          <div class="space-y-2.5">
+            {group.bars.map((bar) => {
+              const widthPct = Math.max(8, Math.round((bar.tokensM / group.maxTok) * 100));
+              return (
+                <div>
+                  <div class="mb-1 flex items-center justify-between text-[0.75rem] tabular-nums">
+                    <span class="text-[var(--fg-muted)]">{bar.arm}</span>
+                    <span class="font-medium text-[var(--fg)]">
+                      {bar.tokensM.toFixed(2)}M tok · {bar.latencyS.toFixed(1)}s
+                    </span>
+                  </div>
+                  <div class="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      class="h-full rounded-full"
+                      style={`width: ${widthPct}%; background-color: ${bar.color};`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 2 · 各评测子集三组对照的输入 Token 总量与平均单题延迟对比：在触发 Micro-Prune 的 8 道高负载任务中，开启裁剪较关闭裁剪减少 28.3% 输入 Token、缩短 14.7% 时延，并完全消除 LLM 摘要压缩。
+  </figcaption>
+</figure>

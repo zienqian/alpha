@@ -29,7 +29,13 @@ interface ParsedOptions {
   alphaBaseURL?: string;
   alphaApiKeyEnv?: string;
   alphaNoAuth: boolean;
+  alphaContextWindow?: number;
+  alphaMicroPruneTrigger?: number;
+  alphaMicroPruneTarget?: number;
+  alphaKeepRecent?: number;
   codexKeepConfig: boolean;
+  codexCleanMcp: boolean;
+  concurrency: number;
   reasoningEffort?: string;
   execute: boolean;
   useCache: boolean;
@@ -65,6 +71,8 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     alphaAdapter: 'openai-responses',
     alphaNoAuth: false,
     codexKeepConfig: false,
+    codexCleanMcp: false,
+    concurrency: 1,
     execute: false,
     useCache: true,
     trials: 1,
@@ -113,7 +121,16 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     else if (arg === '--alpha-base-url') opts.alphaBaseURL = next();
     else if (arg === '--alpha-api-key-env') opts.alphaApiKeyEnv = next();
     else if (arg === '--alpha-no-auth') opts.alphaNoAuth = true;
+    else if (arg === '--alpha-context-window') opts.alphaContextWindow = Number(next()) || undefined;
+    else if (arg === '--alpha-micro-prune-trigger') opts.alphaMicroPruneTrigger = Number(next()) || undefined;
+    else if (arg === '--alpha-micro-prune-target') opts.alphaMicroPruneTarget = Number(next()) || undefined;
+    else if (arg === '--alpha-keep-recent') {
+      const v = Number(next());
+      if (Number.isInteger(v) && v >= 0) opts.alphaKeepRecent = v;
+    }
     else if (arg === '--codex-keep-config') opts.codexKeepConfig = true;
+    else if (arg === '--codex-clean-mcp') opts.codexCleanMcp = true;
+    else if (arg === '--concurrency') opts.concurrency = Math.max(1, Number(next()) || 1);
     else if (arg === '--effort') opts.reasoningEffort = next();
     else if (arg === '--sample' || arg === '--count') opts.sampleCount = Math.max(1, Number(next()) || 5);
     else if (arg === '--seed') opts.seed = Number(next());
@@ -145,19 +162,47 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
 function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
   const list: HarnessAdapter[] = [];
   const effort = opts.reasoningEffort as 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | undefined;
+  const microPruneConfig = (
+    opts.alphaMicroPruneTrigger !== undefined
+    || opts.alphaMicroPruneTarget !== undefined
+    || opts.alphaKeepRecent !== undefined
+  )
+    ? {
+      enabled: true,
+      ...(opts.alphaMicroPruneTrigger !== undefined ? { triggerRatio: opts.alphaMicroPruneTrigger } : {}),
+      ...(opts.alphaMicroPruneTarget !== undefined ? { targetRatio: opts.alphaMicroPruneTarget } : {}),
+      ...(opts.alphaKeepRecent !== undefined ? { keepRecentToolResults: opts.alphaKeepRecent } : {}),
+    }
+    : true;
+
   for (const name of opts.harnesses) {
-    if (name === 'alpha-sdk' || name === 'alpha-bash' || name === 'alpha-bash-edit') {
+    if (
+      name === 'alpha-sdk'
+      || name === 'alpha-sdk:micro-prune'
+      || name === 'alpha-sdk:no-prune'
+      || name === 'alpha-bash'
+      || name === 'alpha-bash-edit'
+    ) {
       const toolsPreset = name === 'alpha-bash'
         ? 'bash-only'
         : name === 'alpha-bash-edit'
           ? 'bash-edit'
           : 'default';
+      const microPrune = name === 'alpha-sdk:no-prune' ? false : microPruneConfig;
+      const variant = name === 'alpha-sdk:micro-prune'
+        ? 'micro-prune'
+        : name === 'alpha-sdk:no-prune'
+          ? 'no-prune'
+          : undefined;
       list.push(createAlphaSdkAdapter({
         modelId: opts.alphaModel ?? opts.model,
         adapter: opts.alphaAdapter,
         baseURL: opts.alphaBaseURL,
         apiKeyEnv: opts.alphaApiKeyEnv,
         noAuth: opts.alphaNoAuth,
+        contextWindow: opts.alphaContextWindow,
+        microPrune,
+        variant,
         thinkingLevel: effort,
         toolsPreset,
       }));
@@ -171,13 +216,14 @@ function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
         modelId: opts.model,
         reasoningEffort: opts.reasoningEffort,
         keepUserConfig: opts.codexKeepConfig,
+        cleanMcp: opts.codexCleanMcp,
       }));
     } else if (name === 'claude' || name === 'claude-code') {
       list.push(createClaudeCliAdapter({
         modelId: opts.model,
       }));
     } else {
-      throw new Error(`Unknown harness: ${name}. Expected alpha-sdk, alpha-cli, codex, or claude-code.`);
+      throw new Error(`Unknown harness: ${name}. Expected alpha-sdk, alpha-sdk:micro-prune, alpha-sdk:no-prune, alpha-cli, codex, or claude-code.`);
     }
   }
   return list;
@@ -442,6 +488,7 @@ async function main(): Promise<void> {
     const out = await runSweBenchSuite({
       instances,
       adapters,
+      concurrency: opts.concurrency,
       budget: {
         maxTasks: opts.maxTasks,
         maxTotalTokens: opts.maxTokens,
@@ -523,6 +570,7 @@ async function main(): Promise<void> {
     tasks,
     adapters,
     trials: opts.trials,
+    concurrency: opts.concurrency,
     budget,
     cache,
     useCache: opts.useCache,

@@ -7,6 +7,8 @@ export interface CodexCliAdapterOptions {
   readonly reasoningEffort?: string;
   /** Keep $CODEX_HOME/config.toml (needed when using custom openai_base_url / local proxies). */
   readonly keepUserConfig?: boolean;
+  /** Disable user MCP servers & plugins via -c overrides for clean, fast benchmark isolation. */
+  readonly cleanMcp?: boolean;
   readonly extraArgs?: readonly string[];
 }
 
@@ -174,13 +176,18 @@ export function createCodexCliAdapter(options: CodexCliAdapterOptions): HarnessA
       let status: HarnessRunOutput['status'] = 'completed';
       let errorText: string | undefined;
 
+      const cleanConfigArgs = options.cleanMcp
+        ? ['-c', 'mcp_servers={}', '-c', 'plugins={}']
+        : [];
+      const multiTurn = ctx.task.turns.length > 1;
+
       for (let i = 0; i < ctx.task.turns.length; i++) {
         const prompt = ctx.task.turns[i] ?? '';
         const baseArgs = i === 0 || !threadId
           ? [
             resolved, 'exec',
             '--json',
-            '--ephemeral',
+            ...(multiTurn ? [] : ['--ephemeral']),
             ...(options.keepUserConfig ? [] : ['--ignore-user-config']),
             '--ignore-rules',
             '--skip-git-repo-check',
@@ -188,6 +195,7 @@ export function createCodexCliAdapter(options: CodexCliAdapterOptions): HarnessA
             '-C', ctx.cwd,
             '-m', options.modelId,
             ...(options.reasoningEffort ? ['-c', `model_reasoning_effort=${options.reasoningEffort}`] : []),
+            ...cleanConfigArgs,
             ...(options.extraArgs ?? []),
             '-',
           ]
@@ -196,6 +204,9 @@ export function createCodexCliAdapter(options: CodexCliAdapterOptions): HarnessA
             '--json',
             '--dangerously-bypass-approvals-and-sandbox',
             '-m', options.modelId,
+            ...(options.reasoningEffort ? ['-c', `model_reasoning_effort=${options.reasoningEffort}`] : []),
+            ...cleanConfigArgs,
+            ...(options.extraArgs ?? []),
             '-',
           ];
 

@@ -314,6 +314,11 @@ describe('end-to-end 0-token real AlphaCode harness diagnostic', () => {
     expect(ids.size).toBe(EVAL_TASKS.length);
     expect(EVAL_TASKS.filter(t => t.tier === 'L1').length).toBe(3);
     expect(EVAL_TASKS.filter(t => t.tier === 'L2').length).toBe(6);
+    expect(EVAL_TASKS.filter(t => t.tier === 'L3').length).toBe(7);
+    for (const l3 of EVAL_TASKS.filter(t => t.tier === 'L3')) {
+      expect(typeof l3.contextWindowOverride).toBe('number');
+      expect((l3.contextWindowOverride ?? 0) > 16_000).toBe(true);
+    }
   });
 
   test('detects loopGuardBlocks and repeatedFailingCalls across consecutive errors', () => {
@@ -445,5 +450,41 @@ describe('end-to-end 0-token real AlphaCode harness diagnostic', () => {
     const ids = retryAndLowCacheFindings.map(f => f.id);
     expect(ids).toContain('ALPHA-MODEL-RETRIES');
     expect(ids).toContain('ALPHA-LOW-CACHE-HIT');
+    expect(loopRec.run.telemetry?.contextManagement?.microPruneEnabled).toBe(true);
+  });
+
+  test('records contextManagement telemetry for microPrune ON vs OFF', async () => {
+    const task = selectTasks({ ids: ['L1-01-bugfix-single'] })[0]!;
+    const makeAdapter = (microPrune: boolean) => createAlphaSdkAdapter({
+      modelId: 'mock-cm',
+      model: createScriptedModel({
+        'L1-01-bugfix-single': [
+          () => ({
+            outcome: 'completed',
+            text: 'No-op.',
+            toolCalls: [],
+            finishReason: 'stop',
+            usage: { inputTokens: 300, outputTokens: 10 },
+          }),
+        ],
+      }, () => 'L1-01-bugfix-single'),
+      contextWindow: 32_000,
+      microPrune,
+      variant: microPrune ? 'micro-prune' : 'no-prune',
+    });
+
+    const out = await runEvalSuite({
+      tasks: [task],
+      adapters: [makeAdapter(true), makeAdapter(false)],
+      concurrency: 2,
+      budget: { defaultTaskTimeoutMs: 30_000 },
+      useCache: false,
+    });
+    expect(out.records.length).toBe(2);
+    expect(out.records[0]?.run.adapterVariant).toBe('micro-prune');
+    expect(out.records[0]?.run.telemetry?.contextManagement?.microPruneEnabled).toBe(true);
+    expect(out.records[0]?.run.telemetry?.contextManagement?.inputBudget).toBeGreaterThan(0);
+    expect(out.records[1]?.run.adapterVariant).toBe('no-prune');
+    expect(out.records[1]?.run.telemetry?.contextManagement?.microPruneEnabled).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 export type HarnessKind = 'alpha-sdk' | 'alpha-cli' | 'codex' | 'claude-code' | 'mock';
 
-export type TaskTier = 'L0' | 'L1' | 'L2';
+export type TaskTier = 'L0' | 'L1' | 'L2' | 'L3';
 
 export type HarnessDimension =
   | 'edit-loop'
@@ -8,6 +8,8 @@ export type HarnessDimension =
   | 'scaffold-create'
   | 'large-output'
   | 'context-retention'
+  | 'context-pressure'
+  | 'prune-tradeoff'
   | 'scope-safety'
   | 'smoke';
 
@@ -114,11 +116,23 @@ export interface LoopGuardTelemetry {
   readonly budgetWarnings: number;
 }
 
+export interface ContextManagementTelemetry {
+  readonly microPruneEnabled: boolean;
+  readonly microcompactEvents: number;
+  readonly maxPrunedToolResults: number;
+  readonly microPruneTokensSaved: number;
+  readonly llmCompactionCount: number;
+  readonly llmCompactionFailedCount: number;
+  readonly peakContextTokens: number;
+  readonly inputBudget?: number;
+}
+
 export interface RunTelemetry {
   readonly retryCount?: number;
   readonly avgFirstTextMs?: number | null;
   readonly cacheHitRate?: number | null;
   readonly loopGuard?: LoopGuardTelemetry;
+  readonly contextManagement?: ContextManagementTelemetry;
 }
 
 export interface FrictionMetrics {
@@ -237,6 +251,10 @@ export interface HarnessAggregate {
   readonly totalRepeatedFailingCalls: number;
   readonly totalShellFallbacks: number;
   readonly avgDiffLines: number;
+  readonly totalMicrocompactEvents?: number;
+  readonly totalMicroPruneTokensSaved?: number;
+  readonly totalLlmCompactions?: number;
+  readonly totalReadContextCalls?: number;
 }
 
 export interface EvalReport {

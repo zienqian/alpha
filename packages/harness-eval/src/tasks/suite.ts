@@ -1,4 +1,5 @@
 import type { EvalTaskSpec, TaskTier } from '../contracts';
+import { L3_CONTEXT_TASKS } from './l3-context-suite';
 
 function generateIncidentLog(): string {
   const lines: string[] = [];
@@ -493,6 +494,7 @@ export const EVAL_TASKS: readonly EvalTaskSpec[] = [
       commands: ['bun test'],
     },
   },
+  ...L3_CONTEXT_TASKS,
 ];
 
 export function selectTasks(options: { tier?: TaskTier | 'all'; ids?: readonly string[] } = {}): EvalTaskSpec[] {

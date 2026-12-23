@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from '@alpha/adk/core';
 import { createMemoryArtifactStore } from '@alpha/adk-artifact';
-import { createContextManager, createContextReader } from '@alpha/adk-context';
+import { createContextManager, createContextReader, type ContextEvent, type MicroPruneOptions } from '@alpha/adk-context';
 import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/adk-trace';
 import {
   createCodingAgent,
@@ -16,6 +16,7 @@ import {
 } from '@alpha/coding-agent';
 import { createProvider, estimateUsageCost, type Credential, type LanguageModel, type ThinkingLevel } from '@alpha/provider';
 import type {
+  ContextManagementTelemetry,
   HarnessAdapter,
   HarnessRunContext,
   HarnessRunOutput,
@@ -40,6 +41,10 @@ export interface AlphaSdkAdapterOptions {
   readonly apiKeyEnv?: string;
   readonly apiKeyValue?: string;
   readonly noAuth?: boolean;
+  /** Context window size in tokens when model metadata does not specify one (default: undefined unless task overrides). */
+  readonly contextWindow?: number;
+  /** Enable/disable or configure zero-cost tool-result microcompaction. Defaults to true. */
+  readonly microPrune?: boolean | MicroPruneOptions;
   readonly maxOutputTokens?: number;
   readonly thinkingLevel?: ThinkingLevel;
   readonly maxModelCalls?: number | null;
@@ -228,12 +233,51 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         artifacts,
         messages: () => agentHolder.current?.state.messages ?? [],
       });
+      const contextEvents: ContextEvent[] = [];
+      let microcompactEvents = 0;
+      let maxPrunedToolResults = 0;
+      let microPruneTokensSaved = 0;
+      let llmCompactionCount = 0;
+      let llmCompactionFailedCount = 0;
+      let peakContextTokens = 0;
+      let observedInputBudget: number | undefined;
+      const microPruneEnabled = options.microPrune === false
+        ? false
+        : typeof options.microPrune === 'object' && options.microPrune !== null
+          ? options.microPrune.enabled !== false
+          : true;
+
       const contextManager = createContextManager({
         namespace,
         sessionId,
-        contextWindow: ctx.task.contextWindowOverride,
+        contextWindow: ctx.task.contextWindowOverride ?? options.contextWindow,
         maxOutputTokens: options.maxOutputTokens,
         auto: true,
+        microPrune: options.microPrune,
+        onEvent(event) {
+          contextEvents.push(event);
+          if (event.type === 'microcompact') {
+            microcompactEvents++;
+            if (typeof event.prunedCount === 'number' && event.prunedCount > maxPrunedToolResults) {
+              maxPrunedToolResults = event.prunedCount;
+            }
+            if (typeof event.before === 'number' && typeof event.after === 'number' && event.before > event.after) {
+              microPruneTokensSaved += event.before - event.after;
+            }
+          } else if (event.type === 'end') {
+            llmCompactionCount++;
+          } else if (event.type === 'failed') {
+            llmCompactionFailedCount++;
+          } else if (event.type === 'usage') {
+            if (typeof event.inputBudget === 'number') observedInputBudget = event.inputBudget;
+            if (typeof event.prunedCount === 'number' && event.prunedCount > maxPrunedToolResults) {
+              maxPrunedToolResults = event.prunedCount;
+            }
+            if (event.tokens && event.tokens.total > peakContextTokens) {
+              peakContextTokens = event.tokens.total;
+            }
+          }
+        },
       });
 
       const loopGuardInterventions: LoopGuardIntervention[] = [];
@@ -369,11 +413,23 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         budgetWarnings,
       };
 
+      const contextManagement: ContextManagementTelemetry = {
+        microPruneEnabled,
+        microcompactEvents,
+        maxPrunedToolResults,
+        microPruneTokensSaved,
+        llmCompactionCount,
+        llmCompactionFailedCount,
+        peakContextTokens,
+        ...(observedInputBudget !== undefined ? { inputBudget: observedInputBudget } : {}),
+      };
+
       const toolEvents = extractAlphaToolEvents(agent.state.messages, durationByCallId);
       const rawLog = JSON.stringify({
         messages: agent.state.messages,
         traces: traceSnapshots.map(s => s.summary),
         ...(loopGuardInterventions.length > 0 ? { loopGuardInterventions } : {}),
+        ...(contextEvents.length > 0 ? { contextEvents } : {}),
       }, null, 2);
 
       await agent.close();
@@ -400,7 +456,7 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         usage: usageSummary
           ? {
             ...usageSummary,
-            ...(estimatedCost ? { costUsd: estimatedCost.totalUsd } : {}),
+            ...(estimatedCost ? { totalCostUsd: estimatedCost.totalUsd } : {}),
           }
           : {},
         telemetry: {
@@ -408,6 +464,7 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
           avgFirstTextMs,
           cacheHitRate,
           loopGuard,
+          contextManagement,
         },
         toolEvents,
         finalMessage,
