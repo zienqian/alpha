@@ -67,12 +67,12 @@
 
 面向工程师的系统设计概览：AlphaCode 采用**多端共享本地 App Server + 可组合 ADK 微内核 + 零 SDK Provider** 的严格单向分层架构，全部状态与协作机制均以确定性系统边界约束，而非依赖提示词祈祷。
 
-### CLI ↔ Web / Worktree 30 秒实时协作流
+### CLI ↔ Web / Worktree 30 秒实机演示
 
 <div align="center">
-  <img src="docs/assets/cli-web-worktree-demo.gif" alt="AlphaCode 30 秒 CLI ↔ Web 与 Worktree 隔离协作演示" width="100%" />
+  <img src="docs/assets/cli-web-worktree-demo.gif" alt="AlphaCode 实机 CLI ↔ Web 与 Worktree 隔离协作演示" width="100%" />
   <br />
-  <sub>01 CLI 启动隔离 Worktree（<code>main</code> 零污染）→ 02 敲 <code>/web</code> 经 SSE Snapshot v2 秒切同会话 → 03 网页端 Mid-Run Steer 与工具审批实时回传终端 → 04 Diff 审查与一键合并回 <code>main</code></sub>
+  <sub>真实本地 App Server + Web 工作区 + Git Worktree 录制，经 HyperFrames 合成：CLI 启动隔离分支 → <code>/web</code> SSE v2 实时接力 → Web 端放行 <code>bun test</code> 审批 → 右侧 Diff 审查（<code>+14 -2</code>）→ 一键合并回 <code>main</code> 并自动清理 Worktree</sub>
 </div>
 
 <br />
@@ -80,11 +80,7 @@
 ### 分层架构与依赖边界
 
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.png" />
-    <img src="docs/assets/architecture-light.png" alt="AlphaCode 分层架构与严格单向依赖图" width="100%" />
-  </picture>
+  <img src="docs/assets/architecture.jpg" alt="AlphaCode 分层架构与严格单向依赖手绘插图" width="100%" />
 </div>
 
 - **单向依赖契约**：`apps/*` → `apps/alphacode-app-server` → `packages/adk`（唯一业务入口 `@alpha/adk/core`）及正交扩展包 → `packages/provider`（零第三方 SDK 依赖），由 Nx Tags 与 ESLint 强制检验，基础包零反向依赖。
