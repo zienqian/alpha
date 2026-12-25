@@ -312,6 +312,7 @@ export function createUsageStore(filename: string): UsageStore {
       getMetaStmt.finalize();
       setMetaStmt.finalize();
       listRunIdsStmt.finalize();
+      purgeLegacyUnknownBackfillStmt.finalize();
       db.close();
     },
   };
