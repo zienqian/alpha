@@ -926,6 +926,9 @@ test("Alfi routes same-topic follow-ups into the same worker session, batches qu
     if (isRouter) {
       const lastUser = [...body.messages].reverse().find(m => m.role === "user");
       const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("后台排查有新进展了，结果都整理好啦。");
+      }
       routerPrompts.push(lastUserText);
       const lastTool = body.messages.at(-1);
       if (lastTool?.role === "tool") {
@@ -1044,6 +1047,107 @@ test("Alfi routes same-topic follow-ups into the same worker session, batches qu
     expect(afterResume.messages.some(m => m.role === "assistant" && m.text.includes("初步定位日志线索"))).toBe(true);
     expect(afterResume.messages.some(m => m.role === "assistant" && m.text.includes("优先级清单"))).toBe(true);
   } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("Alfi coalesces concurrent worker completions into one Router summary wakeup and falls back cleanly on Router error", async () => {
+  const workerA = controlledStream();
+  const workerB = controlledStream();
+  let routerCalls = 0;
+  let workerCalls = 0;
+  const wakeupPrompts: string[] = [];
+  let failNextWakeup = false;
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        wakeupPrompts.push(lastUserText);
+        if (failNextWakeup) {
+          return new Response(JSON.stringify({ error: { message: "router outage" } }), { status: 400 });
+        }
+        return textResponse("两项后台调研都完成了：前端包体积正常，接口延迟也在阈值内。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        routerCalls++;
+        if (routerCalls === 1) {
+          return toolResponse("run_cli", {
+            command: `alphacode task dispatch --title "排查接口延迟" --goal "检查接口延迟情况" --kind research`,
+          });
+        }
+        return textResponse("好，两个调研任务都并行放到后台了。");
+      }
+      if (lastUserText.includes("并行调研")) {
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "检查包体积" --goal "检查前端包体积" --kind research`,
+        });
+      }
+      if (lastUserText.includes("再跑一个兜底")) {
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "兜底巡检" --goal "确认服务健康" --kind research`,
+        });
+      }
+      return textResponse("好的。");
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      workerA.text("前端包体积正常。");
+      return workerA.response;
+    }
+    if (workerCalls === 2) {
+      workerB.text("接口延迟在 80ms 内。");
+      return workerB.response;
+    }
+    return textResponse("服务健康检查全部绿灯。");
+  });
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "coalesce-1",
+      input: "帮我并行调研一下前端包体积和接口延迟",
+    });
+
+    await waitFor(() => workerCalls === 2, 8_000);
+    await waitFor(async () => !(await fixture.browser().request<AlfiStateView>("/api/personal/alfi")).busy, 8_000);
+
+    // Finish both workers nearly simultaneously -> coalesced into ONE Router wakeup turn!
+    workerA.end();
+    workerB.end();
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.text.includes("两项后台调研都完成了"));
+    }, 10_000);
+
+    expect(wakeupPrompts).toHaveLength(1);
+    expect(wakeupPrompts[0]).toContain("共有 2 项后台任务刚产生新进展");
+    expect(wakeupPrompts[0]).toContain("检查包体积");
+    expect(wakeupPrompts[0]).toContain("排查接口延迟");
+
+    // Fail-open fallback: if Router errors during wakeup, the worker notice is still appended so nothing is lost.
+    failNextWakeup = true;
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "coalesce-2",
+      input: "再跑一个兜底健康检查",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return state.messages.some(m => m.text.includes("服务健康检查全部绿灯"));
+    }, 10_000);
+  } finally {
+    workerA.end();
+    workerB.end();
     await fixture.dispose();
   }
 }, 20_000);

@@ -267,8 +267,11 @@ test("Personal Schedules HTTP API and manage_schedule tool work end-to-end with 
       return Response.json({ choices: [{ message: { content: "Alfi" }, finish_reason: "stop" }] });
     }
     const serialized = JSON.stringify(body.messages ?? []);
+    const isRouter = serialized.includes("Super-agent Router");
+    const lastUser = [...(body.messages ?? [])].reverse().find(m => m.role === "user");
+    const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
     // Alfi router turn asking to create a schedule via manage_schedule tool.
-    if (serialized.includes("每天早上9点帮我巡检一次")) {
+    if (lastUserText.includes("每天早上9点帮我巡检一次")) {
       const hasToolResult = (body.messages ?? []).some(m => m.role === "tool");
       if (!hasToolResult) {
         return toolResponse("run_cli", {
@@ -276,6 +279,10 @@ test("Personal Schedules HTTP API and manage_schedule tool work end-to-end with 
         });
       }
       return textResponse("好，已经帮你设好每天早上 9 点的晨间巡检了。");
+    }
+    // Alfi router turn waking up to summarize a background schedule finding.
+    if (isRouter && lastUserText.includes("[后台任务进展汇报")) {
+      return textResponse("定时巡检「PR 巡检」刚刚发现 1 个待评审 PR，建议抽空看一下。");
     }
     // Background scheduled worker turns: first run returns [NOOP], second run returns a finding.
     runCallCount++;

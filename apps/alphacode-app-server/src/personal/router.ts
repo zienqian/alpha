@@ -39,7 +39,7 @@ import type {
 } from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
 import { streamFastBrainTurn } from "./fast-brain";
-import { createPersonalOrchestrator, type PersonalOrchestrator, type WorkerTaskSessionSnapshot } from "./orchestrator";
+import { createPersonalOrchestrator, type PersonalOrchestrator, type WorkerEventNotice, type WorkerTaskSessionSnapshot } from "./orchestrator";
 import { createPersonalScheduler, type PersonalScheduler } from "./scheduler";
 import { createPersonalStore, type PersonalStore } from "./store";
 
@@ -57,6 +57,24 @@ interface PendingConnectorAction {
   readonly connectorName: string;
   readonly operation: string;
   readonly params: Record<string, unknown>;
+}
+
+interface PendingWorkerNotice {
+  readonly kind: WorkerEventNotice["kind"];
+  readonly taskId: string;
+  readonly title: string;
+  readonly scheduleName?: string;
+  readonly outputRef?: string;
+  readonly resultSummary?: string;
+  readonly message: string;
+}
+
+interface InboundTurnItem {
+  readonly id: string;
+  readonly text: string;
+  readonly voiceMode?: boolean;
+  readonly slowBrainHandoff?: { readonly goal: string; readonly spokenAck: string };
+  readonly workerNotices?: readonly PendingWorkerNotice[];
 }
 
 function parsePendingConnectorActions(raw: string | undefined): PendingConnectorAction[] {
@@ -321,6 +339,7 @@ export function createPersonalService(options: {
   readonly usage?: UsageRecorder;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly connectorFetch?: typeof fetch;
+  readonly workerNoticeBatchMs?: number;
   readonly onChanged: () => void;
   readonly onTaskChanged?: (taskId: string) => void;
 }): PersonalService {
@@ -359,13 +378,9 @@ export function createPersonalService(options: {
   let activityHint: string | undefined;
   let activeRun: Promise<void> | undefined;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  let workerNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let runAbort: AbortController | undefined;
-  let currentBatch: {
-    id: string;
-    text: string;
-    voiceMode?: boolean;
-    slowBrainHandoff?: { readonly goal: string; readonly spokenAck: string };
-  }[] = [];
+  let currentBatch: InboundTurnItem[] = [];
   let turnHasOutput = false;
   let supersededByBurst = false;
   let fastVoiceRuns = 0;
@@ -374,13 +389,10 @@ export function createPersonalService(options: {
   let cachedTasksAt = 0;
   let deltaBumpTimer: ReturnType<typeof setTimeout> | undefined;
   let lastDeltaBumpAt = 0;
+  const workerNoticeBatchMs = Math.max(0, options.workerNoticeBatchMs ?? 250);
+  const pendingWorkerNotices: PendingWorkerNotice[] = [];
   const admittedRequests = new Set<string>();
-  const inboundQueue: {
-    id: string;
-    text: string;
-    voiceMode?: boolean;
-    slowBrainHandoff?: { readonly goal: string; readonly spokenAck: string };
-  }[] = [];
+  const inboundQueue: InboundTurnItem[] = [];
 
   function readCachedTasks(): ReturnType<PersonalStore["listTasks"]> {
     const now = Date.now();
@@ -614,6 +626,59 @@ export function createPersonalService(options: {
     throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
   }
 
+  function fallbackAppendWorkerNotices(notices: readonly PendingWorkerNotice[]) {
+    for (const item of notices) {
+      const outputNote = item.outputRef ? `，产出：${basename(item.outputRef)}` : "";
+      const summaryNote = item.resultSummary ? `\n任务总结：${item.resultSummary.slice(0, 800)}` : "";
+      const messageText = item.scheduleName
+        ? `定时巡检「${item.scheduleName}」：\n${item.message}`
+        : item.message;
+      appendSystemNotice(
+        messageText,
+        `[后台任务「${item.title}」状态更新为 ${item.kind}${outputNote}；已通知用户：${messageText.slice(0, 400)}${summaryNote}]`,
+      );
+    }
+  }
+
+  function flushWorkerNotices() {
+    if (workerNoticeTimer) {
+      clearTimeout(workerNoticeTimer);
+      workerNoticeTimer = undefined;
+    }
+    if (pendingWorkerNotices.length === 0) return;
+    const notices = pendingWorkerNotices.splice(0, pendingWorkerNotices.length);
+    if (closed) {
+      fallbackAppendWorkerNotices(notices);
+      return;
+    }
+    inboundQueue.push({
+      id: `worker-wakeup:${randomUUID()}`,
+      text: "",
+      workerNotices: notices,
+    });
+    bump();
+    scheduleDrain(0);
+  }
+
+  function enqueueWorkerNotice(notice: PendingWorkerNotice) {
+    if (closed) {
+      fallbackAppendWorkerNotices([notice]);
+      return;
+    }
+    pendingWorkerNotices.push(notice);
+    if (notice.kind === "waiting_confirm" || workerNoticeBatchMs === 0) {
+      flushWorkerNotices();
+      return;
+    }
+    if (workerNoticeTimer) return;
+    workerNoticeTimer = setTimeout(() => {
+      workerNoticeTimer = undefined;
+      flushWorkerNotices();
+    }, workerNoticeBatchMs);
+    workerNoticeTimer.unref?.();
+    bump();
+  }
+
   const schedulerRef: { current?: PersonalScheduler } = {};
   const orchestrator: PersonalOrchestrator = createPersonalOrchestrator({
     databasePath: options.databasePath,
@@ -632,15 +697,15 @@ export function createPersonalService(options: {
         bump();
         return;
       }
-      const outputNote = notice.task.outputRef ? `，产出：${basename(notice.task.outputRef)}` : "";
-      const summaryNote = notice.task.resultSummary ? `\n任务总结：${notice.task.resultSummary.slice(0, 800)}` : "";
-      const messageText = scheduleOutcome?.matched
-        ? `定时巡检「${scheduleOutcome.scheduleName ?? notice.task.title}」：\n${notice.message}`
-        : notice.message;
-      appendSystemNotice(
-        messageText,
-        `[后台任务「${notice.task.title}」状态更新为 ${notice.kind}${outputNote}；已通知用户：${messageText.slice(0, 400)}${summaryNote}]`,
-      );
+      enqueueWorkerNotice({
+        kind: notice.kind,
+        taskId: notice.task.id,
+        title: notice.task.title,
+        ...(scheduleOutcome?.matched ? { scheduleName: scheduleOutcome.scheduleName ?? notice.task.title } : {}),
+        ...(notice.task.outputRef ? { outputRef: notice.task.outputRef } : {}),
+        ...(notice.task.resultSummary ? { resultSummary: notice.task.resultSummary } : {}),
+        message: notice.message,
+      });
     },
     onChanged: bump,
     onTaskChanged(taskId) {
@@ -1248,13 +1313,17 @@ export function createPersonalService(options: {
           } catch (error) {
             const code = (error as { code?: string } | undefined)?.code;
             lastError = code || (error instanceof Error ? error.message : String(error));
+            const droppedNotices = inboundQueue.flatMap(item => item.workerNotices ?? []);
             inboundQueue.length = 0;
+            if (droppedNotices.length > 0) fallbackAppendWorkerNotices(droppedNotices);
             break;
           }
           const activeAgent = agent;
           if (!activeAgent) {
             lastError = "MODEL_REQUIRED";
+            const droppedNotices = inboundQueue.flatMap(item => item.workerNotices ?? []);
             inboundQueue.length = 0;
+            if (droppedNotices.length > 0) fallbackAppendWorkerNotices(droppedNotices);
             break;
           }
           const batch = inboundQueue.splice(0, inboundQueue.length);
@@ -1272,9 +1341,13 @@ export function createPersonalService(options: {
 
           const isVoiceBatch = batch.some(item => item.voiceMode);
           const handoffItems = batch.filter(item => item.slowBrainHandoff);
-          const userBlock = batch.length === 1
-            ? first.text
-            : `[用户连续发了 ${batch.length} 条消息，请合并理解后自然回复]\n${batch.map((item, idx) => `${idx + 1}. ${item.text}`).join("\n")}`;
+          const userItems = batch.filter(item => !item.workerNotices?.length);
+          const wakeupNotices = batch.flatMap(item => item.workerNotices ?? []);
+          const userBlock = userItems.length === 0
+            ? ""
+            : userItems.length === 1
+              ? (userItems[0]?.text ?? "")
+              : `[用户连续发了 ${userItems.length} 条消息，请合并理解后自然回复]\n${userItems.map((item, idx) => `${idx + 1}. ${item.text}`).join("\n")}`;
           const bgNotes = consumePendingContext();
           const openConfirms = collectPendingConfirms();
           const sections: string[] = [];
@@ -1323,6 +1396,22 @@ export function createPersonalService(options: {
             }
             sections.push(voiceLines.join("\n"));
           }
+          if (wakeupNotices.length > 0) {
+            const noticeLines = wakeupNotices.map((item, idx) => {
+              const titleLabel = item.scheduleName ? `定时巡检「${item.scheduleName}」` : `「${item.title}」`;
+              const outputPart = item.outputRef ? `，产出文件：[${basename(item.outputRef)}](${item.outputRef})` : "";
+              const summaryPart = item.resultSummary ? `\n  详细结论：${item.resultSummary.slice(0, 800)}` : "";
+              return `${idx + 1}. ${titleLabel} [kind=${item.kind}, taskId=${item.taskId}]${outputPart}\n  汇报内容：${item.message.slice(0, 800)}${summaryPart}`;
+            });
+            sections.push([
+              `[后台任务进展汇报：共有 ${wakeupNotices.length} 项后台任务刚产生新进展，请你作为 Alfi 用自然简短的人话合并汇总告知用户]`,
+              ...noticeLines,
+              "汇报规则：",
+              "1. 多项任务同时完成时合并成一条清晰的自然汇报，不要刷屏，不要暴露 taskId / JSON / 内部命令。",
+              "2. 若有产出文件链接，保留可点击的 Markdown 链接；若包含 waiting_confirm，顺带用自然口语向用户确认是否执行（如合并分支/继续命令）。",
+              "3. 若全部进展都无需打扰用户，只输出 `[[SILENT]]`。",
+            ].join("\n"));
+          }
           if (bgNotes.length > 0) {
             sections.push(`[系统同步：你刚才不在时发生的后台进展]\n${bgNotes.join("\n")}`);
           }
@@ -1343,16 +1432,20 @@ export function createPersonalService(options: {
             );
             sections.push(`[当前待用户对话确认事项（若用户本条消息表达了同意/拒绝，直接调用 resolve_pending_action；若用户只是追问细节，先如实回答并保留待确认）]\n${lines.join("\n")}`);
           }
-          const promptInput = sections.length > 0
-            ? `${sections.join("\n\n")}\n\n[用户最新消息]\n${userBlock}`
-            : userBlock;
+          const promptInput = userBlock
+            ? (sections.length > 0 ? `${sections.join("\n\n")}\n\n[用户最新消息]\n${userBlock}` : userBlock)
+            : sections.join("\n\n");
 
           const abort = new AbortController();
           runAbort = abort;
           let wasSuperseded = false;
+          let promptFailed = false;
           try {
             const turnRequestId = batch[batch.length - 1]?.id ?? randomUUID();
-            await activeAgent.prompt(promptInput, { requestId: turnRequestId, signal: abort.signal });
+            const runResult = await activeAgent.prompt(promptInput, { requestId: turnRequestId, signal: abort.signal });
+            if (!abort.signal.aborted && runResult.status !== "completed") {
+              promptFailed = true;
+            }
           } catch (error) {
             wasSuperseded = supersededByBurst;
             const code = (error as { code?: string } | undefined)?.code;
@@ -1364,9 +1457,15 @@ export function createPersonalService(options: {
                 await ensureReady();
                 const retryAgent = agent;
                 if (retryAgent && !abort.signal.aborted) {
-                  await retryAgent.prompt(promptInput, { requestId: randomUUID(), signal: abort.signal });
+                  const retryResult = await retryAgent.prompt(promptInput, { requestId: randomUUID(), signal: abort.signal });
+                  if (!abort.signal.aborted && retryResult.status !== "completed") {
+                    promptFailed = true;
+                  }
+                } else {
+                  promptFailed = true;
                 }
               } catch (retryError) {
+                promptFailed = true;
                 if (!abort.signal.aborted) {
                   const retryCode = (retryError as { code?: string } | undefined)?.code;
                   lastError = retryCode || (retryError instanceof Error ? retryError.message : String(retryError));
@@ -1374,6 +1473,7 @@ export function createPersonalService(options: {
                 clearStreamingState(true);
               }
             } else {
+              promptFailed = !wasSuperseded;
               if (!abort.signal.aborted) {
                 lastError = code || (error instanceof Error ? error.message : String(error));
               }
@@ -1386,6 +1486,9 @@ export function createPersonalService(options: {
             turnHasOutput = false;
             supersededByBurst = false;
             persistTimeline();
+          }
+          if (promptFailed && wakeupNotices.length > 0 && !wasSuperseded) {
+            fallbackAppendWorkerNotices(wakeupNotices);
           }
           if (abort.signal.aborted && !wasSuperseded) break;
         }
@@ -1679,7 +1782,7 @@ export function createPersonalService(options: {
     },
 
     hasActiveWork() {
-      return busy || fastVoiceRuns > 0 || Boolean(drainTimer) || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
+      return busy || fastVoiceRuns > 0 || Boolean(drainTimer) || Boolean(workerNoticeTimer) || pendingWorkerNotices.length > 0 || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1702,9 +1805,21 @@ export function createPersonalService(options: {
         clearTimeout(drainTimer);
         drainTimer = undefined;
       }
+      if (workerNoticeTimer) {
+        clearTimeout(workerNoticeTimer);
+        workerNoticeTimer = undefined;
+      }
       if (deltaBumpTimer) {
         clearTimeout(deltaBumpTimer);
         deltaBumpTimer = undefined;
+      }
+      const leftoverNotices = [
+        ...pendingWorkerNotices.splice(0, pendingWorkerNotices.length),
+        ...inboundQueue.flatMap(item => item.workerNotices ?? []),
+      ];
+      inboundQueue.length = 0;
+      if (leftoverNotices.length > 0) {
+        fallbackAppendWorkerNotices(leftoverNotices);
       }
       runAbort?.abort();
       closing = (async () => {
