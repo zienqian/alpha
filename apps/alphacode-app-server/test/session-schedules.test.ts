@@ -165,8 +165,14 @@ test("coding session uses Builtin schedule Skill + controlled alphacode schedule
 
           step++;
           if (step === 1) {
-            // Turn 1: model discovers and reads Builtin `schedule` Skill, then runs `alphacode schedule create`.
-            return toolResponse("readSkill", { name: "schedule" });
+            // Turn 1: model discovers and reads Builtin `schedule` Skill via read_file, then runs `alphacode schedule create`.
+            const skillsMsg = messages.find(m => typeof m.content === "string" && m.content.includes("Available skills are listed"));
+            const rawSkills = typeof skillsMsg?.content === "string" ? skillsMsg.content : "";
+            const parsedSkills = rawSkills
+              ? (JSON.parse(rawSkills.slice(rawSkills.indexOf("{"))) as { skills: Array<{ name: string; path?: string }> })
+              : { skills: [] };
+            const scheduleSkillPath = parsedSkills.skills.find(s => s.name === "schedule")?.path ?? "";
+            return toolResponse("read_file", { path: scheduleSkillPath });
           }
           if (step === 2) {
             // Turn 2: invoked via `/schedule` slash command; skill content is already expanded in prompt.

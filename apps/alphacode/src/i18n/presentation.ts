@@ -130,6 +130,7 @@ const descriptions = {
   create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list",
   readSkill: "tools:description.skill", update_plan: "tools:description.plan", delegate_task: "tools:description.subagent",
   task_output: "tools:description.taskOutput", task_stop: "tools:description.taskStop",
+  ui: "tools:description.other",
 } as const;
 export function presentToolDescription(t: Translate, tool: DisplayTool) {
   if (tool.descriptionSource !== "fallback") return tool.description || tool.name;

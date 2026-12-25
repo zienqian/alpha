@@ -102,7 +102,7 @@ function createPlanModePlugin(isPlanMode: () => boolean): Plugin<CodingContext<u
           {
             id,
             role: "user",
-            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools (including delegate_task with profile=\"explore\" for broad investigation), use readSkill(\"plan\") and `alphacode plan` to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
+            content: "System directive: Plan mode (read-only) is currently active. Do NOT modify files, create files, or run mutating commands. Explore and inspect the codebase using read-only tools, read the `plan` skill's `SKILL.md` via `read_file` and use `alphacode plan` via `run_command` to maintain a structured checklist when appropriate, analyze trade-offs, and present a clear, actionable step-by-step plan for the user to approve before switching to Build mode.",
           },
           ...messages,
         ]
@@ -712,7 +712,7 @@ export async function createRuntime(config: AppConfig, options: {
         ...(artifacts ? { artifacts: { store: artifacts, scope: { namespace, sessionId } } } : {}),
         ...(readContext ? { readContext } : {}),
         initialPlan: sessionPlan ?? null,
-        subagents: true,
+        subagents: false,
         fileAccess: "host",
         commandTimeoutMs: config.commandTimeoutMs !== undefined
           ? config.commandTimeoutMs

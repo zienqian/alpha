@@ -198,7 +198,13 @@ test("coding session uses Builtin memory Skill + controlled alphacode memory CLI
             }
           }
 
-          return toolResponse("readSkill", { name: "memory" });
+          const skillsMsg = messages.find(m => typeof m.content === "string" && m.content.includes("Available skills are listed"));
+          const rawSkills = typeof skillsMsg?.content === "string" ? skillsMsg.content : "";
+          const parsedSkills = rawSkills
+            ? (JSON.parse(rawSkills.slice(rawSkills.indexOf("{"))) as { skills: Array<{ name: string; path?: string }> })
+            : { skills: [] };
+          const memorySkillPath = parsedSkills.skills.find(s => s.name === "memory")?.path ?? "";
+          return toolResponse("read_file", { path: memorySkillPath });
         },
       },
     });

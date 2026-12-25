@@ -443,7 +443,6 @@ export default { id: "local/evil", apiVersion: 1, capabilities: [], setup() {} }
       "tool-read",
       "tool-search",
       "tool-edit",
-      "tool-subagent",
       "ui",
     ], { env, cwd: f.config.workspaceRoot });
     expect(disableRes.exitCode).toBe(0);
@@ -521,14 +520,14 @@ export default {
     }
   });
 
-  test("default runtime exposes strictly 6 tools and serves ui, bg, and loop through unified surfaces", async () => {
+  test("default runtime exposes strictly 5 tools and serves ui, bg, and loop through unified surfaces", async () => {
     const f = await makePluginFixture((_body, index) => {
       if (index === 0) return toolResponse("ui", { action: "docs", name: "Tabs" });
       if (index === 1) return toolResponse("ui", { action: "check", markup: "<card><text>Hello</text></card>" });
       if (index === 2) return toolResponse("ui", { action: "render", title: "Demo Card", html: "<div>hi</div>", height: 240 });
       if (index === 3) return toolResponse("run_command", { command: "alphacode bg list", description: "List background tasks" });
       if (index === 4) return toolResponse("run_command", { command: "alphacode loop wakeup --delay 180 --prompt \"check CI\"", description: "Schedule wakeup" });
-      return textResponse("All 6-tool checks passed.");
+      return textResponse("All 5-tool checks passed.");
     });
 
     const wakeupManager = createSessionWakeupManager({
@@ -540,13 +539,12 @@ export default {
       { provider: { fetch: f.fetch }, wakeup: { manager: wakeupManager } },
     );
     try {
-      const turn = await runtime.send("Verify streamlined 6-tool surface");
+      const turn = await runtime.send("Verify streamlined 5-tool surface");
       expect(turn.status).toBe("completed");
       const tools = ((f.requests[0] as { tools?: Array<{ function?: { name?: string }; name?: string }> }).tools ?? [])
         .map(t => t.function?.name ?? t.name ?? "")
         .sort();
       expect(tools).toEqual([
-        "delegate_task",
         "edit_file",
         "read_file",
         "run_command",

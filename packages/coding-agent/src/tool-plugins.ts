@@ -208,7 +208,7 @@ export function createCodingToolPluginEntries(
         apiVersion: PLUGIN_API_VERSION,
         capabilities: ["agent.tools"],
         setup(ctx) {
-          if (options.includeSubagents !== false) {
+          if (options.includeSubagents === true) {
             ctx.addTool(delegateTaskTool);
           }
         },

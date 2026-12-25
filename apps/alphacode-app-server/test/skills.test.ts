@@ -196,7 +196,7 @@ test("manual preparation cancels and closes without model calls or pending Sessi
   expect(workspace.hasSession(runtime.sessionId)).toBe(false);
 });
 
-test("legacy sessions always load skills and expose the compact 6-tool surface when resumed", async () => {
+test("legacy sessions always load skills and expose the compact 5-tool surface when resumed", async () => {
   await using workspace = await setup();
   await workspace.write("config/skills/review/SKILL.md", document("review"));
   const legacy = await workspace.open();
@@ -212,7 +212,7 @@ test("legacy sessions always load skills and expose the compact 6-tool surface w
   expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "browser-use", "intelligent-ui", "plan"]);
   await resumed.send("hi");
   expect(workspace.requests[0]?.tools.map(t => t.function.name).sort()).toEqual([
-    "delegate_task", "edit_file", "read_file", "run_command", "search", "ui",
+    "edit_file", "read_file", "run_command", "search", "ui",
   ]);
   await resumed.send("/review");
   expect(workspace.requests[1]?.messages.at(-1)?.content).toContain(skillInputPrefix);

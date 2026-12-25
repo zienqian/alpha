@@ -3,6 +3,7 @@ import type { Message, ModelContextProvider, Plugin } from "@alpha/adk/core";
 import type { ArtifactStore, ContextReader } from "@alpha/artifact";
 import { createSqliteArtifactStore } from "@alpha/artifact/sqlite";
 import {
+  CODING_TOOL_PLUGIN_IDS,
   CODING_TOOL_PLUGIN_MANIFESTS,
   createCodingToolPluginEntries,
   type CodingContext,
@@ -58,8 +59,15 @@ export interface MemoryRuntimeOutput {
   primaryScope?: MemoryScope;
 }
 
+const DEFAULT_CODING_TOOL_PLUGIN_IDS = new Set<string>([
+  CODING_TOOL_PLUGIN_IDS.read,
+  CODING_TOOL_PLUGIN_IDS.search,
+  CODING_TOOL_PLUGIN_IDS.edit,
+  CODING_TOOL_PLUGIN_IDS.bash,
+]);
+
 export const OFFICIAL_BUILTIN_MANIFESTS: readonly PluginManifest[] = Object.freeze([
-  ...CODING_TOOL_PLUGIN_MANIFESTS,
+  ...CODING_TOOL_PLUGIN_MANIFESTS.filter(m => DEFAULT_CODING_TOOL_PLUGIN_IDS.has(m.id)),
   Object.freeze<PluginManifest>({
     id: "@alpha/artifact",
     version: "0.1.0",
@@ -358,9 +366,9 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
 
   const codingToolEntries = createCodingToolPluginEntries({
     includeBackgroundTasks: options.includeBackgroundTasks === true,
-    includeSubagents: true,
+    includeSubagents: false,
     includeSkills: false,
-  });
+  }).filter(entry => DEFAULT_CODING_TOOL_PLUGIN_IDS.has(entry.manifest.id));
 
   return Object.freeze([
     ...codingToolEntries,
