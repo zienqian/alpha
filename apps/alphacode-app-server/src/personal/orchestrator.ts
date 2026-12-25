@@ -57,11 +57,17 @@ function makeShortId(): string {
   return randomUUID().replace(/-/g, "").slice(0, 8);
 }
 
+function normalizeTaskFingerprint(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 export interface DispatchTaskInput {
   /** Internal caller-owned identity, reserved before dispatch for event correlation. */
   readonly taskId?: string;
   /** Route into an existing task's worker session (queue/batch if active or queued, resume if finished). */
   readonly routeToTaskId?: string;
+  /** Bypass duplicate active-task coalescing when the caller explicitly wants a separate parallel worker. */
+  readonly forceNew?: boolean;
   readonly title: string;
   readonly goal: string;
   readonly kind: PersonalTaskKind;
@@ -847,7 +853,16 @@ export function createPersonalOrchestrator(options: {
     }
   }
 
-  async function routeToTask(taskId: string, rawInstruction: string): Promise<RouteTaskResult> {
+  function promotePriority(current: PersonalTaskPriority, incoming?: PersonalTaskPriority): PersonalTaskPriority {
+    if (!incoming) return current === "background" ? "normal" : current;
+    return priorityRank[incoming] < priorityRank[current] ? incoming : current;
+  }
+
+  async function routeToTask(
+    taskId: string,
+    rawInstruction: string,
+    priority?: PersonalTaskPriority,
+  ): Promise<RouteTaskResult> {
     if (recovery) await recovery;
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
     const instruction = rawInstruction.trim().slice(0, 8000);
@@ -896,7 +911,7 @@ export function createPersonalOrchestrator(options: {
     // Case 2: Already queued waiting for a concurrency slot — coalesce into its queued batch.
     const queuedEntry = findQueueEntry(task.id);
     if (task.status === "queued" && queuedEntry) {
-      if (queuedEntry.priority === "background") queuedEntry.priority = "normal";
+      queuedEntry.priority = promotePriority(queuedEntry.priority, priority);
       const batch = queuedBatches.get(task.id) ?? { isResume: false, inputs: [] };
       batch.inputs.push(instruction);
       queuedBatches.set(task.id, batch);
@@ -962,7 +977,7 @@ export function createPersonalOrchestrator(options: {
       if (worktreePatch.worktreePath) {
         await cleanupTaskWorktree({ workspaceRoot: task.workspaceRoot, ...worktreePatch });
       }
-      if (racedQueuedEntry.priority === "background") racedQueuedEntry.priority = "normal";
+      racedQueuedEntry.priority = promotePriority(racedQueuedEntry.priority, priority);
       const batch = queuedBatches.get(task.id) ?? { isResume: true, inputs: [] };
       batch.inputs.push(instruction);
       queuedBatches.set(task.id, batch);
@@ -986,7 +1001,7 @@ export function createPersonalOrchestrator(options: {
       updatedAt: now,
     }) ?? task;
     queuedBatches.set(task.id, { isResume: true, inputs: [instruction] });
-    queue.push({ taskId: task.id, priority: "normal" });
+    queue.push({ taskId: task.id, priority: priority ?? "normal" });
     options.onChanged?.();
     notifyTaskNow(task.id);
     pumpQueue();
@@ -998,9 +1013,40 @@ export function createPersonalOrchestrator(options: {
     };
   }
 
+  function findDuplicateActiveTask(resolvedProjectId: string, input: DispatchTaskInput): PersonalTaskRecord | undefined {
+    const normalizedTitle = normalizeTaskFingerprint(input.title);
+    const normalizedGoal = normalizeTaskFingerprint(input.goal);
+    if (!normalizedTitle && !normalizedGoal) return undefined;
+
+    const candidates = options.store.listTasks({ limit: 30, statuses: ["queued", "running", "waiting_confirm"] });
+    return candidates.find(task => {
+      if (task.kind !== input.kind) return false;
+      if ((task.projectId ?? "") !== resolvedProjectId) return false;
+      // Only auto-deduplicate into genuinely in-flight tasks (queued/running, or a live worker waiting on tool approval).
+      // Avoid silently clearing a settled worktree's merge_worktree confirmation pill.
+      if (task.status === "waiting_confirm" && !active.has(task.id)) return false;
+      const worker = active.get(task.id);
+      if (worker && (worker.stopReason || worker.finishing)) return false;
+      const sameTitle = normalizedTitle.length > 0 && normalizeTaskFingerprint(task.title) === normalizedTitle;
+      const sameGoal = normalizedGoal.length > 0 && normalizeTaskFingerprint(task.goal) === normalizedGoal;
+      return sameTitle || sameGoal;
+    });
+  }
+
+  function isIdenticalGoalInFlight(task: PersonalTaskRecord, rawGoal: string): boolean {
+    const normalizedGoal = normalizeTaskFingerprint(rawGoal);
+    if (!normalizedGoal) return true;
+    if (normalizeTaskFingerprint(task.goal) === normalizedGoal) return true;
+    const worker = active.get(task.id);
+    if (worker?.pendingInputs.some(item => normalizeTaskFingerprint(item) === normalizedGoal)) return true;
+    const queued = queuedBatches.get(task.id);
+    if (queued?.inputs.some(item => normalizeTaskFingerprint(item) === normalizedGoal)) return true;
+    return false;
+  }
+
   async function dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord> {
     if (input.routeToTaskId) {
-      const routed = await routeToTask(input.routeToTaskId, input.goal);
+      const routed = await routeToTask(input.routeToTaskId, input.goal, input.priority);
       if (routed.ok && routed.task) return routed.task;
       throw Object.assign(new Error(routed.reason ?? "TASK_ROUTE_FAILED"), { code: routed.reason ?? "TASK_ROUTE_FAILED" });
     }
@@ -1008,6 +1054,25 @@ export function createPersonalOrchestrator(options: {
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
     const resolved = await options.resolveBaseConfig(input.projectId);
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
+
+    if (!input.forceNew && !input.taskId) {
+      const duplicate = findDuplicateActiveTask(resolved.projectId, input);
+      if (duplicate) {
+        if (isIdenticalGoalInFlight(duplicate, input.goal)) {
+          const queuedEntry = findQueueEntry(duplicate.id);
+          if (queuedEntry && input.priority) {
+            queuedEntry.priority = promotePriority(queuedEntry.priority, input.priority);
+          }
+          const refreshed = options.store.updateTask(duplicate.id, { lastActivityAt: new Date().toISOString() }) ?? duplicate;
+          options.onChanged?.();
+          pumpQueue();
+          return refreshed;
+        }
+        const routed = await routeToTask(duplicate.id, input.goal, input.priority);
+        if (routed.ok && routed.task) return routed.task;
+      }
+    }
+
     const id = input.taskId ?? randomUUID();
     const shortId = makeShortId();
     const allocation = await allocateTaskWorkspace({

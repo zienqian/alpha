@@ -20,7 +20,7 @@ function parseBoolFlag(raw: string): boolean | undefined {
 export interface AlfiTaskCliContext {
   readonly listProjects: () => { projects: Array<{ projectId: string; name: string; workspaceRoot: string }>; personalWorkspace?: string };
   readonly hasRegisteredProject: (query: string) => boolean;
-  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; priority?: PersonalTaskPriority; projectId?: string; routeToTaskId?: string }) => Promise<PersonalTaskRecord>;
+  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; priority?: PersonalTaskPriority; projectId?: string; routeToTaskId?: string; forceNew?: boolean }) => Promise<PersonalTaskRecord>;
   readonly routeToTask?: (taskId: string, instruction: string) => Promise<{
     ok: boolean;
     mode: "batched_queued" | "batched_running" | "resumed" | "rejected";
@@ -104,6 +104,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
     let priority: PersonalTaskPriority | undefined;
     let projectId: string | undefined;
     let routeToTaskId: string | undefined;
+    let forceNew = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === undefined) continue;
@@ -136,6 +137,9 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       if (arg === "--task" || arg.startsWith("--task=")) {
         const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
         routeToTaskId = res.value; i = res.nextIndex; continue;
+      }
+      if (arg === "--force-new" || arg === "--new") {
+        forceNew = true; continue;
       }
       if (arg.startsWith("-")) return { exitCode: 1, stdout: "", stderr: `Unknown option: ${arg}\n` };
     }
@@ -180,6 +184,11 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
         stderr: "",
       };
     }
+    const existingActiveIds = new Set(
+      ctx.listTasks()
+        .filter(t => t.status === "queued" || t.status === "running" || t.status === "waiting_confirm")
+        .map(t => t.id),
+    );
     const task = await ctx.dispatchTask({
       title: title.trim().slice(0, 120),
       goal: goal.trim().slice(0, 8000),
@@ -187,7 +196,9 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       ...(priority ? { priority } : {}),
       ...(requestedProject ? { projectId: requestedProject } : {}),
       ...(routeToTaskId?.trim() ? { routeToTaskId: routeToTaskId.trim().slice(0, 100) } : {}),
+      ...(forceNew ? { forceNew: true } : {}),
     });
+    const deduplicated = !routeToTaskId?.trim() && existingActiveIds.has(task.id);
     return {
       exitCode: 0,
       stdout: `${JSON.stringify({
@@ -196,6 +207,10 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
         title: task.title,
         isolationMode: task.isolationMode,
         status: task.status,
+        ...(deduplicated ? {
+          deduplicated: true,
+          note: "已自动并入同项目同主题的进行中后台会话；如确实需要另起一个并行任务，请传 --force-new。",
+        } : {}),
       })}\n`,
       stderr: "",
     };

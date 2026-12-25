@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { executeAlfiTaskCli } from "../src/alfi-cli";
 import type { ChatRuntime, RequestApproval } from "../src/chat/contracts";
 import type { AppConfig } from "../src/config";
 import { createPersonalOrchestrator, type WorkerEventNotice } from "../src/personal/orchestrator";
@@ -65,9 +66,13 @@ async function fixture(overrides: Partial<OrchestratorOptions> = {}, git = false
     resolveBaseConfig: async () => ({ projectId: "project", config }),
     onEvent: event => events.push(event), ...overrides,
   });
+  let dispatchSeq = 0;
   return {
     root, store, config, events, orchestrator,
-    dispatch: () => orchestrator.dispatchTask({ title: "Work", goal: "Check lifecycle", kind: git ? "coding" : "research" }),
+    dispatch: () => {
+      const n = ++dispatchSeq;
+      return orchestrator.dispatchTask({ title: `Work ${n}`, goal: `Check lifecycle ${n}`, kind: git ? "coding" : "research" });
+    },
     async close() {
       await orchestrator.close();
       store.close();
@@ -510,6 +515,162 @@ test("priority queue dequeues urgent before normal before background", async () 
       "GOAL_NORMAL_2",
       "GOAL_BG",
     ]);
+  } finally {
+    blocker.release();
+    await f.close();
+  }
+});
+
+test("duplicate active dispatch coalesces follow-ups, skips identical duplicate prompts, and respects forceNew and explicit taskId", async () => {
+  const firstTurnDone = deferred();
+  const firstTurnStarted = deferred();
+  const workerPrompts: string[] = [];
+  let runtimeCount = 0;
+
+  const f = await fixture({
+    maxConcurrentWorkers: 4,
+    createWorkerRuntime: async () => {
+      runtimeCount++;
+      const thisIdx = runtimeCount;
+      const runtime: ChatRuntime = {
+        sessionTitle: `worker-${thisIdx}`, modelId: "offline", workspaceRoot: "", sessionId: `worker-${thisIdx}`,
+        permissionMode: "full", messages: [], unsaved: false, blocked: false,
+        async setPermissionMode() { /* noop */ },
+        subscribe: () => () => { /* noop */ },
+        async send(input) {
+          workerPrompts.push(input);
+          if (thisIdx === 1 && workerPrompts.length === 1) {
+            firstTurnStarted.resolve();
+            await firstTurnDone.promise;
+          }
+          return { status: "completed" };
+        },
+        cancel() { /* noop */ },
+        async close() { /* noop */ },
+      };
+      return runtime;
+    },
+  });
+
+  try {
+    const t1 = await f.orchestrator.dispatchTask({
+      title: "排查登录接口 500",
+      goal: "检查 login.ts 的 token 校验逻辑",
+      kind: "research",
+    });
+    await firstTurnStarted.promise;
+
+    // 1. Exact duplicate goal while active: reuses same task without queuing a redundant prompt turn.
+    const dupExact = await f.orchestrator.dispatchTask({
+      title: "  排查登录接口   500 ",
+      goal: "检查 login.ts 的   token 校验逻辑",
+      kind: "research",
+    });
+    expect(dupExact.id).toBe(t1.id);
+    expect(dupExact.workerSessionId).toBe(t1.workerSessionId);
+    expect(f.orchestrator.getPendingInputCount(t1.id)).toBe(0);
+
+    // 2. Same title with a new follow-up goal (Router forgot --task): auto-batches into the running worker.
+    const dupFollowUp = await f.orchestrator.dispatchTask({
+      title: "排查登录接口 500",
+      goal: "顺便检查 refresh token 过期处理",
+      kind: "research",
+    });
+    expect(dupFollowUp.id).toBe(t1.id);
+    expect(dupFollowUp.workerSessionId).toBe(t1.workerSessionId);
+    expect(f.orchestrator.getPendingInputCount(t1.id)).toBe(1);
+
+    // 3. Explicit forceNew bypasses deduplication and creates a separate parallel worker.
+    const parallel = await f.orchestrator.dispatchTask({
+      title: "排查登录接口 500",
+      goal: "独立对照组检查",
+      kind: "research",
+      forceNew: true,
+    });
+    expect(parallel.id).not.toBe(t1.id);
+
+    // 4. Explicit caller-owned taskId (e.g. scheduler runs) is never deduplicated.
+    const scheduled = await f.orchestrator.dispatchTask({
+      taskId: "sched-explicit-id",
+      title: "排查登录接口 500",
+      goal: "定时巡检检查",
+      kind: "research",
+    });
+    expect(scheduled.id).toBe("sched-explicit-id");
+
+    firstTurnDone.resolve();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+
+    // Worker 1 received the initial goal + the batched follow-up, NOT the identical duplicate.
+    const t1Prompts = workerPrompts.filter(p => p.includes("login.ts") || p.includes("refresh token"));
+    expect(t1Prompts).toHaveLength(2);
+    expect(t1Prompts[1]).toContain("顺便检查 refresh token 过期处理");
+    expect(runtimeCount).toBe(3);
+  } finally {
+    firstTurnDone.resolve();
+    await f.close();
+  }
+});
+
+test("alfi task CLI surfaces deduplicated flag on auto-batch and honors --force-new", async () => {
+  const blocker = controlledRuntime();
+  const f = await fixture({
+    maxConcurrentWorkers: 1,
+    createWorkerRuntime: async () => blocker.runtime,
+  });
+
+  const makeCtx = () => ({
+    listProjects: () => ({ projects: [] }),
+    hasRegisteredProject: () => false,
+    dispatchTask: (input: Parameters<typeof f.orchestrator.dispatchTask>[0]) => f.orchestrator.dispatchTask(input),
+    routeToTask: (taskId: string, instruction: string) => f.orchestrator.routeToTask(taskId, instruction),
+    listTasks: () => f.store.listTasks({ limit: 20 }).map(t => ({
+      id: t.id,
+      title: t.title,
+      kind: t.kind,
+      status: t.status,
+      outputRef: t.outputRef,
+      resultSummary: t.resultSummary,
+    })),
+    steerTask: (taskId: string, instruction: string) => f.orchestrator.steerTask(taskId, instruction),
+    cancelTask: (taskId: string) => f.orchestrator.cancelTask(taskId),
+    recallObject: (id: string) => f.orchestrator.recallObject(id),
+    listPendingConfirms: () => [],
+    resolvePendingConfirm: async () => ({ ok: true }),
+  });
+
+  try {
+    const first = await executeAlfiTaskCli(
+      ["dispatch", "--title", "调研性能", "--goal", "统计首页耗时", "--kind", "research"],
+      makeCtx(),
+    );
+    expect(first.exitCode).toBe(0);
+    const firstJson = JSON.parse(first.stdout) as { ok: boolean; taskId: string; deduplicated?: boolean };
+    expect(firstJson.ok).toBe(true);
+    expect(firstJson.deduplicated).toBeUndefined();
+    await blocker.sent.promise;
+
+    // Duplicate title without --task or --force-new auto-batches and sets deduplicated: true.
+    const second = await executeAlfiTaskCli(
+      ["dispatch", "--title", "调研性能", "--goal", "补充看下字体加载耗时", "--kind", "research"],
+      makeCtx(),
+    );
+    expect(second.exitCode).toBe(0);
+    const secondJson = JSON.parse(second.stdout) as { ok: boolean; taskId: string; deduplicated?: boolean };
+    expect(secondJson.ok).toBe(true);
+    expect(secondJson.taskId).toBe(firstJson.taskId);
+    expect(secondJson.deduplicated).toBe(true);
+
+    // Passing --force-new creates a distinct task ID.
+    const forced = await executeAlfiTaskCli(
+      ["dispatch", "--title", "调研性能", "--goal", "另开一份对比基线", "--kind", "research", "--force-new"],
+      makeCtx(),
+    );
+    expect(forced.exitCode).toBe(0);
+    const forcedJson = JSON.parse(forced.stdout) as { ok: boolean; taskId: string; deduplicated?: boolean };
+    expect(forcedJson.ok).toBe(true);
+    expect(forcedJson.taskId).not.toBe(firstJson.taskId);
+    expect(forcedJson.deduplicated).toBeUndefined();
   } finally {
     blocker.release();
     await f.close();
