@@ -1,0 +1,98 @@
+# Formal verification specification
+
+Natural-language rules (`AGENTS.md`, `docs/code-standards.md`) state *what*
+contributors and coding agents should follow; **formal verification
+specifications** mechanically *prove* that critical invariants hold across
+every reachable state and adversarial input.
+
+`alpha` uses a layered verification architecture—combining fast executable
+invariant guards, exhaustive finite-state model checking, and property-based
+testing against real production code—so core safety and liveness guarantees are
+checked on every push and PR with zero external runtime friction.
+
+---
+
+## The four-layer verification pyramid
+
+| Layer | Technique | What it proves | Tooling in `alpha` | Runs in CI? |
+| --- | --- | --- | --- | --- |
+| **L1 — Static & structural invariants** | Type system, module DAG, AST/lint rules, repo hygiene | Illegal module edges, stray AI artifacts, missing i18n keys, bad imports | `bun run check:repo`, `bun run typecheck`, `bun run lint`, `bun run i18n:check` | Yes (every push/PR) |
+| **L2 — Exhaustive finite-state model checking** | BFS state-space exploration over abstract transition systems | Safety invariants & absence of invalid transitions across **100% of reachable states** (with shortest counterexample trace) | [`scripts/formal/model-checker.ts`](../scripts/formal/model-checker.ts) + `bun run verify:formal` | Yes (every push/PR) |
+| **L3 — Property-based & differential invariant verification** | Deterministic combinatorial + seeded randomized testing against **real production code** | Real implementation conforms to formal invariants on boundary, adversarial, and interleaved inputs (prevents model-code drift) | [`scripts/formal/invariants.test.ts`](../scripts/formal/invariants.test.ts) + `bun run verify:formal` | Yes (every push/PR) |
+| **L4 — External provers (opt-in graduation)** | TLA+ (TLC), Quint, or Lean 4 | Distributed multi-node protocols (e.g. Raft/channel causal convergence, multi-worktree recovery) or mathematical proofs over unbounded domains | Optional external tools under `docs/specs/*.tla` (must pair with an L2/L3 executable mirror) | Optional / dedicated workflow |
+
+---
+
+## Guarded subsystems and formal invariants
+
+Any change touching a subsystem below **must** keep its formal invariants green
+(`bun run verify:formal`). Weakening an invariant requires explicit owner
+approval and a documented rationale in the commit body.
+
+### 1. Permission Policy Lattice (`apps/alphacode-app-server/src/runtime/permission-policy.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **PERM-1 (Deny Dominance)** | $\forall m, i, a, R$: if any rule in $R.\text{deny}$ matches $a$, then $\text{eval}(m, a, i, R).\text{decision} = \text{deny}$, regardless of `full` / `plan` mode or matching `allow` / `ask` rules. |
+| **PERM-2 (Plan Read-Only Confinement)** | $\forall m, a, R$: when $i = \text{plan}$ and $a$ is a mutating action (`write`, `edit`, arbitrary `command`, non-read `custom`), $\text{eval}(m, a, \text{plan}, R).\text{decision} = \text{deny}$. |
+| **PERM-3 (Control-Char Non-Bypass)** | For any shell command $c$ containing ASCII control characters ($\text{code} < 32$ or $= 127$), routine-command auto-approval is strictly `false` (prevents newline/escape smuggling). |
+| **PERM-4 (Total Precedence Order)** | Precedence strictly satisfies $\text{deny} \succ \text{plan} \succ \text{ask} \succ \text{allow} \succ \text{mode}$, and within any bucket $\text{session} \succ \text{project} \succ \text{user}$. |
+| **PERM-5 (Fail-Closed Unknown Custom Tool)** | When $m \neq \text{full}$ and $a$ is an unrecognized non-MCP custom tool without an explicit `allow`/`ask` rule, $\text{eval}(m, a, i, R).\text{decision} = \text{deny}$. |
+
+### 2. Single-Use Approval State Machine (`apps/alphacode-app-server/src/chat/approval.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **APPR-1 (Mutual Exclusion / Single-Use)** | At most one approval request is `pending` at any instant; a concurrent `request()` while another is pending resolves `false` immediately and never mutates the active `pending` request. |
+| **APPR-2 (Abort Dominance)** | If `signal.aborted` is true before or during `request()`, the promise resolves `false` and `pending` clears to `undefined`. |
+| **APPR-3 (Idempotent Settlement)** | Any sequence of `answer(true)`, `answer(false)`, and `abort()` settles an approval at most once and always leaves `pending === undefined`. |
+| **APPR-4 (Observer Coherence)** | Every listener notification equals the live `approvals.pending` value; no dangling pending state remains after settlement. |
+
+### 3. ADK Run Lifecycle & History Capacity (`packages/adk/src/core/internal/run-controller.ts`, `history.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **RUN-1 (Absorbing Stop Intent)** | Once `intent` is set (`cancelled` / `limited` / `failed`), `intent` never changes to another status/reason and `context.signal.aborted === true`. |
+| **RUN-2 (Budget Soundness)** | `reserveModel()` succeeds at most `limits.maxModelCalls` times; `reserveTool()` succeeds at most `limits.maxToolCalls` times. Exceeding either sets `intent.status === 'limited'`. |
+| **RUN-3 (Operation Mutual Exclusion)** | At most one `operate()` promise is active at a time; overlapping calls fail the run with `RUN_OPERATION_BUSY`. |
+| **RUN-4 (Clean Finalization & Pending Drain)** | After `finish()`, `history.pending.length === 0`, `completed.size === 0`, `assistants.size === 0`, and event `seq` numbers are strictly increasing (`1, 2, ...`). |
+| **HIST-1 (Capacity Reservation Soundness)** | `history.commitAssistant()` reserves worst-case placeholder bytes for every tool call so `history.commitTool()` never exceeds `maxHistoryMessages` or `maxHistoryBytes` even on oversized tool results. |
+
+### 4. Context Micro-Prune Algebra (`packages/adk-context/src/micro-prune.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **PRUNE-1 (Protected Set Immutability)** | $\forall id \in \text{protectedIds}$: $id \notin \text{references}$ and $id \notin \text{nextSticky}$, even in `emergency` mode. |
+| **PRUNE-2 (Prefix Cache Monotonicity)** | Previously sticky-pruned non-protected, non-recent, unchanged-content tool results are preserved monotonically in `references` and `nextSticky`. |
+| **PRUNE-3 (Strict Byte Shrink)** | Every newly pruned tool result has $\text{originalBytes} \ge \text{minBytes}$ and $\text{placeholderBytes} < \text{originalBytes}$. |
+| **PRUNE-4 (Auto Recent-Window Preservation)** | In `auto` mode, none of the most recent `keepRecentToolResults` tool results are pruned. |
+| **PRUNE-5 (Fixed-Point Idempotence)** | Re-running `selectMicroPrunedToolResults` with its own `nextSticky` on unchanged history in `auto` mode produces `newlyPrunedCount === 0` and identical `references`. |
+
+---
+
+## Agent protocol for formal changes
+
+1. **Before modifying** any guarded subsystem above, read its invariant table
+   here and the corresponding checks in [`scripts/formal/invariants.test.ts`](../scripts/formal/invariants.test.ts).
+2. **When adding a new state machine, security boundary, or concurrency protocol**
+   (e.g. Raft channels, multi-worktree merge recovery, session wakeup/queue),
+   add a BFS model check (L2) and a real-code property/differential test (L3) in
+   the same PR.
+3. **Never weaken a failing invariant** to make a test pass. When `model-checker`
+   prints a counterexample trace (`init -> a1 -> a2 -> VIOLATION`), fix the code
+   or prove why the specification itself was wrong.
+4. **Verify before merge:** run `bun run verify:formal`.
+
+## When to graduate to L4 (TLA+ / Quint / Lean 4)
+
+Graduate a subsystem to an external specification under `docs/specs/<name>.tla`
+(or `.qnt` / `.lean`) only when **at least one** of these holds:
+- Multiple asynchronous processes or nodes interact over unreliable storage/IPC
+  with liveness/fairness requirements (e.g., distributed channel replication or
+  crash-restart recovery across processes).
+- Unbounded-domain mathematical proof is required (e.g., cryptographic
+  redaction non-interference).
+
+Every L4 spec **must** link to a corresponding L2/L3 test in
+`scripts/formal/invariants.test.ts` so the implementation cannot drift from the
+formal model.

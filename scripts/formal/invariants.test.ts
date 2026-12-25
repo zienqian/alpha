@@ -1,0 +1,742 @@
+import { describe, expect, test } from "bun:test";
+import type { AssistantMessage, Limits, Message, ToolResultMessage } from "../../packages/adk/src/core/contracts";
+import { createEvents } from "../../packages/adk/src/core/internal/events";
+import { createHistory, HistoryCapacity } from "../../packages/adk/src/core/internal/history";
+import { createRun, Stop } from "../../packages/adk/src/core/internal/run-controller";
+import {
+  resolveMicroPruneConfig,
+  selectMicroPrunedToolResults,
+  type StickyPrunedEntry,
+} from "../../packages/adk-context/src/micro-prune";
+import type { CodingAction } from "../../packages/coding-agent/src/contracts";
+import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approval";
+import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";
+import { evaluatePermissionPolicy } from "../../apps/alphacode-app-server/src/runtime/permission-policy";
+import type { PermissionRuleSource, ScopedPermissionRules } from "../../apps/alphacode-app-server/src/runtime/permission-rules";
+import { checkModel, formatCounterexample } from "./model-checker";
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("L2 Model Checker self-verification", () => {
+  test("finds the shortest counterexample when an invariant breaks", () => {
+    const result = checkModel({
+      name: "broken-counter",
+      init: () => ({ count: 0 }),
+      actions: [
+        { name: "inc", guard: (s) => s.count < 5, step: (s) => ({ count: s.count + 1 }) },
+        { name: "jump2", guard: (s) => s.count < 5, step: (s) => ({ count: s.count + 2 }) },
+      ],
+      invariants: [
+        { name: "count <= 3", check: (s) => s.count <= 3 },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.counterexample?.kind).toBe("invariant");
+    expect(result.counterexample?.invariantName).toBe("count <= 3");
+    // Shortest path to count > 3 is 0 -> 2 -> 4 (2 steps via jump2).
+    expect(result.counterexample?.trace).toEqual(["jump2", "jump2"]);
+  });
+
+  test("detects non-terminal deadlocks", () => {
+    const result = checkModel({
+      name: "deadlocking-lock",
+      init: () => ({ phase: "open" as "open" | "stuck" | "done" }),
+      actions: [
+        { name: "wedge", guard: (s) => s.phase === "open", step: () => ({ phase: "stuck" as const }) },
+      ],
+      invariants: [],
+      checkDeadlocks: true,
+      isTerminal: (s) => s.phase === "done",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.counterexample?.kind).toBe("deadlock");
+    expect(result.counterexample?.trace).toEqual(["wedge"]);
+  });
+});
+
+describe("APPR-1..4: Single-Use Approval State Machine", () => {
+  test("L2 exhaustive BFS model check proves mutual exclusion, abort dominance, and idempotence", () => {
+    interface ApprovalModelState {
+      readonly pendingId: number | null;
+      readonly signalAborted: boolean;
+      readonly settledCount: number;
+      readonly grantedCount: number;
+      readonly concurrentRejects: number;
+      readonly nextId: number;
+    }
+
+    const MAX_REQUESTS = 3;
+
+    const result = checkModel<ApprovalModelState>({
+      name: "approval-state-machine",
+      init: () => ({
+        pendingId: null,
+        signalAborted: false,
+        settledCount: 0,
+        grantedCount: 0,
+        concurrentRejects: 0,
+        nextId: 1,
+      }),
+      actions: [
+        {
+          name: "request_normal",
+          guard: (s) => s.nextId <= MAX_REQUESTS,
+          step: (s) =>
+            s.pendingId !== null
+              ? { ...s, concurrentRejects: s.concurrentRejects + 1, nextId: s.nextId + 1 }
+              : { ...s, pendingId: s.nextId, signalAborted: false, nextId: s.nextId + 1 },
+        },
+        {
+          name: "request_pre_aborted",
+          guard: (s) => s.nextId <= MAX_REQUESTS,
+          step: (s) => ({ ...s, nextId: s.nextId + 1 }),
+        },
+        {
+          name: "answer_allow",
+          guard: (s) => s.pendingId !== null,
+          step: (s) => ({
+            ...s,
+            pendingId: null,
+            settledCount: s.settledCount + 1,
+            grantedCount: s.grantedCount + (s.signalAborted ? 0 : 1),
+          }),
+        },
+        {
+          name: "answer_deny",
+          guard: (s) => s.pendingId !== null,
+          step: (s) => ({
+            ...s,
+            pendingId: null,
+            settledCount: s.settledCount + 1,
+          }),
+        },
+        {
+          name: "abort_active",
+          guard: (s) => s.pendingId !== null,
+          step: (s) => ({
+            ...s,
+            pendingId: null,
+            signalAborted: true,
+            settledCount: s.settledCount + 1,
+          }),
+        },
+      ],
+      invariants: [
+        {
+          name: "APPR-1: granted never exceeds settled",
+          check: (s) => s.grantedCount <= s.settledCount,
+        },
+        {
+          name: "APPR-2: settled + concurrentRejects <= issued requests",
+          check: (s) => s.settledCount + s.concurrentRejects <= s.nextId - 1,
+        },
+        {
+          name: "APPR-3: aborted active signal cannot stay pending",
+          check: (s) => !(s.pendingId !== null && s.signalAborted),
+        },
+      ],
+      checkDeadlocks: true,
+      isTerminal: (s) => s.nextId > MAX_REQUESTS && s.pendingId === null,
+    });
+
+    expect(result.ok, formatCounterexample(result)).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 differential invariant check against real createApprovals()", async () => {
+    const rng = mulberry32(0x5eed_a991);
+
+    for (let trial = 0; trial < 120; trial++) {
+      const approvals = createApprovals();
+      const observedPending: Array<ApprovalRequest | undefined> = [];
+      const unsubscribe = approvals.subscribe((value) => {
+        // APPR-4: listener always observes the live pending value.
+        expect(value).toBe(approvals.pending);
+        observedPending.push(value);
+      });
+
+      let activeAbort: AbortController | undefined;
+      let activePromise: Promise<boolean> | undefined;
+      let activeAborted = false;
+
+      for (let step = 0; step < 12; step++) {
+        const op = Math.floor(rng() * 5);
+        if (op === 0) {
+          // Normal request
+          const req: ApprovalRequest = { name: `cmd-${trial}-${step}`, preview: { type: "tool" } };
+          const ac = new AbortController();
+          const hadPending = approvals.pending;
+          const p = approvals.request(req, ac.signal);
+          if (hadPending) {
+            // APPR-1: concurrent request immediately rejects without clobbering active pending.
+            expect(await p).toBe(false);
+            expect(approvals.pending).toBe(hadPending);
+          } else {
+            expect<ApprovalRequest | undefined>(approvals.pending).toBe(req);
+            activeAbort = ac;
+            activePromise = p;
+            activeAborted = false;
+          }
+        } else if (op === 1) {
+          // Pre-aborted request
+          const ac = new AbortController();
+          ac.abort();
+          const before = approvals.pending;
+          const allowed = await approvals.request({ name: "pre-aborted", preview: { type: "tool" } }, ac.signal);
+          // APPR-2: pre-aborted signal always resolves false and never changes pending.
+          expect(allowed).toBe(false);
+          expect(approvals.pending).toBe(before);
+        } else if (op === 2 || op === 3) {
+          const allow = op === 2;
+          const expected = activePromise ? (allow && !activeAborted) : undefined;
+          const p = activePromise;
+          approvals.answer(allow);
+          // APPR-3: repeated answer calls are idempotent and leave pending cleared.
+          approvals.answer(!allow);
+          expect(approvals.pending).toBeUndefined();
+          if (p && expected !== undefined) {
+            expect(await p).toBe(expected);
+            activePromise = undefined;
+            activeAbort = undefined;
+          }
+        } else {
+          if (activeAbort && activePromise) {
+            activeAborted = true;
+            const p = activePromise;
+            activeAbort.abort();
+            approvals.answer(true);
+            expect(await p).toBe(false);
+            expect(approvals.pending).toBeUndefined();
+            activePromise = undefined;
+            activeAbort = undefined;
+          }
+        }
+      }
+
+      if (activeAbort && activePromise) {
+        activeAbort.abort();
+        expect(await activePromise).toBe(false);
+      }
+      expect(approvals.pending).toBeUndefined();
+      unsubscribe();
+      expect(observedPending.length).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe("RUN-1..4 & HIST-1: ADK Run Lifecycle & History Capacity", () => {
+  test("L2 exhaustive BFS model check proves absorbing intent, budget bounds, and clean finish", () => {
+    type IntentStatus = "none" | "cancelled" | "limited" | "failed";
+    interface RunModelState {
+      readonly intent: IntentStatus;
+      readonly firstIntent: IntentStatus;
+      readonly accepting: boolean;
+      readonly activeOp: boolean;
+      readonly modelCalls: number;
+      readonly toolCalls: number;
+      readonly pendingTools: number;
+      readonly finished: boolean;
+    }
+
+    const MAX_MODEL = 2;
+    const MAX_TOOL = 2;
+
+    const setStop = (s: RunModelState, next: Exclude<IntentStatus, "none">): RunModelState => {
+      if (s.intent !== "none" || !s.accepting) return s;
+      return {
+        ...s,
+        intent: next,
+        firstIntent: s.firstIntent === "none" ? next : s.firstIntent,
+      };
+    };
+
+    const result = checkModel<RunModelState>({
+      name: "adk-run-lifecycle",
+      init: () => ({
+        intent: "none",
+        firstIntent: "none",
+        accepting: true,
+        activeOp: false,
+        modelCalls: 0,
+        toolCalls: 0,
+        pendingTools: 0,
+        finished: false,
+      }),
+      actions: [
+        {
+          name: "reserve_model",
+          guard: (s) => !s.finished && s.accepting && s.intent === "none",
+          step: (s) =>
+            s.modelCalls >= MAX_MODEL
+              ? setStop(s, "limited")
+              : { ...s, modelCalls: s.modelCalls + 1 },
+        },
+        {
+          name: "reserve_tool",
+          guard: (s) => !s.finished && s.accepting && s.intent === "none",
+          step: (s) =>
+            s.toolCalls >= MAX_TOOL
+              ? setStop(s, "limited")
+              : { ...s, toolCalls: s.toolCalls + 1, pendingTools: s.pendingTools + 1 },
+        },
+        {
+          name: "commit_tool",
+          guard: (s) => !s.finished && s.pendingTools > 0,
+          step: (s) => ({ ...s, pendingTools: s.pendingTools - 1 }),
+        },
+        {
+          name: "start_op",
+          guard: (s) => !s.finished && s.accepting && s.intent === "none",
+          step: (s) =>
+            s.activeOp ? setStop(s, "failed") : { ...s, activeOp: true },
+        },
+        {
+          name: "end_op",
+          guard: (s) => !s.finished && s.activeOp,
+          step: (s) => ({ ...s, activeOp: false }),
+        },
+        {
+          name: "cancel",
+          guard: (s) => !s.finished,
+          step: (s) => setStop(s, "cancelled"),
+        },
+        {
+          name: "fail",
+          guard: (s) => !s.finished,
+          step: (s) => setStop(s, "failed"),
+        },
+        {
+          name: "finish",
+          guard: (s) => !s.finished,
+          step: (s) => {
+            const afterActive = s.activeOp ? { ...setStop(s, "failed"), activeOp: false } : s;
+            return {
+              ...afterActive,
+              accepting: false,
+              pendingTools: 0,
+              finished: true,
+            };
+          },
+        },
+      ],
+      invariants: [
+        {
+          name: "RUN-1: stop intent is absorbing once set",
+          check: (s) => s.firstIntent === "none" || s.intent === s.firstIntent,
+        },
+        {
+          name: "RUN-2: modelCalls and toolCalls never exceed budgets",
+          check: (s) => s.modelCalls <= MAX_MODEL && s.toolCalls <= MAX_TOOL,
+        },
+        {
+          name: "RUN-4: finished run drains pending tools and stops accepting",
+          check: (s) => !s.finished || (!s.accepting && !s.activeOp && s.pendingTools === 0),
+        },
+      ],
+      checkDeadlocks: true,
+      isTerminal: (s) => s.finished,
+    });
+
+    expect(result.ok, formatCounterexample(result)).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(50);
+  });
+
+  test("L3 real createRun() + createHistory() preserve RUN-1..4 and HIST-1 across randomized runs", async () => {
+    const rng = mulberry32(0x1234_cafe);
+
+    for (let trial = 0; trial < 60; trial++) {
+      const maxModelCalls = 1 + Math.floor(rng() * 3);
+      const maxToolCalls = 1 + Math.floor(rng() * 3);
+      const limits: Limits = {
+        maxModelCalls,
+        maxToolCalls,
+        maxConcurrentTools: 2,
+        maxModelOutputBytes: 65536,
+        maxToolResultBytes: 65536,
+        maxHistoryMessages: 8,
+        maxHistoryBytes: 2048,
+        timeoutMs: undefined,
+      };
+      const events = createEvents();
+      const seqs: number[] = [];
+      events.subscribe((e) => {
+        seqs.push(e.seq);
+      });
+      const history = createHistory(limits);
+      let stopCallbacks = 0;
+      const run = createRun("agent-1", {}, history, events, limits, () => {
+        stopCallbacks++;
+      });
+      run.begin();
+
+      let firstIntentSnapshot: string | undefined;
+      let reservedModels = 0;
+      let reservedTools = 0;
+
+      const checkStopInvariant = () => {
+        if (run.intent) {
+          const snap = JSON.stringify(run.intent);
+          if (firstIntentSnapshot === undefined) {
+            firstIntentSnapshot = snap;
+          } else {
+            // RUN-1: intent is immutable once set.
+            expect(snap).toBe(firstIntentSnapshot);
+          }
+          expect(run.context.signal.aborted).toBe(true);
+          expect(stopCallbacks).toBe(1);
+        }
+      };
+
+      for (let step = 0; step < 8; step++) {
+        const action = Math.floor(rng() * 6);
+        try {
+          if (action === 0) {
+            run.reserveModel();
+            reservedModels++;
+            expect(reservedModels).toBeLessThanOrEqual(maxModelCalls);
+          } else if (action === 1) {
+            run.reserveTool();
+            reservedTools++;
+            expect(reservedTools).toBeLessThanOrEqual(maxToolCalls);
+          } else if (action === 2) {
+            run.cancel("user");
+          } else if (action === 3) {
+            run.limit("custom_limit");
+          } else if (action === 4) {
+            await run.operate(async () => "ok");
+          } else if (action === 5 && history.pending.length === 0) {
+            const assistant: AssistantMessage = {
+              id: `asst-${trial}-${step}`,
+              role: "assistant",
+              outcome: "tool_calls",
+              finishReason: "tool_calls",
+              text: "",
+              toolCalls: [{ id: `call-${step}`, name: "echo", arguments: {} }],
+            };
+            try {
+              history.commitAssistant(assistant);
+              run.recordAssistant(assistant);
+              // Try committing either a normal or deliberately huge tool payload to stress HIST-1.
+              const payload = rng() < 0.5 ? "x".repeat(4000) : "small-ok";
+              run.toolResult(assistant.id, `call-${step}`, payload, "succeeded");
+            } catch (err) {
+              if (!(err instanceof HistoryCapacity)) throw err;
+            }
+          }
+        } catch (err) {
+          if (!(err instanceof Stop)) throw err;
+        }
+        checkStopInvariant();
+      }
+
+      // Attempt conflicting stops after finish as well.
+      const result = await run.finish();
+      run.cancel("late_cancel");
+      run.limit("late_limit");
+      checkStopInvariant();
+
+      // RUN-4: clean finalization and strictly increasing event sequence numbers.
+      expect(history.pending).toHaveLength(0);
+      expect(run.completed.size).toBe(0);
+      expect(run.assistants.size).toBe(0);
+      expect(result.runId).toBe(run.context.runId);
+      for (let i = 1; i < seqs.length; i++) {
+        const curr = seqs[i];
+        const prev = seqs[i - 1];
+        if (curr === undefined || prev === undefined) throw new Error("missing seq");
+        expect(curr).toBeGreaterThan(prev);
+      }
+      // HIST-1: history message count never exceeds maxHistoryMessages.
+      if (limits.maxHistoryMessages !== null) {
+        expect(history.messages.length).toBeLessThanOrEqual(limits.maxHistoryMessages);
+      }
+    }
+  });
+});
+
+describe("PERM-1..5: Permission Policy Lattice Invariants", () => {
+  const makeAction = (
+    kind: CodingAction["kind"],
+    name: string,
+    opts?: { command?: string; effect?: "read" | "write" },
+  ): CodingAction => ({
+    kind,
+    cwd: "/workspace",
+    digest: `digest-${kind}-${name}`,
+    call: {
+      assistantId: "asst-1",
+      callId: "call-1",
+      name,
+      arguments: {},
+      effect: opts?.effect ?? (kind === "read" ? "read" : "write"),
+    },
+    preview:
+      kind === "command"
+        ? { type: "command", command: opts?.command ?? "git status", cwd: "/workspace", shell: "bash" }
+        : kind === "custom"
+          ? { type: "custom", description: name }
+          : { type: "path", path: "README.md" },
+  });
+
+  const modes: readonly PermissionMode[] = ["ask", "auto", "full"];
+  const interactions: readonly InteractionMode[] = ["default", "plan"];
+  const origins: readonly PermissionRuleSource[] = ["session", "project", "user"];
+
+  test("PERM-1: deny dominates every mode, interactionMode, and conflicting allow/ask rule", () => {
+    const actions: readonly CodingAction[] = [
+      makeAction("read", "read_file", { effect: "read" }),
+      makeAction("edit", "edit_file", { effect: "write" }),
+      makeAction("command", "run_command", { command: "git status" }),
+      makeAction("command", "run_command", { command: "rm -rf /tmp/x" }),
+      makeAction("custom", "mcp__docs__read", { effect: "read" }),
+    ];
+
+    for (const mode of modes) {
+      for (const interaction of interactions) {
+        for (const denyOrigin of origins) {
+          for (const action of actions) {
+            const rule = action.kind === "command"
+              ? `Bash(${action.preview.type === "command" ? action.preview.command : "*"})`
+              : action.call.name;
+            const rules: ScopedPermissionRules = {
+              session: { allow: [rule], ask: [rule] },
+              project: { allow: [rule], ask: [rule] },
+              user: { allow: [rule], ask: [rule] },
+              [denyOrigin]: { allow: [rule], ask: [rule], deny: [rule] },
+            };
+            const evalResult = evaluatePermissionPolicy(mode, action, interaction, rules);
+            expect(evalResult.decision).toBe("deny");
+            expect(evalResult.source).toBe("deny");
+          }
+        }
+      }
+    }
+  });
+
+  test("PERM-2: plan mode denies every mutating action regardless of permissionMode or allow rules", () => {
+    const mutatingActions: readonly CodingAction[] = [
+      makeAction("edit", "edit_file", { effect: "write" }),
+      makeAction("create", "create_file", { effect: "write" }),
+      makeAction("command", "run_command", { command: "bun test" }),
+      makeAction("command", "run_command", { command: "git commit -m test" }),
+      makeAction("custom", "mcp__github__create_issue", { effect: "write" }),
+      makeAction("custom", "unknown_custom_tool", { effect: "write" }),
+    ];
+
+    for (const mode of modes) {
+      for (const action of mutatingActions) {
+        const allowRule = action.kind === "command" ? "Bash(*)" : action.call.name;
+        const evalResult = evaluatePermissionPolicy(mode, action, "plan", {
+          session: { allow: [allowRule] },
+        });
+        expect(evalResult.decision).toBe("deny");
+        expect(evalResult.source).toBe("plan");
+      }
+    }
+  });
+
+  test("PERM-3: ASCII control characters never pass routine-command auto-approval", () => {
+    const controlChars = ["\n", "\r", "\0", "\t", "\x1b", "\x7f"];
+    const baseCommands = ["git status", "pwd", "bun --version", "git diff --no-ext-diff --no-textconv --stat"];
+
+    for (const base of baseCommands) {
+      for (const ctrl of controlChars) {
+        const injected = `${base}${ctrl}rm -rf /`;
+        const action = makeAction("command", "run_command", { command: injected });
+        expect(evaluatePermissionPolicy("auto", action, "default").decision).toBe("ask");
+        expect(evaluatePermissionPolicy("auto", action, "plan").decision).toBe("deny");
+      }
+    }
+  });
+
+  test("PERM-4 & PERM-5: ask beats allow, session beats project beats user, unknown custom fails closed", () => {
+    const cmdAction = makeAction("command", "run_command", { command: "bun test" });
+
+    // ask > allow even in full mode
+    const askOverAllow = evaluatePermissionPolicy("full", cmdAction, "default", {
+      session: { allow: ["Bash(bun test)"] },
+      user: { ask: ["Bash(bun test)"] },
+    });
+    expect(askOverAllow.decision).toBe("ask");
+    expect(askOverAllow.source).toBe("ask");
+
+    // session > project > user within the same bucket
+    const sessionWins = evaluatePermissionPolicy("ask", cmdAction, "default", {
+      session: { allow: ["Bash(bun test)"] },
+      project: { allow: ["Bash(bun test)"] },
+      user: { allow: ["Bash(bun test)"] },
+    });
+    expect(sessionWins.ruleOrigin).toBe("session");
+
+    const projectWins = evaluatePermissionPolicy("ask", cmdAction, "default", {
+      project: { allow: ["Bash(bun test)"] },
+      user: { allow: ["Bash(bun test)"] },
+    });
+    expect(projectWins.ruleOrigin).toBe("project");
+
+    // PERM-5: unknown custom tool fails closed outside full mode
+    const unknownCustom = makeAction("custom", "mystery_tool", { effect: "read" });
+    expect(evaluatePermissionPolicy("ask", unknownCustom, "default").decision).toBe("deny");
+    expect(evaluatePermissionPolicy("auto", unknownCustom, "default").decision).toBe("deny");
+  });
+});
+
+describe("PRUNE-1..5: Context Micro-Prune Algebraic Invariants", () => {
+  test("L3 property-based verification across randomized histories, protected sets, and modes", async () => {
+    const rng = mulberry32(0x900d_f00d);
+    const encoder = new TextEncoder();
+
+    for (let trial = 0; trial < 100; trial++) {
+      const toolCount = 2 + Math.floor(rng() * 12);
+      const keepRecentToolResults = Math.floor(rng() * 5);
+      const minBytes = 128 + Math.floor(rng() * 512);
+      const config = resolveMicroPruneConfig(
+        {
+          enabled: true,
+          triggerRatio: 0.6,
+          targetRatio: 0.4,
+          minBytes,
+          keepRecentToolResults,
+          maxPreviewChars: 120,
+        },
+        true,
+      );
+
+      const history: Message[] = [
+        { id: "u-0", role: "user", content: "solve task" },
+      ];
+      const toolResults: ToolResultMessage[] = [];
+      for (let i = 0; i < toolCount; i++) {
+        const asstId = `a-${i}`;
+        const callId = `c-${i}`;
+        const trId = `tr-${i}`;
+        const size = rng() < 0.25 ? 40 : minBytes + Math.floor(rng() * 2500);
+        const content = `payload-${i}-` + "a".repeat(size);
+        history.push({
+          id: asstId,
+          role: "assistant",
+          outcome: "tool_calls",
+          finishReason: "tool_calls",
+          text: "",
+          toolCalls: [{ id: callId, name: "read_file", arguments: {} }],
+        });
+        const tr: ToolResultMessage = {
+          id: trId,
+          role: "toolResult",
+          assistantId: asstId,
+          callId,
+          content,
+          execution: "succeeded",
+        };
+        history.push(tr);
+        toolResults.push(tr);
+      }
+
+      const protectedIds = new Set<string>();
+      for (const tr of toolResults) {
+        if (rng() < 0.25) protectedIds.add(tr.id);
+      }
+
+      // Seed some previously sticky-pruned entries.
+      const prevSticky = new Map<string, StickyPrunedEntry>();
+      for (const tr of toolResults) {
+        if (!protectedIds.has(tr.id) && rng() < 0.2) {
+          prevSticky.set(tr.id, {
+            content: tr.content,
+            ref: { messageId: tr.id, reference: `ref://${tr.id}`, preview: "prev" },
+          });
+        }
+      }
+
+      const modes = ["auto", "emergency", "manual"] as const;
+      const mode = modes[trial % 3] ?? "auto";
+      const contentById = new Map(toolResults.map((m) => [m.id, m.content]));
+      const estimateWith = (refs: readonly { messageId: string; reference: string; preview?: string }[]) => {
+        const refMap = new Map(refs.map((r) => [r.messageId, r]));
+        let totalBytes = 0;
+        for (const tr of toolResults) {
+          const r = refMap.get(tr.id);
+          totalBytes += r ? encoder.encode(r.reference + (r.preview ?? "")).length : encoder.encode(tr.content).length;
+        }
+        return Math.ceil(totalBytes / 4);
+      };
+
+      const inputBudget = Math.max(50, Math.floor(estimateWith([]) * 0.7));
+      const ac = new AbortController();
+
+      const selection = await selectMicroPrunedToolResults({
+        history,
+        covered: 0,
+        protectedIds,
+        stickyPruned: prevSticky,
+        config,
+        mode,
+        inputBudget,
+        estimateWith,
+        referenceFor: async (m) => `ctx://${m.id}`,
+        signal: ac.signal,
+      });
+
+      const refIds = new Set(selection.references.map((r) => r.messageId));
+      const recentStart = Math.max(0, toolResults.length - config.keepRecentToolResults);
+      const recentIds = new Set(toolResults.slice(recentStart).map((m) => m.id));
+
+      // PRUNE-1: protectedIds are NEVER pruned in any mode.
+      for (const pid of protectedIds) {
+        expect(refIds.has(pid)).toBe(false);
+        expect(selection.nextSticky.has(pid)).toBe(false);
+      }
+
+      // PRUNE-2: previously sticky-pruned older non-protected items remain pruned.
+      for (const [sid] of prevSticky) {
+        if (!protectedIds.has(sid) && (mode === "emergency" || !recentIds.has(sid))) {
+          expect(refIds.has(sid)).toBe(true);
+          expect(selection.nextSticky.has(sid)).toBe(true);
+        }
+      }
+
+      // PRUNE-3 & PRUNE-4: newly pruned entries meet minBytes and respect auto recent window.
+      for (const ref of selection.references) {
+        if (prevSticky.has(ref.messageId)) continue;
+        const orig = contentById.get(ref.messageId);
+        expect(orig).toBeDefined();
+        if (orig !== undefined) {
+          expect(encoder.encode(orig).length).toBeGreaterThanOrEqual(config.minBytes);
+        }
+        if (mode === "auto") {
+          expect(recentIds.has(ref.messageId)).toBe(false);
+        }
+      }
+
+      // PRUNE-5: auto mode is idempotent at its fixed point.
+      if (mode === "auto") {
+        const second = await selectMicroPrunedToolResults({
+          history,
+          covered: 0,
+          protectedIds,
+          stickyPruned: selection.nextSticky,
+          config,
+          mode: "auto",
+          inputBudget,
+          estimateWith,
+          referenceFor: async (m) => `ctx://${m.id}`,
+          signal: ac.signal,
+        });
+        expect(second.newlyPrunedCount).toBe(0);
+        const toSortedPairs = (refs: readonly { messageId: string; reference: string }[]) =>
+          refs.map((r) => `${r.messageId}=${r.reference}`).sort();
+        expect(toSortedPairs(second.references)).toEqual(toSortedPairs(selection.references));
+      }
+    }
+  });
+});

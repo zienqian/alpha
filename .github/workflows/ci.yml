@@ -35,6 +35,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - name: Check repository hygiene and guard tests
+        run: |
+          bun run check:repo
+          bun test ./scripts/check-repo.test.ts
+          bun run verify:formal
       - name: Test release planning and retry behavior
         run: bun test ./scripts/release.test.ts
       - name: Compare product files with the last release tag

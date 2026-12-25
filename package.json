@@ -29,7 +29,10 @@
     "test": "bun --bun run nx run-many -t test",
     "graph": "bun --bun run nx graph",
     "i18n:check": "bun --bun run tsrs -p scripts/tsconfig.json --noEmit && bun --bun run eslint scripts && bun test ./scripts/i18n-tools.test.ts && bun --bun run nx run-many -t i18n-check",
-    "i18n:types": "bun --bun run nx run-many -t i18n-types"
+    "i18n:types": "bun --bun run nx run-many -t i18n-types",
+    "check:repo": "bun scripts/check-repo.ts",
+    "verify:formal": "bun test ./scripts/formal/invariants.test.ts",
+    "hooks:install": "git config core.hooksPath .githooks"
   },
   "trustedDependencies": ["electron"],
   "devDependencies": {

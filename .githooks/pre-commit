@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+set -eu
+
+if ! command -v bun >/dev/null 2>&1; then
+  echo "pre-commit: bun not found on PATH; cannot run repo hygiene check." >&2
+  exit 1
+fi
+
+bun scripts/check-repo.ts --staged
