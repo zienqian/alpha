@@ -158,6 +158,7 @@ export interface AlfiStateView {
   readonly sessionId: string;
   readonly projectId: string;
   readonly modelId: string;
+  readonly workerModelId?: string;
   readonly busy: boolean;
   readonly thinking?: boolean;
   readonly canSend: boolean;

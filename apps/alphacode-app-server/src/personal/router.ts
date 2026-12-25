@@ -12,7 +12,7 @@ import { createProvider, type CreateProviderOptions, type Credential, type Langu
 import { getProviderApiKey } from "../auth-store";
 import type { ProviderAdapterKind } from "../chat/contracts";
 import type { AppConfig } from "../config";
-import { defaultWorkspacePath, globalConfigDirectory, readGlobalConfig } from "../global-config";
+import { defaultWorkspacePath, globalConfigDirectory, readGlobalConfig, type GlobalDefaults, type PersonalModelOverride } from "../global-config";
 import type { MemoryService } from "../memory/service";
 import { sessionNamespace } from "../runtime/create-runtime";
 import { subscribeToAgent } from "../runtime/events";
@@ -355,6 +355,7 @@ export function createPersonalService(options: {
   let initPromise: Promise<void> | undefined;
   let currentProjectId = "";
   let currentModelId = "";
+  let currentWorkerModelId = "";
   let currentModelFingerprint = "";
   let personalWorkspaceRoot = "";
   let modelDirty = false;
@@ -559,14 +560,94 @@ export function createPersonalService(options: {
     return undefined;
   }
 
-  async function resolveBaseConfig(projectId?: string): Promise<{ projectId: string; config: AppConfig; credential?: string }> {
-    if (projectId) {
-      const matched = findRegisteredProject(projectId);
-      if (matched) return matched;
+  function applyPersonalModelOverride(
+    base: AppConfig,
+    override: PersonalModelOverride | undefined,
+    envModelId: string | undefined,
+    defaults: GlobalDefaults,
+  ): AppConfig {
+    const trimmedEnvModel = envModelId?.trim() || undefined;
+    if (!override && !trimmedEnvModel) return base;
+
+    const modelId = trimmedEnvModel ?? override?.modelId ?? base.modelId;
+    const modelChanged = modelId !== base.modelId;
+    const customProvider = override?.providerId ? defaults.providers?.[override.providerId] : undefined;
+    const providerChanged = Boolean(customProvider && customProvider.id !== base.providerId);
+    const preset = customProvider
+      ? customProvider.models.find(item => item.id === modelId)
+      : defaults.models?.find(item => item.id === modelId);
+
+    const next: AppConfig = {
+      ...base,
+      modelId,
+      ...(customProvider ? {
+        providerId: customProvider.id,
+        adapter: customProvider.adapter,
+        baseURL: customProvider.baseURL,
+        apiKeyEnv: customProvider.apiKeyEnv ?? base.apiKeyEnv,
+        noAuth: customProvider.authKind === "none",
+      } : {}),
+    };
+
+    if (override?.baseURL !== undefined) next.baseURL = override.baseURL;
+    if (override?.apiKeyEnv !== undefined) next.apiKeyEnv = override.apiKeyEnv;
+    if (override?.noAuth !== undefined) next.noAuth = override.noAuth;
+
+    if (override?.reasoningEffort !== undefined) {
+      next.reasoningEffort = override.reasoningEffort;
+    } else if (preset?.reasoningEffort !== undefined) {
+      next.reasoningEffort = preset.reasoningEffort;
+    } else if (modelChanged) {
+      delete next.reasoningEffort;
     }
 
+    if (override?.contextWindow !== undefined) {
+      next.contextWindow = override.contextWindow;
+    } else if (preset?.contextWindow !== undefined) {
+      next.contextWindow = preset.contextWindow;
+    } else if (modelChanged || providerChanged) {
+      delete next.contextWindow;
+    }
+
+    if (override?.maxOutputTokens !== undefined) {
+      next.maxOutputTokens = override.maxOutputTokens;
+    } else if (preset?.maxOutputTokens !== undefined) {
+      next.maxOutputTokens = preset.maxOutputTokens;
+    } else if (modelChanged || providerChanged) {
+      delete next.maxOutputTokens;
+    }
+
+    return next;
+  }
+
+  async function resolveBaseConfig(
+    projectId?: string,
+    role?: "router" | "worker",
+  ): Promise<{ projectId: string; config: AppConfig; credential?: string }> {
     const configDir = options.configDirectory ?? globalConfigDirectory();
     const { defaults, instructions, instructionsPath } = await readGlobalConfig(configDir);
+
+    const finalize = (resolved: { projectId: string; config: AppConfig; credential?: string }) => {
+      if (!role) return resolved;
+      const override = role === "router" ? defaults.personal?.routerModel : defaults.personal?.workerModel;
+      const envModel = role === "router" ? process.env.ALPHACODE_ALFI_ROUTER_MODEL : process.env.ALPHACODE_ALFI_WORKER_MODEL;
+      const config = applyPersonalModelOverride(resolved.config, override, envModel, defaults);
+      const endpointChanged = config.providerId !== resolved.config.providerId
+        || config.baseURL !== resolved.config.baseURL
+        || config.apiKeyEnv !== resolved.config.apiKeyEnv
+        || config.noAuth !== resolved.config.noAuth;
+      return {
+        projectId: resolved.projectId,
+        config,
+        credential: endpointChanged ? undefined : resolved.credential,
+      };
+    };
+
+    if (projectId) {
+      const matched = findRegisteredProject(projectId);
+      if (matched) return finalize(matched);
+    }
+
     const rawWorkspace = defaultWorkspacePath(configDir, defaults);
     await mkdir(rawWorkspace, { recursive: true }).catch(() => undefined);
     const workspaceRoot = await realpath(rawWorkspace).catch(() => rawWorkspace);
@@ -575,24 +656,21 @@ export function createPersonalService(options: {
 
     const existingDefault = options.registry.configs.get(defaultId);
     if (existingDefault) {
-      return { projectId: defaultId, config: existingDefault, credential: options.registry.credentials.get(defaultId) };
+      return finalize({ projectId: defaultId, config: existingDefault, credential: options.registry.credentials.get(defaultId) });
     }
 
-    // Inherit model & credentials from global defaults first, or from an existing registered
-    // project without polluting the sidebar's project registry with an empty Default workspace.
-    const envModelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
-    const customProvider = defaults.defaultProviderId ? defaults.providers?.[defaults.defaultProviderId] : undefined;
-    if (envModelId) {
+    const buildFromGlobalDefaults = (modelId: string): AppConfig => {
+      const customProvider = defaults.defaultProviderId ? defaults.providers?.[defaults.defaultProviderId] : undefined;
       const auth = process.env.ADK_AUTH;
-      const config: AppConfig = {
+      return {
         workspaceRoot,
         databasePath: options.databasePath,
         configDirectory: configDir,
-        modelId: envModelId,
+        modelId,
         providerId: customProvider?.id,
         adapter: customProvider?.adapter ?? "openai-completions",
-        contextWindow: envModelId === defaults.modelId ? defaults.contextWindow : undefined,
-        maxOutputTokens: envModelId === defaults.modelId ? defaults.maxOutputTokens : undefined,
+        contextWindow: modelId === defaults.modelId ? defaults.contextWindow : undefined,
+        maxOutputTokens: modelId === defaults.modelId ? defaults.maxOutputTokens : undefined,
         autoCompact: defaults.autoCompact,
         baseURL: customProvider?.baseURL ?? process.env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
         apiKeyEnv: customProvider?.apiKeyEnv ?? process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
@@ -610,17 +688,32 @@ export function createPersonalService(options: {
         globalInstructions: instructions,
         globalInstructionsPath: instructionsPath,
       };
-      return { projectId: defaultId, config };
+    };
+
+    // Inherit model & credentials from global defaults first, or from an existing registered
+    // project without polluting the sidebar's project registry with an empty Default workspace.
+    const envModelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
+    if (envModelId) {
+      return finalize({ projectId: defaultId, config: buildFromGlobalDefaults(envModelId) });
     }
 
     const fallbackEntry = [...options.registry.configs.entries()].at(-1);
     if (fallbackEntry) {
       const [sourceId, sourceConfig] = fallbackEntry;
-      return {
+      return finalize({
         projectId: defaultId,
         config: { ...sourceConfig, workspaceRoot, projectName: undefined, permissionMode: "ask" },
         credential: options.registry.credentials.get(sourceId),
-      };
+      });
+    }
+
+    const roleModelId = role === "router"
+      ? (process.env.ALPHACODE_ALFI_ROUTER_MODEL?.trim() || defaults.personal?.routerModel?.modelId)
+      : role === "worker"
+        ? (process.env.ALPHACODE_ALFI_WORKER_MODEL?.trim() || defaults.personal?.workerModel?.modelId)
+        : undefined;
+    if (roleModelId) {
+      return finalize({ projectId: defaultId, config: buildFromGlobalDefaults(roleModelId) });
     }
 
     throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
@@ -685,7 +778,7 @@ export function createPersonalService(options: {
     worktreeBaseDir: join(options.directory, "personal-worktrees"),
     registry: options.registry,
     store,
-    resolveBaseConfig,
+    resolveBaseConfig: (projectId?: string) => resolveBaseConfig(projectId, "worker"),
     providerOverride: options.providerOverride,
     trace: options.trace,
     usage: options.usage,
@@ -896,9 +989,11 @@ export function createPersonalService(options: {
     if (fastBrainCache && !fastModelDirty) {
       return { model: fastBrainCache.model, adapter: fastBrainCache.adapter };
     }
-    const resolved = await resolveBaseConfig();
+    const resolved = await resolveBaseConfig(undefined, "router");
+    const workerResolved = await resolveBaseConfig(undefined, "worker").catch(() => undefined);
     currentProjectId = resolved.projectId;
     currentModelId = resolved.config.modelId;
+    currentWorkerModelId = workerResolved?.config.modelId ?? resolved.config.modelId;
     const configDir = options.configDirectory ?? resolved.config.configDirectory ?? globalConfigDirectory();
     const built = await buildModel(
       resolved.config,
@@ -916,7 +1011,8 @@ export function createPersonalService(options: {
     if (agent && session && !modelDirty) return;
     if (modelDirty && !busy) {
       modelDirty = false;
-      const resolved = await resolveBaseConfig();
+      const resolved = await resolveBaseConfig(undefined, "router");
+      const workerResolved = await resolveBaseConfig(undefined, "worker").catch(() => undefined);
       const configDir = options.configDirectory ?? resolved.config.configDirectory ?? globalConfigDirectory();
       const built = await buildModel(
         resolved.config,
@@ -928,15 +1024,18 @@ export function createPersonalService(options: {
       const nextFingerprint = `${built.fingerprint}#${connectorSig}`;
       if (agent && session && nextFingerprint === currentModelFingerprint) {
         currentModelId = resolved.config.modelId;
+        currentWorkerModelId = workerResolved?.config.modelId ?? resolved.config.modelId;
         return;
       }
       await resetAgentForReload();
     }
     if (agent && session) return;
     initPromise ??= (async () => {
-      const resolved = await resolveBaseConfig();
+      const resolved = await resolveBaseConfig(undefined, "router");
+      const workerResolved = await resolveBaseConfig(undefined, "worker").catch(() => undefined);
       currentProjectId = resolved.projectId;
       currentModelId = resolved.config.modelId;
+      currentWorkerModelId = workerResolved?.config.modelId ?? resolved.config.modelId;
 
       let persistedSessionId = store.getMeta("alfiSessionId") ?? randomUUID();
       store.setMeta("alfiSessionId", persistedSessionId);
@@ -1267,6 +1366,7 @@ export function createPersonalService(options: {
       sessionId: session?.id ?? store.getMeta("alfiSessionId") ?? "",
       projectId: currentProjectId,
       modelId: currentModelId,
+      ...(currentWorkerModelId ? { workerModelId: currentWorkerModelId } : {}),
       busy,
       thinking,
       canSend: !closed,

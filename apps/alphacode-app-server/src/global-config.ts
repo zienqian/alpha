@@ -51,6 +51,15 @@ export interface ModelOverrideDefaults {
   noAuth?: boolean;
 }
 
+export interface PersonalModelOverride extends ModelOverrideDefaults {
+  providerId?: string;
+}
+
+export interface PersonalGlobalDefaults {
+  routerModel?: PersonalModelOverride;
+  workerModel?: PersonalModelOverride;
+}
+
 export interface MemoryGlobalDefaults {
   enabled: boolean;
   autoExtract: boolean;
@@ -84,6 +93,7 @@ export interface GlobalDefaults {
   skills?: SkillsSettings;
   permissions?: PermissionsSettings;
   memory?: MemoryGlobalDefaults;
+  personal?: PersonalGlobalDefaults;
   modelId?: string;
   defaultProviderId?: string;
   reasoningEffort?: ReasoningEffort;
@@ -423,7 +433,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory", "onboardingDismissed"]);
+  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory", "personal", "onboardingDismissed"]);
   const defaults: GlobalDefaults = {};
   if (root.onboardingDismissed !== undefined) {
     if (typeof root.onboardingDismissed !== "boolean") invalid(file, "onboardingDismissed");
@@ -530,6 +540,38 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
       memory.model = modelCfg;
     }
     defaults.memory = memory;
+  }
+  if (root.personal !== undefined) {
+    const rawPersonal = object(root.personal, file, "personal", ["routerModel", "workerModel", "routerProvider", "workerProvider"]);
+    const personal: PersonalGlobalDefaults = {};
+    const parsePersonalRole = (
+      modelRaw: unknown,
+      providerRaw: unknown,
+      modelPrefix: string,
+      providerPrefix: string,
+    ): PersonalModelOverride | undefined => {
+      if (modelRaw === undefined && providerRaw === undefined) return undefined;
+      const override: PersonalModelOverride = {};
+      if (modelRaw !== undefined) {
+        const parsed = parseModelSection(modelRaw, file, modelPrefix);
+        if (parsed.modelId !== undefined) override.modelId = parsed.modelId;
+        if (parsed.defaultProviderId !== undefined) override.providerId = parsed.defaultProviderId;
+        if (parsed.reasoningEffort !== undefined) override.reasoningEffort = parsed.reasoningEffort;
+        if (parsed.contextWindow !== undefined) override.contextWindow = parsed.contextWindow;
+        if (parsed.maxOutputTokens !== undefined) override.maxOutputTokens = parsed.maxOutputTokens;
+      }
+      if (providerRaw !== undefined) {
+        Object.assign(override, parseProviderSection(providerRaw, file, providerPrefix));
+      }
+      return override;
+    };
+    const routerModel = parsePersonalRole(rawPersonal.routerModel, rawPersonal.routerProvider, "personal.routerModel", "personal.routerProvider");
+    const workerModel = parsePersonalRole(rawPersonal.workerModel, rawPersonal.workerProvider, "personal.workerModel", "personal.workerProvider");
+    if (routerModel) personal.routerModel = routerModel;
+    if (workerModel) personal.workerModel = workerModel;
+    if (personal.routerModel || personal.workerModel) {
+      defaults.personal = personal;
+    }
   }
   return defaults;
 }

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AppConfig } from "../src/config";
+import { parseGlobalConfig } from "../src/global-config";
 import type { AlfiStateView, PersonalTaskSessionView } from "../src/personal/contracts";
 import { isRedLineCommand } from "../src/personal/orchestrator";
 import { createPersonalStore } from "../src/personal/store";
@@ -14,7 +15,7 @@ import { controlledStream, textResponse, toolResponse, waitFor, type RequestBody
 
 async function personalFixture(
   reply: (body: RequestBody, count: number) => Response,
-  options: { initGit?: boolean; connectorFetch?: typeof fetch } = {},
+  options: { initGit?: boolean; connectorFetch?: typeof fetch; configYaml?: string } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "alphacode-personal-test-"));
   const workspaceRoot = join(root, "workspace");
@@ -26,10 +27,15 @@ async function personalFixture(
     await runGit(workspaceRoot, ["-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "init"]);
   }
   const paths = await serverPaths(join(root, "sessions.db"));
+  const configDir = join(root, "config");
+  if (options.configYaml) {
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, "config.yaml"), options.configYaml);
+  }
   const config: AppConfig = {
     workspaceRoot,
     databasePath: paths.database,
-    configDirectory: join(root, "config"),
+    configDirectory: configDir,
     modelId: "offline-model",
     baseURL: "https://offline.invalid/v1",
     apiKeyEnv: "UNUSED",
@@ -1266,6 +1272,115 @@ test("Chain-of-Recall paginates worker session transcripts, safely reads output 
     expect(outPage2.hasMore).toBe(false);
     expect(outPage2.content).not.toContain("\uFFFD");
     expect(`${outPage1.content ?? ""}${outPage2.content ?? ""}`).toContain("END_MARKER_42");
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("parseGlobalConfig parses personal.routerModel and personal.workerModel and rejects unknown keys", () => {
+  const parsed = parseGlobalConfig(`
+personal:
+  routerModel:
+    id: fast-router-model
+    reasoningEffort: low
+    maxOutputTokens: 2048
+  workerModel:
+    id: deep-worker-model
+    reasoningEffort: high
+    contextWindow: 200000
+`, "config.yaml");
+
+  expect(parsed.personal?.routerModel).toEqual({
+    modelId: "fast-router-model",
+    reasoningEffort: "low",
+    maxOutputTokens: 2048,
+  });
+  expect(parsed.personal?.workerModel).toEqual({
+    modelId: "deep-worker-model",
+    reasoningEffort: "high",
+    contextWindow: 200000,
+  });
+
+  expect(() => parseGlobalConfig(`
+personal:
+  unknownTier:
+    id: bad
+`, "config.yaml")).toThrow(/Invalid personal/);
+});
+
+test("Router and Worker use separate model overrides from global personal config", async () => {
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  const routerModels: string[] = [];
+  const workerModels: string[] = [];
+
+  const fixture = await personalFixture(
+    body => {
+      const systemText = body.messages
+        .filter(m => m.role === "system" || m.role === "developer")
+        .map(m => typeof m.content === "string" ? m.content : "")
+        .join("\n");
+      const isRouter = systemText.includes("Super-agent Router");
+
+      if (isRouter) {
+        routerModels.push(body.model);
+        const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+        const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+        if (lastUserText.includes("[后台任务进展汇报")) {
+          return textResponse("深度分析完成啦。");
+        }
+        const lastTool = body.messages.at(-1);
+        if (lastTool?.role === "tool") {
+          const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+          if (parsed.taskId) capturedTaskId = parsed.taskId;
+          return textResponse("已交给强模型 Worker 跑深度分析。");
+        }
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "深度代码审计" --goal "分析架构瓶颈" --kind research --project "${targetProjectId}"`,
+        });
+      }
+
+      workerModels.push(body.model);
+      return textResponse("已完成深度代码审计：发现 2 处锁竞争热点。");
+    },
+    {
+      configYaml: `
+personal:
+  routerModel:
+    id: fast-router-model
+  workerModel:
+    id: deep-worker-model
+`,
+    },
+  );
+  targetProjectId = fixture.projectId;
+
+  try {
+    const initial = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(initial.modelId).toBe("fast-router-model");
+    expect(initial.workerModelId).toBe("deep-worker-model");
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "dual-model-1",
+      input: "帮我深度审计下项目架构瓶颈",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && !state.busy
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    expect(routerModels.length).toBeGreaterThanOrEqual(2);
+    expect(routerModels.every(m => m === "fast-router-model")).toBe(true);
+    expect(workerModels.length).toBeGreaterThanOrEqual(1);
+    expect(workerModels.every(m => m === "deep-worker-model")).toBe(true);
+
+    const taskSession = await fixture.browser().request<PersonalTaskSessionView>(
+      `/api/personal/tasks/${encodeURIComponent(capturedTaskId)}/session`,
+    );
+    expect(taskSession.modelId).toBe("deep-worker-model");
   } finally {
     await fixture.dispose();
   }
