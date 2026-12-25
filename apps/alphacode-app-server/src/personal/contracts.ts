@@ -1,6 +1,7 @@
 import type { ChatMessage, ChatState, ModelActivity } from "../chat/contracts";
 
 export type PersonalTaskKind = "personal_doc" | "research" | "coding";
+export type PersonalTaskPriority = "urgent" | "normal" | "background";
 export type PersonalIsolationMode = "personal_workspace" | "shared_readonly" | "git_worktree";
 export type PersonalTaskStatus =
   | "queued"

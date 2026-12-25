@@ -18,6 +18,7 @@ import type {
   PersonalPendingConfirm,
   PersonalMergeRecoveryView,
   PersonalTaskKind,
+  PersonalTaskPriority,
   PersonalTaskRecord,
 } from "./contracts";
 import type { PersonalStore } from "./store";
@@ -63,6 +64,7 @@ export interface DispatchTaskInput {
   readonly title: string;
   readonly goal: string;
   readonly kind: PersonalTaskKind;
+  readonly priority?: PersonalTaskPriority;
   readonly projectId?: string;
 }
 
@@ -82,6 +84,7 @@ export interface WorkerEventNotice {
 
 interface ActiveWorker {
   readonly taskId: string;
+  readonly priority: PersonalTaskPriority;
   runtime?: ChatRuntime;
   modelId?: string;
   sessionState: ChatState;
@@ -95,6 +98,17 @@ interface ActiveWorker {
   run?: Promise<void>;
   finishing: boolean;
 }
+
+interface QueueEntry {
+  readonly taskId: string;
+  priority: PersonalTaskPriority;
+}
+
+const priorityRank: Readonly<Record<PersonalTaskPriority, number>> = {
+  urgent: 0,
+  normal: 1,
+  background: 2,
+};
 
 interface QueuedBatch {
   readonly isResume: boolean;
@@ -183,6 +197,7 @@ export function createPersonalOrchestrator(options: {
   readonly createWorkerRuntime?: typeof createRuntime;
   readonly mergeWorktree?: typeof mergeTaskWorktree;
   readonly maxConcurrentWorkers?: number;
+  readonly reservedUrgentSlots?: number;
   readonly stallTimeoutMs?: number;
   readonly watchdogIntervalMs?: number;
   readonly onEvent?: (notice: WorkerEventNotice) => void;
@@ -190,12 +205,17 @@ export function createPersonalOrchestrator(options: {
   readonly onTaskChanged?: (taskId: string) => void;
 }): PersonalOrchestrator {
   const maxConcurrent = Math.max(1, options.maxConcurrentWorkers ?? defaultMaxConcurrentWorkers);
+  const reservedUrgentSlots = Math.max(
+    0,
+    Math.min(maxConcurrent - 1, options.reservedUrgentSlots ?? (maxConcurrent > 1 ? 1 : 0)),
+  );
+  const backgroundSlotCap = maxConcurrent - reservedUrgentSlots;
   const stallTimeoutMs = options.stallTimeoutMs ?? defaultStallTimeoutMs;
   const watchdogIntervalMs = options.watchdogIntervalMs ?? defaultWatchdogIntervalMs;
   const workersDbPath = options.databasePath === ":memory:" ? undefined : `${options.databasePath}.workers.db`;
   let workerArchiveStorePromise: Promise<SessionStore> | undefined;
   const active = new Map<string, ActiveWorker>();
-  const queue: string[] = [];
+  const queue: QueueEntry[] = [];
   const queuedBatches = new Map<string, QueuedBatch>();
   const inFlightRuns = new Set<Promise<void>>();
   const dispatches = new Set<Promise<PersonalTaskRecord>>();
@@ -329,20 +349,44 @@ export function createPersonalOrchestrator(options: {
   }, watchdogIntervalMs);
   watchdog.unref?.();
 
+  function findQueueEntry(taskId: string): QueueEntry | undefined {
+    return queue.find(entry => entry.taskId === taskId);
+  }
+
+  function pickNextQueueIndex(): number {
+    let bestIdx = -1;
+    let bestRank = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < queue.length; i++) {
+      const entry = queue[i];
+      if (!entry) continue;
+      if (entry.priority === "background" && active.size >= backgroundSlotCap) continue;
+      const rank = priorityRank[entry.priority];
+      if (rank < bestRank) {
+        bestRank = rank;
+        bestIdx = i;
+        if (rank === 0) break;
+      }
+    }
+    return bestIdx;
+  }
+
   function pumpQueue() {
     if (closed) return;
     while (active.size < maxConcurrent && queue.length > 0) {
-      const nextId = queue.shift();
-      if (!nextId) break;
-      const task = options.store.getTask(nextId);
+      const nextIdx = pickNextQueueIndex();
+      if (nextIdx < 0) break;
+      const [entry] = queue.splice(nextIdx, 1);
+      if (!entry) break;
+      const task = options.store.getTask(entry.taskId);
       if (!task || task.status !== "queued") {
-        queuedBatches.delete(nextId);
+        queuedBatches.delete(entry.taskId);
         continue;
       }
       const queuedBatch = queuedBatches.get(task.id);
       queuedBatches.delete(task.id);
       const worker: ActiveWorker = {
         taskId: task.id,
+        priority: entry.priority,
         sessionState: createInitialWorkerSessionState(task.title),
         pendingInputs: [],
         lastDeltaNotifyAt: 0,
@@ -728,13 +772,16 @@ export function createPersonalOrchestrator(options: {
     }
 
     // Case 2: Already queued waiting for a concurrency slot — coalesce into its queued batch.
-    if (task.status === "queued" && queue.includes(task.id)) {
+    const queuedEntry = findQueueEntry(task.id);
+    if (task.status === "queued" && queuedEntry) {
+      if (queuedEntry.priority === "background") queuedEntry.priority = "normal";
       const batch = queuedBatches.get(task.id) ?? { isResume: false, inputs: [] };
       batch.inputs.push(instruction);
       queuedBatches.set(task.id, batch);
       const updated = options.store.updateTask(task.id, { lastActivityAt: new Date().toISOString() }) ?? task;
       options.onChanged?.();
       notifyTaskNow(task.id);
+      pumpQueue();
       return {
         ok: true,
         mode: "batched_queued",
@@ -788,15 +835,18 @@ export function createPersonalOrchestrator(options: {
         pendingInputCount: racedWorker.pendingInputs.length,
       };
     }
-    if (queue.includes(task.id)) {
+    const racedQueuedEntry = findQueueEntry(task.id);
+    if (racedQueuedEntry) {
       if (worktreePatch.worktreePath) {
         await cleanupTaskWorktree({ workspaceRoot: task.workspaceRoot, ...worktreePatch });
       }
+      if (racedQueuedEntry.priority === "background") racedQueuedEntry.priority = "normal";
       const batch = queuedBatches.get(task.id) ?? { isResume: true, inputs: [] };
       batch.inputs.push(instruction);
       queuedBatches.set(task.id, batch);
       options.onChanged?.();
       notifyTaskNow(task.id);
+      pumpQueue();
       return {
         ok: true,
         mode: "batched_queued",
@@ -814,7 +864,7 @@ export function createPersonalOrchestrator(options: {
       updatedAt: now,
     }) ?? task;
     queuedBatches.set(task.id, { isResume: true, inputs: [instruction] });
-    queue.push(task.id);
+    queue.push({ taskId: task.id, priority: "normal" });
     options.onChanged?.();
     notifyTaskNow(task.id);
     pumpQueue();
@@ -868,14 +918,14 @@ export function createPersonalOrchestrator(options: {
       createdAt: now,
       updatedAt: now,
     });
-    queue.push(record.id);
+    queue.push({ taskId: record.id, priority: input.priority ?? "normal" });
     options.onChanged?.();
     pumpQueue();
     return options.store.getTask(record.id) ?? record;
   }
 
   async function cancelTask(task: PersonalTaskRecord): Promise<{ ok: boolean; status?: string }> {
-    const queuedIdx = queue.indexOf(task.id);
+    const queuedIdx = queue.findIndex(entry => entry.taskId === task.id);
     if (queuedIdx >= 0) queue.splice(queuedIdx, 1);
     queuedBatches.delete(task.id);
     const worker = active.get(task.id);
@@ -1195,8 +1245,8 @@ export function createPersonalOrchestrator(options: {
       if (closing) return closing;
       closed = true;
       clearInterval(watchdog);
-      for (const taskId of queue) {
-        options.store.updateTask(taskId, { status: "interrupted", pendingConfirm: null });
+      for (const entry of queue) {
+        options.store.updateTask(entry.taskId, { status: "interrupted", pendingConfirm: null });
       }
       queue.length = 0;
       queuedBatches.clear();

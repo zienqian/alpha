@@ -421,3 +421,97 @@ test("routing follow-ups into a queued task coalesces them into a single initial
     await f.close();
   }
 });
+
+test("reserved urgent slot prevents low-priority background patrols from starving interactive tasks", async () => {
+  const workers = [controlledRuntime(), controlledRuntime(), controlledRuntime(), controlledRuntime()];
+  const startedTitles: string[] = [];
+  let idx = 0;
+  const f = await fixture({
+    maxConcurrentWorkers: 3,
+    reservedUrgentSlots: 1,
+    createWorkerRuntime: async () => {
+      const handle = workers[idx++];
+      if (!handle) throw new Error("Unexpected extra worker");
+      return handle.runtime;
+    },
+  });
+  try {
+    // Dispatch 3 background tasks: only 2 may occupy the non-reserved slots; the 3rd stays queued.
+    const bg1 = await f.orchestrator.dispatchTask({ title: "bg-1", goal: "patrol 1", kind: "research", priority: "background" });
+    const bg2 = await f.orchestrator.dispatchTask({ title: "bg-2", goal: "patrol 2", kind: "research", priority: "background" });
+    const bg3 = await f.orchestrator.dispatchTask({ title: "bg-3", goal: "patrol 3", kind: "research", priority: "background" });
+
+    await workers[0]?.sent.promise;
+    await workers[1]?.sent.promise;
+    expect(f.store.getTask(bg1.id)?.status).toBe("running");
+    expect(f.store.getTask(bg2.id)?.status).toBe("running");
+    expect(f.store.getTask(bg3.id)?.status).toBe("queued");
+
+    // Interactive user task immediately claims the reserved 3rd slot without waiting for background tasks.
+    const interactive = await f.orchestrator.dispatchTask({ title: "user-urgent", goal: "fix bug now", kind: "research", priority: "urgent" });
+    await workers[2]?.sent.promise;
+    expect(f.store.getTask(interactive.id)?.status).toBe("running");
+    expect(f.store.getTask(bg3.id)?.status).toBe("queued");
+
+    // Releasing interactive frees the reserved slot — bg3 still waits until a non-reserved slot opens.
+    workers[2]?.release();
+    await waitFor(() => f.store.getTask(interactive.id)?.status === "completed");
+    expect(f.store.getTask(bg3.id)?.status).toBe("queued");
+
+    // Releasing bg1 opens a non-reserved slot, so bg3 starts now.
+    workers[0]?.release();
+    await workers[3]?.sent.promise;
+    expect(f.store.getTask(bg3.id)?.status).toBe("running");
+
+    workers[1]?.release();
+    workers[3]?.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    startedTitles.push(...f.events.map(e => e.task.title));
+    expect(startedTitles).toContain("user-urgent");
+    expect(startedTitles).toContain("bg-3");
+  } finally {
+    for (const w of workers) w.release();
+    await f.close();
+  }
+});
+
+test("priority queue dequeues urgent before normal before background", async () => {
+  const blocker = controlledRuntime();
+  const executionOrder: string[] = [];
+  let created = 0;
+  const f = await fixture({
+    maxConcurrentWorkers: 1,
+    createWorkerRuntime: async () => {
+      if (++created === 1) return blocker.runtime;
+      const w = controlledRuntime();
+      w.runtime.send = async input => {
+        executionOrder.push(input);
+        return { status: "completed" };
+      };
+      w.release();
+      return w.runtime;
+    },
+  });
+  try {
+    await f.dispatch();
+    await blocker.sent.promise;
+
+    await f.orchestrator.dispatchTask({ title: "bg", goal: "GOAL_BG", kind: "personal_doc", priority: "background" });
+    await f.orchestrator.dispatchTask({ title: "norm1", goal: "GOAL_NORMAL_1", kind: "personal_doc", priority: "normal" });
+    await f.orchestrator.dispatchTask({ title: "urg", goal: "GOAL_URGENT", kind: "personal_doc", priority: "urgent" });
+    await f.orchestrator.dispatchTask({ title: "norm2", goal: "GOAL_NORMAL_2", kind: "personal_doc", priority: "normal" });
+
+    blocker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+
+    expect(executionOrder.map(text => text.match(/GOAL_[A-Z0-9_]+/)?.[0])).toEqual([
+      "GOAL_URGENT",
+      "GOAL_NORMAL_1",
+      "GOAL_NORMAL_2",
+      "GOAL_BG",
+    ]);
+  } finally {
+    blocker.release();
+    await f.close();
+  }
+});

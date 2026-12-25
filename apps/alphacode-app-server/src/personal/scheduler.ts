@@ -266,6 +266,7 @@ export function createPersonalScheduler(options: {
         title: record.name,
         goal: buildScheduledTaskGoal(record),
         kind: "research",
+        priority: manual ? "normal" : "background",
         projectId: record.projectId,
       });
 

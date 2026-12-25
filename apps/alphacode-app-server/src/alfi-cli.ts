@@ -1,4 +1,4 @@
-import type { PersonalPendingConfirm, PersonalTaskKind, PersonalTaskRecord } from "./personal/contracts";
+import type { PersonalPendingConfirm, PersonalTaskKind, PersonalTaskPriority, PersonalTaskRecord } from "./personal/contracts";
 import type { TeamAutonomyConfig, TeamChannelMode } from "./teams/contracts";
 import type { VirtualCliResult } from "./virtual-cli-agent";
 
@@ -20,7 +20,7 @@ function parseBoolFlag(raw: string): boolean | undefined {
 export interface AlfiTaskCliContext {
   readonly listProjects: () => { projects: Array<{ projectId: string; name: string; workspaceRoot: string }>; personalWorkspace?: string };
   readonly hasRegisteredProject: (query: string) => boolean;
-  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; projectId?: string; routeToTaskId?: string }) => Promise<PersonalTaskRecord>;
+  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; priority?: PersonalTaskPriority; projectId?: string; routeToTaskId?: string }) => Promise<PersonalTaskRecord>;
   readonly routeToTask?: (taskId: string, instruction: string) => Promise<{
     ok: boolean;
     mode: "batched_queued" | "batched_running" | "resumed" | "rejected";
@@ -68,6 +68,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
     let title: string | undefined;
     let goal: string | undefined;
     let kind: PersonalTaskKind = "coding";
+    let priority: PersonalTaskPriority | undefined;
     let projectId: string | undefined;
     let routeToTaskId: string | undefined;
     for (let i = 0; i < rest.length; i++) {
@@ -91,6 +92,13 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       if (arg === "--project" || arg.startsWith("--project=")) {
         const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
         projectId = res.value; i = res.nextIndex; continue;
+      }
+      if (arg === "--priority" || arg.startsWith("--priority=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        if (res.value !== "urgent" && res.value !== "normal" && res.value !== "background") {
+          return { exitCode: 1, stdout: "", stderr: `Invalid --priority "${res.value}". Use urgent, normal, or background.\n` };
+        }
+        priority = res.value; i = res.nextIndex; continue;
       }
       if (arg === "--task" || arg.startsWith("--task=")) {
         const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
@@ -143,6 +151,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       title: title.trim().slice(0, 120),
       goal: goal.trim().slice(0, 8000),
       kind,
+      ...(priority ? { priority } : {}),
       ...(requestedProject ? { projectId: requestedProject } : {}),
       ...(routeToTaskId?.trim() ? { routeToTaskId: routeToTaskId.trim().slice(0, 100) } : {}),
     });
