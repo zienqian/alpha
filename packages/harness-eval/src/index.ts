@@ -3,7 +3,7 @@ export { createTaskSandbox, sha256, type SandboxHandle } from './sandbox';
 export { BudgetTracker, computeCacheKey, createDiskCache, type EvalCache } from './budget';
 export { verifyTaskResult } from './graders/verify';
 export { analyzeFriction } from './graders/friction';
-export { createAlphaSdkAdapter, extractAlphaToolEvents, type AlphaSdkAdapterOptions, type AlphaProviderAdapterKind } from './adapters/alpha-sdk';
+export { createAlphaSdkAdapter, extractAlphaToolEvents, type AlphaSdkAdapterOptions, type AlphaProviderAdapterKind, type AlphaToolsPreset } from './adapters/alpha-sdk';
 export { createAlphaCliAdapter, parseAlphaCliJsonl, type AlphaCliAdapterOptions } from './adapters/alpha-cli';
 export { createCodexCliAdapter, parseCodexJsonl, type CodexCliAdapterOptions } from './adapters/codex-cli';
 export { createClaudeCliAdapter, parseClaudeStreamJson, type ClaudeCliAdapterOptions } from './adapters/claude-cli';

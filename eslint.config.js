@@ -22,11 +22,11 @@ export default [
           { sourceTag: 'layer:artifact', onlyDependOnLibsWithTags: ['layer:artifact'] },
           { sourceTag: 'layer:context', onlyDependOnLibsWithTags: ['layer:context', 'layer:adk', 'layer:artifact'] },
           { sourceTag: 'layer:memory', onlyDependOnLibsWithTags: ['layer:memory', 'layer:adk'] },
-          { sourceTag: 'layer:coding', onlyDependOnLibsWithTags: ['layer:coding', 'layer:adk', 'layer:provider', 'layer:session', 'layer:artifact'] },
+          { sourceTag: 'layer:coding', onlyDependOnLibsWithTags: ['layer:coding', 'layer:adk', 'layer:provider', 'layer:session', 'layer:artifact', 'layer:plugin-sdk'] },
           { sourceTag: 'layer:app', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace'] },
           { sourceTag: 'layer:alphacode-cli', onlyDependOnLibsWithTags: ['layer:app-server', 'layer:provider', 'layer:session', 'layer:plugin-sdk', 'layer:plugin-host'] },
           { sourceTag: 'layer:app-server', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact', 'layer:memory', 'layer:plugin-sdk', 'layer:plugin-host'] },
-          { sourceTag: 'layer:eval', onlyDependOnLibsWithTags: ['layer:eval', 'layer:adk', 'layer:provider', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact'] },
+          { sourceTag: 'layer:eval', onlyDependOnLibsWithTags: ['layer:eval', 'layer:adk', 'layer:provider', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact', 'layer:plugin-sdk', 'layer:plugin-host'] },
           { sourceTag: 'layer:web', onlyDependOnLibsWithTags: ['layer:trace'] }
         ]
       }]

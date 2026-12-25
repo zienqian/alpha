@@ -2,7 +2,11 @@ import { realpath } from "node:fs/promises";
 import type { Message, ModelContextProvider, Plugin } from "@alpha/adk/core";
 import type { ArtifactStore, ContextReader } from "@alpha/artifact";
 import { createSqliteArtifactStore } from "@alpha/artifact/sqlite";
-import type { CodingContext } from "@alpha/coding-agent";
+import {
+  CODING_TOOL_PLUGIN_MANIFESTS,
+  createCodingToolPluginEntries,
+  type CodingContext,
+} from "@alpha/coding-agent";
 import { createContextManager, createContextReader, type ContextBeforeCompactEvent, type ContextEvent } from "@alpha/context";
 import { createSqliteContextStore } from "@alpha/context/sqlite";
 import { createMemoryPlugin, type MemoryPluginHandle, type MemoryScope, type MemoryWriteMode } from "@alpha/memory";
@@ -56,6 +60,7 @@ export interface MemoryRuntimeOutput {
 }
 
 export const OFFICIAL_BUILTIN_MANIFESTS: readonly PluginManifest[] = Object.freeze([
+  ...CODING_TOOL_PLUGIN_MANIFESTS,
   Object.freeze<PluginManifest>({
     id: "@alpha/artifact",
     version: "0.1.0",
@@ -146,6 +151,7 @@ export interface BuiltinPluginsBuildOptions {
   };
   readonly onMemoryReady?: (output: MemoryRuntimeOutput) => void;
   readonly includeHtmlPreviewInstructions?: boolean;
+  readonly includeBackgroundTasks?: boolean;
 }
 
 export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions): readonly RuntimePluginEntry[] {
@@ -378,7 +384,14 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
     }),
   };
 
+  const codingToolEntries = createCodingToolPluginEntries({
+    includeBackgroundTasks: options.includeBackgroundTasks,
+    includeSubagents: true,
+    includeSkills: true,
+  });
+
   return Object.freeze([
+    ...codingToolEntries,
     artifactEntry,
     contextEntry,
     memoryEntry,

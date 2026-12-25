@@ -245,23 +245,28 @@ export async function runPluginCli(
     }
 
     if (sub === "enable" || sub === "disable") {
-      const query = positional[1];
-      if (!query) {
-        return { exitCode: 1, stdout: "", stderr: `Usage: alphacode plugin ${sub} <id>\n` };
+      const queries = positional.slice(1);
+      if (queries.length === 0) {
+        return { exitCode: 1, stdout: "", stderr: `Usage: alphacode plugin ${sub} <id> [id2 ...]\n` };
       }
       const { settings, plan } = await loadCatalog(cwd);
-      const resolved = resolvePluginAlias(query, plan.records.map(r => r.candidate.manifest.id));
-      if (resolved.ambiguous) {
-        return { exitCode: 1, stdout: "", stderr: `Ambiguous plugin name "${query}": ${resolved.ambiguous.join(", ")}\n` };
+      const allIds = plan.records.map(r => r.candidate.manifest.id);
+      const targetIds: string[] = [];
+      for (const query of queries) {
+        const resolved = resolvePluginAlias(query, allIds);
+        if (resolved.ambiguous) {
+          return { exitCode: 1, stdout: "", stderr: `Ambiguous plugin name "${query}": ${resolved.ambiguous.join(", ")}\n` };
+        }
+        targetIds.push(resolved.id ?? query);
       }
-      const targetId = resolved.id ?? query;
+      const targetSet = new Set(targetIds);
       const nextDisabled = sub === "enable"
-        ? settings.disabled.filter(id => id !== targetId)
-        : [...new Set([...settings.disabled, targetId])];
+        ? settings.disabled.filter(id => !targetSet.has(id))
+        : [...new Set([...settings.disabled, ...targetIds])];
       await updatePluginsSettings(homeDir, { disabled: nextDisabled });
       return {
         exitCode: 0,
-        stdout: `${sub === "enable" ? "Enabled" : "Disabled"} ${targetId} (takes effect in new sessions)\n`,
+        stdout: `${sub === "enable" ? "Enabled" : "Disabled"} ${targetIds.join(", ")} (takes effect in new sessions)\n`,
         stderr: "",
       };
     }

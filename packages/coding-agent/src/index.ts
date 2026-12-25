@@ -1,5 +1,17 @@
 export { createCodingAgent } from './create-coding-agent';
 export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool } from './tools/index';
+export {
+  CODING_TOOL_PLUGIN_IDS,
+  CODING_TOOL_PLUGIN_MANIFESTS,
+  createCodingToolPluginEntries,
+  disabledCodingToolPluginsForPreset,
+  disabledCodingToolPluginsForSelection,
+  parseCodingToolSelectionSpec,
+  type CodingToolPluginEntry,
+  type CodingToolPluginShortName,
+  type CodingToolsetPreset,
+  type CreateCodingToolPluginsOptions,
+} from './tool-plugins';
 export { applyEditOperations, findNearestEditMatches, formatUnifiedDiff } from './tools/edit-matcher';
 export { loadSkills } from './skills/load';
 export { formatSkillsForPrompt } from './skills/format';

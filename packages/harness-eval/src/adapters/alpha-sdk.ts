@@ -1,19 +1,29 @@
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Message } from '@alpha/adk/core';
 import { createMemoryArtifactStore } from '@alpha/artifact';
 import { createContextManager, createContextReader, type ContextEvent, type MicroPruneOptions } from '@alpha/context';
 import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/trace';
 import {
+  CODING_TOOL_PLUGIN_IDS,
   createCodingAgent,
-  createFileTool,
-  editFileTool,
+  createCodingToolPluginEntries,
+  disabledCodingToolPluginsForPreset,
+  disabledCodingToolPluginsForSelection,
   readContextTool,
-  readFileTool,
-  runCommandTool,
   type CodingContext,
+  type CodingToolPluginShortName,
+  type CodingToolsetPreset,
   type LoopGuardIntervention,
   type LoopGuardOptions,
 } from '@alpha/coding-agent';
+import type { KernelSingletonSlot } from '@alpha/plugin-sdk';
+import {
+  createRuntimePluginHost,
+  discoverInstalledPlugins,
+  type RuntimePluginEntry,
+} from '@alpha/plugin-host';
 import { createProvider, estimateUsageCost, type Credential, type LanguageModel, type ThinkingLevel } from '@alpha/provider';
 import type {
   ContextManagementTelemetry,
@@ -27,12 +37,24 @@ import type {
 
 export type AlphaProviderAdapterKind = 'openai-responses' | 'openai-completions' | 'anthropic-messages';
 
-export type AlphaToolsPreset = 'default' | 'bash-only' | 'bash-edit';
+export type AlphaToolsPreset = CodingToolsetPreset;
 
 export interface AlphaSdkAdapterOptions {
   readonly label?: string;
   readonly variant?: string;
   readonly toolsPreset?: AlphaToolsPreset;
+  /** Optional explicit atomic coding-tool allowlist (e.g. ['bash', 'edit'] or ['bash', 'read', 'search']). Overrides toolsPreset. */
+  readonly toolPlugins?: readonly CodingToolPluginShortName[];
+  /** Explicit plugin IDs to disable when assembling via @alpha/plugin-host. */
+  readonly disabledPlugins?: readonly string[];
+  /** Additional in-memory plugin entries to mount during evaluation (e.g. custom tools / context plugins). */
+  readonly extraPlugins?: readonly RuntimePluginEntry[];
+  /** Ephemeral local plugin file/package paths to load via @alpha/plugin-host. */
+  readonly ephemeralPluginPaths?: readonly string[];
+  /** Optional singleton slot overrides (e.g. replacing kernel.modelContext). */
+  readonly slots?: Readonly<Partial<Record<KernelSingletonSlot, string>>>;
+  /** Include read_context tool for artifact/compaction paging (defaults to true when toolset is customized). */
+  readonly includeReadContext?: boolean;
   readonly modelId: string;
   /** Either supply a pre-built LanguageModel (useful for mock/testing) or provider connection options. */
   readonly model?: LanguageModel;
@@ -193,13 +215,20 @@ function buildLanguageModel(options: AlphaSdkAdapterOptions): LanguageModel {
 
 export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessAdapter {
   const preset = options.toolsPreset ?? 'default';
-  const variant = options.variant ?? (preset !== 'default' ? preset : undefined);
+  const explicitSelection = options.toolPlugins && options.toolPlugins.length > 0
+    ? [...options.toolPlugins]
+    : undefined;
+  const derivedVariant = explicitSelection
+    ? `tools=${explicitSelection.join('+')}`
+    : (preset !== 'default' ? preset : undefined);
+  const variant = options.variant ?? derivedVariant;
   const label = options.label ?? (variant ? `alpha-sdk:${variant}` : 'alpha-sdk');
-  const selectedTools = preset === 'bash-only'
-    ? [runCommandTool, readContextTool]
-    : preset === 'bash-edit'
-      ? [runCommandTool, readFileTool, editFileTool, createFileTool, readContextTool]
-      : undefined;
+  const toolDisabledIds = explicitSelection
+    ? disabledCodingToolPluginsForSelection(explicitSelection)
+    : disabledCodingToolPluginsForPreset(preset);
+  const disabledIds = Array.from(new Set([...toolDisabledIds, ...(options.disabledPlugins ?? [])]));
+  const disabledSet = new Set(disabledIds);
+
   return {
     kind: 'alpha-sdk',
     label,
@@ -213,8 +242,8 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
           return { ok: false, reason: `Missing API key environment variable: ${envName}` };
         }
       }
-      if (!Bun.which('rg')) {
-        return { ok: false, reason: 'ripgrep (rg) is required by @alpha/coding-agent search/list_files tools' };
+      if (!disabledSet.has(CODING_TOOL_PLUGIN_IDS.search) && !Bun.which('rg')) {
+        return { ok: false, reason: 'ripgrep (rg) is required by @alpha/tool-search plugin (disable @alpha/tool-search or use bash-only)' };
       }
       return { ok: true, version: 'workspace-sdk' };
     },
@@ -226,6 +255,41 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
       const artifacts = createMemoryArtifactStore();
       const traceStore = createMemoryTraceStore();
       const traceService = createTraceService({ store: traceStore, flushIntervalMs: 50 });
+
+      const ephemeralDiscovered = options.ephemeralPluginPaths && options.ephemeralPluginPaths.length > 0
+        ? await discoverInstalledPlugins({
+          homeDir: join(tmpdir(), `alpha-eval-empty-home-${sessionId}`),
+          ephemeralPaths: options.ephemeralPluginPaths,
+          cwd: ctx.cwd,
+        })
+        : undefined;
+
+      const builtinToolEntries = createCodingToolPluginEntries({
+        includeCreateFile: preset === 'bash-edit',
+        includeSubagents: explicitSelection ? explicitSelection.includes('subagent') : false,
+        includeSkills: explicitSelection ? explicitSelection.includes('skills') : preset === 'default',
+      });
+
+      const pluginHost = await createRuntimePluginHost({
+        sessionId,
+        namespace,
+        workspaceRoot: ctx.cwd,
+        dataDirectory: join(tmpdir(), 'alpha-eval-plugin-data', sessionId),
+        disabledIds,
+        slots: options.slots,
+        entries: [
+          ...builtinToolEntries,
+          ...(options.extraPlugins ?? []),
+          ...(ephemeralDiscovered?.entries ?? []),
+        ],
+      });
+
+      const selectedTools = [
+        ...pluginHost.tools,
+        ...(options.includeReadContext === true && !pluginHost.tools.includes(readContextTool)
+          ? [readContextTool]
+          : []),
+      ];
 
       const agentHolder: { current?: { state: { messages: readonly Message[] } } } = {};
       const readContext = createContextReader({
@@ -288,10 +352,16 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
       const userLoopGuard = options.loopGuard;
 
       const model = buildLanguageModel(options);
+      const pluginInstructions = pluginHost.instructions.length > 0
+        ? pluginHost.instructions.join('\n\n')
+        : undefined;
       const agent = await createCodingAgent({
         model,
         cwd: ctx.cwd,
-        ...(selectedTools ? { tools: selectedTools } : {}),
+        tools: selectedTools,
+        ...(pluginInstructions ? { instructions: pluginInstructions } : {}),
+        ...(pluginHost.modelContext ? { modelContext: pluginHost.modelContext } : {}),
+        ...(pluginHost.runBoundary ? { runBoundary: pluginHost.runBoundary } : {}),
         fileAccess: 'workspace',
         commandTimeoutMs: 30_000,
         projectInstructions: false,
@@ -319,6 +389,7 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
         plugins: [
           contextManager.plugin<CodingContext<undefined>>(),
           createTracePlugin<CodingContext<undefined>>({ service: traceService, scope }),
+          ...pluginHost.adkPlugins,
         ],
       });
       agentHolder.current = agent;
@@ -426,6 +497,13 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
 
       const toolEvents = extractAlphaToolEvents(agent.state.messages, durationByCallId);
       const rawLog = JSON.stringify({
+        activeTools: selectedTools.map(t => t.info.name),
+        activePlugins: pluginHost.plugins
+          .filter(p => p.status === 'active')
+          .map(p => ({ id: p.id, source: p.source, tools: p.tools })),
+        ...(ephemeralDiscovered?.diagnostics.length || pluginHost.diagnostics.length
+          ? { pluginDiagnostics: [...(ephemeralDiscovered?.diagnostics ?? []), ...pluginHost.diagnostics] }
+          : {}),
         messages: agent.state.messages,
         traces: traceSnapshots.map(s => s.summary),
         ...(loopGuardInterventions.length > 0 ? { loopGuardInterventions } : {}),
@@ -433,6 +511,7 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
       }, null, 2);
 
       await agent.close();
+      await pluginHost.dispose().catch(() => undefined);
       await traceService.close();
 
       const usageSummary = hasUsage

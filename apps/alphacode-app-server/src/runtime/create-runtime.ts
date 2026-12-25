@@ -435,6 +435,9 @@ export async function createRuntime(config: AppConfig, options: {
     if (effectiveMaxOutputTokens !== undefined && contextUsage.maxOutputTokens === undefined) {
       contextUsage = { ...contextUsage, maxOutputTokens: effectiveMaxOutputTokens };
     }
+    const backgroundCommandsEnabled = config.backgroundCommands !== undefined
+      ? config.backgroundCommands
+      : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]);
     const builtinPlugins = createBuiltinRuntimePlugins({
       cwd,
       namespace,
@@ -444,6 +447,7 @@ export async function createRuntime(config: AppConfig, options: {
       maxOutputTokens: effectiveMaxOutputTokens,
       autoCompact: config.autoCompact,
       savedSession: Boolean(saved),
+      includeBackgroundTasks: backgroundCommandsEnabled,
       getMessages: () => agent?.state.messages ?? [],
       onContextEvent(event) {
         if (event.type === 'usage') {
@@ -668,8 +672,8 @@ export async function createRuntime(config: AppConfig, options: {
         }
         : undefined;
       const loopTools = loopBridge ? createLoopTools(loopBridge) : [];
+      const pluginTools = [...(pluginHost?.tools ?? [])];
       const mergedExtraTools = [
-        ...(pluginHost?.tools ?? []),
         ...loopTools,
         ...(mcpSession ? mcpSession.tools : []),
         ...(options.team?.extraTools ?? []),
@@ -682,6 +686,7 @@ export async function createRuntime(config: AppConfig, options: {
           scopeId: uploadScope,
           onStreamStart: () => startTitle(model),
         }), cwd,
+        tools: pluginTools,
         skills: loadedSkills.skills,
         ...(mergedExtraTools.length > 0 ? { extraTools: mergedExtraTools } : {}),
         ...(commandInterceptor ? { commandInterceptor } : {}),
@@ -708,9 +713,7 @@ export async function createRuntime(config: AppConfig, options: {
         commandMaxTimeoutMs: config.commandMaxTimeoutMs !== undefined
           ? config.commandMaxTimeoutMs
           : (parsePositiveEnvInt(["ALPHACODE_BASH_MAX_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"]) ?? 600_000),
-        backgroundCommands: (config.backgroundCommands !== undefined
-          ? config.backgroundCommands
-          : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"])) ? { onReady: mgr => { backgroundManager = mgr; } } : false,
+        backgroundCommands: backgroundCommandsEnabled ? { onReady: mgr => { backgroundManager = mgr; } } : false,
         onEvent: event => {
           if (event.type === "background.changed") {
             backgroundTasks = event.tasks.map(toBackgroundTaskView);

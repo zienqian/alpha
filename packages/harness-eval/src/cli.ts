@@ -1,8 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { parseCodingToolSelectionSpec, type CodingToolPluginShortName } from '@alpha/coding-agent';
 import type { BudgetLimits, HarnessAdapter, TaskTier } from './contracts';
 import { createAlphaCliAdapter } from './adapters/alpha-cli';
-import { createAlphaSdkAdapter, type AlphaProviderAdapterKind } from './adapters/alpha-sdk';
+import { createAlphaSdkAdapter, type AlphaProviderAdapterKind, type AlphaToolsPreset } from './adapters/alpha-sdk';
 import { createClaudeCliAdapter } from './adapters/claude-cli';
 import { createCodexCliAdapter } from './adapters/codex-cli';
 import { createAlphaMockAdapter } from './adapters/mock';
@@ -33,6 +34,8 @@ interface ParsedOptions {
   alphaMicroPruneTrigger?: number;
   alphaMicroPruneTarget?: number;
   alphaKeepRecent?: number;
+  alphaReadContext: boolean;
+  plugins: string[];
   codexKeepConfig: boolean;
   codexCleanMcp: boolean;
   concurrency: number;
@@ -70,6 +73,8 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
     model: 'gpt-5.3-codex',
     alphaAdapter: 'openai-responses',
     alphaNoAuth: false,
+    alphaReadContext: false,
+    plugins: [],
     codexKeepConfig: false,
     codexCleanMcp: false,
     concurrency: 1,
@@ -128,6 +133,11 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
       const v = Number(next());
       if (Number.isInteger(v) && v >= 0) opts.alphaKeepRecent = v;
     }
+    else if (arg === '--alpha-read-context') opts.alphaReadContext = true;
+    else if (arg === '--plugin') {
+      const p = next().trim();
+      if (p) opts.plugins.push(resolve(process.cwd(), p));
+    }
     else if (arg === '--codex-keep-config') opts.codexKeepConfig = true;
     else if (arg === '--codex-clean-mcp') opts.codexCleanMcp = true;
     else if (arg === '--concurrency') opts.concurrency = Math.max(1, Number(next()) || 1);
@@ -159,6 +169,41 @@ function parseArgs(argv: readonly string[]): ParsedOptions {
   return opts;
 }
 
+const ALPHA_PRESET_BY_HARNESS: Readonly<Record<string, AlphaToolsPreset>> = Object.freeze({
+  'alpha-bash': 'bash-only',
+  'alpha-sdk:bash-only': 'bash-only',
+  'alpha-bash-edit': 'bash-edit',
+  'alpha-sdk:bash-edit': 'bash-edit',
+  'alpha-sdk:bash-read': 'bash-read',
+  'alpha-sdk:bash-search': 'bash-search',
+  'alpha-sdk:bash-read-search': 'bash-read-search',
+  'alpha-sdk:core-4': 'core-4',
+});
+
+function parseAlphaHarnessSpec(name: string): {
+  readonly toolsPreset: AlphaToolsPreset;
+  readonly toolPlugins?: readonly CodingToolPluginShortName[];
+  readonly microPruneOverride?: false;
+  readonly variant?: string;
+} | undefined {
+  if (name === 'alpha-sdk') return { toolsPreset: 'default' };
+  if (name === 'alpha-sdk:micro-prune') return { toolsPreset: 'default', variant: 'micro-prune' };
+  if (name === 'alpha-sdk:no-prune') return { toolsPreset: 'default', microPruneOverride: false, variant: 'no-prune' };
+  if (Object.hasOwn(ALPHA_PRESET_BY_HARNESS, name)) {
+    const preset = ALPHA_PRESET_BY_HARNESS[name]!;
+    return { toolsPreset: preset, variant: preset };
+  }
+  if (name.startsWith('alpha-sdk:tools=')) {
+    const raw = name.slice('alpha-sdk:tools='.length);
+    const parsed = parseCodingToolSelectionSpec(raw);
+    if (!parsed) {
+      throw new Error(`Invalid tool plugin specification "${name}". Allowed short names: bash, read, search, edit, subagent, skills (joined by "+").`);
+    }
+    return { toolsPreset: 'default', toolPlugins: parsed, variant: `tools=${parsed.join('+')}` };
+  }
+  return undefined;
+}
+
 function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
   const list: HarnessAdapter[] = [];
   const effort = opts.reasoningEffort as 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | undefined;
@@ -176,24 +221,8 @@ function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
     : true;
 
   for (const name of opts.harnesses) {
-    if (
-      name === 'alpha-sdk'
-      || name === 'alpha-sdk:micro-prune'
-      || name === 'alpha-sdk:no-prune'
-      || name === 'alpha-bash'
-      || name === 'alpha-bash-edit'
-    ) {
-      const toolsPreset = name === 'alpha-bash'
-        ? 'bash-only'
-        : name === 'alpha-bash-edit'
-          ? 'bash-edit'
-          : 'default';
-      const microPrune = name === 'alpha-sdk:no-prune' ? false : microPruneConfig;
-      const variant = name === 'alpha-sdk:micro-prune'
-        ? 'micro-prune'
-        : name === 'alpha-sdk:no-prune'
-          ? 'no-prune'
-          : undefined;
+    const alphaSpec = parseAlphaHarnessSpec(name);
+    if (alphaSpec) {
       list.push(createAlphaSdkAdapter({
         modelId: opts.alphaModel ?? opts.model,
         adapter: opts.alphaAdapter,
@@ -201,10 +230,13 @@ function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
         apiKeyEnv: opts.alphaApiKeyEnv,
         noAuth: opts.alphaNoAuth,
         contextWindow: opts.alphaContextWindow,
-        microPrune,
-        variant,
+        microPrune: alphaSpec.microPruneOverride ?? microPruneConfig,
+        variant: alphaSpec.variant,
         thinkingLevel: effort,
-        toolsPreset,
+        toolsPreset: alphaSpec.toolsPreset,
+        toolPlugins: alphaSpec.toolPlugins,
+        includeReadContext: opts.alphaReadContext,
+        ...(opts.plugins.length > 0 ? { ephemeralPluginPaths: opts.plugins } : {}),
       }));
     } else if (name === 'alpha-cli') {
       list.push(createAlphaCliAdapter({
@@ -223,7 +255,9 @@ function buildAdapters(opts: ParsedOptions): HarnessAdapter[] {
         modelId: opts.model,
       }));
     } else {
-      throw new Error(`Unknown harness: ${name}. Expected alpha-sdk, alpha-sdk:micro-prune, alpha-sdk:no-prune, alpha-cli, codex, or claude-code.`);
+      throw new Error(
+        `Unknown harness: ${name}. Expected alpha-sdk, alpha-sdk:bash-only, alpha-sdk:bash-read, alpha-sdk:bash-edit, alpha-sdk:bash-search, alpha-sdk:bash-read-search, alpha-sdk:core-4, alpha-sdk:tools=<a+b>, alpha-sdk:micro-prune, alpha-sdk:no-prune, alpha-cli, codex, or claude-code.`,
+      );
     }
   }
   return list;
@@ -251,7 +285,11 @@ function printHelp(): void {
     '  --category <c1,c2>              Filter SWE-bench pool: python-web,python-core,javascript,typescript',
     '  --ids <id1,id2>                 Run exact SWE-bench instance_ids',
     '  --dataset-file <path.jsonl>     Optional local SWE-bench JSONL file',
-    '  --harnesses <a,b>               Harnesses: alpha-sdk,alpha-cli,codex,claude-code (default: alpha-sdk,codex)',
+    '  --harnesses <a,b>               Harnesses: alpha-sdk,alpha-sdk:bash-only,alpha-sdk:bash-read,alpha-sdk:bash-edit,',
+    '                                  alpha-sdk:bash-search,alpha-sdk:bash-read-search,alpha-sdk:core-4,alpha-sdk:tools=bash+edit,',
+    '                                  alpha-cli,codex,claude-code (default: alpha-sdk,codex)',
+    '  --plugin <path>                 Mount an ephemeral local plugin file/package into alpha-sdk (repeatable)',
+    '  --alpha-read-context            Include read_context tool for artifact paging in custom toolsets',
     '  --model <modelId>               Shared model ID for fair comparison',
     '  --alpha-model <modelId>         Optional separate model alias for alpha-sdk (e.g. codex/gpt-6-astra)',
     '  --alpha-adapter <kind>          openai-responses | openai-completions | anthropic-messages',

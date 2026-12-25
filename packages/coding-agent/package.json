@@ -35,6 +35,7 @@
   "dependencies": {
     "@alpha/artifact": "workspace:*",
     "@alpha/adk": "workspace:*",
+    "@alpha/plugin-sdk": "workspace:*",
     "@alpha/provider": "workspace:*",
     "zod": "4.6.7",
     "yaml": "2.9.0",

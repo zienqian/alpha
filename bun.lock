@@ -202,6 +202,7 @@
       "dependencies": {
         "@alpha/adk": "workspace:*",
         "@alpha/artifact": "workspace:*",
+        "@alpha/plugin-sdk": "workspace:*",
         "@alpha/provider": "workspace:*",
         "cross-spawn": "7.0.6",
         "minimatch": "10.2.6",
@@ -229,6 +230,8 @@
         "@alpha/artifact": "workspace:*",
         "@alpha/coding-agent": "workspace:*",
         "@alpha/context": "workspace:*",
+        "@alpha/plugin-host": "workspace:*",
+        "@alpha/plugin-sdk": "workspace:*",
         "@alpha/provider": "workspace:*",
         "@alpha/trace": "workspace:*",
       },

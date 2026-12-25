@@ -429,4 +429,94 @@ export default { id: "local/evil", apiVersion: 1, capabilities: [], setup() {} }
       await server.close();
     }
   });
+
+  test("composes bash-only, bash+edit, and bash+custom-plugin toolsets via official atomic tool plugins", async () => {
+    const f = await makePluginFixture(() => textResponse("Done."));
+    const env = { ALPHACODE_HOME: f.config.configDirectory };
+
+    // Disable all official tool plugins except @alpha/tool-bash
+    const disableRes = await runPluginCli([
+      "disable",
+      "tool-read",
+      "tool-search",
+      "tool-edit",
+      "tool-subagent",
+      "tool-skills",
+      "html-preview",
+      "intelligent-ui",
+    ], { env, cwd: f.config.workspaceRoot });
+    expect(disableRes.exitCode).toBe(0);
+
+    const extractRequestToolNames = (req: unknown): string[] => {
+      const tools = (req as { tools?: Array<{ name?: string; function?: { name?: string } }> }).tools ?? [];
+      return tools.map(t => t.function?.name ?? t.name ?? "");
+    };
+
+    // 1. Pure bash-only runtime: strictly run_command
+    const bashOnlyRuntime = await createRuntime(
+      { ...f.config, backgroundCommands: false },
+      { provider: { fetch: f.fetch } },
+    );
+    try {
+      const turn = await bashOnlyRuntime.send("List files using bash only");
+      expect(turn.status).toBe("completed");
+      expect(extractRequestToolNames(f.requests[0])).toEqual(["run_command"]);
+    } finally {
+      await bashOnlyRuntime.close();
+    }
+
+    // 2. Bash-only + ephemeral external plugin: run_command + plugin__...
+    const customDir = await makeTemp("alpha-bash-plus-custom-");
+    const customPath = join(customDir, "probe.ts");
+    await writeFile(customPath, `
+export default {
+  id: "local/probe",
+  apiVersion: 1,
+  capabilities: ["agent.tools"],
+  setup(ctx) {
+    ctx.addTool({
+      info: {
+        name: "probe",
+        description: "Probe workspace",
+        effect: "read",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      },
+      prepare(raw) {
+        return {
+          arguments: raw,
+          execute() { return "ok"; },
+        };
+      },
+    });
+  },
+};
+`);
+    const bashPlusCustomRuntime = await createRuntime(
+      { ...f.config, backgroundCommands: false, ephemeralPlugins: [customPath] },
+      { provider: { fetch: f.fetch } },
+    );
+    try {
+      const turn = await bashPlusCustomRuntime.send("Use bash or probe");
+      expect(turn.status).toBe("completed");
+      expect(extractRequestToolNames(f.requests[1])).toEqual(["run_command", "plugin__local_probe__probe"]);
+    } finally {
+      await bashPlusCustomRuntime.close();
+    }
+
+    // 3. Re-enable tool-edit: edit_file + run_command
+    const enableRes = await runPluginCli(["enable", "tool-edit"], { env, cwd: f.config.workspaceRoot });
+    expect(enableRes.exitCode).toBe(0);
+
+    const bashEditRuntime = await createRuntime(
+      { ...f.config, backgroundCommands: false },
+      { provider: { fetch: f.fetch } },
+    );
+    try {
+      const turn = await bashEditRuntime.send("Edit file with bash+edit");
+      expect(turn.status).toBe("completed");
+      expect(extractRequestToolNames(f.requests[2])).toEqual(["edit_file", "run_command"]);
+    } finally {
+      await bashEditRuntime.close();
+    }
+  });
 });

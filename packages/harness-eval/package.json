@@ -35,6 +35,8 @@
     "@alpha/context": "workspace:*",
     "@alpha/trace": "workspace:*",
     "@alpha/coding-agent": "workspace:*",
+    "@alpha/plugin-host": "workspace:*",
+    "@alpha/plugin-sdk": "workspace:*",
     "@alpha/provider": "workspace:*"
   },
   "engines": {
