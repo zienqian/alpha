@@ -1,13 +1,14 @@
 import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
+import { isReadOnlyBgCommand, parseBgCliCommand } from "../bg-cli";
+import { isReadOnlyLoopCommand, parseLoopCliCommand } from "../loop-cli";
 import { isReadOnlyMemoryCommand, parseMemoryCliCommand } from "../memory-cli";
 import { parsePlanCliCommand } from "../plan-cli";
 import { isReadOnlyScheduleCommand, parseScheduleCliCommand } from "../schedule-cli";
 import { parseChannelCliCommands } from "../channels/ch-cli";
 import { parseTeamCliCommand } from "../team-cli";
-import { HTML_PREVIEW_TOOL_NAMES } from "./html-preview-tools";
-import { INTELLIGENT_UI_TOOL_NAMES } from "./intelligent-ui-tools";
 import { LOOP_READ_ONLY_TOOL_NAMES, LOOP_TOOL_NAMES } from "./loop-tools";
+import { UI_TOOL_NAMES } from "./ui-tool";
 import {
   matchesPermissionRule,
   parsePermissionRule,
@@ -86,7 +87,7 @@ export function evaluatePermissionPolicy(
 
   if (interactionMode === "plan") {
     if (action.kind === "read") return { decision: "allow", source: "plan" };
-    if (action.kind === "custom" && (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
+    if (action.kind === "custom" && (UI_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
       return { decision: "allow", source: "plan" };
     }
     if (action.kind === "custom" && (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__")) && action.call.effect === "read") {
@@ -96,6 +97,8 @@ export function evaluatePermissionPolicy(
       && (isSafeRoutineCommand(action.preview.command)
         || isReadOnlyScheduleCommand(action.preview.command)
         || isReadOnlyMemoryCommand(action.preview.command)
+        || isReadOnlyBgCommand(action.preview.command)
+        || isReadOnlyLoopCommand(action.preview.command)
         || Boolean(parsePlanCliCommand(action.preview.command)))) {
       return { decision: "allow", source: "plan" };
     }
@@ -125,7 +128,7 @@ export function evaluatePermissionPolicy(
 
   if (mode === "full") return { decision: "allow", source: "mode" };
   if (action.kind === "custom") {
-    if (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
+    if (UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
       return { decision: "allow", source: "mode" };
     }
     if (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__")) {
@@ -141,6 +144,8 @@ export function evaluatePermissionPolicy(
     && (parseScheduleCliCommand(action.preview.command)
       || parseMemoryCliCommand(action.preview.command)
       || parsePlanCliCommand(action.preview.command)
+      || parseBgCliCommand(action.preview.command)
+      || parseLoopCliCommand(action.preview.command)
       || parseTeamCliCommand(action.preview.command)
       || Boolean(parseChannelCliCommands(action.preview.command)))) {
     return { decision: "allow", source: "mode" };

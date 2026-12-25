@@ -291,6 +291,7 @@ const descriptions = {
   create_file: "tools:description.create", search: "tools:description.search", list_files: "tools:description.list",
   readSkill: "tools:description.skill", update_plan: "tools:description.plan", delegate_task: "tools:description.subagent",
   task_output: "tools:description.taskOutput", task_stop: "tools:description.taskStop",
+  ui: "tools:description.renderHtml",
   html_render: "tools:description.renderHtml", html_preview: "tools:description.previewHtml",
   render_html: "tools:description.renderHtml", preview_html: "tools:description.previewHtml",
   ui_check: "tools:description.checkUi", ui_component_docs: "tools:description.uiDocs",

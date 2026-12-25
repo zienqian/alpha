@@ -12,7 +12,7 @@ import { answer, call, request, fakeModel, results, fixture } from './helpers';
 const document = (name, body = 'Full instructions\n', fields = '') => `---\nname: ${name}\ndescription: Review code carefully\n${fields}---\n${body}`;
 const root = path => ({ path, source: 'project', trusted: true });
 
-test('loads immutable metadata, keeps full bodies lazy and formats names without paths', async () => {
+test('loads immutable metadata, keeps full bodies lazy and formats paths for direct file reading', async () => {
   await using workspace = await fixture({ 'review/SKILL.md': document('review', 'secret full body\n', 'argument-hint: <path>\n') });
   const loaded = await loadSkills({ roots: [root(workspace.cwd)] });
   assert.equal(loaded.diagnostics.length, 0);
@@ -22,9 +22,14 @@ test('loads immutable metadata, keeps full bodies lazy and formats names without
   assert.equal(skill.argumentHint, '<path>');
   assert.equal(skill.content, undefined);
   assert.ok(Object.isFrozen(skill) && Object.isFrozen(loaded.skills));
-  const summary = formatSkillsForPrompt(loaded.skills);
-  assert.match(summary, /readSkill/);
-  assert.ok(!summary.includes(workspace.cwd) && !summary.includes('secret full body'));
+  const fileSummary = formatSkillsForPrompt(loaded.skills);
+  assert.match(fileSummary, /read_file/);
+  const parsedSummary = JSON.parse(fileSummary.slice(fileSummary.indexOf('{')));
+  assert.equal(parsedSummary.skills[0].path, skill.filePath);
+  assert.ok(!fileSummary.includes('secret full body'));
+  const toolSummary = formatSkillsForPrompt(loaded.skills, { mode: 'tool' });
+  assert.match(toolSummary, /readSkill/);
+  assert.ok(!toolSummary.includes(workspace.cwd) && !toolSummary.includes('secret full body'));
   assert.equal((await readSkill(skill)).content, 'secret full body\n');
   await workspace.write('review/SKILL.md', document('review', 'changed'));
   await assert.rejects(readSkill(skill), { code: 'SKILL_CHANGED' });
@@ -111,10 +116,10 @@ test('formatter is deterministic, filters manual-only skills and bounds whole JS
   assert.equal(formatSkillsForPrompt(skills), output);
 });
 
-test('agent adds only readSkill, injects one summary per model call, persists only tool body and obeys policy', async () => {
+test('agent exposes 4 core tools by default, reads skill SKILL.md via read_file, injects one summary per model call, and obeys policy', async () => {
   await using workspace = await fixture({ 'review/SKILL.md': document('review'), 'AGENTS.md': 'Project first' });
   const { skills } = await loadSkills({ roots: [root(workspace.cwd)] });
-  const model = fakeModel(request(call('readSkill', { name: 'review' })), answer(), answer());
+  const model = fakeModel(request(call('read_file', { path: skills[0].filePath })), answer(), answer());
   const store = createMemorySessionStore();
   const session = await createSession({ store, namespace: 'skills', agentKey: 'test' });
   const actions = [];
@@ -122,7 +127,8 @@ test('agent adds only readSkill, injects one summary per model call, persists on
   const completed = await agent.prompt('review', { requestId: 'first' });
   await agent.prompt('again');
   assert.equal(codingTools.length, 4);
-  assert.equal(model.inputs[0].tools.length, 5);
+  assert.equal(model.inputs[0].tools.length, 4);
+  assert.equal(model.inputs[0].tools.some(t => t.name === 'readSkill'), false);
   assert.equal(actions[0].kind, 'read');
   assert.equal(actions[0].preview.path, skills[0].filePath);
   assert.equal(results(agent)[0].data.data.content, 'Full instructions\n');
@@ -143,14 +149,16 @@ test('skills are always available with an immutable empty registry when unconfig
     const context = createCodingContext({ cwd: workspace.cwd, shell: false, ...options });
     assert.deepEqual(context.skills, []);
     assert.ok(Object.isFrozen(context.skills));
-    const model = fakeModel(request(call('readSkill', { name: 'missing' })), answer());
+    const model = options.tools
+      ? fakeModel(request(call('readSkill', { name: 'missing' })), answer())
+      : fakeModel(answer());
     const agent = await createCodingAgent({ cwd: workspace.cwd, model, ...options });
     try {
       await agent.prompt('hi');
-      assert.equal(model.inputs[0].tools.length, options.tools ? 1 : 5);
-      assert.ok(model.inputs[0].tools.some(tool => tool.name === 'readSkill'));
+      assert.equal(model.inputs[0].tools.length, options.tools ? 1 : 4);
+      assert.equal(model.inputs[0].tools.some(tool => tool.name === 'readSkill'), Boolean(options.tools));
       assert.ok(!JSON.stringify(model.inputs[0].messages).includes('Available skills are listed'));
-      assert.equal(results(agent)[0].data.code, 'SKILL_NOT_FOUND');
+      if (options.tools) assert.equal(results(agent)[0].data.code, 'SKILL_NOT_FOUND');
     } finally { await agent.close(); }
   }
   await assert.rejects(createCodingAgent({ cwd: workspace.cwd, model: fakeModel(), skills: false }), { code: 'SKILL_INVALID_METADATA' });
@@ -173,20 +181,20 @@ test('explicit tools override defaults and custom same-name tools remain custom'
   await customAgent.close();
 });
 
-test('readSkill respects approval, invocation flags and changes made after approval', async () => {
+test('readSkill respects approval, invocation flags and changes made after approval when explicitly mounted', async () => {
   await using workspace = await fixture({ 'review/SKILL.md': document('review'), 'manual/SKILL.md': document('manual', 'manual body', 'disable-model-invocation: true\n') });
   const { skills } = await loadSkills({ roots: [root(workspace.cwd)] });
-  const agent = await createCodingAgent({ cwd: workspace.cwd, skills, model: fakeModel(request(call('readSkill', { name: 'review' })), answer()), policy: { decide: () => 'ask' }, approve: async () => {
+  const agent = await createCodingAgent({ cwd: workspace.cwd, skills, tools: [...codingTools, readSkillTool], model: fakeModel(request(call('readSkill', { name: 'review' })), answer()), policy: { decide: () => 'ask' }, approve: async () => {
     await workspace.write('review/SKILL.md', document('review', 'changed')); return 'allow';
   } });
   await agent.prompt('hi');
   assert.equal(results(agent)[0].data.code, 'SKILL_CHANGED');
   await agent.close();
-  const denied = await createCodingAgent({ cwd: workspace.cwd, skills, model: fakeModel(request(call('readSkill', { name: 'review' })), answer()), policy: { decide: () => 'deny' } });
+  const denied = await createCodingAgent({ cwd: workspace.cwd, skills, tools: [...codingTools, readSkillTool], model: fakeModel(request(call('readSkill', { name: 'review' })), answer()), policy: { decide: () => 'deny' } });
   await denied.prompt('hi'); assert.equal(results(denied)[0].execution, 'denied'); await denied.close();
   const manual = skills.find(skill => skill.name === 'manual');
   assert.equal((await readSkill(manual)).content, 'manual body');
-  const flagged = await createCodingAgent({ cwd: workspace.cwd, skills, model: fakeModel(request(call('readSkill', { name: 'manual' })), request(call('readSkill', { name: 'missing' })), answer()) });
+  const flagged = await createCodingAgent({ cwd: workspace.cwd, skills, tools: [...codingTools, readSkillTool], model: fakeModel(request(call('readSkill', { name: 'manual' })), request(call('readSkill', { name: 'missing' })), answer()) });
   await flagged.prompt('hi');
   assert.deepEqual(results(flagged).map(result => result.data.code), ['SKILL_MODEL_INVOCATION_DISABLED', 'SKILL_NOT_FOUND']);
   await flagged.close();
@@ -206,7 +214,7 @@ test('tool never truncates success, counts failed executions, resets budgets and
   await writeFile(skills[0].filePath, document('review'));
   const current = await loadSkills({ roots: [root(workspace.cwd)] });
   const steps = [...Array.from({ length: 9 }, () => request(call('readSkill', { name: 'review' }))), answer(), request(call('readSkill', { name: 'review' })), answer()];
-  const agent = await createCodingAgent({ cwd: workspace.cwd, skills: current.skills, model: fakeModel(...steps) });
+  const agent = await createCodingAgent({ cwd: workspace.cwd, skills: current.skills, tools: [...codingTools, readSkillTool], model: fakeModel(...steps) });
   await agent.prompt('one');
   assert.equal(results(agent).at(-1).data.code, 'SKILL_READ_LIMIT');
   await agent.prompt('two');

@@ -39,8 +39,7 @@ import type { MemoryModelConnection, MemoryService } from "../memory/service";
 import type { MemoryCliContext } from "../memory-cli";
 import type { UploadStore } from "../uploads";
 import { fileInputReferences } from "./artifact-context";
-import { createHtmlPreviewTools, HTML_PREVIEW_INSTRUCTIONS } from "./html-preview-tools";
-import { createIntelligentUiTools, INTELLIGENT_UI_INSTRUCTIONS } from "./intelligent-ui-tools";
+import { createUnifiedUiTool, UNIFIED_UI_INSTRUCTIONS } from "./ui-tool";
 import { isProjectTrusted } from "./skills";
 
 export interface ContextEventsService {
@@ -99,27 +98,15 @@ export const OFFICIAL_BUILTIN_MANIFESTS: readonly PluginManifest[] = Object.free
     contributes: Object.freeze({}),
   }),
   Object.freeze<PluginManifest>({
-    id: "@alpha/html-preview",
+    id: "@alpha/ui",
     version: "0.1.0",
     apiVersion: PLUGIN_API_VERSION,
-    displayName: "HTML Preview",
-    description: "Inline sandboxed HTML preview and headless visual inspection tools.",
+    displayName: "Interactive UI",
+    description: "Unified interactive UI tool (IUI component docs/validation and sandboxed HTML preview/render).",
     capabilities: Object.freeze(["agent.tools", "agent.instructions"] as const),
     provides: Object.freeze([]),
     requires: Object.freeze([]),
     optionalServices: Object.freeze(["@alpha/artifact#store"]),
-    contributes: Object.freeze({}),
-  }),
-  Object.freeze<PluginManifest>({
-    id: "@alpha/intelligent-ui",
-    version: "0.1.0",
-    apiVersion: PLUGIN_API_VERSION,
-    displayName: "Intelligent UI",
-    description: "Interactive inline UI markup verification and component documentation tools.",
-    capabilities: Object.freeze(["agent.tools", "agent.instructions"] as const),
-    provides: Object.freeze([]),
-    requires: Object.freeze([]),
-    optionalServices: Object.freeze([]),
     contributes: Object.freeze({}),
   }),
 ]);
@@ -342,52 +329,37 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
     }),
   };
 
-  const htmlPreviewEntry: RuntimePluginEntry = {
+  const uiEntry: RuntimePluginEntry = {
     source: "builtin",
-    manifest: getManifest("@alpha/html-preview"),
+    manifest: getManifest("@alpha/ui"),
     definition: defineRuntimePlugin({
-      id: "@alpha/html-preview",
+      id: "@alpha/ui",
       apiVersion: PLUGIN_API_VERSION,
       setup(ctx) {
         const artifacts = ctx.getService("@alpha/artifact#store") as ArtifactStore | undefined;
-        if (!artifacts) return;
-        const tools = createHtmlPreviewTools({
-          cwd: options.cwd,
-          artifactStore: artifacts,
-          scope: { namespace: options.namespace, sessionId: options.sessionId },
-          uploads: options.uploads,
-          uploadScope: options.uploadScope,
+        const tool = createUnifiedUiTool({
+          ...(artifacts
+            ? {
+              htmlPreview: {
+                cwd: options.cwd,
+                artifactStore: artifacts,
+                scope: { namespace: options.namespace, sessionId: options.sessionId },
+                uploads: options.uploads,
+                uploadScope: options.uploadScope,
+              },
+            }
+            : {}),
         });
-        for (const tool of tools) {
-          ctx.addTool(tool);
-        }
-        if (options.includeHtmlPreviewInstructions) {
-          ctx.addInstructions(HTML_PREVIEW_INSTRUCTIONS);
-        }
-      },
-    }),
-  };
-
-  const intelligentUiEntry: RuntimePluginEntry = {
-    source: "builtin",
-    manifest: getManifest("@alpha/intelligent-ui"),
-    definition: defineRuntimePlugin({
-      id: "@alpha/intelligent-ui",
-      apiVersion: PLUGIN_API_VERSION,
-      setup(ctx) {
-        const tools = createIntelligentUiTools();
-        for (const tool of tools) {
-          ctx.addTool(tool);
-        }
-        ctx.addInstructions(INTELLIGENT_UI_INSTRUCTIONS);
+        ctx.addTool(tool);
+        ctx.addInstructions(UNIFIED_UI_INSTRUCTIONS);
       },
     }),
   };
 
   const codingToolEntries = createCodingToolPluginEntries({
-    includeBackgroundTasks: options.includeBackgroundTasks,
+    includeBackgroundTasks: options.includeBackgroundTasks === true,
     includeSubagents: true,
-    includeSkills: true,
+    includeSkills: false,
   });
 
   return Object.freeze([
@@ -395,8 +367,7 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
     artifactEntry,
     contextEntry,
     memoryEntry,
-    htmlPreviewEntry,
-    intelligentUiEntry,
+    uiEntry,
   ]);
 }
 

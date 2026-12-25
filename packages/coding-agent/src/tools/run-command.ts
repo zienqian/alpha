@@ -20,7 +20,7 @@ export const runCommandTool = createTool({
   input: z.strictObject({
     command: z.string().min(1).max(16384), cwd: z.string().min(1).max(512).optional(),
     timeoutMs: z.int().positive().max(2_147_483_647).optional().describe('Optional foreground timeout in milliseconds. Defaults to the configured command timeout (typically 120000 ms) and may be lowered or raised up to the configured maximum (typically 600000 ms). When background tasks are enabled, commands exceeding this timeout are automatically moved to the background instead of being killed.'),
-    runInBackground: z.boolean().optional().describe('Set to true to run this command in the background immediately (e.g., dev servers or long builds). When it finishes, the system notifies you automatically; do not poll task_output in a loop.'),
+    runInBackground: z.boolean().optional().describe('Set to true to run this command in the background immediately (e.g., dev servers or long builds). When it finishes, the system notifies you automatically; do not poll in a loop.'),
     isDaemon: z.boolean().optional().describe('Set to true for long-running support processes meant to stay running indefinitely (e.g., dev servers, watchers, tunnels). Daemon processes do not trigger completion wakeups or auto-timeout termination.'),
     notificationTimeoutSeconds: z.int().min(10).max(3600).optional().describe('Optional reminder duration in seconds after a non-daemon command moves to the background. If it is still running after this duration, the system notifies you so you can inspect or stop it. Omit for daemon commands.'),
     description: z.string().trim().min(1).max(160).optional().describe('Briefly describe the purpose of this command in English, in one line. Describe the intended action, not a completed result. Display only; never part of the shell command.'),
@@ -61,10 +61,10 @@ export const runCommandTool = createTool({
         truncated: outcome.truncated,
         ...(outcome.outputPath ? { outputPath: outcome.outputPath } : {}),
         hint: outcome.isDaemon
-          ? `Daemon process started in the background (taskId: ${outcome.taskId}). It will stay running without completion notifications; inspect logs on demand via task_output(block: false) and stop it with task_stop when done.`
+          ? `Daemon process started in the background (taskId: ${outcome.taskId}). It will stay running without completion notifications; inspect logs on demand (alphacode bg output ${outcome.taskId}) and stop it (alphacode bg stop ${outcome.taskId}) when done.`
           : outcome.autoBackgrounded
-            ? `Command did not complete within ${outcome.timeoutMs ?? ctx.app.commandTimeoutMs} ms and was moved to the background (taskId: ${outcome.taskId}). The system will notify you automatically when it finishes—do NOT poll task_output in a loop; finish your turn or continue independent work.`
-            : `Command started in the background (taskId: ${outcome.taskId}). The system will notify you automatically when it finishes—do NOT poll task_output in a loop; finish your turn or continue independent work.`,
+            ? `Command did not complete within ${outcome.timeoutMs ?? ctx.app.commandTimeoutMs} ms and was moved to the background (taskId: ${outcome.taskId}). The system will notify you automatically when it finishes—do NOT poll in a loop; finish your turn or continue independent work.`
+            : `Command started in the background (taskId: ${outcome.taskId}). The system will notify you automatically when it finishes—do NOT poll in a loop; finish your turn or continue independent work.`,
       };
       return result(ctx, { ok: true, data: detail }, 'compact');
     }

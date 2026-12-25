@@ -1,15 +1,32 @@
+import { resolve } from 'node:path';
 import { createTool, type ToolContext } from '@alpha/adk/core';
 import { maxContextReadBytes } from '@alpha/artifact';
 import { z } from 'zod';
 import type { CodingContext } from '../contracts';
 import { resolveCodingPath } from '../hands';
 import { checkSignal, codeOf, encode, failure, relativePath } from '../internal';
+import type { SkillMetadata } from '../skills/contracts';
+import { readSkill } from '../skills/read';
 import { readResult, recordObservation, rejected, result, type Prepare } from './shared';
+
+function findMatchingSkill(context: CodingContext, rawPath: string): SkillMetadata | undefined {
+  if (!context.skills.length) return undefined;
+  const normalize = (value: string) => {
+    const resolved = resolve(context.cwd, value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const target = normalize(rawPath);
+  return context.skills.find(skill => skill.filePath && normalize(skill.filePath) === target);
+}
 
 export const prepareRead: Prepare = async (context, args) => {
   const rawPath = args.path as string;
   if (rawPath.startsWith('context://')) {
     return { kind: 'read', args, preview: { type: 'custom', description: 'Read a session context reference' } };
+  }
+  const matchedSkill = findMatchingSkill(context, rawPath);
+  if (matchedSkill) {
+    return { kind: 'read', args, preview: { type: 'path', path: matchedSkill.filePath } };
   }
   return {
     kind: 'read',
@@ -24,7 +41,7 @@ export const prepareRead: Prepare = async (context, args) => {
 };
 export const readFileTool = createTool({
   name: 'read_file', effect: 'read',
-  description: 'Read exact UTF-8 lines from a file (1-based startLine/lineCount, required before edit_file), inspect a local PNG/JPEG/GIF/WebP image file (e.g. screenshots), or read a saved context:// artifact/message reference using byte offset/maxBytes. Automatically bounds slices to budget.',
+  description: 'Read exact UTF-8 lines from a file or skill SKILL.md path (1-based startLine/lineCount, required before edit_file), inspect a local PNG/JPEG/GIF/WebP image file (e.g. screenshots), or read a saved context:// artifact/message reference using byte offset/maxBytes. Automatically bounds slices to budget.',
   input: z.strictObject({
     path: z.string().min(1).max(4096),
     startLine: z.int().positive().optional(),
@@ -50,32 +67,38 @@ export const readFileTool = createTool({
       }
     }
     return readResult(ctx, async () => {
-      let snapshot;
-      try {
-        snapshot = await ctx.app.hands.readFile(args.path, ctx.signal);
-      } catch (cause) {
-        const code = (cause as { code?: unknown })?.code;
-        if ((code === 'BINARY_FILE' || code === 'FILE_TOO_LARGE') && ctx.app.hands.readImage) {
-          const image = await ctx.app.hands.readImage(args.path, ctx.signal);
-          if (image) {
-            return {
-              kind: 'image',
-              path: image.path,
-              mediaType: image.mediaType,
-              size: image.size,
-              revision: image.revision,
-              image: {
-                kind: 'alpha.tool-image',
-                source: 'path',
-                path: image.absolutePath,
+      const matchedSkill = ctx.app.fileAccess !== 'host' ? findMatchingSkill(ctx.app, args.path) : undefined;
+      let snapshot: { readonly path: string; readonly revision: string; readonly content: string } | undefined;
+      if (matchedSkill) {
+        const loadedSkill = await readSkill(matchedSkill, { signal: ctx.signal });
+        snapshot = { path: loadedSkill.filePath, revision: loadedSkill.revision, content: loadedSkill.content };
+      } else {
+        try {
+          snapshot = await ctx.app.hands.readFile(args.path, ctx.signal);
+        } catch (cause) {
+          const code = (cause as { code?: unknown })?.code;
+          if ((code === 'BINARY_FILE' || code === 'FILE_TOO_LARGE') && ctx.app.hands.readImage) {
+            const image = await ctx.app.hands.readImage(args.path, ctx.signal);
+            if (image) {
+              return {
+                kind: 'image',
+                path: image.path,
                 mediaType: image.mediaType,
                 size: image.size,
-                sha256: image.revision,
-              },
-            };
+                revision: image.revision,
+                image: {
+                  kind: 'alpha.tool-image',
+                  source: 'path',
+                  path: image.absolutePath,
+                  mediaType: image.mediaType,
+                  size: image.size,
+                  sha256: image.revision,
+                },
+              };
+            }
           }
+          throw cause;
         }
-        throw cause;
       }
       if (!snapshot) throw failure('FILE_NOT_FOUND');
       const lines = snapshot.content.split('\n'), start = args.startLine ?? 1, count = args.lineCount ?? 200;

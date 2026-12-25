@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Fetch } from "@alpha/provider";
 import type { AppConfig } from "../src/config";
+import { executeLoopCli } from "../src/loop-cli";
 import { createRuntime } from "../src/runtime/create-runtime";
+import { completeToolRecord, createToolRecord } from "../src/runtime/tool-records";
 import { runPluginCli } from "../src/plugin-cli";
+import { createSessionWakeupManager } from "../src/server/session-wakeup";
 import { startServer } from "../src/server/server";
 import { textResponse, toolResponse, type RequestBody } from "./helpers";
 
@@ -441,9 +444,7 @@ export default { id: "local/evil", apiVersion: 1, capabilities: [], setup() {} }
       "tool-search",
       "tool-edit",
       "tool-subagent",
-      "tool-skills",
-      "html-preview",
-      "intelligent-ui",
+      "ui",
     ], { env, cwd: f.config.workspaceRoot });
     expect(disableRes.exitCode).toBe(0);
 
@@ -517,6 +518,90 @@ export default {
       expect(extractRequestToolNames(f.requests[2])).toEqual(["edit_file", "run_command"]);
     } finally {
       await bashEditRuntime.close();
+    }
+  });
+
+  test("default runtime exposes strictly 6 tools and serves ui, bg, and loop through unified surfaces", async () => {
+    const f = await makePluginFixture((_body, index) => {
+      if (index === 0) return toolResponse("ui", { action: "docs", name: "Tabs" });
+      if (index === 1) return toolResponse("ui", { action: "check", markup: "<card><text>Hello</text></card>" });
+      if (index === 2) return toolResponse("ui", { action: "render", title: "Demo Card", html: "<div>hi</div>", height: 240 });
+      if (index === 3) return toolResponse("run_command", { command: "alphacode bg list", description: "List background tasks" });
+      if (index === 4) return toolResponse("run_command", { command: "alphacode loop wakeup --delay 180 --prompt \"check CI\"", description: "Schedule wakeup" });
+      return textResponse("All 6-tool checks passed.");
+    });
+
+    const wakeupManager = createSessionWakeupManager({
+      onDeliverWakeup: () => false,
+      onChanged: () => undefined,
+    });
+    const runtime = await createRuntime(
+      { ...f.config, backgroundCommands: true },
+      { provider: { fetch: f.fetch }, wakeup: { manager: wakeupManager } },
+    );
+    try {
+      const turn = await runtime.send("Verify streamlined 6-tool surface");
+      expect(turn.status).toBe("completed");
+      const tools = ((f.requests[0] as { tools?: Array<{ function?: { name?: string }; name?: string }> }).tools ?? [])
+        .map(t => t.function?.name ?? t.name ?? "")
+        .sort();
+      expect(tools).toEqual([
+        "delegate_task",
+        "edit_file",
+        "read_file",
+        "run_command",
+        "search",
+        "ui",
+      ]);
+
+      const lastMessages = (f.requests.at(-1) as { messages: Array<{ role: string; content?: string }> }).messages;
+      const toolOutputs = lastMessages.filter(m => m.role === "tool").map(m => String(m.content ?? ""));
+      expect(toolOutputs).toHaveLength(5);
+
+      const docsOut = JSON.parse(toolOutputs[0] ?? "{}") as { ok: boolean; data?: { docs: string } };
+      const checkOut = JSON.parse(toolOutputs[1] ?? "{}") as { ok: boolean };
+      const renderRaw = toolOutputs[2] ?? "{}";
+      const bgOut = JSON.parse(toolOutputs[3] ?? "{}") as { ok: boolean; data?: { exitCode: number; stdout: string } };
+      const loopOut = JSON.parse(toolOutputs[4] ?? "{}") as { ok: boolean; data?: { exitCode: number; stdout: string } };
+
+      expect(docsOut.ok).toBe(true);
+      expect(docsOut.data?.docs).toContain("Tabs");
+      expect(checkOut.ok).toBe(true);
+
+      const renderRec = completeToolRecord(
+        createToolRecord("a1", { id: "c_ui_render", name: "ui", arguments: { action: "render", title: "Demo Card" } }),
+        { execution: "succeeded", content: renderRaw },
+      );
+      expect(renderRec.status).toBe("succeeded");
+      expect(renderRec.preview?.title).toBe("Demo Card");
+      expect(renderRec.preview?.height).toBe(240);
+
+      expect(bgOut.ok).toBe(true);
+      expect(bgOut.data?.exitCode).toBe(0);
+      expect(JSON.parse(bgOut.data?.stdout ?? "{}")).toEqual({ ok: true, tasks: [] });
+
+      expect(loopOut.ok).toBe(true);
+      expect(loopOut.data?.exitCode).toBe(0);
+      const parsedLoop = JSON.parse(loopOut.data?.stdout ?? "{}") as { ok: boolean; loop?: { id: string } };
+      expect(parsedLoop.ok).toBe(true);
+      expect(parsedLoop.loop?.id).toBeTruthy();
+
+      const cancelCheck = executeLoopCli(["cancel", "--all"], {
+        bridge: {
+          createWakeup: input => wakeupManager.createWakeup(runtime.sessionId, input),
+          createCron: input => wakeupManager.createCron(runtime.sessionId, input),
+          listLoops: () => wakeupManager.listLoops(runtime.sessionId),
+          pauseLoop: id => wakeupManager.pauseLoop(runtime.sessionId, id),
+          resumeLoop: id => wakeupManager.resumeLoop(runtime.sessionId, id),
+          cancelLoop: id => wakeupManager.cancelLoop(runtime.sessionId, id),
+          cancelAllLoops: () => wakeupManager.cancelAllLoops(runtime.sessionId),
+        },
+      });
+      expect(cancelCheck.exitCode).toBe(0);
+      expect(JSON.parse(cancelCheck.stdout).removedCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      wakeupManager.close();
+      await runtime.close();
     }
   });
 });

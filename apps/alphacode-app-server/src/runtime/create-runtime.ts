@@ -50,10 +50,12 @@ import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheck
 import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
 import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } from "./session-worktree";
+import { createRuntimeBgCommandInterceptor } from "../bg-cli";
+import { createRuntimeLoopCommandInterceptor } from "../loop-cli";
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
-import { createLoopTools, LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
+import { LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
 import { loadLoopFile } from "./loop-file";
 import {
   createBuiltinRuntimePlugins,
@@ -447,7 +449,6 @@ export async function createRuntime(config: AppConfig, options: {
       maxOutputTokens: effectiveMaxOutputTokens,
       autoCompact: config.autoCompact,
       savedSession: Boolean(saved),
-      includeBackgroundTasks: backgroundCommandsEnabled,
       getMessages: () => agent?.state.messages ?? [],
       onContextEvent(event) {
         if (event.type === 'usage') {
@@ -518,6 +519,7 @@ export async function createRuntime(config: AppConfig, options: {
     const agentKey = saved?.data.agentKey && (saved.data.agentKey.startsWith("alphacode-v1:") || saved.data.agentKey.startsWith("alphacode-v2:"))
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
     const memoryPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/memory" && p.status === "active");
+    const uiPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/ui" && p.status === "active");
     const memoryEnabledAtStartup = Boolean(
       memoryPluginActive
       && options.memory
@@ -527,6 +529,7 @@ export async function createRuntime(config: AppConfig, options: {
     const builtinSkillNames = Array.from(new Set([
       "plan",
       "browser-use",
+      ...(uiPluginActive ? ["intelligent-ui"] : []),
       ...(options.schedules ? ["schedule"] : []),
       ...(memoryEnabledAtStartup ? ["memory"] : []),
       ...(options.team?.builtinSkillNames ?? []),
@@ -644,6 +647,12 @@ export async function createRuntime(config: AppConfig, options: {
             for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: sessionPlan });
           },
         }),
+        createRuntimeBgCommandInterceptor({
+          getManager: () => backgroundManager,
+        }),
+        ...(loopBridge
+          ? [createRuntimeLoopCommandInterceptor({ bridge: loopBridge })]
+          : []),
         ...(options.schedules
           ? [createRuntimeScheduleCommandInterceptor({
             schedules: options.schedules,
@@ -671,10 +680,8 @@ export async function createRuntime(config: AppConfig, options: {
           return undefined;
         }
         : undefined;
-      const loopTools = loopBridge ? createLoopTools(loopBridge) : [];
       const pluginTools = [...(pluginHost?.tools ?? [])];
       const mergedExtraTools = [
-        ...loopTools,
         ...(mcpSession ? mcpSession.tools : []),
         ...(options.team?.extraTools ?? []),
       ];

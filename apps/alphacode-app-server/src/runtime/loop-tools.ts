@@ -15,11 +15,11 @@ export const LOOP_READ_ONLY_TOOL_NAMES = new Set<string>([
   "loop_cancel",
 ]);
 
-export const LOOP_INSTRUCTIONS = `In-session reactive wakeups and loops (\`loop_wakeup\`, \`loop_create\`, \`loop_list\`, \`loop_cancel\`):
-- For local background commands launched via \`run_command\`, the system wakes you automatically when they exit—never poll \`task_output\` in a loop or run shell \`sleep\`.
-- When waiting on external asynchronous progress (remote CI, deployments, PR reviews) or scheduling a fallback timeout alongside a background task, call \`loop_wakeup\` and end your turn cleanly so the user retains control.
-- Prompt cache guidance: for active polling, prefer \`delaySeconds\` between 180 and 270 to stay inside the 5-minute prompt cache window; for slower checks, use 600–3600. Use \`timerCondition\` ("any" or "task:<taskId>") when scheduling a fallback timeout so it auto-cancels if the awaited event arrives early.
-- When the watched condition is complete, simply finish without calling \`loop_wakeup\` again (or call \`loop_cancel\` for fixed cron loops).`;
+export const LOOP_INSTRUCTIONS = `In-session reactive wakeups and loops (\`alphacode loop\` via \`run_command\`):
+- For local background commands launched via \`run_command\`, the system wakes you automatically when they exit—never poll in a loop or run shell \`sleep\`.
+- When waiting on external asynchronous progress (remote CI, deployments, PR reviews) or scheduling a fallback timeout alongside a background task, run \`alphacode loop wakeup --delay <sec> --prompt "<text>" [--reason "<text>"] [--condition any|never|task:<taskId>]\` via \`run_command\` and end your turn cleanly so the user retains control.
+- Prompt cache guidance: for active polling, prefer \`--delay\` between 180 and 270 to stay inside the 5-minute prompt cache window; for slower checks, use 600–3600. Use \`--condition any\` or \`--condition task:<taskId>\` for fallback timeouts so they auto-cancel if the awaited event arrives early.
+- For fixed intervals/cron, run \`alphacode loop create --expression "<expr>" --prompt "<text>"\`. Inspect or stop active loops with \`alphacode loop list\` and \`alphacode loop cancel <loopId|--all>\`.`;
 
 export interface RuntimeLoopBridge {
   createWakeup(input: CreateWakeupInput): SessionLoopView;

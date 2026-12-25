@@ -222,7 +222,7 @@ export function createCodingToolPluginEntries(
         apiVersion: PLUGIN_API_VERSION,
         capabilities: ["agent.tools"],
         setup(ctx) {
-          if (options.includeSkills !== false) {
+          if (options.includeSkills === true) {
             ctx.addTool(readSkillTool);
           }
         },

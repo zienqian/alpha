@@ -84,6 +84,8 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
       }
       if (tools.includes(taskOutputTool) || tools.includes(taskStopTool)) {
         sections.push('Background tasks notify you automatically when they finish—do NOT poll task_output in a loop or run shell sleep to wait. Finish your turn (or do independent work) and wait for the wakeup notification. Use task_output on demand to inspect logs or list active tasks, and task_stop to terminate any background command that is stuck or no longer needed.');
+      } else if (context.backgroundCommands) {
+        sections.push('Background tasks notify you automatically when they finish—do NOT poll in a loop or run shell sleep to wait. Finish your turn (or do independent work) and wait for the wakeup notification. Use `alphacode bg list`, `alphacode bg output <taskId>`, or `alphacode bg stop <taskId>` via `run_command` on demand to inspect logs or stop a running background command.');
       }
     } else sections.push('run_command is unavailable because no shell is configured. Use available file tools and report checks that could not be executed.');
   }

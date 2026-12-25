@@ -20,7 +20,6 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
     ...codingTools,
     ...(backgroundCommandsEnabled ? [taskOutputTool, taskStopTool] : []),
     ...(subagentsEnabled ? [delegateTaskTool] : []),
-    readSkillTool,
   ];
   const seenToolNames = new Set(baseTools.map(tool => tool.info.name));
   const appendedTools = (extraTools ?? []).filter(tool => {
@@ -110,7 +109,9 @@ export async function createCodingAgent<C = undefined>(options: CodingAgentOptio
       ...(loopGuard === false ? [] : [createLoopGuardPlugin<CodingContext<C>>({ maxModelCalls: limits.maxModelCalls, ...loopGuard })]),
       ...(lifecycleHooks && lifecycleHooks.hooks.length > 0 && !hands ? [createLifecycleHooksPlugin<CodingContext<C>>({ cwd, shell, ...lifecycleHooks })] : []),
       createCodingPlugin(context, hasReadSkillTool, tools.includes(readContextTool), hasUpdatePlanTool, hasDelegateTaskTool, hasBackgroundTaskTools),
-      ...(hasReadSkillTool ? [createSkillsPlugin(context)] : []),
+      ...(context.skills.length > 0 && (hasReadSkillTool || tools.includes(readFileTool) || tools.includes(runCommandTool))
+        ? [createSkillsPlugin(context, hasReadSkillTool)]
+        : []),
       ...(projectInstructions === false || hands ? [] : [createProjectInstructionsPlugin<CodingContext<C>>({ cwd, fileAccess: context.fileAccess, ...projectInstructions })]),
       ...plugins,
     ],

@@ -12,7 +12,7 @@ Write interactive, native-rendered interfaces directly inside your Markdown repl
 
 - **Use ```` ```iui ```` (preferred)**: data trends/comparisons (`<Chart>`), KPI summaries (`<Stat>`), interactive calculators/simulators (`<Slider>`, `<NumberInput>`), filterable/sortable tables (`<DataTable>`), tabbed walkthroughs (`<Tabs>`), option pickers (`<SegmentedControl>`), interactive SVG diagrams, or decision cards that hand a choice back to the conversation with `send(...)`.
 - **Use plain Markdown**: short factual answers, simple code snippets, or single-paragraph explanations.
-- **Use `html_preview` + `html_render` (escape hatch)**: only when previewing a workspace `.html` file, or when you genuinely need raw `<canvas>`/WebGL/arbitrary custom JavaScript animations that IUI cannot express.
+- **Use `ui` (`action: "preview"` then `action: "render"`) as escape hatch**: only when previewing a workspace `.html` file, or when you genuinely need raw `<canvas>`/WebGL/arbitrary custom JavaScript animations that IUI cannot express.
 
 ## Authoring Rules
 
@@ -20,8 +20,8 @@ Write interactive, native-rendered interfaces directly inside your Markdown repl
 2. **Put state first, answer second, controls beside what they change.** Declare `<state>` and `<derive>` at the top of the block.
 3. **Never write raw JS scripts, `onclick="..."`, `<iframe>`, or `setCount(...)`.** Use `<state>`, `<derive>`, `bind:value={name}`, `on:click={...}`, and built-in actions (`send`, `copy`, `toast`, `reset`, `open`).
 4. **Never write JSX tags inside `{...}` expressions** (no `{cond ? <badge>A</badge> : null}`). Use `{#if cond}...{:else}...{/if}` and `{#each items as item (item.id)}...{/each}`.
-5. **Nest UI SDK parts properly.** Call `ui_component_docs` with a component name (e.g. `Tabs`, `Select`, `Accordion`, `Dialog`, `Switch`, `Checkbox`) whenever you are unsure of its sub-parts or props.
-6. **Verify complex blocks in <5ms with `ui_check`** if you write non-trivial expressions, loops, or multi-part UI SDK widgets.
+5. **Nest UI SDK parts properly.** Call `ui({ action: "docs", name: "Tabs" })` (or `Select`, `Accordion`, `Dialog`, `Switch`, `Checkbox`) whenever you are unsure of its sub-parts or props.
+6. **Verify complex blocks in <5ms with `ui({ action: "check", markup })`** if you write non-trivial expressions, loops, or multi-part UI SDK widgets.
 7. **Hand decisions back with `send(...)`**: when the user clicks a primary decision button, call `send("Clear summary of the user's choice", { ...state })` so the next turn starts cleanly.
 8. **Use design tokens, not hardcoded colors**: use semantic color props (`color="muted"`, `color="success"`, `color="warning"`, `color="danger"`, `color="accent"`) and CSS vars (`var(--iui-color-accent)`, `var(--iui-color-border)`, `var(--iui-color-surface)`, `var(--iui-color-muted)`). Never use emoji as UI icons — use `<icon name="lucide-name" />`.
 9. **Keep prose concise**: do not repeat numbers or options already visible inside the ```` ```iui ```` block.
@@ -50,7 +50,7 @@ Write interactive, native-rendered interfaces directly inside your Markdown repl
   - `<Number value={val} format="currency" | "percent" | "compact" digits={1} />`
   - `<DataTable data={rows} columns={[{ key: "name", label: "Name" }]} />`
   - `<CodeBlock code={snippet} language="ts" />`
-- **UI SDK Controls** (use `ui_component_docs` for full list of 55 controls):
+- **UI SDK Controls** (use `ui({ action: "docs", name })` for full list of 55 controls):
   - `<Button variant="solid" | "outline" | "ghost" on:click={...}>`
   - `<Slider min={0} max={100} step={5} bind:value={v}><SliderControl><SliderTrack><SliderIndicator /><SliderThumb aria-label="..." /></SliderTrack></SliderControl></Slider>`
   - `<SegmentedControl aria-label="..." bind:value={mode}><SegmentedControlIndicator /><SegmentedControlItem value="a">A</SegmentedControlItem></SegmentedControl>`

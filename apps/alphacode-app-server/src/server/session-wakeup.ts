@@ -205,7 +205,7 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { label: st
         `Elapsed: ${formatDurationSeconds(event.elapsedMs)} (reminder threshold: ${event.timeoutSeconds}s)`,
         ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
         `Recent output:\n${event.tail}`,
-        `Inspect logs with task_output(taskId="${event.taskId}", block=false) or stop it with task_stop if stuck, or let it continue running.`,
+        `Inspect logs with \`alphacode bg output ${event.taskId}\` or stop it with \`alphacode bg stop ${event.taskId}\` via run_command if stuck, or let it continue running.`,
       ].join("\n"),
     };
   }
@@ -218,7 +218,7 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { label: st
       `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${formatDurationSeconds(event.elapsedMs)})`,
       ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
       `Output tail:\n${event.tail}`,
-      `Continue handling the task based on this result. Use task_output(taskId="${event.taskId}", fromStart=true) or read_file on the log path if you need complete output.`,
+      `Continue handling the task based on this result. Use \`alphacode bg output ${event.taskId} --from-start\` via run_command or read_file on the log path if you need complete output.`,
     ].join("\n"),
   };
 }

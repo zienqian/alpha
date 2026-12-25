@@ -152,15 +152,27 @@ test("listing and bad slash commands never enter a Session run; escaped slash is
   await chat.close();
 });
 
-test("model calls readSkill with complete content and UI recognizes business failures", async () => {
-  await using workspace = await setup((_body, index) => index === 1 ? toolResponse("readSkill", { name: "review" }) : textResponse("reviewed"));
-  await workspace.write("config/skills/review/SKILL.md", document("review", "Body visible only after readSkill.\n", "user-invocable: false\n"));
+test("model reads skill SKILL.md directly via read_file without exposing readSkill tool", async () => {
+  let skillPath = "";
+  await using workspace = await setup((body, index) => {
+    if (index === 1) {
+      const skillsMsg = body.messages.find(m => typeof m.content === "string" && m.content.includes("Available skills are listed"));
+      const raw = typeof skillsMsg?.content === "string" ? skillsMsg.content : "";
+      const parsed = raw ? JSON.parse(raw.slice(raw.indexOf("{"))) as { skills: Array<{ name: string; path?: string }> } : { skills: [] };
+      skillPath = parsed.skills.find(s => s.name === "review")?.path ?? "";
+      return toolResponse("read_file", { path: skillPath });
+    }
+    return textResponse("reviewed");
+  });
+  await workspace.write("config/skills/review/SKILL.md", document("review", "Body visible only after read_file.\n", "user-invocable: false\n"));
   const runtime = await workspace.open();
   await expect(runtime.send("/review")).rejects.toMatchObject({ code: "SKILL_USER_INVOCATION_DISABLED" });
   await runtime.send("review this code");
-  expect(workspace.requests[0]?.tools.some(tool => tool.function.name === "readSkill")).toBe(true);
+  expect(workspace.requests[0]?.tools.some(tool => tool.function.name === "readSkill")).toBe(false);
+  expect(workspace.requests[0]?.tools.some(tool => tool.function.name === "read_file")).toBe(true);
+  expect(skillPath).toContain("SKILL.md");
   expect(JSON.stringify(workspace.requests[0]?.messages)).not.toContain("Body visible only");
-  expect(JSON.stringify(workspace.requests[1]?.messages)).toContain("Body visible only after readSkill.");
+  expect(JSON.stringify(workspace.requests[1]?.messages)).toContain("Body visible only after read_file.");
   const record = createToolRecord("assistant", { id: "call", name: "readSkill", arguments: { name: "review" } });
   expect(record.description).toBe("Read skill: review");
   const failed = completeToolRecord(record, { execution: "succeeded", content: '{"ok":false,"code":"SKILL_CHANGED"}' });
@@ -184,7 +196,7 @@ test("manual preparation cancels and closes without model calls or pending Sessi
   expect(workspace.hasSession(runtime.sessionId)).toBe(false);
 });
 
-test("legacy sessions always load skills and include readSkill when resumed", async () => {
+test("legacy sessions always load skills and expose the compact 6-tool surface when resumed", async () => {
   await using workspace = await setup();
   await workspace.write("config/skills/review/SKILL.md", document("review"));
   const legacy = await workspace.open();
@@ -197,10 +209,11 @@ test("legacy sessions always load skills and include readSkill when resumed", as
     database.query("UPDATE sessions SET body = ? WHERE id = ?").run(JSON.stringify({ ...saved, agentKey: "alphacode-v1:test-model" }), legacy.sessionId);
   } finally { database.close(); }
   const resumed = await workspace.open({ sessionId: legacy.sessionId });
-  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "browser-use", "plan"]);
+  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "browser-use", "intelligent-ui", "plan"]);
   await resumed.send("hi");
-  expect(workspace.requests[0]?.tools).toHaveLength(6);
-  expect(workspace.requests[0]?.tools.some(tool => tool.function.name === "readSkill")).toBe(true);
+  expect(workspace.requests[0]?.tools.map(t => t.function.name).sort()).toEqual([
+    "delegate_task", "edit_file", "read_file", "run_command", "search", "ui",
+  ]);
   await resumed.send("/review");
   expect(workspace.requests[1]?.messages.at(-1)?.content).toContain(skillInputPrefix);
 });

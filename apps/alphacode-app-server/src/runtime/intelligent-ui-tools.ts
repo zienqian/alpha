@@ -68,7 +68,7 @@ export function createIntelligentUiTools(): readonly Tool<CodingContext<undefine
               ok: false,
               code: "COMPONENT_NOT_FOUND",
               detail: {
-                reason: `No UI SDK component matched "${name}". Check readSkill("intelligent-ui") for built-in primitives (card, row, grid, Chart, Stat, Number, DataTable) or try a PascalCase/kebab-case UI SDK name (Tabs, Slider, Select, Dialog, Accordion, Switch, Checkbox, SegmentedControl, NumberInput).`,
+                reason: `No UI SDK component matched "${name}". Read the intelligent-ui SKILL.md via read_file for built-in primitives (card, row, grid, Chart, Stat, Number, DataTable) or try a PascalCase/kebab-case UI SDK name (Tabs, Slider, Select, Dialog, Accordion, Switch, Checkbox, SegmentedControl, NumberInput).`,
               },
             });
           }

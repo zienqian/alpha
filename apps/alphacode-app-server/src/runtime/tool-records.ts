@@ -4,7 +4,7 @@ import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
 import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolHtmlPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "html_render", "html_preview", "render_html", "preview_html", "ui_check", "ui_component_docs"]);
+const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "ui", "html_render", "html_preview", "render_html", "preview_html", "ui_check", "ui_component_docs"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -176,6 +176,11 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
       : call.name === "delegate_task" ? (displayText(args.description, 160) || (args.profile === "general" ? "general" : "explore"))
       : call.name === "task_output" ? (displayText(args.taskId, 64) || "all tasks")
       : call.name === "task_stop" ? (displayText(args.taskId, 64) || "task")
+      : call.name === "ui" ? (
+        args.action === "docs" ? (displayText(args.name, 80) || "UI component")
+          : args.action === "check" ? "IUI markup"
+          : (displayText(args.title, 160) || path || "HTML preview")
+      )
       : call.name === "html_render" || call.name === "html_preview" || call.name === "render_html" || call.name === "preview_html" ? (displayText(args.title, 160) || path || "HTML preview")
       : call.name === "ui_component_docs" ? (displayText(args.name, 80) || "UI component")
       : call.name === "ui_check" ? "IUI markup"
@@ -198,6 +203,12 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "delegate_task" ? `Delegate (${subagentProfile}): ${target}`
     : call.name === "task_output" ? `Check background task: ${target}`
     : call.name === "task_stop" ? `Stop background task: ${target}`
+    : call.name === "ui" ? (
+      args.action === "render" ? `Render preview: ${target}`
+        : args.action === "preview" ? `Inspect preview: ${target}`
+        : args.action === "docs" ? `Look up UI component: ${target}`
+        : "Validate Intelligent UI markup"
+    )
     : call.name === "html_render" || call.name === "render_html" ? `Render preview: ${target}`
     : call.name === "html_preview" || call.name === "preview_html" ? `Inspect preview: ${target}`
     : call.name === "ui_component_docs" ? `Look up UI component: ${target}`
@@ -464,7 +475,7 @@ export function completeToolRecord(tool: ToolRecord, result: Pick<ToolResultMess
           const parsed = parseSubagentSummary(data, tool.subagent?.profile);
           if (parsed) record.subagent = parsed;
         }
-        if (value.ok && (tool.name === "html_render" || tool.name === "render_html")) {
+        if (value.ok && (tool.name === "html_render" || tool.name === "render_html" || tool.name === "ui")) {
           const parsed = parseHtmlPreview(data, tool.target);
           if (parsed) record.preview = parsed;
         }
