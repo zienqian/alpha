@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNativeClient, createSessionManager, remoteChat } from "../src/client";
@@ -624,6 +624,202 @@ test("PATCH /api/settings/defaults persists global reasoningEffort and permissio
     await nextSession.close();
   } finally {
     await server.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+});
+
+test("External config.yaml updates (e.g. Magpie) reconcile stale projects.json on startup and while running", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alphacode-external-config-sync-"));
+  const dbPath = join(dir, "sessions.db");
+  const serverDir = join(dir, "server");
+  const workspace = join(dir, "workspace");
+  const configDir = join(dir, "config");
+  await mkdir(serverDir, { recursive: true });
+  await mkdir(configDir, { recursive: true });
+  await Bun.write(join(workspace, "README.md"), "# external config sync\n");
+
+  const seenModels: string[] = [];
+  const upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
+        const body = await request.json() as { stream?: boolean; model?: string };
+        if (body.model) seenModels.push(body.model);
+        if (body.model === "deepseek-chat") {
+          return Response.json({ error: { message: 'magpie knows no model "deepseek-chat"' } }, { status: 404 });
+        }
+        if (!body.stream) {
+          return Response.json({ choices: [{ message: { content: "Synced Title" }, finish_reason: "stop" }] });
+        }
+        return sseReply(`OK:${body.model ?? "unknown"}`);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  // 1. Seed a stale projects.json referencing removed model "deepseek-chat" (no providerId).
+  const firstServer = await startServer({
+    databasePath: dbPath,
+    directory: serverDir,
+    configDirectory: configDir,
+  });
+  let projectId: string;
+  try {
+    const client = createNativeClient({ origin: firstServer.origin, token: firstServer.token });
+    const view = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
+      config: {
+        workspaceRoot: workspace,
+        databasePath: dbPath,
+        modelId: "deepseek-chat",
+        baseURL: `${upstream.url.origin}/v1`,
+        apiKeyEnv: "OPENAI_API_KEY",
+        noAuth: true,
+        contextWindow: 1_000_000,
+        permissionMode: "full",
+        traceEnabled: false,
+      },
+    });
+    projectId = view.session.projectId;
+  } finally {
+    await firstServer.close();
+  }
+
+  // 2. Externally update config.yaml (as Magpie does) BEFORE the next server starts.
+  const configYamlPath = join(configDir, "config.yaml");
+  await writeFile(configYamlPath, [
+    "provider:",
+    "  adapter: openai-completions",
+    "  options:",
+    `    baseURL: ${upstream.url.origin}/v1`,
+    "    apiKey:",
+    "      none: true",
+    "model:",
+    "  id: codex/gpt-6-luna",
+    "  contextWindow: 272000",
+    "  maxOutputTokens: 128000",
+    "  reasoningEffort: high",
+    "  provider: magpie",
+    "providers:",
+    "  magpie:",
+    "    name: Magpie",
+    "    adapter: openai-completions",
+    `    baseURL: ${upstream.url.origin}/v1`,
+    "    apiKey:",
+    "      none: true",
+    "    models:",
+    "      - id: codex/gpt-6-luna",
+    "        contextWindow: 272000",
+    "        maxOutputTokens: 128000",
+    "      - id: codex/gpt-5.6-luna",
+    "        contextWindow: 200000",
+    "        maxOutputTokens: 64000",
+    "permissionMode: full",
+    "",
+  ].join("\n"), "utf8");
+
+  const server = await startServer({
+    databasePath: dbPath,
+    directory: serverDir,
+    configDirectory: configDir,
+  });
+
+  try {
+    const client = createNativeClient({ origin: server.origin, token: server.token });
+    const manager = createSessionManager(client, projectId, workspace);
+
+    // Startup reconciled stale projects.json -> /api/projects shows codex/gpt-6-luna + 272000 window
+    const projectsRes = await client.request<{ projects: Array<{ projectId: string; defaultContext: { modelId: string; contextWindow: number } }> }>("/api/projects");
+    const syncedProject = projectsRes.projects.find(p => p.projectId === projectId);
+    expect(syncedProject?.defaultContext.modelId).toBe("codex/gpt-6-luna");
+    expect(syncedProject?.defaultContext.contextWindow).toBe(272_000);
+
+    // New session uses codex/gpt-6-luna and succeeds against upstream (not stale deepseek-chat 404!)
+    const session1 = await manager.createSession();
+    await waitFor(() => session1.state.connection === "connected");
+    expect(session1.modelId).toBe("codex/gpt-6-luna");
+    expect(session1.state.providerId).toBe("magpie");
+    await session1.send("hello after startup sync");
+    await waitFor(() => !session1.state.busy && session1.state.messages.some(m => m.text === "OK:codex/gpt-6-luna"));
+    expect(seenModels).toContain("codex/gpt-6-luna");
+    expect(seenModels).not.toContain("deepseek-chat");
+
+    // 3. While the server is STILL running, Magpie externally switches config.yaml to codex/gpt-5.6-luna.
+    await writeFile(configYamlPath, [
+      "provider:",
+      "  adapter: openai-completions",
+      "  options:",
+      `    baseURL: ${upstream.url.origin}/v1`,
+      "    apiKey:",
+      "      none: true",
+      "model:",
+      "  id: codex/gpt-5.6-luna",
+      "  contextWindow: 200000",
+      "  maxOutputTokens: 64000",
+      "  reasoningEffort: medium",
+      "  provider: magpie",
+      "providers:",
+      "  magpie:",
+      "    name: Magpie",
+      "    adapter: openai-completions",
+      `    baseURL: ${upstream.url.origin}/v1`,
+      "    apiKey:",
+      "      none: true",
+      "    models:",
+      "      - id: codex/gpt-6-luna",
+      "        contextWindow: 272000",
+      "        maxOutputTokens: 128000",
+      "      - id: codex/gpt-5.6-luna",
+      "        contextWindow: 200000",
+      "        maxOutputTokens: 64000",
+      "permissionMode: full",
+      "",
+    ].join("\n"), "utf8");
+
+    // New session immediately picks up codex/gpt-5.6-luna without restarting the server.
+    const session2 = await manager.createSession();
+    await waitFor(() => session2.state.connection === "connected");
+    expect(session2.modelId).toBe("codex/gpt-5.6-luna");
+    expect(session2.state.providerId).toBe("magpie");
+    expect(session2.state.reasoningEffort).toBe("medium");
+    await session2.send("hello after live sync");
+    await waitFor(() => !session2.state.busy && session2.state.messages.some(m => m.text === "OK:codex/gpt-5.6-luna"));
+
+    // Existing session1 keeps its own pinned model.
+    expect(session1.modelId).toBe("codex/gpt-6-luna");
+
+    // 4. External disconnect back to top-level provider (no model.provider) clears stale providerId.
+    await writeFile(configYamlPath, [
+      "provider:",
+      "  adapter: openai-completions",
+      "  options:",
+      `    baseURL: ${upstream.url.origin}/v1`,
+      "    apiKey:",
+      "      none: true",
+      "model:",
+      "  id: direct-model",
+      "  contextWindow: 128000",
+      "permissionMode: full",
+      "",
+    ].join("\n"), "utf8");
+
+    const session3 = await manager.createSession();
+    await waitFor(() => session3.state.connection === "connected");
+    expect(session3.modelId).toBe("direct-model");
+    expect(session3.state.providerId).toBeUndefined();
+
+    // 5. Invalid YAML written externally does not crash or corrupt project configs.
+    await writeFile(configYamlPath, "model: [unterminated\n", "utf8");
+    const projectsAfterBadYaml = await client.request<{ projects: Array<{ projectId: string; defaultContext: { modelId: string } }> }>("/api/projects");
+    expect(projectsAfterBadYaml.projects.find(p => p.projectId === projectId)?.defaultContext.modelId).toBe("direct-model");
+
+    await session1.close();
+    await session2.close();
+    await session3.close();
+  } finally {
+    await server.close();
+    await upstream.stop(true);
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
 });

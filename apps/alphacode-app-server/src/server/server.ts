@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
@@ -70,7 +70,7 @@ import { createChannelsService } from "../channels/service";
 import type { GhBridge } from "../teams/gh-bridge";
 import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
-import { defaultSkillsSettings, globalConfigDirectory } from "../global-config";
+import { defaultSkillsSettings, globalConfigDirectory, parseGlobalConfig, type GlobalDefaults } from "../global-config";
 import { createMemoryService } from "../memory/service";
 import { displayText } from "../runtime/tool-records";
 import { loadLoopFile } from "../runtime/loop-file";
@@ -345,21 +345,100 @@ export async function startServer(options: ServerOptions) {
     service: channelsService,
     stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "channels:state"),
   });
+  const effectiveConfigDir = options.configDirectory ?? globalConfigDirectory();
+  const globalConfigPath = join(effectiveConfigDir, "config.yaml");
+  let lastGlobalConfigRaw: string | null | undefined = undefined;
+  let lastGlobalDefaults: GlobalDefaults | undefined = undefined;
+  let syncingGlobalConfig: Promise<boolean> | undefined;
+
+  async function readGlobalConfigRaw(): Promise<string | null> {
+    try {
+      return await readFile(globalConfigPath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+
+  async function recordGlobalConfigSnapshot(): Promise<void> {
+    const raw = await readGlobalConfigRaw();
+    lastGlobalConfigRaw = raw;
+    if (raw !== null) {
+      try {
+        lastGlobalDefaults = parseGlobalConfig(raw, globalConfigPath);
+      } catch {
+        // Ignore invalid YAML snapshots.
+      }
+    } else {
+      lastGlobalDefaults = undefined;
+    }
+  }
+
+  async function syncGlobalConfig(opts?: { readonly force?: boolean; readonly notify?: boolean }): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const raw = await readGlobalConfigRaw();
+      if (!opts?.force && raw === lastGlobalConfigRaw) return false;
+      const previousDefaults = lastGlobalDefaults;
+      lastGlobalConfigRaw = raw;
+      if (raw === null) {
+        lastGlobalDefaults = undefined;
+        return false;
+      }
+      let defaults: GlobalDefaults;
+      try {
+        defaults = parseGlobalConfig(raw, globalConfigPath);
+      } catch {
+        // External writer may still be flushing or file may be temporarily invalid; keep existing configs intact.
+        return false;
+      }
+      lastGlobalDefaults = defaults;
+      const isExternalUpdate = previousDefaults !== undefined && !opts?.force;
+      const permissionChanged = isExternalUpdate
+        && defaults.permissionMode !== undefined
+        && defaults.permissionMode !== previousDefaults.permissionMode;
+      const reasoningRemoved = isExternalUpdate
+        && previousDefaults.reasoningEffort !== undefined
+        && defaults.reasoningEffort === undefined;
+      const updated = await registry.syncGlobalDefaults(defaults, {
+        configDirectory: effectiveConfigDir,
+        syncPermissionMode: permissionChanged,
+        clearRemovedReasoningEffort: reasoningRemoved,
+      });
+      if (updated) {
+        personalService.invalidateModel();
+        if (opts?.notify !== false) changed();
+      }
+      return updated;
+    };
+    const next = (syncingGlobalConfig ?? Promise.resolve(false)).then(run, run);
+    syncingGlobalConfig = next;
+    return next;
+  }
+
+  // Reconcile persisted projects.json with external config.yaml edits (e.g. Magpie or CLI) on startup.
+  await syncGlobalConfig({ force: true, notify: false });
+
   const providerRoutes = createProviderRoutes({
     configDirectory: options.configDirectory,
     onChanged: changed,
     onDefaultModelChanged: async (...args) => {
       await registry.updateDefaultModel(...args);
+      await syncGlobalConfig({ force: true, notify: false });
       personalService.invalidateModel();
     },
     onDefaultsChanged: async patch => {
       await registry.updateGlobalDefaults(patch);
+      if (patch.modelId !== undefined || patch.providerId !== undefined) {
+        await syncGlobalConfig({ force: true, notify: false });
+      } else {
+        await recordGlobalConfigSnapshot();
+      }
       if (patch.modelId !== undefined || patch.providerId !== undefined || patch.reasoningEffort !== undefined) {
         personalService.invalidateModel();
       }
     },
     onProviderDeleted: async (...args) => {
       await registry.clearDeletedProvider(...args);
+      await recordGlobalConfigSnapshot();
       personalService.invalidateModel();
     },
   });
@@ -417,6 +496,7 @@ export async function startServer(options: ServerOptions) {
     restore?: SessionHandoff,
     runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number; readonly worktree?: SessionWorktree },
   ): Promise<Entry> {
+    if (!sessionId) await syncGlobalConfig();
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
@@ -807,7 +887,10 @@ export async function startServer(options: ServerOptions) {
     const path = url.pathname;
     if (path.startsWith("/api/")) {
       security.checkAccess(request, path === "/api/connect" || path === "/api/web");
-      if (path === "/api/projects") return projectRoutes(request);
+      if (path === "/api/projects") {
+        await syncGlobalConfig();
+        return projectRoutes(request);
+      }
       const browserMatch = /^\/api\/sessions\/([^/]+)\/browser(?:\/(stream|input|action))?$/.exec(path);
       if (browserMatch?.[1]) {
         const id = decodeURIComponent(browserMatch[1]);
@@ -1037,8 +1120,16 @@ export async function startServer(options: ServerOptions) {
         return await traceRoutes(request, url) ?? fail(404, 'NOT_FOUND');
       }
       if (path === "/api/usage") return await usageRoutes(request, url) ?? fail(404, "NOT_FOUND");
-      if (path === "/api/skills" || path.startsWith("/api/skills/")) return skillRoutes(request, url);
-      if (path === "/api/settings/memory" || path.startsWith("/api/settings/memory/")) return memoryRoutes(request, url);
+      if (path === "/api/skills" || path.startsWith("/api/skills/")) {
+        const res = await skillRoutes(request, url);
+        if (request.method !== "GET") await recordGlobalConfigSnapshot();
+        return res;
+      }
+      if (path === "/api/settings/memory" || path.startsWith("/api/settings/memory/")) {
+        const res = await memoryRoutes(request, url);
+        if (request.method !== "GET") await recordGlobalConfigSnapshot();
+        return res;
+      }
       if (
         path === "/api/settings/permissions"
         || path.startsWith("/api/settings/permissions/")
@@ -1047,7 +1138,9 @@ export async function startServer(options: ServerOptions) {
         || path === "/api/settings/mcp"
         || path.startsWith("/api/settings/mcp/")
       ) {
-        return governanceRoutes(request, url);
+        const res = await governanceRoutes(request, url);
+        if (request.method !== "GET") await recordGlobalConfigSnapshot();
+        return res;
       }
       if (
         path === "/api/settings/defaults"
@@ -1056,10 +1149,14 @@ export async function startServer(options: ServerOptions) {
         || path === "/api/settings/providers"
         || path.startsWith("/api/settings/providers/")
       ) {
-        return providerRoutes(request, url);
+        if (request.method === "GET") await syncGlobalConfig();
+        const res = await providerRoutes(request, url);
+        if (request.method !== "GET") await recordGlobalConfigSnapshot();
+        return res;
       }
       if (path.startsWith("/api/personal/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
+        else await syncGlobalConfig();
         return personalRoutes(request, url);
       }
       if (path.startsWith("/api/voice/")) {
@@ -1077,10 +1174,12 @@ export async function startServer(options: ServerOptions) {
       }
       if (path.startsWith("/api/teams/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
+        else await syncGlobalConfig();
         return teamRoutes(request, url);
       }
       if (path.startsWith("/api/channels/")) {
         if (path.endsWith("/events")) server.timeout(request, 0);
+        else await syncGlobalConfig();
         return channelRoutes(request, url);
       }
       if (path === "/api/info" && request.method === "GET") return Response.json({ protocolVersion, instanceId, databasePath: options.databasePath,
@@ -1125,6 +1224,7 @@ export async function startServer(options: ServerOptions) {
         }));
       }
       if (path === "/api/sessions" && request.method === "GET") {
+        await syncGlobalConfig();
         const sessions = await registry.list();
         return Response.json({ sessions: sessions.map(item => { const entry = entries.get(item.id); return entry ? snapshot(entry).session : item; })
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)) });
@@ -1178,6 +1278,7 @@ export async function startServer(options: ServerOptions) {
         return Response.json(snapshot(entry));
       }
       if (path === "/api/sessions" && request.method === "POST") {
+        await syncGlobalConfig();
         const body = await jsonBody(request);
         if (body.requestId !== undefined) {
           const entry = await createRequestedSession(body);

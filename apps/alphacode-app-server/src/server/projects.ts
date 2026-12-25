@@ -22,15 +22,23 @@ async function defaultConfig(workspaceRoot: string, databasePath: string, config
   if (!modelId) return fail(409, "MODEL_REQUIRED");
   const auth = process.env.ADK_AUTH;
   if (auth && auth !== "none" && auth !== "api_key") return fail(400, "INVALID_AUTH");
+  const customProvider = !process.env.ADK_BASE_URL && defaults.defaultProviderId
+    ? defaults.providers?.[defaults.defaultProviderId]
+    : undefined;
+  const matchedModel = customProvider
+    ? customProvider.models.find(item => item.id === modelId)
+    : defaults.models?.find(item => item.id === modelId);
   return { workspaceRoot, databasePath, configDirectory: directory, modelId,
-    ...(defaults.defaultProviderId && !process.env.ADK_BASE_URL ? { providerId: defaults.defaultProviderId } : {}),
+    ...(customProvider ? { providerId: customProvider.id, adapter: customProvider.adapter } : {}),
     ...(defaults.reasoningEffort && defaults.reasoningEffort !== "off" ? { reasoningEffort: defaults.reasoningEffort } : {}),
-    contextWindow: modelId === defaults.modelId ? defaults.contextWindow : undefined,
-    maxOutputTokens: modelId === defaults.modelId ? defaults.maxOutputTokens : undefined,
+    contextWindow: matchedModel?.contextWindow ?? (modelId === defaults.modelId ? defaults.contextWindow : undefined),
+    maxOutputTokens: matchedModel?.maxOutputTokens ?? (modelId === defaults.modelId ? defaults.maxOutputTokens : undefined),
     autoCompact: defaults.autoCompact,
-    baseURL: process.env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
-    apiKeyEnv: process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
-    noAuth: auth ? auth === "none" : process.env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false,
+    baseURL: customProvider?.baseURL ?? process.env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
+    apiKeyEnv: customProvider?.apiKeyEnv ?? process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
+    noAuth: customProvider
+      ? customProvider.authKind === "none"
+      : auth ? auth === "none" : process.env.ADK_API_KEY_ENV !== undefined ? false : defaults.noAuth ?? false,
     permissionMode: defaults.permissionMode ?? "ask", skills: defaults.skills, permissions: defaults.permissions, memory: defaults.memory, traceEnabled: process.env.ALPHACODE_TRACE !== "0",
     globalInstructions: instructions, globalInstructionsPath: instructionsPath };
 }
@@ -47,7 +55,8 @@ export async function ensureDefaultProject(
   const workspaceRoot = await realpath(path).catch(() => fail(400, "DIRECTORY_UNAVAILABLE"));
   const id = sessionNamespace(workspaceRoot);
   if (registry.configs.has(id)) return id;
-  const sourceId = [...registry.configs.keys()].at(-1);
+  const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId);
+  const sourceId = hasGlobalModel ? undefined : [...registry.configs.keys()].at(-1);
   const source = sourceId ? registry.configs.get(sourceId) : undefined;
   const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
   return registry.register({
@@ -68,7 +77,7 @@ export function createProjectRoutes(
   return async (request: Request) => {
     const directory = configDirectory ?? globalConfigDirectory();
     if (request.method === "GET") {
-      const path = defaultWorkspacePath(directory, await readGlobalDefaults(directory));
+      const path = defaultWorkspacePath(directory, await readGlobalDefaults(directory).catch(() => ({})));
       const defaultProjectId = sessionNamespace(await realpath(path).catch(() => path));
       return Response.json({ projects: [...registry.configs].map(([id, config]) => projectInfo(id, config, defaultProjectId)) });
     }
@@ -82,10 +91,12 @@ export function createProjectRoutes(
     const id = sessionNamespace(workspaceRoot);
     const existing = registry.configs.get(id);
     if (existing) return Response.json({ project: projectInfo(id, existing) });
-    const sourceId = body.sourceProjectId === undefined ? [...registry.configs.keys()].at(-1) : requiredString(body, "sourceProjectId", 100);
-    const source = sourceId ? registry.configs.get(sourceId) : undefined;
-    if (sourceId && !source) return fail(404, "PROJECT_NOT_FOUND");
     const defaults = await readGlobalDefaults(directory);
+    const explicitSourceId = body.sourceProjectId === undefined ? undefined : requiredString(body, "sourceProjectId", 100);
+    if (explicitSourceId && !registry.configs.has(explicitSourceId)) return fail(404, "PROJECT_NOT_FOUND");
+    const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId);
+    const sourceId = explicitSourceId ?? (hasGlobalModel ? undefined : [...registry.configs.keys()].at(-1));
+    const source = sourceId ? registry.configs.get(sourceId) : undefined;
     const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
     const registered: AppConfig = {
       ...config,

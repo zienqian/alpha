@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import type { SessionInfo } from "./protocol";
 import type { AppConfig } from "../config";
-import type { GlobalDefaultsConfigPatch } from "../global-config";
+import type { GlobalDefaults, GlobalDefaultsConfigPatch } from "../global-config";
 import { sessionNamespace } from "../runtime/create-runtime";
 import { modelContext } from "../runtime/context-usage";
 import type { SessionWorktree } from "../runtime/session-worktree";
@@ -159,6 +159,87 @@ export async function createRegistry(databasePath: string, directory: string) {
         if (dirty) await writeJson(file, Object.fromEntries(configs));
       });
       await writing;
+    },
+    async syncGlobalDefaults(
+      defaults: GlobalDefaults,
+      syncOptions?: {
+        readonly configDirectory?: string;
+        readonly syncPermissionMode?: boolean;
+        readonly clearRemovedReasoningEffort?: boolean;
+      },
+    ): Promise<boolean> {
+      let changedAny = false;
+      writing = writing.catch(() => undefined).then(async () => {
+        if (configs.size === 0) return;
+        const normalizeDir = (value: string) => {
+          const normalized = resolve(value);
+          return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+        };
+        const expectedConfigDir = syncOptions?.configDirectory ? normalizeDir(syncOptions.configDirectory) : undefined;
+        const customProvider = defaults.defaultProviderId
+          ? defaults.providers?.[defaults.defaultProviderId]
+          : undefined;
+        const configuredModelId = defaults.modelId?.trim() || undefined;
+        const matchedModel = configuredModelId
+          ? (customProvider
+              ? customProvider.models.find(item => item.id === configuredModelId)
+              : defaults.models?.find(item => item.id === configuredModelId))
+          : undefined;
+        const nextContextWindow = matchedModel?.contextWindow ?? defaults.contextWindow;
+        const nextMaxOutputTokens = matchedModel?.maxOutputTokens ?? defaults.maxOutputTokens;
+
+        for (const [projectId, config] of configs) {
+          if (expectedConfigDir && config.configDirectory && normalizeDir(config.configDirectory) !== expectedConfigDir) {
+            continue;
+          }
+          const nextConfig: AppConfig = { ...config };
+
+          if (configuredModelId) {
+            nextConfig.modelId = configuredModelId;
+            if (customProvider) {
+              nextConfig.providerId = customProvider.id;
+            } else {
+              delete nextConfig.providerId;
+            }
+            if (defaults.baseURL !== undefined) {
+              nextConfig.baseURL = defaults.baseURL;
+              nextConfig.adapter = "openai-completions";
+            }
+            if (defaults.apiKeyEnv !== undefined) nextConfig.apiKeyEnv = defaults.apiKeyEnv;
+            if (defaults.noAuth !== undefined) nextConfig.noAuth = defaults.noAuth;
+            if (nextContextWindow !== undefined) nextConfig.contextWindow = nextContextWindow;
+            else delete nextConfig.contextWindow;
+            if (nextMaxOutputTokens !== undefined) nextConfig.maxOutputTokens = nextMaxOutputTokens;
+            else delete nextConfig.maxOutputTokens;
+          } else {
+            if (config.providerId && !defaults.providers?.[config.providerId]) {
+              delete nextConfig.providerId;
+            }
+            if (defaults.baseURL !== undefined) nextConfig.baseURL = defaults.baseURL;
+            if (defaults.apiKeyEnv !== undefined) nextConfig.apiKeyEnv = defaults.apiKeyEnv;
+            if (defaults.noAuth !== undefined) nextConfig.noAuth = defaults.noAuth;
+          }
+
+          if (defaults.reasoningEffort !== undefined) {
+            if (defaults.reasoningEffort === "off") delete nextConfig.reasoningEffort;
+            else nextConfig.reasoningEffort = defaults.reasoningEffort;
+          } else if (syncOptions?.clearRemovedReasoningEffort) {
+            delete nextConfig.reasoningEffort;
+          }
+
+          if (syncOptions?.syncPermissionMode && defaults.permissionMode !== undefined) {
+            nextConfig.permissionMode = defaults.permissionMode;
+          }
+
+          if (JSON.stringify(nextConfig) !== JSON.stringify(config)) {
+            configs.set(projectId, nextConfig);
+            changedAny = true;
+          }
+        }
+        if (changedAny) await writeJson(file, Object.fromEntries(configs));
+      });
+      await writing;
+      return changedAny;
     },
     async list(): Promise<SessionInfo[]> {
       const sessions: SessionInfo[] = [];
