@@ -6,6 +6,7 @@ import { isReadOnlyScheduleCommand, parseScheduleCliCommand } from "../schedule-
 import { parseChannelCliCommands } from "../channels/ch-cli";
 import { parseTeamCliCommand } from "../team-cli";
 import { HTML_PREVIEW_TOOL_NAMES } from "./html-preview-tools";
+import { INTELLIGENT_UI_TOOL_NAMES } from "./intelligent-ui-tools";
 import { LOOP_READ_ONLY_TOOL_NAMES, LOOP_TOOL_NAMES } from "./loop-tools";
 import {
   matchesPermissionRule,
@@ -85,7 +86,7 @@ export function evaluatePermissionPolicy(
 
   if (interactionMode === "plan") {
     if (action.kind === "read") return { decision: "allow", source: "plan" };
-    if (action.kind === "custom" && (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
+    if (action.kind === "custom" && (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
       return { decision: "allow", source: "plan" };
     }
     if (action.kind === "custom" && action.call.name.startsWith("mcp__") && action.call.effect === "read") {
@@ -124,7 +125,7 @@ export function evaluatePermissionPolicy(
 
   if (mode === "full") return { decision: "allow", source: "mode" };
   if (action.kind === "custom") {
-    if (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
+    if (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
       return { decision: "allow", source: "mode" };
     }
     if (action.call.name.startsWith("mcp__")) {

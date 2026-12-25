@@ -55,7 +55,8 @@ import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } 
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
-import { createHtmlPreviewTools, HTML_PREVIEW_INSTRUCTIONS } from "./html-preview-tools";
+import { createHtmlPreviewTools } from "./html-preview-tools";
+import { createIntelligentUiTools, INTELLIGENT_UI_INSTRUCTIONS } from "./intelligent-ui-tools";
 import { createLoopTools, LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
 import { loadLoopFile } from "./loop-file";
 import { loadBuiltinSkillDoc } from "../virtual-cli-agent";
@@ -690,8 +691,10 @@ export async function createRuntime(config: AppConfig, options: {
         uploads,
         uploadScope,
       });
+      const intelligentUiTools = createIntelligentUiTools();
       const loopTools = loopBridge ? createLoopTools(loopBridge) : [];
       const mergedExtraTools = [
+        ...intelligentUiTools,
         ...htmlPreviewTools,
         ...loopTools,
         ...(mcpSession ? mcpSession.tools : []),
@@ -888,7 +891,7 @@ export async function createRuntime(config: AppConfig, options: {
         } : undefined,
         instructions: [
           "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
-          HTML_PREVIEW_INSTRUCTIONS,
+          INTELLIGENT_UI_INSTRUCTIONS,
           ...(loopsEnabled ? [LOOP_INSTRUCTIONS] : []),
           ...(options.team?.extraInstructions ? [options.team.extraInstructions] : []),
         ].join("\n\n"),

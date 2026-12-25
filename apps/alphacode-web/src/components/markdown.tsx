@@ -1,10 +1,12 @@
 import { useTranslation } from "@/i18n/react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { createContext, isValidElement, useContext, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { createContext, isValidElement, useContext, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Code2, Eye, Image as ImageIcon } from "lucide-react";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "@/components/copy-button";
 import { InlineHtmlPreview } from "@/components/inline-html-preview";
+import { IntelligentUiBlock } from "@/components/intelligent-ui/intelligent-ui-block";
+import { splitMarkdownAndUiBlocks } from "@/components/intelligent-ui/split-iui-blocks";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
@@ -33,6 +35,8 @@ export const MessageAttachmentContext = createContext<MessageAttachmentContextVa
 interface MarkdownProps {
   children: string;
   className?: string;
+  streaming?: boolean;
+  enableIntelligentUi?: boolean;
 }
 
 function InlineAttachmentPill({ attachmentId, fallbackName }: { attachmentId: string; fallbackName?: string }) {
@@ -127,17 +131,49 @@ const markdownComponents: Components = {
   pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
 };
 
-export function Markdown({ children, className }: MarkdownProps) {
+export function Markdown({ children, className, streaming = false, enableIntelligentUi = false }: MarkdownProps) {
+  const segments = useMemo(
+    () => (enableIntelligentUi ? splitMarkdownAndUiBlocks(children) : [{ type: "markdown" as const, content: children }]),
+    [children, enableIntelligentUi],
+  );
+
+  if (segments.length === 1 && segments[0]?.type === "markdown") {
+    return (
+      <div className={cn("markdown min-w-0 text-[0.875rem] leading-[1.58]", className)}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          skipHtml
+          urlTransform={markdownURL}
+          components={markdownComponents}
+        >
+          {segments[0].content}
+        </ReactMarkdown>
+      </div>
+    );
+  }
+
   return (
     <div className={cn("markdown min-w-0 text-[0.875rem] leading-[1.58]", className)}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        skipHtml
-        urlTransform={markdownURL}
-        components={markdownComponents}
-      >
-        {children}
-      </ReactMarkdown>
+      {segments.map((segment, index) => (
+        segment.type === "iui" ? (
+          <IntelligentUiBlock
+            key={`iui-${segment.blockIndex}`}
+            content={segment.content}
+            streaming={streaming || !segment.closed}
+            blockIndex={segment.blockIndex}
+          />
+        ) : (
+          <ReactMarkdown
+            key={`md-${index}`}
+            remarkPlugins={[remarkGfm]}
+            skipHtml
+            urlTransform={markdownURL}
+            components={markdownComponents}
+          >
+            {segment.content}
+          </ReactMarkdown>
+        )
+      ))}
     </div>
   );
 }

@@ -79,7 +79,9 @@ export function resolveToolIconKey(
     case "html_render":
     case "html_preview":
     case "render_html":
-    case "preview_html": return "preview";
+    case "preview_html":
+    case "ui_check":
+    case "ui_component_docs": return "preview";
     case "run_command":
     case "task_output":
     case "task_stop": return "run_command";

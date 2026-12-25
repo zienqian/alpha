@@ -293,6 +293,7 @@ const descriptions = {
   task_output: "tools:description.taskOutput", task_stop: "tools:description.taskStop",
   html_render: "tools:description.renderHtml", html_preview: "tools:description.previewHtml",
   render_html: "tools:description.renderHtml", preview_html: "tools:description.previewHtml",
+  ui_check: "tools:description.checkUi", ui_component_docs: "tools:description.uiDocs",
 } as const;
 export function presentToolDescription(t: Translate, tool: DisplayTool) {
   if (tool.descriptionSource !== "fallback") return tool.description || tool.name;

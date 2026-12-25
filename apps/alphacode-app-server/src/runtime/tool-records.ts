@@ -4,7 +4,7 @@ import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
 import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolHtmlPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "html_render", "html_preview", "render_html", "preview_html"]);
+const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "html_render", "html_preview", "render_html", "preview_html", "ui_check", "ui_component_docs"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -177,6 +177,8 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
       : call.name === "task_output" ? (displayText(args.taskId, 64) || "all tasks")
       : call.name === "task_stop" ? (displayText(args.taskId, 64) || "task")
       : call.name === "html_render" || call.name === "html_preview" || call.name === "render_html" || call.name === "preview_html" ? (displayText(args.title, 160) || path || "HTML preview")
+      : call.name === "ui_component_docs" ? (displayText(args.name, 80) || "UI component")
+      : call.name === "ui_check" ? "IUI markup"
       : mcpParts ? `${mcpParts.server}/${mcpParts.tool}`
       : path)
     || name;
@@ -198,6 +200,8 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
     : call.name === "task_stop" ? `Stop background task: ${target}`
     : call.name === "html_render" || call.name === "render_html" ? `Render preview: ${target}`
     : call.name === "html_preview" || call.name === "preview_html" ? `Inspect preview: ${target}`
+    : call.name === "ui_component_docs" ? `Look up UI component: ${target}`
+    : call.name === "ui_check" ? "Validate Intelligent UI markup"
     : mcpParts ? `MCP (${mcpParts.server}): ${mcpParts.tool}` : `Run tool: ${name}`;
   const description = displayText(args.description);
   const editHunks = call.name === "edit_file" ? extractEditHunks(args) : undefined;
@@ -358,6 +362,17 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
     const mode = data.headlessAvailable === true ? "headless verified" : "static check";
     const errs = typeof data.errors === "string" && data.errors.trim() ? `errors: ${displayText(data.errors, 200)}` : "";
     return [mode, height, errs].filter(Boolean).join(" · ");
+  }
+  if (name === "ui_check") {
+    const valid = data.valid === true;
+    const errs = typeof data.errors === "number" ? data.errors : 0;
+    const warns = typeof data.warnings === "number" ? data.warnings : 0;
+    return valid
+      ? (warns > 0 ? `valid (${warns} warning${warns === 1 ? "" : "s"})` : "valid")
+      : `${errs} error${errs === 1 ? "" : "s"}${warns > 0 ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}`;
+  }
+  if (name === "ui_component_docs" && typeof data.docs === "string") {
+    return data.docs;
   }
   if (name.startsWith("mcp__")) {
     if (typeof data.output === "string") return data.output;

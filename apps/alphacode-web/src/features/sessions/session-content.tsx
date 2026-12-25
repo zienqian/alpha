@@ -39,6 +39,7 @@ import type {
 } from "./api";
 import { LocalFileLinks } from "@/components/local-file-links";
 import { InlineHtmlPreview } from "@/components/inline-html-preview";
+import { IntelligentUiHostProvider } from "@/components/intelligent-ui/intelligent-ui-context";
 import { SessionApproval } from "./session-approval";
 import { SessionPlanBar } from "./session-plan";
 import { SessionRetry } from "./session-retry";
@@ -133,6 +134,8 @@ export const SessionContent = memo(function SessionContent({
   onForkAtMessage,
   onLoadRewindPreview,
   onRewindAtMessage,
+  onSendMessage,
+  onPrefillMessage,
 }: {
   session: Session;
   busy?: boolean;
@@ -157,6 +160,8 @@ export const SessionContent = memo(function SessionContent({
   onForkAtMessage?: (messageId: string, turnIndex: number) => Promise<void>;
   onLoadRewindPreview?: (messageId: string, turnIndex: number, signal: AbortSignal) => Promise<SessionCheckpointsSummary | undefined>;
   onRewindAtMessage?: (messageId: string, turnIndex: number, mode?: RewindMode) => Promise<RewindSessionResult | void | undefined>;
+  onSendMessage?: (text: string) => void | Promise<void>;
+  onPrefillMessage?: (text: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -431,9 +436,17 @@ export const SessionContent = memo(function SessionContent({
                       return (
                         <>
                           {hasVisibleBody && (
-                            <LocalFileLinks sessionId={session.id} replyId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}><ChatMessage role={item.message.role} content={item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content} attachments={item.message.attachments} streaming={busy && item.message.streaming}
-                              actions={messageActions}
-                              showCopy={item.message.role === "user" || finalReplyIds.has(item.id)} /></LocalFileLinks>
+                            <IntelligentUiHostProvider
+                              sessionId={session.id}
+                              messageId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}
+                              busy={busy}
+                              onSendMessage={onSendMessage}
+                              onPrefillMessage={onPrefillMessage}
+                            >
+                              <LocalFileLinks sessionId={session.id} replyId={item.message.role === "assistant" ? item.message.sourceId ?? item.id : undefined}><ChatMessage role={item.message.role} content={item.message.localResult ? presentLocalResult(t, item.message.localResult) : item.message.content} attachments={item.message.attachments} streaming={busy && item.message.streaming}
+                                actions={messageActions}
+                                showCopy={item.message.role === "user" || finalReplyIds.has(item.id)} /></LocalFileLinks>
+                            </IntelligentUiHostProvider>
                           )}
                           {historicalError ? (
                             <TurnErrorBlock

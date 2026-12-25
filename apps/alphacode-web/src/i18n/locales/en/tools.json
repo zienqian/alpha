@@ -81,6 +81,8 @@
     "taskStop": "Stop background task: {{target}}",
     "renderHtml": "Render preview: {{target}}",
     "previewHtml": "Inspect preview: {{target}}",
+    "checkUi": "Validate Intelligent UI markup",
+    "uiDocs": "Look up UI component: {{target}}",
     "other": "Run tool: {{target}}"
   },
   "result": {
@@ -145,5 +147,15 @@
     "dialogDescription": "Expanded interactive HTML preview",
     "loadError": "Could not load the HTML preview.",
     "scriptError": "Preview script error: {{message}}"
+  },
+  "iui": {
+    "sourceLabel": "IUI",
+    "viewSource": "View IUI source",
+    "resetState": "Reset widget state",
+    "expand": "Expand Intelligent UI",
+    "dialogTitle": "Intelligent UI",
+    "dialogDescription": "Expanded interactive Intelligent UI view",
+    "askFix": "Fix UI",
+    "fixPrompt": "Please fix the Intelligent UI markup issue: {{issues}}"
   }
 }

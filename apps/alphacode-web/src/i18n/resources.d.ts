@@ -1363,6 +1363,7 @@ export default interface Resources {
     },
     "deny": "Deny",
     "description": {
+      "checkUi": "Validate Intelligent UI markup",
       "command": "Run command: {{target}}",
       "create": "Create file: {{target}}",
       "edit": "Edit file: {{target}}",
@@ -1376,7 +1377,8 @@ export default interface Resources {
       "skill": "Read skill: {{target}}",
       "subagent": "Delegate task: {{target}}",
       "taskOutput": "Check background task: {{target}}",
-      "taskStop": "Stop background task: {{target}}"
+      "taskStop": "Stop background task: {{target}}",
+      "uiDocs": "Look up UI component: {{target}}"
     },
     "details": "View details",
     "diff": {
@@ -1397,6 +1399,16 @@ export default interface Resources {
     "intermediateSteps_one": "Intermediate step",
     "intermediateSteps_other": "{{count}} intermediate steps",
     "invalidResult": "Invalid tool result",
+    "iui": {
+      "askFix": "Fix UI",
+      "dialogDescription": "Expanded interactive Intelligent UI view",
+      "dialogTitle": "Intelligent UI",
+      "expand": "Expand Intelligent UI",
+      "fixPrompt": "Please fix the Intelligent UI markup issue: {{issues}}",
+      "resetState": "Reset widget state",
+      "sourceLabel": "IUI",
+      "viewSource": "View IUI source"
+    },
     "missingExit": "Command exit code unavailable",
     "omission_one": "… {{count}} line omitted …",
     "omission_other": "… {{count}} lines omitted …",

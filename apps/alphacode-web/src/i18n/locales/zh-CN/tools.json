@@ -66,6 +66,8 @@
     "taskStop": "停止后台任务：{{target}}",
     "renderHtml": "渲染预览：{{target}}",
     "previewHtml": "预检预览：{{target}}",
+    "checkUi": "校验 Intelligent UI 标记",
+    "uiDocs": "查阅 UI 组件：{{target}}",
     "other": "调用工具：{{target}}"
   },
   "result": {
@@ -118,5 +120,15 @@
     "dialogDescription": "放大的交互式 HTML 预览",
     "loadError": "无法加载 HTML 预览。",
     "scriptError": "预览脚本报错：{{message}}"
+  },
+  "iui": {
+    "sourceLabel": "IUI",
+    "viewSource": "查看 IUI 源码",
+    "resetState": "重置组件状态",
+    "expand": "放大 Intelligent UI",
+    "dialogTitle": "Intelligent UI",
+    "dialogDescription": "放大的交互式 Intelligent UI 视图",
+    "askFix": "修复界面",
+    "fixPrompt": "请修复上面 Intelligent UI 标记中的问题：{{issues}}"
   }
 }

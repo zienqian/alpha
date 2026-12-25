@@ -119,6 +119,7 @@
     "@alpha/adk-trace": "workspace:*",
     "@alpha/coding-agent": "workspace:*",
     "@alpha/provider": "workspace:*",
+    "@open-intelligent-ui/core": "0.5.0",
     "https-proxy-agent": "9.1.0",
     "proxy-from-env": "2.1.0",
     "sherpa-onnx-node": "^2.0.4",

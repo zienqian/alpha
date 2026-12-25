@@ -325,7 +325,9 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
               canMutateHistory={workspace.canMutateHistory}
               onForkAtMessage={!selectedSession.local ? (messageId, turnIndex) => workspace.forkSession(selectedSession.id, { upToUserMessageId: messageId, turnCount: turnIndex + 1 }) : undefined}
               onLoadRewindPreview={!selectedSession.local ? (messageId, turnIndex, signal) => workspace.loadSessionCheckpoints(selectedSession.id, { beforeUserMessageId: messageId, turnIndex }, signal) : undefined}
-              onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined} /></Suspense>
+              onRewindAtMessage={!selectedSession.local ? (messageId, turnIndex, mode) => workspace.rewindSession(selectedSession.id, { beforeUserMessageId: messageId, turnIndex, mode }) : undefined}
+              onSendMessage={canSendCommand ? text => workspace.send(text) : undefined}
+              onPrefillMessage={handleReplaceDraft} /></Suspense>
           </ErrorBoundary>
         )}
       </div>

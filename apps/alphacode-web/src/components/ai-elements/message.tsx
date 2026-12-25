@@ -82,7 +82,7 @@ export const ChatMessage = memo(function ChatMessage({ role, content, attachment
               </MessageAttachmentContext>
             </BubbleContent>
           </Bubble>
-        ) : <Markdown>{content}</Markdown>)}
+        ) : <Markdown streaming={streaming} enableIntelligentUi>{content}</Markdown>)}
         {(canCopy || actions) && showCopy && !streaming && <MessageFooter className="pointer-events-none gap-0.5 px-0 opacity-0 transition-opacity duration-150 ease-out group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
           {canCopy && (
             <CopyButton
