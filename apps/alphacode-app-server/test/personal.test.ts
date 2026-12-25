@@ -1151,3 +1151,122 @@ test("Alfi coalesces concurrent worker completions into one Router summary wakeu
     await fixture.dispose();
   }
 }, 20_000);
+
+test("Chain-of-Recall paginates worker session transcripts, safely reads output files, and records personal_links", async () => {
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  let workerCalls = 0;
+  const recallOutputs: Record<string, unknown>[] = [];
+  const longDoc = `${"第一段分析内容：".repeat(80)}END_MARKER_42\n`;
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("文档已经写好啦。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as Record<string, unknown>;
+        if (typeof parsed.taskId === "string" && !capturedTaskId) {
+          capturedTaskId = parsed.taskId;
+          return textResponse("好，放到后台写了。");
+        }
+        recallOutputs.push(parsed);
+        if (recallOutputs.length === 1) {
+          return toolResponse("run_cli", {
+            command: `alphacode task recall ${capturedTaskId} --section messages --limit 512`,
+          });
+        }
+        if (recallOutputs.length === 2) {
+          return toolResponse("run_cli", {
+            command: `alphacode task recall ${capturedTaskId} --section output --offset 0 --limit 400`,
+          });
+        }
+        if (recallOutputs.length === 3 && typeof parsed.nextOffset === "number" && parsed.hasMore) {
+          return toolResponse("run_cli", {
+            command: `alphacode task recall ${capturedTaskId} --section output --offset ${parsed.nextOffset} --limit 4000`,
+          });
+        }
+        return textResponse("已经回读了完整文档与后台执行细节。");
+      }
+      if (lastUserText.includes("写一份长分析")) {
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "写长分析文档" --goal "在工作区生成 analysis.md" --kind personal_doc --project "${targetProjectId}"`,
+        });
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task recall ${capturedTaskId}`,
+      });
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return toolResponse("edit_file", {
+        path: "analysis.md",
+        content: longDoc,
+      });
+    }
+    return textResponse("已把长分析保存在 analysis.md，结论见文档末尾。");
+  });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "recall-1",
+      input: "帮我在项目里写一份长分析文档",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && !state.busy
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    // Ask Alfi to recall summary -> messages -> paginated output file.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "recall-2",
+      input: "把刚才那个分析文档的细节调出来看看",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && state.messages.some(m => m.text.includes("已经回读了完整文档与后台执行细节"));
+    }, 10_000);
+
+    expect(recallOutputs.length).toBeGreaterThanOrEqual(4);
+    // 1. Summary recall includes links (project + output) and messageCount.
+    const summaryRecall = recallOutputs[0] as { found?: boolean; section?: string; links?: { relation: string }[]; messageCount?: number };
+    expect(summaryRecall.found).toBe(true);
+    expect(summaryRecall.section).toBe("summary");
+    expect((summaryRecall.messageCount ?? 0)).toBeGreaterThanOrEqual(2);
+    expect(summaryRecall.links?.some(l => l.relation === "project")).toBe(true);
+    expect(summaryRecall.links?.some(l => l.relation === "output")).toBe(true);
+
+    // 2. Messages recall returns bounded worker transcript containing tool execution.
+    const msgRecall = recallOutputs[1] as { section?: string; content?: string; totalBytes?: number };
+    expect(msgRecall.section).toBe("messages");
+    expect(msgRecall.content).toContain("analysis.md");
+    expect((msgRecall.totalBytes ?? 0)).toBeGreaterThan(0);
+
+    // 3 & 4. Paginated output file recall splits safely across UTF-8 multi-byte boundaries and reaches END_MARKER_42.
+    const outPage1 = recallOutputs[2] as { section?: string; content?: string; hasMore?: boolean; nextOffset?: number };
+    const outPage2 = recallOutputs[3] as { section?: string; content?: string; hasMore?: boolean };
+    expect(outPage1.section).toBe("output");
+    expect(outPage1.hasMore).toBe(true);
+    expect(outPage1.content).not.toContain("\uFFFD");
+    expect(outPage2.section).toBe("output");
+    expect(outPage2.hasMore).toBe(false);
+    expect(outPage2.content).not.toContain("\uFFFD");
+    expect(`${outPage1.content ?? ""}${outPage2.content ?? ""}`).toContain("END_MARKER_42");
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);

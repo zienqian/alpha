@@ -762,7 +762,9 @@ export function createPersonalService(options: {
           })),
           steerTask: (taskId, instruction) => orchestrator.steerTask(taskId, instruction),
           cancelTask: taskId => orchestrator.cancelTask(taskId),
-          recallObject: id => orchestrator.recallObject(id),
+          recallObject: (id, recallOpts) => orchestrator.recallTaskDetail
+            ? orchestrator.recallTaskDetail(id, recallOpts)
+            : orchestrator.recallObject(id),
           listPendingConfirms: () => collectPendingConfirms(),
           resolvePendingConfirm: async (taskId, choice, explicitConfirmId) => {
             const pending = collectPendingConfirms();

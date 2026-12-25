@@ -26,9 +26,9 @@ Use the built-in `alphacode task` command via `run_cli` to inspect registered pr
   ```bash
   alphacode task list
   ```
-- **Recall a task's detailed result, branch, or output file path**:
+- **Recall a task's summary, worker session transcript, or output file (bounded Chain-of-Recall pagination)**:
   ```bash
-  alphacode task recall <taskId>
+  alphacode task recall <taskId> [--section summary|messages|output] [--offset <bytes>] [--limit <bytes>]
   ```
 - **Steer a running task with updated instructions**:
   ```bash

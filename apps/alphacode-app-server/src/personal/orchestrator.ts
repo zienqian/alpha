@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { SessionSnapshot, SessionStore } from "@alpha/adk-session";
 import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import type { CreateProviderOptions } from "@alpha/provider";
@@ -163,6 +164,118 @@ function extractArchiveModelId(snapshot: SessionSnapshot): string | undefined {
   return undefined;
 }
 
+export type RecallTaskSection = "summary" | "messages" | "output";
+
+export interface RecallTaskOptions {
+  readonly section?: RecallTaskSection;
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+export interface RecallTaskResult {
+  readonly found: boolean;
+  readonly section?: RecallTaskSection;
+  readonly summary?: string;
+  readonly detail?: string;
+  readonly content?: string;
+  readonly path?: string;
+  readonly offset?: number;
+  readonly nextOffset?: number;
+  readonly totalBytes?: number;
+  readonly hasMore?: boolean;
+  readonly messageCount?: number;
+  readonly links?: readonly { readonly toId: string; readonly relation: string }[];
+  readonly error?: string;
+}
+
+const defaultRecallLimitBytes = 6144;
+const minRecallLimitBytes = 256;
+const maxRecallLimitBytes = 8192;
+
+function clampRecallLimit(limit?: number): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return defaultRecallLimitBytes;
+  return Math.max(minRecallLimitBytes, Math.min(maxRecallLimitBytes, Math.trunc(limit)));
+}
+
+function sliceUtf8Page(text: string, rawOffset = 0, rawLimit?: number): {
+  readonly content: string;
+  readonly offset: number;
+  readonly nextOffset: number;
+  readonly totalBytes: number;
+  readonly hasMore: boolean;
+} {
+  const buf = Buffer.from(text, "utf8");
+  const totalBytes = buf.length;
+  let start = Math.max(0, Math.min(totalBytes, Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0));
+  // Align start forward off UTF-8 continuation bytes (10xxxxxx).
+  while (start < totalBytes && ((buf[start] ?? 0) & 0xc0) === 0x80) start++;
+  const limit = clampRecallLimit(rawLimit);
+  let end = Math.min(totalBytes, start + limit);
+  // Align end backward so we never split a multi-byte UTF-8 sequence.
+  if (end < totalBytes) {
+    let lead = end;
+    while (lead > start && ((buf[lead] ?? 0) & 0xc0) === 0x80) lead--;
+    if (lead > start) {
+      const byte = buf[lead] ?? 0;
+      const expectedLen = (byte & 0x80) === 0 ? 1 : (byte & 0xe0) === 0xc0 ? 2 : (byte & 0xf0) === 0xe0 ? 3 : 4;
+      if (lead + expectedLen > end) end = lead;
+    }
+  }
+  return {
+    content: buf.subarray(start, end).toString("utf8"),
+    offset: start,
+    nextOffset: end,
+    totalBytes,
+    hasMore: end < totalBytes,
+  };
+}
+
+function formatTranscriptForRecall(messages: readonly ChatMessage[]): string {
+  const blocks: string[] = [];
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      blocks.push(`[USER]\n${msg.text}`);
+    } else if (msg.role === "assistant") {
+      const parts = [msg.text.trim(), msg.note ? `(note: ${msg.note})` : ""].filter(Boolean);
+      if (parts.length > 0) blocks.push(`[ASSISTANT]\n${parts.join("\n")}`);
+    } else if (msg.role === "tool" && msg.tool) {
+      const head = `[TOOL ${msg.tool.name} (${msg.tool.status})] ${msg.tool.command ?? msg.tool.path ?? msg.tool.description}`;
+      const bodyParts: string[] = [];
+      if (msg.tool.exitCode !== undefined) bodyParts.push(`exitCode=${msg.tool.exitCode}`);
+      if (msg.tool.error) bodyParts.push(`error: ${msg.tool.error}`);
+      if (msg.tool.output) bodyParts.push(msg.tool.output);
+      blocks.push(bodyParts.length > 0 ? `${head}\n${bodyParts.join("\n")}` : head);
+    }
+  }
+  return blocks.join("\n\n");
+}
+
+async function readSafeTaskOutput(task: PersonalTaskRecord): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const ref = task.outputRef?.trim();
+  if (!ref) return { ok: false, error: "OUTPUT_NOT_FOUND" };
+  const roots = [task.worktreePath, task.workspaceRoot].filter((item): item is string => Boolean(item && existsSync(item)));
+  let sawOutside = false;
+  for (const rawRoot of roots) {
+    const rootReal = await realpath(rawRoot).catch(() => resolve(rawRoot));
+    const candidate = isAbsolute(ref) ? resolve(ref) : resolve(rootReal, ref);
+    const rel = relative(rootReal, candidate);
+    if (rel.startsWith("..") || isAbsolute(rel)) {
+      sawOutside = true;
+      continue;
+    }
+    if (!existsSync(candidate)) continue;
+    const candidateReal = await realpath(candidate).catch(() => candidate);
+    const realRel = relative(rootReal, candidateReal);
+    if (realRel.startsWith("..") || isAbsolute(realRel)) {
+      sawOutside = true;
+      continue;
+    }
+    const text = await readFile(candidateReal, "utf8");
+    return { ok: true, text };
+  }
+  return { ok: false, error: sawOutside ? "OUTPUT_OUTSIDE_WORKSPACE" : "OUTPUT_NOT_FOUND" };
+}
+
 export interface PersonalOrchestrator {
   ready(): Promise<void>;
   listMergeRecoveries(): PersonalMergeRecoveryView[];
@@ -177,6 +290,7 @@ export interface PersonalOrchestrator {
     replyText: string;
   }>;
   recallObject(id: string): { found: boolean; summary?: string; detail?: string };
+  recallTaskDetail?(id: string, options?: RecallTaskOptions): Promise<RecallTaskResult>;
   getTaskSession(taskId: string): Promise<WorkerTaskSessionSnapshot | undefined>;
   peekTaskSession(taskId: string): WorkerTaskSessionSnapshot | undefined;
   getPendingInputCount(taskId: string): number;
@@ -697,6 +811,14 @@ export function createPersonalOrchestrator(options: {
           });
         } else if (outcome) {
           const updated = options.store.updateTask(initialTask.id, outcome.patch);
+          if (updated?.outputRef) {
+            options.store.upsertLink({
+              fromId: updated.id,
+              toId: updated.outputRef,
+              relation: "output",
+              createdAt: new Date().toISOString(),
+            });
+          }
           finalTask = updated;
           options.onChanged?.();
           if (updated) options.onEvent?.({ kind: outcome.kind, task: updated, message: outcome.message });
@@ -918,6 +1040,9 @@ export function createPersonalOrchestrator(options: {
       createdAt: now,
       updatedAt: now,
     });
+    if (record.projectId) {
+      options.store.upsertLink({ fromId: record.id, toId: record.projectId, relation: "project", createdAt: now });
+    }
     queue.push({ taskId: record.id, priority: input.priority ?? "normal" });
     options.onChanged?.();
     pumpQueue();
@@ -1163,6 +1288,83 @@ export function createPersonalOrchestrator(options: {
           outputRef: task.outputRef,
           resultSummary: task.resultSummary,
         }),
+      };
+    },
+
+    async recallTaskDetail(id, recallOpts = {}) {
+      const task = options.store.getTask(id);
+      if (!task) return { found: false };
+      const section: RecallTaskSection = recallOpts.section ?? "summary";
+      const links = options.store.listLinks(task.id).map(link => ({ toId: link.toId, relation: link.relation }));
+
+      if (section === "messages") {
+        const sessionSnapshot = await this.getTaskSession(task.id);
+        const messages = sessionSnapshot?.messages ?? [];
+        const transcript = formatTranscriptForRecall(messages);
+        const page = sliceUtf8Page(transcript, recallOpts.offset ?? 0, recallOpts.limit);
+        return {
+          found: true,
+          section: "messages",
+          summary: `${task.title} (${task.status})`,
+          content: page.content,
+          offset: page.offset,
+          nextOffset: page.nextOffset,
+          totalBytes: page.totalBytes,
+          hasMore: page.hasMore,
+          messageCount: messages.length,
+        };
+      }
+
+      if (section === "output") {
+        const fileRes = await readSafeTaskOutput(task);
+        if (!fileRes.ok) {
+          return {
+            found: true,
+            section: "output",
+            summary: `${task.title} (${task.status})`,
+            ...(task.outputRef ? { path: task.outputRef } : {}),
+            error: fileRes.error,
+          };
+        }
+        const page = sliceUtf8Page(fileRes.text, recallOpts.offset ?? 0, recallOpts.limit);
+        return {
+          found: true,
+          section: "output",
+          summary: `${task.title} (${task.status})`,
+          ...(task.outputRef ? { path: task.outputRef } : {}),
+          content: page.content,
+          offset: page.offset,
+          nextOffset: page.nextOffset,
+          totalBytes: page.totalBytes,
+          hasMore: page.hasMore,
+        };
+      }
+
+      const sessionSnapshot = await this.getTaskSession(task.id).catch(() => undefined);
+      return {
+        found: true,
+        section: "summary",
+        summary: `${task.title} (${task.status})`,
+        detail: JSON.stringify({
+          id: task.id,
+          shortId: task.shortId,
+          title: task.title,
+          goal: task.goal,
+          kind: task.kind,
+          status: task.status,
+          isolationMode: task.isolationMode,
+          worktreeBranch: task.worktreeBranch,
+          outputRef: task.outputRef,
+          resultSummary: task.resultSummary,
+          messageCount: sessionSnapshot?.messages.length ?? 0,
+          hasOutput: Boolean(task.outputRef),
+          recallHints: {
+            messages: `alphacode task recall ${task.id} --section messages`,
+            ...(task.outputRef ? { output: `alphacode task recall ${task.id} --section output` } : {}),
+          },
+        }),
+        messageCount: sessionSnapshot?.messages.length ?? 0,
+        links,
       };
     },
 

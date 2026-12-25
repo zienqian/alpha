@@ -273,6 +273,7 @@ export function createPersonalScheduler(options: {
       const current = options.store.getSchedule(record.id);
       if (current) {
         options.store.upsertLink({ fromId: record.id, toId: task.id, relation: "scheduled_run", createdAt: runIso });
+        options.store.upsertLink({ fromId: task.id, toId: record.id, relation: "triggered_by", createdAt: runIso });
       }
       return { ok: true, task, ...(current ? { schedule: toView(current) } : {}) };
     } catch (error) {

@@ -31,7 +31,7 @@ export interface AlfiTaskCliContext {
   readonly listTasks: () => Array<{ id: string; title: string; kind: string; status: string; outputRef?: string; resultSummary?: string }>;
   readonly steerTask: (taskId: string, instruction: string) => Promise<unknown>;
   readonly cancelTask: (taskId: string) => Promise<unknown>;
-  readonly recallObject: (id: string) => unknown;
+  readonly recallObject: (id: string, options?: { section?: "summary" | "messages" | "output"; offset?: number; limit?: number }) => unknown | Promise<unknown>;
   readonly listPendingConfirms: () => readonly PersonalPendingConfirm[];
   readonly resolvePendingConfirm: (taskId: string, choice: string, confirmId?: string) => Promise<unknown>;
 }
@@ -59,9 +59,42 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
   }
 
   if (sub === "recall") {
-    const id = rest.find(a => !a.startsWith("-"))?.trim();
+    let id: string | undefined;
+    let section: "summary" | "messages" | "output" | undefined;
+    let offset: number | undefined;
+    let limit: number | undefined;
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i];
+      if (arg === undefined) continue;
+      if (arg === "--section" || arg.startsWith("--section=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        if (res.value !== "summary" && res.value !== "messages" && res.value !== "output") {
+          return { exitCode: 1, stdout: "", stderr: `Invalid --section "${res.value}". Use summary, messages, or output.\n` };
+        }
+        section = res.value; i = res.nextIndex; continue;
+      }
+      if (arg === "--offset" || arg.startsWith("--offset=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        const parsed = Number(res.value);
+        if (!Number.isFinite(parsed) || parsed < 0) return { exitCode: 1, stdout: "", stderr: `Invalid --offset "${res.value}".\n` };
+        offset = Math.trunc(parsed); i = res.nextIndex; continue;
+      }
+      if (arg === "--limit" || arg.startsWith("--limit=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        const parsed = Number(res.value);
+        if (!Number.isFinite(parsed) || parsed <= 0) return { exitCode: 1, stdout: "", stderr: `Invalid --limit "${res.value}".\n` };
+        limit = Math.trunc(parsed); i = res.nextIndex; continue;
+      }
+      if (arg.startsWith("-")) return { exitCode: 1, stdout: "", stderr: `Unknown option: ${arg}\n` };
+      if (!id) id = arg.trim();
+    }
     if (!id) return { exitCode: 1, stdout: "", stderr: "recall requires <taskId>.\n" };
-    return { exitCode: 0, stdout: `${JSON.stringify(ctx.recallObject(id.slice(0, 100)))}\n`, stderr: "" };
+    const result = await ctx.recallObject(id.slice(0, 100), {
+      ...(section ? { section } : {}),
+      ...(offset !== undefined ? { offset } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    return { exitCode: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
   }
 
   if (sub === "dispatch") {
