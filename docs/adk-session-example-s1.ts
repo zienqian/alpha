@@ -1,8 +1,8 @@
 // HISTORICAL S1 API; superseded by adk-session-example-s2.ts. Not compatible with current S2 exports.
 // Implemented S1 API. Runnable offline examples: packages/adk-session/examples/conversation.js.
 import { createAgent } from '@alpha/adk/core';
-import { createSessionManager } from '@alpha/adk-session';
-import { createSqliteSessionStore } from '@alpha/adk-session/sqlite';
+import { createSessionManager } from '@alpha/session';
+import { createSqliteSessionStore } from '@alpha/session/sqlite';
 import type { LanguageModel } from '@alpha/provider';
 
 // The application supplies its existing provider.use(...) model and authenticated scope.

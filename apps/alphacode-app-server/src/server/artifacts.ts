@@ -1,5 +1,5 @@
 import { basename, resolve } from 'node:path';
-import type { ArtifactStore, ContextScope } from '@alpha/adk-artifact';
+import type { ArtifactStore, ContextScope } from '@alpha/artifact';
 import type { Message } from '@alpha/adk/core';
 import { documentResponse } from './document-response';
 import { fail } from './security';

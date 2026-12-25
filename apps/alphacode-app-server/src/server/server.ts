@@ -47,10 +47,10 @@ import {
   toChatAttachment,
   type StoredUpload,
 } from "../uploads";
-import { createTraceService, createMemoryTraceStore, type TraceService } from "@alpha/adk-trace";
-import { createSqliteTraceStore } from "@alpha/adk-trace/sqlite";
-import { createSqliteContextStore } from "@alpha/adk-context/sqlite";
-import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
+import { createTraceService, createMemoryTraceStore, type TraceService } from "@alpha/trace";
+import { createSqliteTraceStore } from "@alpha/trace/sqlite";
+import { createSqliteContextStore } from "@alpha/context/sqlite";
+import { createSqliteArtifactStore } from "@alpha/artifact/sqlite";
 import { createRuntimeTrace } from "../runtime/trace-bridge";
 import { createTraceRoutes } from "./traces";
 import { createUsageRoutes } from "./usage";

@@ -1,4 +1,4 @@
-import type { SessionData } from "@alpha/adk-session";
+import type { SessionData } from "@alpha/session";
 import type { ChatMessage } from "../chat/contracts";
 import { completeToolRecord, createToolRecord } from "./tool-records";
 import { describeAssistantNote, describeRunNotice, type DiagnosticContext } from "./diagnostics";

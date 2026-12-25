@@ -3,7 +3,7 @@ import type { SkillMetadata } from './skills/contracts';
 import type { LifecycleHooksOptions } from './hooks/contracts';
 import type { AgentOptions, AppOption, Awaitable, JsonObject, Tool, ToolContext, ValidatedCall } from '@alpha/adk/core';
 import type { LanguageModel } from '@alpha/provider';
-import type { ArtifactStore, ContextReader, ContextScope } from '@alpha/adk-artifact';
+import type { ArtifactStore, ContextReader, ContextScope } from '@alpha/artifact';
 
 export type CodingDecision = 'allow' | 'ask' | 'deny';
 export type FileAccess = 'workspace' | 'host';

@@ -1,4 +1,4 @@
-import type { SessionKey, SessionStore } from "@alpha/adk-session";
+import type { SessionKey, SessionStore } from "@alpha/session";
 import type { ChatMessage } from "../chat/contracts";
 import type { SessionInfo, SessionSearchResult } from "./protocol";
 import { archiveSearchMessages } from "./search";

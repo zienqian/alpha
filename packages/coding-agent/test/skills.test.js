@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createTool } from '@alpha/adk/core';
-import { createMemorySessionStore, createSession, createSessionPlugin } from '@alpha/adk-session';
+import { createMemorySessionStore, createSession, createSessionPlugin } from '@alpha/session';
 import { z } from 'zod';
 import { loadSkills, formatSkillsForPrompt, readSkill, readSkillTool, createCodingAgent, codingTools } from '../dist/index';
 import { createCodingContext } from '../dist/context';

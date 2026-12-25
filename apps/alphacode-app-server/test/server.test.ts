@@ -15,7 +15,7 @@ import { openBrowser } from "../src/server/web";
 import type { AppConfig } from "../src/config";
 import type { Chat } from "../src/chat/contracts";
 import { controlledStream, textResponse, toolResponse, waitFor, type RequestBody } from "./helpers";
-import { createSqliteArtifactStore } from "@alpha/adk-artifact/sqlite";
+import { createSqliteArtifactStore } from "@alpha/artifact/sqlite";
 import { sessionNamespace } from "../src/runtime/create-runtime";
 
 async function serverFixture(reply: (body: RequestBody, count: number) => Response = () => textResponse("hello"), idleMs = 60000,

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from '@alpha/adk/core';
-import { createMemoryArtifactStore } from '@alpha/adk-artifact';
-import { createContextManager, createContextReader, type ContextEvent, type MicroPruneOptions } from '@alpha/adk-context';
-import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/adk-trace';
+import { createMemoryArtifactStore } from '@alpha/artifact';
+import { createContextManager, createContextReader, type ContextEvent, type MicroPruneOptions } from '@alpha/context';
+import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/trace';
 import {
   createCodingAgent,
   createFileTool,

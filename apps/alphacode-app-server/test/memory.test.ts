@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
+import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import type { LanguageModel } from "@alpha/provider";
 import { parseGlobalConfig, updateMemorySettings } from "../src/global-config";
 import { createSessionHistorySearcher } from "../src/memory/history-search";

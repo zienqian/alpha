@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { createRuntime, sessionNamespace } from '../src/runtime/create-runtime';
-import { createSqliteSessionStore } from '@alpha/adk-session/sqlite';
-import { createSqliteContextStore } from '@alpha/adk-context/sqlite';
+import { createSqliteSessionStore } from '@alpha/session/sqlite';
+import { createSqliteContextStore } from '@alpha/context/sqlite';
 import type { AppConfig } from '../src/config';
 import { textResponse, toolResponse } from './helpers';
 

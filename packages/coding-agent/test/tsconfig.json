@@ -10,8 +10,8 @@
       "@alpha/adk/core": [
         "../../adk/dist/core/index.d.ts"
       ],
-      "@alpha/adk-session": [
-        "../../adk-session/dist/index.d.ts"
+      "@alpha/session": [
+        "../../session/dist/index.d.ts"
       ],
       "@alpha/provider": [
         "../../provider/dist/index.d.ts"

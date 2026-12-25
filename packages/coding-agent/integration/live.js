@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createProvider } from '@alpha/provider';
-import { createSession, createSessionPlugin, createMemorySessionStore } from '@alpha/adk-session';
+import { createSession, createSessionPlugin, createMemorySessionStore } from '@alpha/session';
 import { createCodingAgent } from '../dist/index';
 
 async function loadYamlDefaults() {

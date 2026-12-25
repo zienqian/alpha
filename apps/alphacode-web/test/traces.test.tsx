@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "./render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { TraceView, TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceView, TraceViewStep } from "@alpha/trace/contracts";
 import { TraceSurface } from "@/features/traces/primitives";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { TraceLauncher } from "@/features/traces/trace-launcher";

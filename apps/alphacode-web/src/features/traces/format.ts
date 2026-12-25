@@ -1,4 +1,4 @@
-import type { TraceView, TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceView, TraceViewStep } from "@alpha/trace/contracts";
 import type { TraceIconName } from "./icons";
 
 /** Compact latency formatter preserving sub-second millisecond precision for TTFT. */

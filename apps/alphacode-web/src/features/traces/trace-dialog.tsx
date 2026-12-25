@@ -6,7 +6,7 @@ import type {
   TraceRunStatus,
   TraceView,
   TraceViewStep,
-} from "@alpha/adk-trace/contracts";
+} from "@alpha/trace/contracts";
 import { useTranslation } from "@/i18n/react";
 import { copyTrace, useTraceSearch, useTraceView } from "./api";
 import { TraceIcon } from "./icons";

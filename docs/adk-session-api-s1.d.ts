@@ -4,7 +4,7 @@
  * Source: packages/adk-session/src/contracts.ts and package exports.
  * The session package composes the existing public core API; core is unchanged.
  */
-declare module '@alpha/adk-session' {
+declare module '@alpha/session' {
   import type { AdkError, Agent, AgentEvent, Awaitable, DeepReadonly, JsonObject, Message, RunResult } from '@alpha/adk/core';
 
   export interface SessionKey { readonly namespace: string; readonly id: string }
@@ -138,8 +138,8 @@ declare module '@alpha/adk-session' {
   export function createMemorySessionStore(): SessionStore;
 }
 
-declare module '@alpha/adk-session/sqlite' {
-  import type { SessionStore } from '@alpha/adk-session';
+declare module '@alpha/session/sqlite' {
+  import type { SessionStore } from '@alpha/session';
   /** Optional Node adapter. No SQLite driver is imported by the package root. */
   export function createSqliteSessionStore(options: { readonly filename: string }): Promise<SessionStore>;
 }

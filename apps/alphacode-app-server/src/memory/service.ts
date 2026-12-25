@@ -14,9 +14,9 @@ import {
   type MemoryTopic,
   type MemoryType,
   type Stage2DreamResult,
-} from "@alpha/adk-memory";
-import { createFsMemoryStore } from "@alpha/adk-memory/fs";
-import { createSqliteMemoryStore } from "@alpha/adk-memory/sqlite";
+} from "@alpha/memory";
+import { createFsMemoryStore } from "@alpha/memory/fs";
+import { createSqliteMemoryStore } from "@alpha/memory/sqlite";
 import {
   defaultMemorySettings,
   globalConfigDirectory,

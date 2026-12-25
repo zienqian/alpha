@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, writeFile, unlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { SessionData } from "@alpha/adk-session";
+import type { SessionData } from "@alpha/session";
 import type { AppConfig } from "../src/config";
 import type { ChatRuntime } from "../src/chat/contracts";
 import { createApprovals } from "../src/chat/approval";

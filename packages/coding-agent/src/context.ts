@@ -6,7 +6,7 @@ import { selectShell } from './process/shell';
 import { failure, positive } from './internal';
 import { validateSkillMetadata } from './skills/read';
 import { normalizeSessionPlan } from './tools/update-plan';
-import { maxArtifactBytes } from '@alpha/adk-artifact';
+import { maxArtifactBytes } from '@alpha/artifact';
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 export const DEFAULT_COMMAND_MAX_TIMEOUT_MS = 600_000;

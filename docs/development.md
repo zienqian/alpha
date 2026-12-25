@@ -56,11 +56,11 @@ bun run link:dev
 - [`packages/adk`](../packages/adk/README.md)：带内置 Loop 的单 Agent 微内核（唯一业务入口 `@alpha/adk/core`）。
 - [`packages/provider`](../packages/provider/README.md)：零第三方 SDK 依赖的模型配置与协议适配（OpenAI Completions / Responses、Anthropic Messages、Codex Responses）。
 - [`packages/coding-agent`](../packages/coding-agent/README.md)：六个静态编程工具、`readSkill`、`read_context`、cwd 上下文与跨平台 Shell 执行。
-- [`packages/adk-session`](../packages/adk-session/README.md)：可选的会话管理与 Memory / SQLite 归档扩展。
-- [`packages/adk-memory`](../packages/adk-memory/README.md)：本地优先的跨会话长期记忆扩展（Markdown 主题文件 + SQLite FTS5 + 两阶段整理）。
-- [`packages/adk-context`](../packages/adk-context/README.md)：上下文预算、摘要检查点与原始消息引用回读。
-- [`packages/adk-artifact`](../packages/adk-artifact/README.md)：会话隔离的不可变文本产物、内容校验引用与 Memory / SQLite 存储。
-- [`packages/adk-trace`](../packages/adk-trace/README.md)：独立的 Fail-Open 执行链路追踪扩展。
+- [`packages/session`](../packages/session/README.md)：可选的会话管理与 Memory / SQLite 归档扩展。
+- [`packages/memory`](../packages/memory/README.md)：本地优先的跨会话长期记忆扩展（Markdown 主题文件 + SQLite FTS5 + 两阶段整理）。
+- [`packages/context`](../packages/context/README.md)：上下文预算、摘要检查点与原始消息引用回读。
+- [`packages/artifact`](../packages/artifact/README.md)：会话隔离的不可变文本产物、内容校验引用与 Memory / SQLite 存储。
+- [`packages/trace`](../packages/trace/README.md)：独立的 Fail-Open 执行链路追踪扩展。
 
 ### 依赖方向
 
@@ -114,13 +114,13 @@ bun run graph
 - **ADK**：[使用说明](../packages/adk/README.md) · [P0 Spec](./adk-p0-spec.md) · [P0 TODO](./adk-p0-todo.md) · [验收记录](./adk-p0-validation.md)
   - 离线示例：`bun run --filter @alpha/example-agent start`
   - 真实闭环探针：`bun packages/adk/integration/live.js`
-- **Session**：[使用说明](../packages/adk-session/README.md) · [S2 Spec](./adk-session-s2-spec.md) · [S2 示例](./adk-session-example-s2.ts) · [验收记录](./adk-session-s2-validation.md)
-  - 离线示例：`bun run --filter @alpha/adk-session example`（可追加 `--sqlite`）
+- **Session**：[使用说明](../packages/session/README.md) · [S2 Spec](./adk-session-s2-spec.md) · [S2 示例](./adk-session-example-s2.ts) · [验收记录](./adk-session-s2-validation.md)
+  - 离线示例：`bun run --filter @alpha/session example`（可追加 `--sqlite`）
   - 真实模型验证：`bun apps/example-agent/integration/session-live.js`
 - **Coding Agent**：[使用说明](../packages/coding-agent/README.md) · [R3 重构评审](./coding-agent-refactor-review.html) · [API 类型](./coding-agent-api-c1.d.ts) · [组合用例](./coding-agent-example-c1.ts) · [实现规格](./coding-agent-c1-spec.md) · [验收记录](./coding-agent-c1-validation.md)
   - 真实修复探针：`bun packages/coding-agent/integration/live.js`
 - **Provider**：[使用说明](../packages/provider/README.md)
-- **Memory / Context / Artifact / Trace**：[Memory](../packages/adk-memory/README.md) · [Context](../packages/adk-context/README.md) · [Artifact](../packages/adk-artifact/README.md) · [Trace](../packages/adk-trace/README.md)
+- **Memory / Context / Artifact / Trace**：[Memory](../packages/memory/README.md) · [Context](../packages/context/README.md) · [Artifact](../packages/artifact/README.md) · [Trace](../packages/trace/README.md)
 
 ---
 

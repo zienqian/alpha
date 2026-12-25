@@ -58,7 +58,7 @@ approval and a documented rationale in the commit body.
 | **RUN-4 (Clean Finalization & Pending Drain)** | After `finish()`, `history.pending.length === 0`, `completed.size === 0`, `assistants.size === 0`, and event `seq` numbers are strictly increasing (`1, 2, ...`). |
 | **HIST-1 (Capacity Reservation Soundness)** | `history.commitAssistant()` reserves worst-case placeholder bytes for every tool call so `history.commitTool()` never exceeds `maxHistoryMessages` or `maxHistoryBytes` even on oversized tool results. |
 
-### 4. Context Micro-Prune Algebra (`packages/adk-context/src/micro-prune.ts`)
+### 4. Context Micro-Prune Algebra (`packages/context/src/micro-prune.ts`)
 
 | ID | Formal invariant |
 | --- | --- |

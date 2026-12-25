@@ -1,5 +1,5 @@
 import type { JsonObject } from '@alpha/adk/core';
-import { maxArtifactBytes } from '@alpha/adk-artifact';
+import { maxArtifactBytes } from '@alpha/artifact';
 import type { CodingContext, CommandOutcome } from './contracts';
 import { byteLength, clip, codeOf } from './internal';
 

@@ -5,8 +5,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createAgent, createTool } from '@alpha/adk/core';
-import { createSessionManager, createSessionPlugin } from '@alpha/adk-session';
-import { createSqliteSessionStore } from '@alpha/adk-session/sqlite';
+import { createSessionManager, createSessionPlugin } from '@alpha/session';
+import { createSqliteSessionStore } from '@alpha/session/sqlite';
 import { createProvider } from '@alpha/provider';
 
 async function loadYamlDefaults() {

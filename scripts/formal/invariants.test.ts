@@ -7,7 +7,7 @@ import {
   resolveMicroPruneConfig,
   selectMicroPrunedToolResults,
   type StickyPrunedEntry,
-} from "../../packages/adk-context/src/micro-prune";
+} from "../../packages/context/src/micro-prune";
 import type { CodingAction } from "../../packages/coding-agent/src/contracts";
 import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approval";
 import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";

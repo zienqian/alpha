@@ -31,9 +31,9 @@
   },
   "dependencies": {
     "@alpha/adk": "workspace:*",
-    "@alpha/adk-artifact": "workspace:*",
-    "@alpha/adk-context": "workspace:*",
-    "@alpha/adk-trace": "workspace:*",
+    "@alpha/artifact": "workspace:*",
+    "@alpha/context": "workspace:*",
+    "@alpha/trace": "workspace:*",
     "@alpha/coding-agent": "workspace:*",
     "@alpha/provider": "workspace:*"
   },

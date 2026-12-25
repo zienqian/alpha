@@ -1,5 +1,5 @@
 import type { JsonObject } from "@alpha/adk/core";
-import type { SessionTurn } from "@alpha/adk-session";
+import type { SessionTurn } from "@alpha/session";
 import type { PlanItem, PlanItemStatus, SessionPlan } from "../chat/contracts";
 import { displayText } from "./tool-records";
 

@@ -1,6 +1,6 @@
 import type { Agent, Message } from "@alpha/adk/core";
-import type { Session } from "@alpha/adk-session";
-import type { TraceScope, TraceService } from "@alpha/adk-trace";
+import type { Session } from "@alpha/session";
+import type { TraceScope, TraceService } from "@alpha/trace";
 import { completeToolRecord, createToolRecord } from "./tool-records";
 
 /** App-owned read access. The observation plugin never receives writable history. */

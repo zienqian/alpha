@@ -1,6 +1,6 @@
 import { createAgent, type Agent, type AgentEvent, type Json, type Message, type Plugin } from '@alpha/adk/core';
-import { createContextManager, type ContextCheckpoint } from '@alpha/adk-context';
-import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/adk-trace';
+import { createContextManager, type ContextCheckpoint } from '@alpha/context';
+import { createMemoryTraceStore, createTracePlugin, createTraceService } from '@alpha/trace';
 import {
   connectMcpServers,
   createCodingAgent,
@@ -570,7 +570,7 @@ export class RunExecutor {
           };
         }
 
-        // Flush and emit full @alpha/adk-trace snapshot for PostgreSQL persistence.
+        // Flush and emit full @alpha/trace snapshot for PostgreSQL persistence.
         try {
           await traceService.flush();
           const traceList = await traceService.list(traceScope, { limit: 1 });

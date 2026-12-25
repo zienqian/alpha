@@ -33,7 +33,7 @@
     }
   },
   "dependencies": {
-    "@alpha/adk-artifact": "workspace:*",
+    "@alpha/artifact": "workspace:*",
     "@alpha/adk": "workspace:*",
     "@alpha/provider": "workspace:*",
     "zod": "4.6.7",
@@ -42,7 +42,7 @@
     "cross-spawn": "7.0.6"
   },
   "devDependencies": {
-    "@alpha/adk-session": "workspace:*",
+    "@alpha/session": "workspace:*",
     "@types/cross-spawn": "6.0.6"
   },
   "engines": {

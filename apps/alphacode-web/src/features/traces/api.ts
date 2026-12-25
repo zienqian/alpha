@@ -8,7 +8,7 @@ import type {
   TracePage,
   TraceView,
   TraceStepDetail,
-} from "@alpha/adk-trace/contracts";
+} from "@alpha/trace/contracts";
 import { SessionApiError } from "@/features/sessions/api";
 import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { ConnectionStatus } from "@/features/sessions/application/session-gateway";

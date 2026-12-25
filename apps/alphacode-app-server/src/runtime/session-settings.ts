@@ -1,4 +1,4 @@
-import type { SessionData } from "@alpha/adk-session";
+import type { SessionData } from "@alpha/session";
 import type { InteractionMode, PermissionMode, ReasoningEffort } from "../chat/contracts";
 
 export interface SessionSettings {

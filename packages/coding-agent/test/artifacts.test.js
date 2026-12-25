@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createMemoryArtifactStore } from '@alpha/adk-artifact';
+import { createMemoryArtifactStore } from '@alpha/artifact';
 import { createCodingAgent } from '../dist/index';
 import { captureCommandArtifacts } from '../dist/command-artifacts';
 import { answer, call, fakeModel, fixture, request, results, scriptCommand } from './helpers';

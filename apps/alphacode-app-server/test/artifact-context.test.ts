@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { createMemoryArtifactStore, contentHash } from '@alpha/adk-artifact';
-import { createContextReader } from '@alpha/adk-context';
+import { createMemoryArtifactStore, contentHash } from '@alpha/artifact';
+import { createContextReader } from '@alpha/context';
 import type { AssistantMessage, Message } from '@alpha/adk/core';
 import { fileInputReferences } from '../src/runtime/artifact-context';
 

@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "@alpha/adk": "workspace:*",
-    "@alpha/adk-session": "workspace:*",
+    "@alpha/session": "workspace:*",
     "@alpha/provider": "workspace:*",
     "zod": "4.6.7"
   },

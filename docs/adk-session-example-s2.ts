@@ -1,7 +1,7 @@
 // Implemented S2 API. model and Store are application-owned dependencies.
 import { createAgent } from '@alpha/adk/core';
-import { createSession, createSessionPlugin } from '@alpha/adk-session';
-import type { SessionStore } from '@alpha/adk-session';
+import { createSession, createSessionPlugin } from '@alpha/session';
+import type { SessionStore } from '@alpha/session';
 import type { LanguageModel } from '@alpha/provider';
 
 export async function createConversation(model: LanguageModel, store: SessionStore, namespace: string) {

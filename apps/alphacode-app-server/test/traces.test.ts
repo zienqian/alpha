@@ -7,7 +7,7 @@ import type {
   TraceView,
   TraceSnapshot,
   TraceStepDetail,
-} from "@alpha/adk-trace/contracts";
+} from "@alpha/trace/contracts";
 import type { AppConfig } from "../src/config";
 import type { SessionView } from "../src/server/protocol";
 import { startServer } from "../src/server/server";

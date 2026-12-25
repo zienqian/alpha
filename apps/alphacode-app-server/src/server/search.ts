@@ -1,4 +1,4 @@
-import type { SessionData } from "@alpha/adk-session";
+import type { SessionData } from "@alpha/session";
 import type { ChatMessage } from "../chat/contracts";
 import { restoreMessages } from "../runtime/history";
 import type { SessionInfo, SessionSearchResult } from "./protocol";

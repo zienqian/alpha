@@ -1,5 +1,5 @@
 /** Scoped session archive history searcher powering the memory_history_search tool. */
-import type { SessionStore, SessionSummary } from "@alpha/adk-session";
+import type { SessionStore, SessionSummary } from "@alpha/session";
 import {
   computeRecencyMultiplier,
   sanitizeMemoryText,
@@ -7,7 +7,7 @@ import {
   tokenizeLexical,
   type MemoryHistoryHit,
   type MemoryHistorySearcher,
-} from "@alpha/adk-memory";
+} from "@alpha/memory";
 import { archiveSearchMessages } from "../server/search";
 
 export interface SessionHistorySearcherOptions {

@@ -2,7 +2,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createTool } from '@alpha/adk/core';
 import { z } from 'zod';
-import { createMemoryArtifactStore } from '@alpha/adk-artifact';
+import { createMemoryArtifactStore } from '@alpha/artifact';
 import { createCodingAgent, readFileTool, runCommandTool } from '../dist/index';
 import { answer, fakeModel, fixture } from './helpers';
 

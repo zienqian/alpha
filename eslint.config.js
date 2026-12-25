@@ -43,29 +43,29 @@ export default [
   {
     files: ['apps/alphacode-web/src/**/*.ts', 'apps/alphacode-web/src/**/*.tsx'],
     rules: {
-      'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk-trace' }, { name: '@alpha/adk-trace/contracts', allowTypeImports: true }], patterns: [{
-        group: ['@alpha/**', '!@alpha/adk-trace', '@alpha/adk-trace/**', '!@alpha/adk-trace/contracts', '@opentui/**', 'bun', 'bun:*', 'node:*', '**/alphacode/src/**'],
+      'no-restricted-imports': ['error', { paths: [{ name: '@alpha/trace' }, { name: '@alpha/trace/contracts', allowTypeImports: true }], patterns: [{
+        group: ['@alpha/**', '!@alpha/trace', '@alpha/trace/**', '!@alpha/trace/contracts', '@opentui/**', 'bun', 'bun:*', 'node:*', '**/alphacode/src/**'],
         message: 'Keep the browser independent of CLI and server internals.'
       }] }]
     }
   },
   {
-    files: ['packages/adk-trace/src/**/*.ts'],
-    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/adk-session', '@alpha/adk-session/**', '@alpha/provider', '@alpha/provider/**'] }] }] }
+    files: ['packages/trace/src/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/session', '@alpha/session/**', '@alpha/provider', '@alpha/provider/**'] }] }] }
   },
   {
-    files: ['packages/adk-trace/src/**/*.ts'],
-    ignores: ['packages/adk-trace/src/sqlite/**'],
-    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/adk-session', '@alpha/adk-session/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', 'node:*', './sqlite/**', '../sqlite/**'] }] }] }
+    files: ['packages/trace/src/**/*.ts'],
+    ignores: ['packages/trace/src/sqlite/**'],
+    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/session', '@alpha/session/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', 'node:*', './sqlite/**', '../sqlite/**'] }] }] }
   },
   {
-    files: ['packages/adk-memory/src/**/*.ts'],
-    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/adk-session', '@alpha/adk-session/**', '@alpha/provider', '@alpha/provider/**'] }] }] }
+    files: ['packages/memory/src/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/session', '@alpha/session/**', '@alpha/provider', '@alpha/provider/**'] }] }] }
   },
   {
-    files: ['packages/adk-memory/src/**/*.ts'],
-    ignores: ['packages/adk-memory/src/sqlite/**', 'packages/adk-memory/src/fs/**'],
-    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/adk-session', '@alpha/adk-session/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', 'node:*', './sqlite/**', '../sqlite/**', './fs/**', '../fs/**'] }] }] }
+    files: ['packages/memory/src/**/*.ts'],
+    ignores: ['packages/memory/src/sqlite/**', 'packages/memory/src/fs/**'],
+    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/session', '@alpha/session/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', 'node:*', './sqlite/**', '../sqlite/**', './fs/**', '../fs/**'] }] }] }
   },
   {
     files: ['apps/alphacode-app-server/src/chat/**/*.ts'],
@@ -113,15 +113,15 @@ export default [
   },
   {
     files: ['packages/coding-agent/src/**/*.ts'],
-    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/provider', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk-session', '@alpha/adk-session/**', '@alpha/adk/src/**', '@alpha/provider/*'] }] }] }
+    rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/provider', allowTypeImports: true }], patterns: [{ group: ['@alpha/session', '@alpha/session/**', '@alpha/adk/src/**', '@alpha/provider/*'] }] }] }
   },
   {
-    files: ['packages/adk-session/src/**/*.ts'],
+    files: ['packages/session/src/**/*.ts'],
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk/core', allowTypeImports: true }, { name: '@alpha/adk' }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/provider', '@alpha/provider/**'] }] }] }
   },
   {
-    files: ['packages/adk-session/src/**/*.ts'],
-    ignores: ['packages/adk-session/src/sqlite/**'],
+    files: ['packages/session/src/**/*.ts'],
+    ignores: ['packages/session/src/sqlite/**'],
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk/core', allowTypeImports: true }, { name: '@alpha/adk' }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', '../sqlite/**', './sqlite/**'] }] }] }
   },
   {

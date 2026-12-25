@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createTool } from '@alpha/adk/core';
-import { createSession, createMemorySessionStore, createSessionPlugin } from '@alpha/adk-session';
+import { createSession, createMemorySessionStore, createSessionPlugin } from '@alpha/session';
 import { z } from 'zod';
 import { createCodingAgent, codingTools, readFileTool, editFileTool, runCommandTool } from '../dist/index';
 import { answer, call, request, fakeModel, deferred, results, fixture, scriptCommand } from './helpers';

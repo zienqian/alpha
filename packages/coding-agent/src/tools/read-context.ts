@@ -1,5 +1,5 @@
 import { createTool, type ToolContext } from '@alpha/adk/core';
-import { maxContextReadBytes } from '@alpha/adk-artifact';
+import { maxContextReadBytes } from '@alpha/artifact';
 import { z } from 'zod';
 import type { CodingContext } from '../contracts';
 import { checkSignal, codeOf } from '../internal';

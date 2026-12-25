@@ -1,5 +1,5 @@
 import type { Message } from "@alpha/adk/core";
-import type { TraceScope, TraceService, TraceSnapshot } from "@alpha/adk-trace";
+import type { TraceScope, TraceService, TraceSnapshot } from "@alpha/trace";
 import {
   buildTraceDetail,
   buildTraceView,

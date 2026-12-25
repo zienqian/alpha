@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
+import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import type { SessionInfo } from "./protocol";
 import type { AppConfig } from "../config";
 import type { GlobalDefaults, GlobalDefaultsConfigPatch } from "../global-config";

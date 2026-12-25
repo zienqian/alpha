@@ -94,13 +94,13 @@ test("adHocSignMacApp signs runtime binaries before sealing and strictly verifyi
   expect(macInternalTestReadme("AlphaCode")).toContain("xattr -cr");
 });
 
-test("resolveRuntimeWorkspaces discovers transitive workspace dependencies including @alpha/adk-memory", async () => {
+test("resolveRuntimeWorkspaces discovers transitive workspace dependencies including @alpha/memory", async () => {
   const workspaces = await resolveRuntimeWorkspaces(repository);
   const paths = workspaces.map(workspace => workspace.path);
   expect(paths).toContain("apps/alphacode");
   expect(paths).toContain("apps/alphacode-app-server");
   expect(paths).toContain("packages/adk");
-  expect(paths).toContain("packages/adk-memory");
+  expect(paths).toContain("packages/memory");
   expect(paths).toContain("packages/coding-agent");
   expect(paths).toContain("packages/provider");
 });

@@ -9,11 +9,11 @@ task and verify the linked source before editing.
 | ADK microkernel (loop, tools, plugins) | `packages/adk` (`@alpha/adk/core`) | [packages/adk/README.md](../../packages/adk/README.md) |
 | Model provider adapters | `packages/provider` | [packages/provider/README.md](../../packages/provider/README.md) |
 | Coding agent tools & shell | `packages/coding-agent` | [packages/coding-agent/README.md](../../packages/coding-agent/README.md) |
-| Session persistence & SQLite archive | `packages/adk-session` | [packages/adk-session/README.md](../../packages/adk-session/README.md) |
-| Cross-session long-term memory | `packages/adk-memory` | [packages/adk-memory/README.md](../../packages/adk-memory/README.md) |
-| Context budgeting & micro-prune | `packages/adk-context` | [packages/adk-context/README.md](../../packages/adk-context/README.md), [context-management-design.md](../context-management-design.md) |
-| Immutable session artifacts | `packages/adk-artifact` | [packages/adk-artifact/README.md](../../packages/adk-artifact/README.md) |
-| Execution trace (fail-open) | `packages/adk-trace` | [packages/adk-trace/README.md](../../packages/adk-trace/README.md), [trace-implementation.md](../trace-implementation.md) |
+| Session persistence & SQLite archive | `packages/session` | [packages/session/README.md](../../packages/session/README.md) |
+| Cross-session long-term memory | `packages/memory` | [packages/memory/README.md](../../packages/memory/README.md) |
+| Context budgeting & micro-prune | `packages/context` | [packages/context/README.md](../../packages/context/README.md), [context-management-design.md](../context-management-design.md) |
+| Immutable session artifacts | `packages/artifact` | [packages/artifact/README.md](../../packages/artifact/README.md) |
+| Execution trace (fail-open) | `packages/trace` | [packages/trace/README.md](../../packages/trace/README.md), [trace-implementation.md](../trace-implementation.md) |
 | App Server (HTTP/SSE, runtime, worktrees, skills, schedules) | `apps/alphacode-app-server` | [apps/alphacode-app-server/README.md](../../apps/alphacode-app-server/README.md) |
 | AlphaCode CLI (OpenTUI + React) | `apps/alphacode` | [apps/alphacode/README.md](../../apps/alphacode/README.md) |
 | AlphaCode Web workspace (React + Vite) | `apps/alphacode-web` | [apps/alphacode-web/README.md](../../apps/alphacode-web/README.md) |

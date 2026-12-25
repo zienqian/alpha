@@ -82,7 +82,7 @@ SDK 不自动信任项目、不发现个人目录、不执行脚本、不热更�
 ## Artifact 与上下文回读
 
 ```ts
-import { createSqliteArtifactStore } from '@alpha/adk-artifact/sqlite';
+import { createSqliteArtifactStore } from '@alpha/artifact/sqlite';
 import { createCodingAgent } from '@alpha/coding-agent';
 
 const store = createSqliteArtifactStore('/data/artifacts.db');
@@ -97,7 +97,7 @@ finally { await agent.close(); store.close(); }
 
 内置 `create_file` / `edit_file` 成功写入 HTML、Markdown、TXT、CSV、JSON、SVG 后，将此次实际写入的完整内容保存为不可变快照，返回 `data.artifact.{reference,sha256,bytes,mediaType}` 与 `data.artifactStorage`。交付文档时使用 `[文档名](context://...)`；每次编辑生成新引用，旧链接保留原版本。保存失败不撤销文件写入，也不能重放写入。通过 `run_command` 或外部程序生成的文件目前不会自动注册；二进制文件也不进入此链路。模型输入的引用替换由宿主的上下文管理器完成，配置 ArtifactStore 本身不会改写历史。
 
-`read_context({ reference, offset?, maxBytes? })` 返回精确片段及 `nextOffset/hasMore/totalBytes/complete`。默认可读取本 Agent 配置的 ArtifactStore；需要恢复消息引用时，传入 `@alpha/adk-context` 的 `createContextReader` 作为 `readContext`。`read_context` 沿用 read 审批，不授予文件编辑凭据。显式 `tools` 列表覆盖默认工具，需自行加入导出的 `readContextTool`；自定义同名工具仍按 custom 权限处理。
+`read_context({ reference, offset?, maxBytes? })` 返回精确片段及 `nextOffset/hasMore/totalBytes/complete`。默认可读取本 Agent 配置的 ArtifactStore；需要恢复消息引用时，传入 `@alpha/context` 的 `createContextReader` 作为 `readContext`。`read_context` 沿用 read 审批，不授予文件编辑凭据。显式 `tools` 列表覆盖默认工具，需自行加入导出的 `readContextTool`；自定义同名工具仍按 custom 权限处理。
 
 超过采集额度、取消或管道未完全排空时，保存的正文明确标记 `complete=false`。未知执行结果仍按 core 规则阻断会话；部分日志不能证明操作完成。保存发生在命令收束后，进程崩溃前尚未保存的日志不保证恢复。未配置存储时保留原有七项默认工具与有限预览行为。
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceViewStep } from "@alpha/trace/contracts";
 import { useTranslation } from "@/i18n/react";
 import { useTraceDetail } from "./api";
 import { TraceIcon } from "./icons";

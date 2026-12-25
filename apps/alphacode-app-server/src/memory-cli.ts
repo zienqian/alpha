@@ -17,9 +17,9 @@ import {
   type MemoryStore,
   type MemoryType,
   type MemoryWriteMode,
-} from "@alpha/adk-memory";
-import { createFsMemoryStore } from "@alpha/adk-memory/fs";
-import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
+} from "@alpha/memory";
+import { createFsMemoryStore } from "@alpha/memory/fs";
+import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import { parseBuiltinCliCommand } from "./builtin-cli-parse";
 import { globalConfigDirectory, memoryDirectoryPath, readGlobalDefaults } from "./global-config";
 import { createSessionHistorySearcher } from "./memory/history-search";

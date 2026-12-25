@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createSqliteSessionStore } from '../../../packages/adk-session/src/sqlite/index';
+import { createSqliteSessionStore } from '../../../packages/session/src/sqlite/index';
 import { archiveSearchMessages, searchSession } from '../src/server/search';
 import { createSessionSearchIndex } from '../src/server/search-index';
 

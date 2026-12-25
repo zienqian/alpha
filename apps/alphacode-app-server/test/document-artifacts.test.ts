@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
-import { createMemoryArtifactStore, contentHash } from '@alpha/adk-artifact';
+import { createMemoryArtifactStore, contentHash } from '@alpha/artifact';
 import type { Message } from '@alpha/adk/core';
 import { artifactForPath, documentWrites } from '../src/server/artifacts';
 

@@ -32,8 +32,8 @@
         "react-i18next": "18.0.1",
       },
       "devDependencies": {
-        "@alpha/adk-session": "workspace:*",
         "@alpha/provider": "workspace:*",
+        "@alpha/session": "workspace:*",
         "@types/react": "19.3.0",
       },
     },
@@ -60,13 +60,13 @@
       },
       "dependencies": {
         "@alpha/adk": "workspace:*",
-        "@alpha/adk-artifact": "workspace:*",
-        "@alpha/adk-context": "workspace:*",
-        "@alpha/adk-memory": "workspace:*",
-        "@alpha/adk-session": "workspace:*",
-        "@alpha/adk-trace": "workspace:*",
+        "@alpha/artifact": "workspace:*",
         "@alpha/coding-agent": "workspace:*",
+        "@alpha/context": "workspace:*",
+        "@alpha/memory": "workspace:*",
         "@alpha/provider": "workspace:*",
+        "@alpha/session": "workspace:*",
+        "@alpha/trace": "workspace:*",
         "@open-intelligent-ui/core": "0.5.0",
         "https-proxy-agent": "9.1.0",
         "proxy-from-env": "2.1.0",
@@ -102,7 +102,7 @@
       "name": "@alpha/alphacode-web",
       "version": "0.0.0",
       "dependencies": {
-        "@alpha/adk-trace": "workspace:*",
+        "@alpha/trace": "workspace:*",
         "@dnd-kit/core": "^6.3.1",
         "@dnd-kit/sortable": "^10.0.0",
         "@dnd-kit/utilities": "^3.2.2",
@@ -163,10 +163,10 @@
       "version": "0.0.0",
       "dependencies": {
         "@alpha/adk": "workspace:*",
-        "@alpha/adk-context": "workspace:*",
-        "@alpha/adk-trace": "workspace:*",
         "@alpha/coding-agent": "workspace:*",
+        "@alpha/context": "workspace:*",
         "@alpha/provider": "workspace:*",
+        "@alpha/trace": "workspace:*",
       },
     },
     "apps/example-agent": {
@@ -174,8 +174,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@alpha/adk": "workspace:*",
-        "@alpha/adk-session": "workspace:*",
         "@alpha/provider": "workspace:*",
+        "@alpha/session": "workspace:*",
         "zod": "4.6.7",
       },
     },
@@ -190,45 +190,16 @@
         "zod": "4.6.7",
       },
     },
-    "packages/adk-artifact": {
-      "name": "@alpha/adk-artifact",
+    "packages/artifact": {
+      "name": "@alpha/artifact",
       "version": "0.0.0",
-    },
-    "packages/adk-context": {
-      "name": "@alpha/adk-context",
-      "version": "0.0.0",
-      "dependencies": {
-        "@alpha/adk": "workspace:*",
-        "@alpha/adk-artifact": "workspace:*",
-      },
-    },
-    "packages/adk-memory": {
-      "name": "@alpha/adk-memory",
-      "version": "0.0.0",
-      "dependencies": {
-        "@alpha/adk": "workspace:*",
-      },
-    },
-    "packages/adk-session": {
-      "name": "@alpha/adk-session",
-      "version": "0.0.0",
-      "dependencies": {
-        "@alpha/adk": "workspace:*",
-      },
-    },
-    "packages/adk-trace": {
-      "name": "@alpha/adk-trace",
-      "version": "0.0.0",
-      "dependencies": {
-        "@alpha/adk": "workspace:*",
-      },
     },
     "packages/coding-agent": {
       "name": "@alpha/coding-agent",
       "version": "0.0.0",
       "dependencies": {
         "@alpha/adk": "workspace:*",
-        "@alpha/adk-artifact": "workspace:*",
+        "@alpha/artifact": "workspace:*",
         "@alpha/provider": "workspace:*",
         "cross-spawn": "7.0.6",
         "minimatch": "10.2.6",
@@ -236,8 +207,16 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
-        "@alpha/adk-session": "workspace:*",
+        "@alpha/session": "workspace:*",
         "@types/cross-spawn": "6.0.6",
+      },
+    },
+    "packages/context": {
+      "name": "@alpha/context",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+        "@alpha/artifact": "workspace:*",
       },
     },
     "packages/harness-eval": {
@@ -245,20 +224,41 @@
       "version": "0.0.0",
       "dependencies": {
         "@alpha/adk": "workspace:*",
-        "@alpha/adk-artifact": "workspace:*",
-        "@alpha/adk-context": "workspace:*",
-        "@alpha/adk-trace": "workspace:*",
+        "@alpha/artifact": "workspace:*",
         "@alpha/coding-agent": "workspace:*",
+        "@alpha/context": "workspace:*",
         "@alpha/provider": "workspace:*",
+        "@alpha/trace": "workspace:*",
       },
     },
     "packages/magpie-agent-alphacode": {
       "name": "magpie-agent-alphacode",
       "version": "0.1.0",
     },
+    "packages/memory": {
+      "name": "@alpha/memory",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+      },
+    },
     "packages/provider": {
       "name": "@alpha/provider",
       "version": "0.0.0",
+    },
+    "packages/session": {
+      "name": "@alpha/session",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+      },
+    },
+    "packages/trace": {
+      "name": "@alpha/trace",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+      },
     },
   },
   "trustedDependencies": [
@@ -266,16 +266,6 @@
   ],
   "packages": {
     "@alpha/adk": ["@alpha/adk@workspace:packages/adk"],
-
-    "@alpha/adk-artifact": ["@alpha/adk-artifact@workspace:packages/adk-artifact"],
-
-    "@alpha/adk-context": ["@alpha/adk-context@workspace:packages/adk-context"],
-
-    "@alpha/adk-memory": ["@alpha/adk-memory@workspace:packages/adk-memory"],
-
-    "@alpha/adk-session": ["@alpha/adk-session@workspace:packages/adk-session"],
-
-    "@alpha/adk-trace": ["@alpha/adk-trace@workspace:packages/adk-trace"],
 
     "@alpha/alphacode": ["@alpha/alphacode@workspace:apps/alphacode"],
 
@@ -285,15 +275,25 @@
 
     "@alpha/alphacode-web": ["@alpha/alphacode-web@workspace:apps/alphacode-web"],
 
+    "@alpha/artifact": ["@alpha/artifact@workspace:packages/artifact"],
+
     "@alpha/cloud-brain": ["@alpha/cloud-brain@workspace:apps/cloud-brain"],
 
     "@alpha/coding-agent": ["@alpha/coding-agent@workspace:packages/coding-agent"],
+
+    "@alpha/context": ["@alpha/context@workspace:packages/context"],
 
     "@alpha/example-agent": ["@alpha/example-agent@workspace:apps/example-agent"],
 
     "@alpha/harness-eval": ["@alpha/harness-eval@workspace:packages/harness-eval"],
 
+    "@alpha/memory": ["@alpha/memory@workspace:packages/memory"],
+
     "@alpha/provider": ["@alpha/provider@workspace:packages/provider"],
+
+    "@alpha/session": ["@alpha/session@workspace:packages/session"],
+
+    "@alpha/trace": ["@alpha/trace@workspace:packages/trace"],
 
     "@asamuzakjp/css-color": ["@asamuzakjp/css-color@3.2.0", "", { "dependencies": { "@csstools/css-calc": "^2.1.3", "@csstools/css-color-parser": "^3.0.9", "@csstools/css-parser-algorithms": "^3.0.4", "@csstools/css-tokenizer": "^3.0.3", "lru-cache": "^10.4.3" } }, "sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw=="],
 

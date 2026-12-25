@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import type { SessionData } from "@alpha/adk-session";
+import type { SessionData } from "@alpha/session";
 import type { Chat } from "../src/chat/contracts";
 import { createApplication } from "../src/application";
 import { controlledStream, fixture, textResponse, waitFor } from "./helpers";

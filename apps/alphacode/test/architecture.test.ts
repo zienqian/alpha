@@ -5,7 +5,7 @@ import { ESLint } from "eslint";
 test("UI, conversation, and runtime implementations respect the injected contracts", async () => {
   const eslint = new ESLint({ cwd: resolve(import.meta.dir, "../../..") });
   const layers = [
-    { file: "ui/app.tsx", contract: "@alpha/alphacode-app-server/contracts", forbidden: ["@alpha/adk/core", "@alpha/adk-session/sqlite", "@alpha/alphacode-app-server", "@alpha/alphacode-app-server/client", "../runtime/create-runtime", "../chat/controller", "../application"] },
+    { file: "ui/app.tsx", contract: "@alpha/alphacode-app-server/contracts", forbidden: ["@alpha/adk/core", "@alpha/session/sqlite", "@alpha/alphacode-app-server", "@alpha/alphacode-app-server/client", "../runtime/create-runtime", "../chat/controller", "../application"] },
   ];
   for (const layer of layers) {
     const filePath = resolve(import.meta.dir, "../src", layer.file);

@@ -1,6 +1,6 @@
 /* Multica run-timeline.tsx, pinned 10f0ab3. Adapted to scoped CSS and Alpha DTOs. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { TraceLanes } from "@alpha/adk-trace/contracts";
+import type { TraceLanes } from "@alpha/trace/contracts";
 import { useTranslation } from "@/i18n/react";
 import { timelineTicks, laneSegmentPosition } from "./vendor/build-steps";
 import { TraceIcon } from "./icons";

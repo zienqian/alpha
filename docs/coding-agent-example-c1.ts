@@ -2,7 +2,7 @@
 import { createCodingAgent, codingTools, readFileTool, searchTool } from '@alpha/coding-agent';
 import type { CodingApproval, CodingPolicy, CodingContext } from '@alpha/coding-agent';
 import { createTool, type ToolContext, type Plugin } from '@alpha/adk/core';
-import { createSession, createSessionPlugin, type SessionStore } from '@alpha/adk-session';
+import { createSession, createSessionPlugin, type SessionStore } from '@alpha/session';
 import { createProvider } from '@alpha/provider';
 import { z } from 'zod';
 

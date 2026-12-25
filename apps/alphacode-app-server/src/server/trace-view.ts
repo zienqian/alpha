@@ -7,7 +7,7 @@ import type {
   TraceStepDetail,
   TraceLaneSegment,
   TraceSpan,
-} from "@alpha/adk-trace/contracts";
+} from "@alpha/trace/contracts";
 
 const textLimit = 16000;
 const messageIndexes = new WeakMap<

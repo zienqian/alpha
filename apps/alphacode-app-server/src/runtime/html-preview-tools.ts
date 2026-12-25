@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { JsonObject, Tool, ToolContext } from "@alpha/adk/core";
-import type { ArtifactStore, ContextScope } from "@alpha/adk-artifact";
+import type { ArtifactStore, ContextScope } from "@alpha/artifact";
 import type { CodingContext } from "@alpha/coding-agent";
 import {
   buildHtmlPreviewDocument,

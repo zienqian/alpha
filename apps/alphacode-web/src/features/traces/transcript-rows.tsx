@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceViewStep } from "@alpha/trace/contracts";
 import { useTranslation } from "@/i18n/react";
 import { TraceIcon } from "./icons";
 import { Hint } from "./primitives";

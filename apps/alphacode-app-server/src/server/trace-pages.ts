@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Message } from "@alpha/adk/core";
-import type { TraceSnapshot, TraceViewStep } from "@alpha/adk-trace/contracts";
+import type { TraceSnapshot, TraceViewStep } from "@alpha/trace/contracts";
 import { buildTraceView, searchTraceSteps } from "./trace-view";
 import { fail } from "./security";
 

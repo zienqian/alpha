@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMemoryArtifactStore } from "@alpha/adk-artifact";
+import { createMemoryArtifactStore } from "@alpha/artifact";
 import type { ToolContext } from "@alpha/adk/core";
 import type { CodingAction, CodingContext } from "@alpha/coding-agent";
 import { buildHtmlPreviewDocument, createEphemeralHtmlPreviewStore, HTML_PREVIEW_EMBED_CSP } from "../src/server/html-preview";

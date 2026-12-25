@@ -29,7 +29,7 @@ test("server and runtime remain independent of all UI clients", async () => {
 test("reusable packages and unrelated apps cannot depend on AlphaCode business", async () => {
   const root = resolve(import.meta.dir, "../../..");
   const eslint = new ESLint({ cwd: root });
-  for (const file of ["packages/adk/src/core/index.ts", "packages/provider/src/index.ts", "packages/adk-session/src/index.ts", "packages/coding-agent/src/index.ts", "packages/adk-trace/src/index.ts", "apps/example-agent/src/index.ts"]) {
+  for (const file of ["packages/adk/src/core/index.ts", "packages/provider/src/index.ts", "packages/session/src/index.ts", "packages/coding-agent/src/index.ts", "packages/trace/src/index.ts", "apps/example-agent/src/index.ts"]) {
     const [result] = await eslint.lintText('import { ensureServer } from "@alpha/alphacode-app-server/client"; void ensureServer;', { filePath: resolve(root, file) });
     expect(result?.fatalErrorCount).toBe(0);
     expect(result?.messages.some(message => message.ruleId === "@nx/enforce-module-boundaries")).toBe(true);

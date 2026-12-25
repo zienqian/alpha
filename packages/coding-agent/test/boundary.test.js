@@ -12,7 +12,7 @@ test('published root exposes static tools without Workspace, Session or runtime 
     for (const match of source.matchAll(/(?:from\s*|import\s*)['"]([^'"]+)['"]/g)) {
       const specifier = match[1];
       assert.equal(specifier.includes('/node/'), false);
-      assert.equal(specifier.startsWith('@alpha/adk-session'), false);
+      assert.equal(specifier.startsWith('@alpha/session'), false);
       assert.equal(specifier.startsWith('@alpha/provider'), false);
       if (specifier.startsWith('.')) await inspect(pathToFileURL(Bun.resolveSync(specifier, dirname(fileURLToPath(url)))));
     }

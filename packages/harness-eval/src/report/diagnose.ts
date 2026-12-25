@@ -295,7 +295,7 @@ export function diagnoseHarnessEvolution(records: readonly EvalRecord[]): Evolut
         ],
         suspectedCodeLocations: [
           'packages/provider/src/protocols/anthropic.ts',
-          'packages/adk-memory/src/plugin.ts',
+          'packages/memory/src/plugin.ts',
           'packages/coding-agent/src/instructions.ts',
         ],
         recommendation: '检查 system prompt、工具定义或 memory index 是否在多轮运行中发生前缀抖动，确保稳定前缀在前、动态状态通过瞬态注入或尾部追加。',

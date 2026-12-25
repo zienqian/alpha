@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodingAction } from "@alpha/coding-agent";
-import { createFsMemoryStore } from "@alpha/adk-memory/fs";
+import { createFsMemoryStore } from "@alpha/memory/fs";
 import { executeMemoryCli, parseMemoryCliCommand, runMemoryCli } from "../src/memory-cli";
 import { createMemoryService } from "../src/memory/service";
 import { createRuntime } from "../src/runtime/create-runtime";

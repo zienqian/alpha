@@ -1,6 +1,6 @@
 import type { Message, ModelToolInputReference } from '@alpha/adk/core';
-import type { ArtifactStore, ContextScope } from '@alpha/adk-artifact';
-import { referenceForMessage } from '@alpha/adk-context';
+import type { ArtifactStore, ContextScope } from '@alpha/artifact';
+import { referenceForMessage } from '@alpha/context';
 
 /** Projection is derived from successfully stored snapshots and canonical outcomes, never from model text. */
 export function fileInputReferences(store: ArtifactStore, scope: ContextScope) {
