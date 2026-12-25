@@ -20,6 +20,7 @@ import {
   type AlfiMessage,
   type PersonalActiveTaskSummary,
 } from "./api";
+import { personalTaskStatusDotClass, presentPersonalTaskStatus } from "./task-session-sheet";
 
 export interface AlfiOutputItem {
   readonly href: string;
@@ -90,12 +91,14 @@ export interface AlfiOverviewCardProps {
   readonly voiceActive: boolean;
   readonly voiceReady: boolean;
   readonly activeTasks: readonly PersonalActiveTaskSummary[];
+  readonly recentTasks?: readonly PersonalActiveTaskSummary[];
   readonly messages: readonly AlfiMessage[];
   readonly hasOpenModal: boolean;
   readonly triggerRefs: ReadonlyArray<React.RefObject<HTMLElement | null>>;
   readonly onOpenConnectors: () => void;
   readonly onOpenSchedules: () => void;
   readonly onOpenVoiceSetup: () => void;
+  readonly onSelectTask?: (task: PersonalActiveTaskSummary) => void;
 }
 
 export function AlfiOverviewCard({
@@ -109,26 +112,33 @@ export function AlfiOverviewCard({
   voiceActive,
   voiceReady,
   activeTasks,
+  recentTasks,
   messages,
   hasOpenModal,
   triggerRefs,
   onOpenConnectors,
   onOpenSchedules,
   onOpenVoiceSetup,
+  onSelectTask,
 }: AlfiOverviewCardProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const cardRef = useRef<HTMLElement>(null);
+  const [showAllActivity, setShowAllActivity] = useState(false);
   const [showAllOutputs, setShowAllOutputs] = useState(false);
 
+  const activityTasks = recentTasks ?? activeTasks;
+  const visibleActivityTasks = showAllActivity ? activityTasks : activityTasks.slice(0, 4);
+
   const outputs = useMemo(
-    () => extractAlfiOutputs(activeTasks, messages),
-    [activeTasks, messages],
+    () => extractAlfiOutputs(activityTasks, messages),
+    [activityTasks, messages],
   );
   const visibleOutputs = showAllOutputs ? outputs : outputs.slice(0, 3);
 
   useEffect(() => {
     if (!open) {
+      setShowAllActivity(false);
       setShowAllOutputs(false);
     }
   }, [open]);
@@ -276,26 +286,52 @@ export function AlfiOverviewCard({
                 <div className="text-[11.5px] font-medium text-muted-foreground">
                   {t("workspace:alfiRecentActivity")}
                 </div>
-                {activeTasks.length > 0 ? (
-                  <ul className="mt-2 space-y-1.5">
-                    {activeTasks.slice(0, 4).map(task => {
-                      const isLive = task.status === "running" || task.status === "queued";
-                      return (
-                        <li key={task.id} className="flex items-center gap-2 text-xs text-foreground/90">
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              isLive ? "bg-status-success motion-safe:animate-pulse" : "bg-muted-foreground/50",
-                            )}
-                          />
-                          <span className="min-w-0 flex-1 truncate" title={task.title}>
-                            {task.title}
-                          </span>
+                {activityTasks.length > 0 ? (
+                  <>
+                    <ul className="mt-1.5 space-y-0.5">
+                      {visibleActivityTasks.map(task => (
+                        <li key={task.id}>
+                          <button
+                            type="button"
+                            onClick={() => onSelectTask?.(task)}
+                            aria-label={t("workspace:alfiTaskOpenSession", { title: task.title })}
+                            title={task.title}
+                            className="group flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 -mx-1.5 text-start text-xs text-foreground/90 transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring active:scale-[0.99]"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                personalTaskStatusDotClass(task.status),
+                              )}
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {task.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              {presentPersonalTaskStatus(t, task.status)}
+                            </span>
+                            <ChevronRight
+                              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+                              aria-hidden="true"
+                            />
+                          </button>
                         </li>
-                      );
-                    })}
-                  </ul>
+                      ))}
+                    </ul>
+                    {activityTasks.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllActivity(prev => !prev)}
+                        className="mt-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                      >
+                        {showAllActivity
+                          ? <ChevronUp className="size-3.5" aria-hidden="true" />
+                          : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                        <span>{showAllActivity ? t("workspace:alfiShowLess") : t("workspace:alfiShowMore")}</span>
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <p className="mt-1.5 text-xs text-muted-foreground/75">
                     {t("workspace:alfiNoRecentActivity")}

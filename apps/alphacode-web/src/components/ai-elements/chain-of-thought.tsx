@@ -16,6 +16,7 @@ export function ChainOfThought({
   trailing,
   divider = false,
   running = false,
+  defaultOpen = false,
   status,
   icon: Icon,
   indicator,
@@ -28,12 +29,13 @@ export function ChainOfThought({
   trailing?: ReactNode;
   divider?: boolean;
   running?: boolean;
+  defaultOpen?: boolean;
   status?: TraceStatus;
   icon?: LucideIcon;
   indicator?: ReactNode;
   children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const leading = indicator !== undefined ? indicator : Icon ? <TraceIcon><Icon /></TraceIcon> : null;
   const line = (
     <TraceLine status={status ?? (running ? "running" : undefined)} className={divider ? "text-inherit" : undefined}>

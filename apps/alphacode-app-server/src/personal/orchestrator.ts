@@ -1,10 +1,16 @@
+import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
+import type { SessionSnapshot, SessionStore } from "@alpha/adk-session";
+import { createSqliteSessionStore } from "@alpha/adk-session/sqlite";
 import type { CreateProviderOptions } from "@alpha/provider";
-import type { ApprovalRequest, ChatRuntime } from "../chat/contracts";
+import type { ApprovalRequest, ChatMessage, ChatRuntime, ChatState, ModelActivity } from "../chat/contracts";
+import { applyApproval, applyChatEvent, settlePendingTools } from "../chat/messages";
 import type { AppConfig } from "../config";
 import type { MemoryService } from "../memory/service";
-import { createRuntime } from "../runtime/create-runtime";
+import { createRuntime, sessionNamespace } from "../runtime/create-runtime";
+import { restoreMessages } from "../runtime/history";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
 import type { UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
@@ -52,10 +58,20 @@ function makeShortId(): string {
 export interface DispatchTaskInput {
   /** Internal caller-owned identity, reserved before dispatch for event correlation. */
   readonly taskId?: string;
+  /** Route into an existing task's worker session (queue/batch if active or queued, resume if finished). */
+  readonly routeToTaskId?: string;
   readonly title: string;
   readonly goal: string;
   readonly kind: PersonalTaskKind;
   readonly projectId?: string;
+}
+
+export interface RouteTaskResult {
+  readonly ok: boolean;
+  readonly mode: "batched_queued" | "batched_running" | "resumed" | "rejected";
+  readonly task?: PersonalTaskRecord;
+  readonly pendingInputCount?: number;
+  readonly reason?: string;
 }
 
 export interface WorkerEventNotice {
@@ -67,6 +83,12 @@ export interface WorkerEventNotice {
 interface ActiveWorker {
   readonly taskId: string;
   runtime?: ChatRuntime;
+  modelId?: string;
+  sessionState: ChatState;
+  readonly pendingInputs: string[];
+  settled?: boolean;
+  deltaTimer?: ReturnType<typeof setTimeout>;
+  lastDeltaNotifyAt: number;
   lastActivityAt: number;
   pendingApprovalResolve?: (allow: boolean) => void;
   stopReason?: "cancelled" | "stalled" | "interrupted";
@@ -74,11 +96,65 @@ interface ActiveWorker {
   finishing: boolean;
 }
 
+interface QueuedBatch {
+  readonly isResume: boolean;
+  readonly inputs: string[];
+}
+
+export interface WorkerTaskSessionSnapshot {
+  readonly task: PersonalTaskRecord;
+  readonly busy: boolean;
+  readonly phase: ChatState["phase"];
+  readonly status: string;
+  readonly modelId?: string;
+  readonly modelActivity?: ModelActivity;
+  readonly activeRunStartedAt?: number;
+  readonly messages: readonly ChatMessage[];
+  readonly pendingInputCount: number;
+  readonly archived: boolean;
+  readonly error?: string;
+}
+
+function formatWorkerBatchPrompt(inputs: readonly string[], isInitial: boolean): string {
+  const cleaned = inputs.map(item => item.trim()).filter(Boolean);
+  if (cleaned.length <= 1) return cleaned[0] ?? "";
+  const header = isInitial
+    ? `[连续收到 ${cleaned.length} 条同一任务的指令，请合并理解并一次性处理]`
+    : `[连续收到 ${cleaned.length} 条后续补充指令，请基于上面的会话上下文合并处理]`;
+  return `${header}\n${cleaned.map((item, idx) => `${idx + 1}. ${item}`).join("\n")}`;
+}
+
+function createInitialWorkerSessionState(sessionTitle: string): ChatState {
+  return {
+    sessionTitle,
+    messages: [],
+    busy: true,
+    closing: false,
+    canSend: false,
+    status: "Starting…",
+    phase: "thinking",
+    permissionMode: "full",
+    interactionMode: "default",
+    reasoningEffort: "off",
+    settingsSaving: false,
+    activeRunStartedAt: Date.now(),
+  };
+}
+
+function extractArchiveModelId(snapshot: SessionSnapshot): string | undefined {
+  const appMeta = snapshot.data.metadata?.alphacode as { modelId?: unknown } | undefined;
+  const ctxMeta = snapshot.data.metadata?.alphacodeContext as { modelId?: unknown } | undefined;
+  if (typeof appMeta?.modelId === "string" && appMeta.modelId.trim()) return appMeta.modelId.trim();
+  if (typeof ctxMeta?.modelId === "string" && ctxMeta.modelId.trim()) return ctxMeta.modelId.trim();
+  return undefined;
+}
+
 export interface PersonalOrchestrator {
   ready(): Promise<void>;
   listMergeRecoveries(): PersonalMergeRecoveryView[];
   reconcileMerge(taskId: string): Promise<PersonalTaskRecord>;
   dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord>;
+  routeToTask(taskId: string, instruction: string): Promise<RouteTaskResult>;
   steerTask(taskId: string, instruction: string): Promise<{ ok: boolean; status?: string }>;
   cancelTask(taskId: string): Promise<{ ok: boolean; status?: string }>;
   resolveConfirm(taskId: string, confirmId: string, choice: string): Promise<{
@@ -87,6 +163,9 @@ export interface PersonalOrchestrator {
     replyText: string;
   }>;
   recallObject(id: string): { found: boolean; summary?: string; detail?: string };
+  getTaskSession(taskId: string): Promise<WorkerTaskSessionSnapshot | undefined>;
+  peekTaskSession(taskId: string): WorkerTaskSessionSnapshot | undefined;
+  getPendingInputCount(taskId: string): number;
   hasActiveWork(): boolean;
   close(): Promise<void>;
 }
@@ -108,14 +187,19 @@ export function createPersonalOrchestrator(options: {
   readonly watchdogIntervalMs?: number;
   readonly onEvent?: (notice: WorkerEventNotice) => void;
   readonly onChanged?: () => void;
+  readonly onTaskChanged?: (taskId: string) => void;
 }): PersonalOrchestrator {
   const maxConcurrent = Math.max(1, options.maxConcurrentWorkers ?? defaultMaxConcurrentWorkers);
   const stallTimeoutMs = options.stallTimeoutMs ?? defaultStallTimeoutMs;
   const watchdogIntervalMs = options.watchdogIntervalMs ?? defaultWatchdogIntervalMs;
+  const workersDbPath = options.databasePath === ":memory:" ? undefined : `${options.databasePath}.workers.db`;
+  let workerArchiveStorePromise: Promise<SessionStore> | undefined;
   const active = new Map<string, ActiveWorker>();
   const queue: string[] = [];
+  const queuedBatches = new Map<string, QueuedBatch>();
   const inFlightRuns = new Set<Promise<void>>();
   const dispatches = new Set<Promise<PersonalTaskRecord>>();
+  const routes = new Set<Promise<RouteTaskResult>>();
   const cancellations = new Map<string, Promise<{ ok: boolean; status?: string }>>();
   type ConfirmResult = Awaited<ReturnType<PersonalOrchestrator["resolveConfirm"]>>;
   const confirmations = new Map<string, { confirmId: string; choice: string; result: Promise<ConfirmResult> }>();
@@ -130,6 +214,99 @@ export function createPersonalOrchestrator(options: {
   // Callers observe startup failures through ready(); avoid an unhandled
   // rejection if no client connects before the service shuts down.
   void recovery?.catch(() => undefined);
+
+  function notifyTaskNow(taskId: string) {
+    const worker = active.get(taskId);
+    if (worker?.deltaTimer) {
+      clearTimeout(worker.deltaTimer);
+      worker.deltaTimer = undefined;
+    }
+    if (worker) worker.lastDeltaNotifyAt = Date.now();
+    options.onTaskChanged?.(taskId);
+  }
+
+  function notifyTaskDelta(worker: ActiveWorker) {
+    const now = Date.now();
+    if (now - worker.lastDeltaNotifyAt >= 60) {
+      notifyTaskNow(worker.taskId);
+      return;
+    }
+    if (worker.deltaTimer) return;
+    worker.deltaTimer = setTimeout(() => {
+      worker.deltaTimer = undefined;
+      worker.lastDeltaNotifyAt = Date.now();
+      options.onTaskChanged?.(worker.taskId);
+    }, 60);
+    worker.deltaTimer.unref?.();
+  }
+
+  async function openWorkerArchiveStore(): Promise<SessionStore | undefined> {
+    if (!workersDbPath || !existsSync(workersDbPath) || closed) return undefined;
+    if (!workerArchiveStorePromise) {
+      workerArchiveStorePromise = createSqliteSessionStore({ filename: workersDbPath }).catch(error => {
+        workerArchiveStorePromise = undefined;
+        throw error;
+      });
+    }
+    return await workerArchiveStorePromise;
+  }
+
+  function lookupArchiveNamespace(sessionId: string): string | undefined {
+    if (!workersDbPath || !existsSync(workersDbPath)) return undefined;
+    let db: Database | undefined;
+    try {
+      db = new Database(workersDbPath, { readonly: true, strict: true });
+      const row = db.query<{ namespace: string }, [string]>(
+        "SELECT namespace FROM sessions WHERE id = ?1 AND deleted = 0 LIMIT 1",
+      ).get(sessionId);
+      return row?.namespace;
+    } finally {
+      db?.close();
+    }
+  }
+
+  async function readArchivedWorkerSession(
+    task: PersonalTaskRecord,
+  ): Promise<{ readonly snapshot: SessionSnapshot; readonly namespace: string } | undefined> {
+    const archiveStore = await openWorkerArchiveStore();
+    if (!archiveStore) return undefined;
+    const candidates = new Set<string>();
+    if (task.projectId) candidates.add(task.projectId);
+    if (task.worktreePath) candidates.add(sessionNamespace(task.worktreePath));
+    if (task.workspaceRoot) candidates.add(sessionNamespace(task.workspaceRoot));
+    for (const namespace of candidates) {
+      const found = await archiveStore.read({ namespace, id: task.workerSessionId });
+      if (found) return { snapshot: found, namespace };
+    }
+    const discoveredNamespace = lookupArchiveNamespace(task.workerSessionId);
+    if (!discoveredNamespace || candidates.has(discoveredNamespace)) return undefined;
+    const found = await archiveStore.read({ namespace: discoveredNamespace, id: task.workerSessionId });
+    return found ? { snapshot: found, namespace: discoveredNamespace } : undefined;
+  }
+
+  function getPendingInputCount(taskId: string): number {
+    const worker = active.get(taskId);
+    if (worker) return worker.pendingInputs.length;
+    const queued = queuedBatches.get(taskId);
+    return queued ? queued.inputs.length : 0;
+  }
+
+  function projectActiveWorker(task: PersonalTaskRecord, worker: ActiveWorker): WorkerTaskSessionSnapshot {
+    const busy = !worker.settled;
+    return {
+      task,
+      busy,
+      phase: busy ? worker.sessionState.phase : "idle",
+      status: busy ? worker.sessionState.status : task.status,
+      ...(worker.modelId ? { modelId: worker.modelId } : {}),
+      ...(busy && worker.sessionState.modelActivity ? { modelActivity: worker.sessionState.modelActivity } : {}),
+      ...(busy && worker.sessionState.activeRunStartedAt !== undefined ? { activeRunStartedAt: worker.sessionState.activeRunStartedAt } : {}),
+      messages: worker.sessionState.messages,
+      pendingInputCount: busy ? worker.pendingInputs.length : 0,
+      archived: false,
+      ...(worker.sessionState.error ? { error: worker.sessionState.error } : {}),
+    };
+  }
 
   function stopWorker(worker: ActiveWorker, reason: NonNullable<ActiveWorker["stopReason"]>) {
     // The first stop request owns the outcome. Shutdown must not turn a user's
@@ -158,10 +335,22 @@ export function createPersonalOrchestrator(options: {
       const nextId = queue.shift();
       if (!nextId) break;
       const task = options.store.getTask(nextId);
-      if (!task || task.status !== "queued") continue;
-      const worker: ActiveWorker = { taskId: task.id, lastActivityAt: Date.now(), finishing: false };
+      if (!task || task.status !== "queued") {
+        queuedBatches.delete(nextId);
+        continue;
+      }
+      const queuedBatch = queuedBatches.get(task.id);
+      queuedBatches.delete(task.id);
+      const worker: ActiveWorker = {
+        taskId: task.id,
+        sessionState: createInitialWorkerSessionState(task.title),
+        pendingInputs: [],
+        lastDeltaNotifyAt: 0,
+        lastActivityAt: Date.now(),
+        finishing: false,
+      };
       active.set(task.id, worker);
-      const runPromise = runWorker(task, worker).finally(() => {
+      const runPromise = runWorker(task, worker, queuedBatch).finally(() => {
         inFlightRuns.delete(runPromise);
         pumpQueue();
       });
@@ -170,12 +359,13 @@ export function createPersonalOrchestrator(options: {
     }
   }
 
-  async function runWorker(initialTask: PersonalTaskRecord, worker: ActiveWorker) {
+  async function runWorker(initialTask: PersonalTaskRecord, worker: ActiveWorker, queuedBatch?: QueuedBatch) {
     options.store.updateTask(initialTask.id, {
       status: "running",
       lastActivityAt: new Date().toISOString(),
     });
     options.onChanged?.();
+    notifyTaskNow(initialTask.id);
 
     let runtime: ChatRuntime | undefined;
     let streamBuffer = "";
@@ -190,11 +380,16 @@ export function createPersonalOrchestrator(options: {
     try {
       const resolved = await options.resolveBaseConfig(initialTask.projectId);
       if (worker.stopReason) return;
+      worker.modelId = resolved.config.modelId;
+      const existingArchive = await readArchivedWorkerSession(initialTask).catch(() => undefined);
+      if (worker.stopReason) return;
       const executionConfig: AppConfig = {
         ...resolved.config,
         // Keep background Worker sessions isolated from the user's main sessions.db
         // so invisible Alfi workers never pollute the Projects sidebar with empty sessions.
         databasePath: `${options.databasePath}.workers.db`,
+        sessionNamespace: existingArchive?.namespace ?? resolved.projectId,
+        ...(existingArchive ? { sessionId: initialTask.workerSessionId } : {}),
         workspaceRoot: initialTask.worktreePath ?? initialTask.workspaceRoot,
         permissionMode: initialTask.isolationMode === "shared_readonly" ? "auto" : "full",
         interactionMode: initialTask.isolationMode === "shared_readonly" ? "plan" : "default",
@@ -222,7 +417,9 @@ export function createPersonalOrchestrator(options: {
           status: "waiting_confirm",
           pendingConfirm: confirm,
         });
+        worker.sessionState = { ...worker.sessionState, ...applyApproval(worker.sessionState, action) };
         options.onChanged?.();
+        notifyTaskNow(initialTask.id);
         if (waiting) {
           options.onEvent?.({
             kind: "waiting_confirm",
@@ -233,12 +430,16 @@ export function createPersonalOrchestrator(options: {
         return await new Promise<boolean>(resolve => {
           const onAbort = () => {
             if (worker.pendingApprovalResolve === finish) worker.pendingApprovalResolve = undefined;
+            worker.sessionState = { ...worker.sessionState, ...applyApproval(worker.sessionState, undefined) };
+            notifyTaskNow(initialTask.id);
             resolve(false);
           };
           const finish = (allow: boolean) => {
             signal.removeEventListener("abort", onAbort);
             if (worker.pendingApprovalResolve === finish) worker.pendingApprovalResolve = undefined;
             worker.lastActivityAt = Date.now();
+            worker.sessionState = { ...worker.sessionState, ...applyApproval(worker.sessionState, undefined) };
+            notifyTaskNow(initialTask.id);
             resolve(allow);
           };
           worker.pendingApprovalResolve = finish;
@@ -257,20 +458,29 @@ export function createPersonalOrchestrator(options: {
       runtime = await (options.createWorkerRuntime ?? createRuntime)(executionConfig, {
         approve,
         provider: providerOptions,
-        draftSessionId: initialTask.workerSessionId,
+        ...(existingArchive ? {} : { draftSessionId: initialTask.workerSessionId }),
         trace: executionConfig.traceEnabled === false ? undefined : options.trace,
         usage: options.usage,
         usageSource: "personal",
         memory: options.memoryService ? { service: options.memoryService, writeMode: "readonly" } : undefined,
       });
       worker.runtime = runtime;
+      worker.modelId = runtime.modelId || worker.modelId;
       if (worker.stopReason) return;
 
       const unsubscribe = runtime.subscribe(event => {
         worker.lastActivityAt = Date.now();
+        worker.sessionState = applyChatEvent(worker.sessionState, event);
         if (event.type === "assistant.delta") {
           streamBuffer += event.text;
-        } else if (event.type === "assistant.commit") {
+          notifyTaskDelta(worker);
+          return;
+        }
+        if (event.type === "assistant.activity") {
+          notifyTaskDelta(worker);
+          return;
+        }
+        if (event.type === "assistant.commit") {
           const committed = event.text.trim();
           if (committed) lastAssistantText = committed;
           streamBuffer = "";
@@ -278,6 +488,7 @@ export function createPersonalOrchestrator(options: {
         if (event.type === "tool.end" && event.tool.status === "succeeded" && event.tool.path) {
           lastOutputRef = event.tool.path;
         }
+        notifyTaskNow(initialTask.id);
       });
 
       try {
@@ -287,9 +498,55 @@ export function createPersonalOrchestrator(options: {
             ? "你正在作为 Alfi 的后台代码 Worker 在独立 git worktree 分支中执行任务。直接完成修改并运行相关验证，最后用 2~3 句话简明总结改动与验证结果。"
             : "你正在作为 Alfi 的后台个人工作区 Worker 执行任务。请将整理好的笔记/文档保存在当前工作区，最后用 1~2 句话告诉用户保存的文件名和核心要点。";
 
-        const result = await runtime.send(`${promptPrefix}\n\n任务目标：${initialTask.goal}`, `alfi-worker:${initialTask.id}`);
-        if (!worker.stopReason && result.status !== "completed") {
-          throw new Error(result.error ?? `WORKER_${result.status.toUpperCase()}`);
+        const isResume = Boolean(queuedBatch?.isResume);
+        const initialInputs = isResume
+          ? (queuedBatch?.inputs ?? [])
+          : [initialTask.goal, ...(queuedBatch?.inputs ?? [])];
+        let currentPrompt = isResume
+          ? formatWorkerBatchPrompt(initialInputs, false)
+          : `${promptPrefix}\n\n任务目标：${formatWorkerBatchPrompt(initialInputs, true)}`;
+
+        worker.sessionState = {
+          ...worker.sessionState,
+          messages: [...runtime.messages],
+        };
+
+        let turnIndex = 0;
+        while (!worker.stopReason && !closed) {
+          turnIndex++;
+          streamBuffer = "";
+          const turnId = turnIndex === 1 && !isResume
+            ? `alfi-worker:${initialTask.id}`
+            : `alfi-worker:${initialTask.id}:${randomUUID().slice(0, 8)}`;
+          worker.sessionState = {
+            ...worker.sessionState,
+            messages: [
+              ...worker.sessionState.messages,
+              { id: `alfi-worker-user:${turnId}`, role: "user", text: currentPrompt },
+            ],
+            busy: true,
+            phase: "thinking",
+            status: "Connecting…",
+            activeRunStartedAt: Date.now(),
+          };
+          notifyTaskNow(initialTask.id);
+
+          const result = await runtime.send(currentPrompt, turnId);
+          if (!worker.stopReason && result.status !== "completed") {
+            throw new Error(result.error ?? `WORKER_${result.status.toUpperCase()}`);
+          }
+
+          if (worker.stopReason || closed) break;
+          // Drain all follow-up instructions queued while this turn was running and batch them
+          // into a single consolidated turn inside the same worker session.
+          if (worker.pendingInputs.length === 0) {
+            worker.finishing = true;
+            break;
+          }
+          const nextBatch = worker.pendingInputs.splice(0, worker.pendingInputs.length);
+          currentPrompt = formatWorkerBatchPrompt(nextBatch, false);
+          options.onChanged?.();
+          notifyTaskNow(initialTask.id);
         }
       } finally {
         unsubscribe();
@@ -378,6 +635,7 @@ export function createPersonalOrchestrator(options: {
         worker.stopReason = undefined;
       }
       try {
+        let finalTask: PersonalTaskRecord | undefined;
         if (worker.stopReason) {
           const reason = worker.stopReason;
           const stopped = options.store.updateTask(initialTask.id, {
@@ -386,6 +644,7 @@ export function createPersonalOrchestrator(options: {
             ...(reason === "cancelled" ? { worktreePath: null, worktreeBranch: null } : {}),
             ...(reason === "stalled" ? { resultSummary: "后台任务长时间无响应，已自动停止。" } : {}),
           });
+          finalTask = stopped;
           options.onChanged?.();
           if (stopped && reason !== "interrupted") options.onEvent?.({
             kind: reason,
@@ -394,16 +653,185 @@ export function createPersonalOrchestrator(options: {
           });
         } else if (outcome) {
           const updated = options.store.updateTask(initialTask.id, outcome.patch);
+          finalTask = updated;
           options.onChanged?.();
           if (updated) options.onEvent?.({ kind: outcome.kind, task: updated, message: outcome.message });
         }
+        const settledMessages = settlePendingTools(worker.sessionState.messages).map(message => (
+          message.streaming ? { ...message, streaming: false } : message
+        ));
+        worker.settled = true;
+        worker.sessionState = {
+          ...worker.sessionState,
+          messages: settledMessages,
+          busy: false,
+          phase: "idle",
+          status: finalTask?.status ?? "completed",
+          modelActivity: undefined,
+          activeRunStartedAt: undefined,
+        };
+        notifyTaskNow(initialTask.id);
       } finally {
+        if (worker.deltaTimer) {
+          clearTimeout(worker.deltaTimer);
+          worker.deltaTimer = undefined;
+        }
         active.delete(initialTask.id);
       }
     }
   }
 
+  async function routeToTask(taskId: string, rawInstruction: string): Promise<RouteTaskResult> {
+    if (recovery) await recovery;
+    if (closed) throw new Error("ORCHESTRATOR_CLOSED");
+    const instruction = rawInstruction.trim().slice(0, 8000);
+    if (!instruction) return { ok: false, mode: "rejected", reason: "EMPTY_INSTRUCTION" };
+
+    let task = options.store.getTask(taskId);
+    if (!task) return { ok: false, mode: "rejected", reason: "TASK_NOT_FOUND" };
+    const canonicalTaskId = task.id;
+
+    if (
+      confirmations.has(canonicalTaskId)
+      || cancellations.has(canonicalTaskId)
+      || reconciliations.has(canonicalTaskId)
+      || options.store.listMergeJournals().some(entry => entry.taskId === canonicalTaskId)
+    ) {
+      return { ok: false, mode: "rejected", task, reason: "TASK_BUSY" };
+    }
+
+    // Case 1: Live worker in flight.
+    const existingWorker = active.get(task.id);
+    if (existingWorker) {
+      if (!existingWorker.stopReason && !existingWorker.finishing) {
+        existingWorker.pendingInputs.push(instruction);
+        existingWorker.lastActivityAt = Date.now();
+        options.store.updateTask(task.id, { lastActivityAt: new Date().toISOString() });
+        options.onChanged?.();
+        notifyTaskNow(task.id);
+        return {
+          ok: true,
+          mode: "batched_running",
+          task: options.store.getTask(task.id) ?? task,
+          pendingInputCount: existingWorker.pendingInputs.length,
+        };
+      }
+      // If the worker is already finishing its turn (closing runtime), wait for it to settle
+      // and then cleanly resume the same worker session instead of dropping the follow-up.
+      if (existingWorker.stopReason) {
+        return { ok: false, mode: "rejected", task, reason: "TASK_STOPPING" };
+      }
+      await existingWorker.run;
+      if (closed) throw new Error("ORCHESTRATOR_CLOSED");
+      task = options.store.getTask(task.id);
+      if (!task) return { ok: false, mode: "rejected", reason: "TASK_NOT_FOUND" };
+    }
+
+    // Case 2: Already queued waiting for a concurrency slot — coalesce into its queued batch.
+    if (task.status === "queued" && queue.includes(task.id)) {
+      const batch = queuedBatches.get(task.id) ?? { isResume: false, inputs: [] };
+      batch.inputs.push(instruction);
+      queuedBatches.set(task.id, batch);
+      const updated = options.store.updateTask(task.id, { lastActivityAt: new Date().toISOString() }) ?? task;
+      options.onChanged?.();
+      notifyTaskNow(task.id);
+      return {
+        ok: true,
+        mode: "batched_queued",
+        task: updated,
+        pendingInputCount: batch.inputs.length,
+      };
+    }
+
+    // Case 3: Settled / waiting_confirm / interrupted / failed / cancelled — resume the SAME workerSessionId.
+    let worktreePatch: {
+      worktreePath?: string;
+      worktreeBranch?: string;
+      baseCommit?: string;
+    } = {};
+    if (task.kind === "coding" && task.isolationMode === "git_worktree") {
+      const hasLiveWorktree = Boolean(task.worktreePath && existsSync(task.worktreePath));
+      if (!hasLiveWorktree) {
+        const allocation = await allocateTaskWorkspace({
+          kind: "coding",
+          workspaceRoot: task.workspaceRoot,
+          projectId: task.projectId,
+          shortId: makeShortId(),
+          worktreeBaseDir: options.worktreeBaseDir,
+        });
+        if (closed) {
+          await cleanupTaskWorktree({ workspaceRoot: task.workspaceRoot, ...allocation });
+          throw new Error("ORCHESTRATOR_CLOSED");
+        }
+        worktreePatch = {
+          ...(allocation.worktreePath ? { worktreePath: allocation.worktreePath } : {}),
+          ...(allocation.worktreeBranch ? { worktreeBranch: allocation.worktreeBranch } : {}),
+          ...(allocation.baseCommit ? { baseCommit: allocation.baseCommit } : {}),
+        };
+      }
+    }
+
+    // Re-check queue/active in case another concurrent routeToTask queued this task while allocating worktree.
+    const racedWorker = active.get(task.id);
+    if (racedWorker && !racedWorker.stopReason && !racedWorker.finishing) {
+      if (worktreePatch.worktreePath) {
+        await cleanupTaskWorktree({ workspaceRoot: task.workspaceRoot, ...worktreePatch });
+      }
+      racedWorker.pendingInputs.push(instruction);
+      racedWorker.lastActivityAt = Date.now();
+      options.onChanged?.();
+      notifyTaskNow(task.id);
+      return {
+        ok: true,
+        mode: "batched_running",
+        task: options.store.getTask(task.id) ?? task,
+        pendingInputCount: racedWorker.pendingInputs.length,
+      };
+    }
+    if (queue.includes(task.id)) {
+      if (worktreePatch.worktreePath) {
+        await cleanupTaskWorktree({ workspaceRoot: task.workspaceRoot, ...worktreePatch });
+      }
+      const batch = queuedBatches.get(task.id) ?? { isResume: true, inputs: [] };
+      batch.inputs.push(instruction);
+      queuedBatches.set(task.id, batch);
+      options.onChanged?.();
+      notifyTaskNow(task.id);
+      return {
+        ok: true,
+        mode: "batched_queued",
+        task: options.store.getTask(task.id) ?? task,
+        pendingInputCount: batch.inputs.length,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const updated = options.store.updateTask(task.id, {
+      status: "queued",
+      pendingConfirm: null,
+      ...worktreePatch,
+      lastActivityAt: now,
+      updatedAt: now,
+    }) ?? task;
+    queuedBatches.set(task.id, { isResume: true, inputs: [instruction] });
+    queue.push(task.id);
+    options.onChanged?.();
+    notifyTaskNow(task.id);
+    pumpQueue();
+    return {
+      ok: true,
+      mode: "resumed",
+      task: options.store.getTask(task.id) ?? updated,
+      pendingInputCount: getPendingInputCount(task.id),
+    };
+  }
+
   async function dispatchTask(input: DispatchTaskInput): Promise<PersonalTaskRecord> {
+    if (input.routeToTaskId) {
+      const routed = await routeToTask(input.routeToTaskId, input.goal);
+      if (routed.ok && routed.task) return routed.task;
+      throw Object.assign(new Error(routed.reason ?? "TASK_ROUTE_FAILED"), { code: routed.reason ?? "TASK_ROUTE_FAILED" });
+    }
     if (recovery) await recovery;
     if (closed) throw new Error("ORCHESTRATOR_CLOSED");
     const resolved = await options.resolveBaseConfig(input.projectId);
@@ -449,8 +877,10 @@ export function createPersonalOrchestrator(options: {
   async function cancelTask(task: PersonalTaskRecord): Promise<{ ok: boolean; status?: string }> {
     const queuedIdx = queue.indexOf(task.id);
     if (queuedIdx >= 0) queue.splice(queuedIdx, 1);
+    queuedBatches.delete(task.id);
     const worker = active.get(task.id);
     if (worker) {
+      worker.pendingInputs.length = 0;
       stopWorker(worker, "cancelled");
       await worker.run;
       const status = options.store.getTask(task.id)?.status;
@@ -461,6 +891,7 @@ export function createPersonalOrchestrator(options: {
       status: "cancelled", pendingConfirm: null, worktreePath: null, worktreeBranch: null,
     });
     options.onChanged?.();
+    options.onTaskChanged?.(task.id);
     if (cancelled) options.onEvent?.({ kind: "cancelled", task: cancelled, message: `已停止后台任务「${cancelled.title}」。` });
     return { ok: true, status: "cancelled" };
   }
@@ -478,6 +909,7 @@ export function createPersonalOrchestrator(options: {
       });
       worker?.pendingApprovalResolve?.(allow);
       options.onChanged?.();
+      options.onTaskChanged?.(task.id);
       return {
         ok: true,
         task: options.store.getTask(task.id),
@@ -506,6 +938,7 @@ export function createPersonalOrchestrator(options: {
             resultSummary: merged.error ?? "MERGE_FAILED",
           });
           options.onChanged?.();
+          options.onTaskChanged?.(task.id);
           return {
             ok: false,
             task: options.store.getTask(task.id),
@@ -520,6 +953,7 @@ export function createPersonalOrchestrator(options: {
         });
         const updated = options.store.getTask(task.id);
         options.onChanged?.();
+        options.onTaskChanged?.(task.id);
         return {
           ok: true,
           task: updated,
@@ -534,6 +968,7 @@ export function createPersonalOrchestrator(options: {
         pendingConfirm: null,
       });
       options.onChanged?.();
+      options.onTaskChanged?.(task.id);
       return {
         ok: true,
         task: kept,
@@ -548,6 +983,7 @@ export function createPersonalOrchestrator(options: {
       pendingConfirm: null,
     });
     options.onChanged?.();
+    options.onTaskChanged?.(task.id);
     return { ok: true, task: updated, replyText: "收到。" };
   }
 
@@ -578,6 +1014,7 @@ export function createPersonalOrchestrator(options: {
       }).finally(() => {
         reconciliations.delete(taskId);
         options.onChanged?.();
+        options.onTaskChanged?.(taskId);
       });
       reconciliations.set(taskId, result);
       options.onChanged?.();
@@ -586,6 +1023,12 @@ export function createPersonalOrchestrator(options: {
     dispatchTask(input) {
       const pending = dispatchTask(input).finally(() => { dispatches.delete(pending); });
       dispatches.add(pending);
+      return pending;
+    },
+
+    routeToTask(taskId, instruction) {
+      const pending = routeToTask(taskId, instruction).finally(() => { routes.delete(pending); });
+      routes.add(pending);
       return pending;
     },
 
@@ -673,8 +1116,79 @@ export function createPersonalOrchestrator(options: {
       };
     },
 
+    async getTaskSession(taskId) {
+      const task = options.store.getTask(taskId);
+      if (!task) return undefined;
+      const worker = active.get(task.id);
+      if (worker) {
+        return projectActiveWorker(task, worker);
+      }
+      const archived = await readArchivedWorkerSession(task);
+      const pendingInputCount = getPendingInputCount(task.id);
+      if (task.status === "queued") {
+        const modelId = archived ? extractArchiveModelId(archived.snapshot) : undefined;
+        return {
+          task,
+          busy: true,
+          phase: "queued",
+          status: "Queued",
+          ...(modelId ? { modelId } : {}),
+          messages: archived ? restoreMessages(archived.snapshot.data) : [],
+          pendingInputCount,
+          archived: Boolean(archived),
+        };
+      }
+      if (!archived) {
+        return {
+          task,
+          busy: false,
+          phase: "idle",
+          status: task.status,
+          messages: [],
+          pendingInputCount: 0,
+          archived: false,
+        };
+      }
+      const modelId = extractArchiveModelId(archived.snapshot);
+      return {
+        task,
+        busy: false,
+        phase: "idle",
+        status: task.status,
+        ...(modelId ? { modelId } : {}),
+        messages: restoreMessages(archived.snapshot.data),
+        pendingInputCount: 0,
+        archived: true,
+      };
+    },
+
+    peekTaskSession(taskId) {
+      const task = options.store.getTask(taskId);
+      if (!task) return undefined;
+      const worker = active.get(task.id);
+      if (worker) {
+        return projectActiveWorker(task, worker);
+      }
+      if (task.status === "queued") {
+        return {
+          task,
+          busy: true,
+          phase: "queued",
+          status: "Queued",
+          messages: [],
+          pendingInputCount: getPendingInputCount(task.id),
+          archived: false,
+        };
+      }
+      return undefined;
+    },
+
+    getPendingInputCount(taskId) {
+      return getPendingInputCount(taskId);
+    },
+
     hasActiveWork() {
-      return recovering || reconciliations.size > 0 || active.size > 0 || queue.length > 0 || dispatches.size > 0 || cancellations.size > 0 || confirmations.size > 0;
+      return recovering || reconciliations.size > 0 || active.size > 0 || queue.length > 0 || dispatches.size > 0 || routes.size > 0 || cancellations.size > 0 || confirmations.size > 0;
     },
 
     close() {
@@ -685,13 +1199,22 @@ export function createPersonalOrchestrator(options: {
         options.store.updateTask(taskId, { status: "interrupted", pendingConfirm: null });
       }
       queue.length = 0;
+      queuedBatches.clear();
       for (const worker of active.values()) {
+        worker.pendingInputs.length = 0;
+        if (worker.deltaTimer) {
+          clearTimeout(worker.deltaTimer);
+          worker.deltaTimer = undefined;
+        }
         stopWorker(worker, "interrupted");
       }
       closing = (async () => {
         await recovery;
-        await Promise.allSettled([...dispatches]);
+        await Promise.allSettled([...dispatches, ...routes]);
         await Promise.allSettled([...inFlightRuns, ...reconciliations.values(), ...cancellations.values(), ...[...confirmations.values()].map(pending => pending.result)]);
+        const archiveStore = workerArchiveStorePromise ? await workerArchiveStorePromise.catch(() => undefined) : undefined;
+        workerArchiveStorePromise = undefined;
+        await archiveStore?.close().catch(() => undefined);
         options.onChanged?.();
       })();
       return closing;

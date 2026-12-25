@@ -375,3 +375,49 @@ test("real worker cancellation drains a running shell process before returning",
     if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* The cancellation already terminated it. */ } }
   }
 }, 15_000);
+
+test("routing follow-ups into a queued task coalesces them into a single initial batch turn", async () => {
+  const first = controlledRuntime();
+  const second = controlledRuntime();
+  const secondPrompts: string[] = [];
+  second.runtime.send = async input => {
+    secondPrompts.push(input);
+    return { status: "completed" };
+  };
+  let created = 0;
+  const f = await fixture({
+    maxConcurrentWorkers: 1,
+    createWorkerRuntime: async () => (++created === 1 ? first.runtime : second.runtime),
+  });
+  try {
+    await f.dispatch();
+    await first.sent.promise;
+
+    const queued = await f.orchestrator.dispatchTask({
+      title: "Queued batch target",
+      goal: "Initial goal",
+      kind: "personal_doc",
+    });
+    const r1 = await f.orchestrator.routeToTask(queued.id, "Extra requirement A");
+    const r2 = await f.orchestrator.routeToTask(queued.id, "Extra requirement B");
+    expect(r1.ok).toBe(true);
+    expect(r1.mode).toBe("batched_queued");
+    expect(r2.ok).toBe(true);
+    expect(r2.mode).toBe("batched_queued");
+    expect(f.orchestrator.getPendingInputCount(queued.id)).toBe(2);
+
+    first.release();
+    second.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+
+    expect(secondPrompts).toHaveLength(1);
+    expect(secondPrompts[0]).toContain("Initial goal");
+    expect(secondPrompts[0]).toContain("Extra requirement A");
+    expect(secondPrompts[0]).toContain("Extra requirement B");
+    expect(secondPrompts[0]).toContain("连续收到 3 条同一任务的指令");
+  } finally {
+    first.release();
+    second.release();
+    await f.close();
+  }
+});

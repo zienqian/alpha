@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AppConfig } from "../src/config";
-import type { AlfiStateView } from "../src/personal/contracts";
+import type { AlfiStateView, PersonalTaskSessionView } from "../src/personal/contracts";
 import { isRedLineCommand } from "../src/personal/orchestrator";
 import { createPersonalStore } from "../src/personal/store";
 import { runGit } from "../src/personal/worktree";
@@ -762,3 +762,288 @@ test("Alfi self-heals a leftover pending session after crash instead of throwing
     await fixture.dispose();
   }
 }, 15_000);
+
+test("Alfi task session API exposes live streaming worker activity and archived history after worktree cleanup and restart", async () => {
+  const liveWorkerStream = controlledStream();
+  let routerCalls = 0;
+  let workerCalls = 0;
+  let targetProjectId = "";
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      routerCalls++;
+      if (routerCalls === 1) {
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "排查后台构建" --goal "在仓库里创建 report.txt 并总结改动" --kind coding --project "${targetProjectId}"`,
+        });
+      }
+      return textResponse("好，已经放到后台分支里处理了。");
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return toolResponse("edit_file", {
+        path: "report.txt",
+        content: "build ok\n",
+      });
+    }
+    liveWorkerStream.text("正在整理最终报告…");
+    return liveWorkerStream.response;
+  }, { initGit: true });
+  targetProjectId = fixture.projectId;
+
+  try {
+    // Unknown task returns 404 TASK_NOT_FOUND.
+    const unknownRes = await fetch(`${fixture.server.origin}/api/personal/tasks/does-not-exist/session`, {
+      headers: { Origin: fixture.server.origin, "Sec-Fetch-Site": "same-origin" },
+      proxy: false,
+    });
+    expect(unknownRes.status).toBe(404);
+    expect((await unknownRes.json() as { code?: string }).code).toBe("TASK_NOT_FOUND");
+
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-inspect-live",
+      input: "帮我后台跑一下构建报告",
+    });
+
+    // Wait for the background task to appear in activeTasks and recentTasks.
+    let taskId = "";
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      const task = state.activeTasks[0];
+      if (task && state.recentTasks?.some(item => item.id === task.id)) {
+        taskId = task.id;
+        return true;
+      }
+      return false;
+    }, 8_000);
+
+    // Wait until the live worker has executed edit_file and streamed partial text.
+    let liveView: PersonalTaskSessionView | undefined;
+    await waitFor(async () => {
+      const view = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${taskId}/session`);
+      const hasTool = view.messages.some(m => m.role === "tool" && m.tool?.name === "edit_file" && m.tool.status === "succeeded");
+      const hasStream = view.messages.some(m => m.role === "assistant" && m.text.includes("正在整理最终报告"));
+      if (view.busy && hasTool && hasStream) {
+        liveView = view;
+        return true;
+      }
+      return false;
+    }, 8_000);
+
+    expect(liveView?.archived).toBe(false);
+    expect(liveView?.task.title).toBe("排查后台构建");
+    expect(liveView?.messages.some(m => m.role === "user" && m.text.includes("report.txt"))).toBe(true);
+
+    // Subscribe to task session SSE and observe the transition to waiting_confirm when stream finishes.
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${fixture.server.origin}/api/personal/tasks/${taskId}/session/events`, {
+      headers: { Accept: "text/event-stream", Origin: fixture.server.origin, "Sec-Fetch-Site": "same-origin" },
+      signal: sseAbort.signal,
+      proxy: false,
+    });
+    expect(sseRes.status).toBe(200);
+    if (!sseRes.body) throw new Error("Expected SSE response body");
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    const snapshots: PersonalTaskSessionView[] = [];
+    const pumpSse = (async () => {
+      let buffer = "";
+      try {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          let boundary: RegExpExecArray | null;
+          while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+            const raw = buffer.slice(0, boundary.index);
+            buffer = buffer.slice(boundary.index + boundary[0].length);
+            const data = raw.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).join("\n");
+            if (data) snapshots.push(JSON.parse(data) as PersonalTaskSessionView);
+          }
+        }
+      } catch {
+        // Expected on abort.
+      }
+    })();
+
+    await waitFor(() => snapshots.length >= 1, 5_000);
+    liveWorkerStream.text(" 已完成 report.txt。");
+    liveWorkerStream.end();
+
+    await waitFor(() => snapshots.some(s => !s.busy && s.task.status === "waiting_confirm"), 8_000);
+    sseAbort.abort();
+    await pumpSse;
+
+    // Merge the worktree so worktreePath is cleaned up, then verify recentTasks still lists it.
+    const waitingState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    const confirm = waitingState.pendingConfirms.find(c => c.taskId === taskId);
+    expect(confirm?.kind).toBe("merge_worktree");
+    if (!confirm) throw new Error("Expected pending merge_worktree confirm");
+    const mergedState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi/confirm", {
+      taskId,
+      confirmId: confirm.id,
+      choice: "merge",
+    });
+    expect(mergedState.activeTasks.some(t => t.id === taskId)).toBe(false);
+    expect(mergedState.recentTasks?.some(t => t.id === taskId && t.status === "completed")).toBe(true);
+
+    // Restart the server and confirm the archived background session is still readable after worktree cleanup.
+    await fixture.restart();
+    const archivedView = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${taskId}/session`);
+    expect(archivedView.archived).toBe(true);
+    expect(archivedView.busy).toBe(false);
+    expect(archivedView.task.status).toBe("completed");
+    expect(archivedView.messages.some(m => m.role === "tool" && m.tool?.name === "edit_file" && m.tool.status === "succeeded")).toBe(true);
+    expect(archivedView.messages.some(m => m.role === "assistant" && m.text.includes("已完成 report.txt"))).toBe(true);
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("Alfi routes same-topic follow-ups into the same worker session, batches queued follow-ups while running, and resumes archived sessions", async () => {
+  const turn1Stream = controlledStream();
+  let routerTurn = 0;
+  let workerTurn = 0;
+  let capturedTaskId = "";
+  const routerPrompts: string[] = [];
+  const workerPrompts: string[][] = [];
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      routerPrompts.push(lastUserText);
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+        if (parsed.taskId && !capturedTaskId) capturedTaskId = parsed.taskId;
+        return textResponse("好，已路由到同一个后台会话处理。");
+      }
+      routerTurn++;
+      if (routerTurn === 1) {
+        return toolResponse("run_cli", {
+          command: `alphacode task dispatch --title "排查登录超时" --goal "先查一下登录接口超时的日志线索" --kind research`,
+        });
+      }
+      if (routerTurn === 2) {
+        return toolResponse("run_cli", {
+          command: `alphacode task send ${capturedTaskId} --goal "顺便检查下 Redis 连接池配置"`,
+        });
+      }
+      if (routerTurn === 3) {
+        return toolResponse("run_cli", {
+          command: `alphacode task send ${capturedTaskId} --goal "再核对一下超时阈值是不是 5 秒"`,
+        });
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task send ${capturedTaskId} --goal "基于刚才查到的结论，给我一个排查优先级清单"`,
+      });
+    }
+
+    workerTurn++;
+    const userHistory = body.messages
+      .filter(m => m.role === "user")
+      .map(m => typeof m.content === "string" ? m.content : "");
+    workerPrompts.push(userHistory);
+    if (workerTurn === 1) {
+      turn1Stream.text("已初步定位日志线索。");
+      return turn1Stream.response;
+    }
+    if (workerTurn === 2) {
+      return textResponse("已把 Redis 连接池和 5 秒阈值一并核对完毕。");
+    }
+    return textResponse("优先级清单：1. 调大 Redis 连接池；2. 调整 5 秒阈值。");
+  });
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+
+    // 1. Initial task dispatch.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "route-1",
+      input: "帮我排查登录超时的问题",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId) && !state.busy && state.activeTasks.some(t => t.id === capturedTaskId && t.status === "running");
+    }, 8_000);
+    await waitFor(() => workerTurn === 1, 5_000);
+
+    // 2. While worker turn 1 is still streaming, route TWO follow-ups into the SAME task session.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "route-2",
+      input: "顺便看看 Redis 连接池",
+    });
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return !state.busy && routerTurn >= 2;
+    }, 8_000);
+
+    // Verify text chat turn injected recent background task context for Router routing.
+    expect(routerPrompts.some(p => p.includes("[近期后台会话") && p.includes(capturedTaskId))).toBe(true);
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "route-3",
+      input: "再核对下 5 秒超时阈值",
+    });
+    await waitFor(async () => {
+      const view = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${capturedTaskId}/session`);
+      return view.pendingInputCount === 2;
+    }, 8_000);
+
+    // 3. Finish turn 1 -> both queued follow-ups coalesce into ONE single batch turn on the SAME worker session.
+    turn1Stream.end();
+    await waitFor(async () => {
+      const view = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${capturedTaskId}/session`);
+      return !view.busy && view.task.status === "completed";
+    }, 10_000);
+
+    expect(workerTurn).toBe(2);
+    expect(workerPrompts[1]?.at(-1)).toContain("连续收到 2 条后续补充指令");
+    expect(workerPrompts[1]?.at(-1)).toContain("Redis 连接池配置");
+    expect(workerPrompts[1]?.at(-1)).toContain("超时阈值是不是 5 秒");
+    // Only ONE task exists in recentTasks (not 3 duplicate tasks).
+    const afterBatchState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(afterBatchState.recentTasks?.filter(t => t.id === capturedTaskId)).toHaveLength(1);
+    expect(afterBatchState.recentTasks).toHaveLength(1);
+
+    // 4. After completion, send another follow-up -> resumes the SAME archived workerSessionId with full history.
+    const beforeResume = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${capturedTaskId}/session`);
+    const originalWorkerSessionId = beforeResume.task.workerSessionId;
+
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "route-4",
+      input: "基于刚才的结论给我一个排查优先级清单",
+    });
+    await waitFor(async () => {
+      const view = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${capturedTaskId}/session`);
+      return workerTurn === 3 && !view.busy && view.task.status === "completed" && view.messages.some(m => m.text.includes("优先级清单"));
+    }, 10_000);
+
+    const afterResume = await fixture.browser().request<PersonalTaskSessionView>(`/api/personal/tasks/${capturedTaskId}/session`);
+    expect(afterResume.task.workerSessionId).toBe(originalWorkerSessionId);
+    // Resumed worker turn received prior turns in its model history (turn 1 + batched turn 2 + resumed turn 3).
+    const resumedHistory = workerPrompts[2] ?? [];
+    expect(resumedHistory.some(p => p.includes("登录接口超时的日志线索"))).toBe(true);
+    expect(resumedHistory.some(p => p.includes("连续收到 2 条后续补充指令"))).toBe(true);
+    expect(resumedHistory.some(p => p.includes("排查优先级清单"))).toBe(true);
+    expect(afterResume.messages.some(m => m.role === "assistant" && m.text.includes("初步定位日志线索"))).toBe(true);
+    expect(afterResume.messages.some(m => m.role === "assistant" && m.text.includes("优先级清单"))).toBe(true);
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);

@@ -122,6 +122,7 @@ export function TurnProcess({
   active = false,
   toolsActive,
   live = false,
+  defaultOpen = false,
   startedAt,
   trailingActivity,
 }: {
@@ -132,13 +133,14 @@ export function TurnProcess({
   active?: boolean;
   toolsActive?: boolean;
   live?: boolean;
+  defaultOpen?: boolean;
   startedAt?: number;
   trailingActivity?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const [fallbackStartedAt] = useState(Date.now);
   const [now, setNow] = useState(Date.now);
-  const [liveExpanded, setLiveExpanded] = useState(false);
+  const [liveExpanded, setLiveExpanded] = useState(defaultOpen);
   const effectiveToolsActive = toolsActive ?? active;
   useEffect(() => {
     if (!effectiveToolsActive) return;
@@ -284,6 +286,7 @@ export function TurnProcess({
       trailing={trailing}
       divider
       running={false}
+      defaultOpen={defaultOpen}
       indicator={null}
     >
       {stepsList}

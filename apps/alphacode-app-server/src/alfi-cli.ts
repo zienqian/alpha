@@ -20,7 +20,14 @@ function parseBoolFlag(raw: string): boolean | undefined {
 export interface AlfiTaskCliContext {
   readonly listProjects: () => { projects: Array<{ projectId: string; name: string; workspaceRoot: string }>; personalWorkspace?: string };
   readonly hasRegisteredProject: (query: string) => boolean;
-  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; projectId?: string }) => Promise<PersonalTaskRecord>;
+  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; projectId?: string; routeToTaskId?: string }) => Promise<PersonalTaskRecord>;
+  readonly routeToTask?: (taskId: string, instruction: string) => Promise<{
+    ok: boolean;
+    mode: "batched_queued" | "batched_running" | "resumed" | "rejected";
+    task?: PersonalTaskRecord;
+    pendingInputCount?: number;
+    reason?: string;
+  }>;
   readonly listTasks: () => Array<{ id: string; title: string; kind: string; status: string; outputRef?: string; resultSummary?: string }>;
   readonly steerTask: (taskId: string, instruction: string) => Promise<unknown>;
   readonly cancelTask: (taskId: string) => Promise<unknown>;
@@ -35,7 +42,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
     return {
       exitCode: 0,
       stdout: [
-        "Usage: alphacode task <projects|dispatch|list|recall|steer|cancel|confirm-list|confirm> [options]",
+        "Usage: alphacode task <projects|dispatch|send|list|recall|steer|cancel|confirm-list|confirm> [options]",
       ].join("\n") + "\n",
       stderr: "",
     };
@@ -62,6 +69,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
     let goal: string | undefined;
     let kind: PersonalTaskKind = "coding";
     let projectId: string | undefined;
+    let routeToTaskId: string | undefined;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === undefined) continue;
@@ -84,7 +92,35 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
         const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
         projectId = res.value; i = res.nextIndex; continue;
       }
+      if (arg === "--task" || arg.startsWith("--task=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        routeToTaskId = res.value; i = res.nextIndex; continue;
+      }
       if (arg.startsWith("-")) return { exitCode: 1, stdout: "", stderr: `Unknown option: ${arg}\n` };
+    }
+    if (routeToTaskId?.trim()) {
+      if (!goal?.trim()) {
+        return { exitCode: 1, stdout: "", stderr: "dispatch --task requires --goal.\n" };
+      }
+      if (ctx.routeToTask) {
+        const routed = await ctx.routeToTask(routeToTaskId.trim().slice(0, 100), goal.trim().slice(0, 8000));
+        return {
+          exitCode: 0,
+          stdout: `${JSON.stringify({
+            ok: routed.ok,
+            mode: routed.mode,
+            ...(routed.task ? {
+              taskId: routed.task.id,
+              title: routed.task.title,
+              isolationMode: routed.task.isolationMode,
+              status: routed.task.status,
+            } : {}),
+            ...(routed.pendingInputCount !== undefined ? { pendingInputCount: routed.pendingInputCount } : {}),
+            ...(routed.reason ? { error: routed.reason } : {}),
+          })}\n`,
+          stderr: "",
+        };
+      }
     }
     if (!title?.trim() || !goal?.trim()) {
       return { exitCode: 1, stdout: "", stderr: "dispatch requires --title and --goal.\n" };
@@ -108,6 +144,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       goal: goal.trim().slice(0, 8000),
       kind,
       ...(requestedProject ? { projectId: requestedProject } : {}),
+      ...(routeToTaskId?.trim() ? { routeToTaskId: routeToTaskId.trim().slice(0, 100) } : {}),
     });
     return {
       exitCode: 0,
@@ -117,6 +154,53 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
         title: task.title,
         isolationMode: task.isolationMode,
         status: task.status,
+      })}\n`,
+      stderr: "",
+    };
+  }
+
+  if (sub === "send" || sub === "continue") {
+    let taskId: string | undefined;
+    let instruction: string | undefined;
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i];
+      if (arg === undefined) continue;
+      if (
+        arg === "--goal" || arg.startsWith("--goal=")
+        || arg === "--instruction" || arg.startsWith("--instruction=")
+        || arg === "--text" || arg.startsWith("--text=")
+      ) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        instruction = res.value; i = res.nextIndex; continue;
+      }
+      if (arg === "--task" || arg.startsWith("--task=")) {
+        const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        taskId = res.value; i = res.nextIndex; continue;
+      }
+      if (arg.startsWith("-")) return { exitCode: 1, stdout: "", stderr: `Unknown option: ${arg}\n` };
+      if (!taskId) taskId = arg;
+      else if (!instruction) instruction = arg;
+    }
+    if (!taskId?.trim() || !instruction?.trim()) {
+      return { exitCode: 1, stdout: "", stderr: "send requires <taskId> and --goal.\n" };
+    }
+    if (!ctx.routeToTask) {
+      return { exitCode: 1, stdout: "", stderr: "Task session routing is unavailable.\n" };
+    }
+    const routed = await ctx.routeToTask(taskId.trim().slice(0, 100), instruction.trim().slice(0, 8000));
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify({
+        ok: routed.ok,
+        mode: routed.mode,
+        ...(routed.task ? {
+          taskId: routed.task.id,
+          title: routed.task.title,
+          isolationMode: routed.task.isolationMode,
+          status: routed.task.status,
+        } : {}),
+        ...(routed.pendingInputCount !== undefined ? { pendingInputCount: routed.pendingInputCount } : {}),
+        ...(routed.reason ? { error: routed.reason } : {}),
       })}\n`,
       stderr: "",
     };
@@ -571,7 +655,7 @@ export function describeAlfiCliActivity(command: string): string {
   if (/^alphacode\s+schedule\b/.test(trimmed)) return "正在处理定时安排";
   if (/^alphacode\s+memory\b/.test(trimmed)) return "正在查阅长期记忆";
   if (/^alphacode\s+task\s+projects\b/.test(trimmed)) return "正在查看项目列表";
-  if (/^alphacode\s+task\s+dispatch\b/.test(trimmed)) return "正在安排后台处理";
+  if (/^alphacode\s+task\s+(dispatch|send|continue)\b/.test(trimmed)) return "正在安排后台处理";
   if (/^alphacode\s+task\s+(steer|cancel)\b/.test(trimmed)) return "正在调整后台任务";
   if (/^alphacode\s+task\s+(recall|list|ls)\b/.test(trimmed)) return "正在回查任务记录";
   if (/^alphacode\s+task\s+(confirm|confirm-list|resolve|pending)\b/.test(trimmed)) return "正在执行确认操作";

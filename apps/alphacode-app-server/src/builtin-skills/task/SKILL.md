@@ -14,9 +14,13 @@ Use the built-in `alphacode task` command via `run_cli` to inspect registered pr
   ```bash
   alphacode task projects
   ```
-- **Dispatch an async background worker** (`--kind personal_doc|research|coding`):
+- **Dispatch an async background worker** (`--kind personal_doc|research|coding`; pass `--task <taskId>` to route into and reuse an existing task's worker session instead of creating a new one):
   ```bash
-  alphacode task dispatch --title "<Short title>" --goal "<Full goal and constraints>" --kind coding [--project <projectId-or-name>]
+  alphacode task dispatch --title "<Short title>" --goal "<Full goal and constraints>" --kind coding [--project <projectId-or-name>] [--task <existingTaskId>]
+  ```
+- **Route a follow-up into an existing task's worker session** (batches automatically if queued or running; resumes the same session & branch if finished):
+  ```bash
+  alphacode task send <taskId> --goal "<Follow-up requirement or update>"
   ```
 - **List recent and running background tasks**:
   ```bash

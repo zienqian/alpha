@@ -19,7 +19,7 @@ function optionalObject(body: Record<string, unknown>, key: string): Record<stri
 
 export function createPersonalRoutes(options: {
   readonly service: PersonalService;
-  readonly stream: (read: () => unknown, signal: AbortSignal) => Response;
+  readonly stream: (read: () => unknown, signal: AbortSignal, scope?: string) => Response;
 }) {
   return async (request: Request, url: URL): Promise<Response> => {
     const path = url.pathname;
@@ -81,6 +81,34 @@ export function createPersonalRoutes(options: {
         }
       }
       return fail(404, "FILE_NOT_FOUND");
+    }
+
+    const taskSessionEventsMatch = /^\/api\/personal\/tasks\/([^/]+)\/session\/events$/.exec(path);
+    if (taskSessionEventsMatch?.[1]) {
+      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+      const taskId = decodeURIComponent(taskSessionEventsMatch[1]);
+      const initial = await options.service.getTaskSession(taskId);
+      if (!initial) return fail(404, "TASK_NOT_FOUND");
+      let last = initial;
+      return options.stream(() => {
+        const live = options.service.peekTaskSession(initial.task.id);
+        if (live) {
+          last = live;
+          return live;
+        }
+        const refreshed = options.service.refreshTaskSessionMetadata(last);
+        last = refreshed;
+        return refreshed;
+      }, request.signal, `personal-task:${initial.task.id}`);
+    }
+
+    const taskSessionMatch = /^\/api\/personal\/tasks\/([^/]+)\/session$/.exec(path);
+    if (taskSessionMatch?.[1]) {
+      if (request.method !== "GET") return fail(405, "METHOD_NOT_ALLOWED");
+      const taskId = decodeURIComponent(taskSessionMatch[1]);
+      const view = await options.service.getTaskSession(taskId);
+      if (!view) return fail(404, "TASK_NOT_FOUND");
+      return Response.json(view, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (path === "/api/personal/connectors") {

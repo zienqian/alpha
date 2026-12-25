@@ -218,6 +218,7 @@ export async function startServer(options: ServerOptions) {
     providerOverride: options.personalProvider,
     connectorFetch: options.personalConnectorFetch,
     onChanged: () => changed("personal"),
+    onTaskChanged: taskId => changed(`personal-task:${taskId}`),
   });
   const resolveScheduleProject = (query: string): string | undefined => {
     if (registry.configs.has(query)) return query;
@@ -444,7 +445,7 @@ export async function startServer(options: ServerOptions) {
   });
   const personalRoutes = createPersonalRoutes({
     service: personalService,
-    stream: (read, signal) => stream(read, signal, undefined, "personal"),
+    stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "personal"),
   });
   const ownsVoiceService = !options.voiceService;
   const voiceService = options.voiceService ?? createVoiceService({

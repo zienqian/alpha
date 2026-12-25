@@ -36,6 +36,7 @@ import { AlfiOverviewCard } from "./alfi-overview-card";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import { AlfiSchedulesDialog } from "./schedules-dialog";
 import { AlfiMergeRecovery } from "./merge-recovery";
+import { AlfiTaskSessionSheet } from "./task-session-sheet";
 import { AlfiCallDockedBar, AlfiCallExpandedOverlay } from "./voice/alfi-call-panel";
 import { useAlfiCall } from "./voice/use-alfi-call";
 import { AlfiVoiceSetupDialog } from "./voice/voice-setup-dialog";
@@ -46,6 +47,7 @@ import {
   subscribeAlfiState,
   type AlfiMessage,
   type AlfiStateView,
+  type PersonalActiveTaskSummary,
 } from "./api";
 
 const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
@@ -132,6 +134,7 @@ export function AlfiPage() {
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
+  const [inspectedTask, setInspectedTask] = useState<PersonalActiveTaskSummary | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
 
@@ -307,7 +310,7 @@ export function AlfiPage() {
   // Global "just start typing" focus so users can type immediately without clicking the pill.
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (connectorsOpen || schedulesOpen || configOpen || call.setupOpen || (call.callActive && call.expanded) || fatalErrorCode) return;
+      if (connectorsOpen || schedulesOpen || configOpen || Boolean(inspectedTask) || call.setupOpen || (call.callActive && call.expanded) || fatalErrorCode) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const inEditable = target && (
@@ -323,7 +326,7 @@ export function AlfiPage() {
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [connectorsOpen, schedulesOpen, configOpen, call.setupOpen, call.callActive, call.expanded, fatalErrorCode]);
+  }, [connectorsOpen, schedulesOpen, configOpen, inspectedTask, call.setupOpen, call.callActive, call.expanded, fatalErrorCode]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -413,6 +416,11 @@ export function AlfiPage() {
     setConfigOpen(false);
     call.setSetupOpen(true);
   }, [call]);
+
+  const handleSelectTask = useCallback((task: PersonalActiveTaskSummary) => {
+    setCardOpen(false);
+    setInspectedTask(task);
+  }, []);
 
   const bubbleEnterTransition = reducedMotion
     ? { duration: 0.14, ease: "easeOut" as const }
@@ -614,12 +622,14 @@ export function AlfiPage() {
         voiceActive={call.callActive}
         voiceReady={call.modelsReady}
         activeTasks={view?.activeTasks ?? []}
+        recentTasks={view?.recentTasks}
         messages={displayedMessages}
-        hasOpenModal={connectorsOpen || schedulesOpen || call.setupOpen || (call.callActive && call.expanded)}
+        hasOpenModal={connectorsOpen || schedulesOpen || Boolean(inspectedTask) || call.setupOpen || (call.callActive && call.expanded)}
         triggerRefs={cardTriggerRefs}
         onOpenConnectors={openConnectorsModal}
         onOpenSchedules={openSchedulesModal}
         onOpenVoiceSetup={openVoiceSetupModal}
+        onSelectTask={handleSelectTask}
       />
 
       {/* Pure centered chat stream */}
@@ -860,6 +870,13 @@ export function AlfiPage() {
         onOpenChange={setSchedulesOpen}
         initialSchedules={view?.schedules}
         onSchedulesChange={handleSchedulesChange}
+      />
+
+      <AlfiTaskSessionSheet
+        task={inspectedTask}
+        onOpenChange={open => {
+          if (!open) setInspectedTask(null);
+        }}
       />
     </section>
   );

@@ -167,6 +167,7 @@ export interface PersonalStore {
     outputRef?: string | null;
     worktreePath?: string | null;
     worktreeBranch?: string | null;
+    baseCommit?: string | null;
     lastActivityAt?: string;
     updatedAt?: string;
   }): PersonalTaskRecord | undefined;
@@ -380,12 +381,13 @@ export function createPersonalStore(filename: string): PersonalStore {
       const nextOutputRef = patch.outputRef === undefined ? existing.output_ref : patch.outputRef;
       const nextWorktreePath = patch.worktreePath === undefined ? existing.worktree_path : patch.worktreePath;
       const nextWorktreeBranch = patch.worktreeBranch === undefined ? existing.worktree_branch : patch.worktreeBranch;
+      const nextBaseCommit = patch.baseCommit === undefined ? existing.base_commit : patch.baseCommit;
       const nextActivity = patch.lastActivityAt ?? now;
       db.query(`
         UPDATE personal_tasks
         SET status = ?1, pending_confirm = ?2, result_summary = ?3, output_ref = ?4,
-            worktree_path = ?5, worktree_branch = ?6, last_activity_at = ?7, updated_at = ?8
-        WHERE id = ?9
+            worktree_path = ?5, worktree_branch = ?6, base_commit = ?7, last_activity_at = ?8, updated_at = ?9
+        WHERE id = ?10
       `).run(
         nextStatus,
         nextConfirm,
@@ -393,6 +395,7 @@ export function createPersonalStore(filename: string): PersonalStore {
         nextOutputRef,
         nextWorktreePath,
         nextWorktreeBranch,
+        nextBaseCommit,
         nextActivity,
         now,
         existing.id,

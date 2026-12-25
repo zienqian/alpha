@@ -498,4 +498,194 @@ describe("AlfiPage", () => {
       expect(screen.queryByRole("complementary", { name: "Alfi 概览" })).toBeNull();
     });
   });
+
+  it("opens the background session drawer from recent activity and renders tool calls and replies", async () => {
+    const initial = makeState({
+      activeTasks: [
+        {
+          id: "task-live",
+          title: "排查构建日志",
+          kind: "coding",
+          status: "running",
+          workerSessionId: "w-live",
+        },
+      ],
+      recentTasks: [
+        {
+          id: "task-live",
+          title: "排查构建日志",
+          kind: "coding",
+          status: "running",
+          workerSessionId: "w-live",
+          updatedAt: "2026-12-25T10:00:00.000Z",
+        },
+        {
+          id: "task-done",
+          title: "汇总周报要点",
+          kind: "research",
+          status: "completed",
+          workerSessionId: "w-done",
+          outputRef: "notes/weekly.md",
+          updatedAt: "2026-12-25T09:30:00.000Z",
+        },
+      ],
+    });
+
+    const liveSessionInitial = {
+      instanceId: "inst-1",
+      sequence: 1,
+      task: {
+        id: "task-live",
+        shortId: "live0001",
+        title: "排查构建日志",
+        goal: "检查构建失败原因",
+        kind: "coding",
+        status: "running",
+        isolationMode: "git_worktree",
+        workspaceRoot: "/repo",
+        worktreeBranch: "alfi/build-fix",
+        workerSessionId: "w-live",
+        createdAt: "2026-12-25T09:59:00.000Z",
+        updatedAt: "2026-12-25T10:00:00.000Z",
+        lastActivityAt: "2026-12-25T10:00:00.000Z",
+      },
+      busy: true,
+      phase: "running",
+      status: "Running",
+      modelId: "gpt-5",
+      pendingInputCount: 2,
+      archived: false,
+      messages: [
+        { id: "u1", role: "user", text: "任务目标：检查构建失败原因" },
+        {
+          id: "tool-1",
+          role: "tool",
+          text: "run_command",
+          note: "Completed",
+          noteCode: "succeeded",
+          tool: {
+            id: "tool-1",
+            assistantId: "a1",
+            callId: "c1",
+            name: "run_command",
+            status: "succeeded",
+            description: "bun run build",
+            command: "bun run build",
+            output: "Build succeeded in 1.2s",
+            exitCode: 0,
+          },
+        },
+      ],
+    };
+
+    const liveSessionUpdated = {
+      ...liveSessionInitial,
+      sequence: 2,
+      busy: false,
+      phase: "idle",
+      status: "completed",
+      task: { ...liveSessionInitial.task, status: "completed" },
+      messages: [
+        ...liveSessionInitial.messages,
+        { id: "a2", role: "assistant", text: "已经定位到缺少环境变量并验证构建通过。" },
+      ],
+    };
+
+    const archivedSession = {
+      instanceId: "inst-1",
+      sequence: 1,
+      task: {
+        id: "task-done",
+        shortId: "done0001",
+        title: "汇总周报要点",
+        goal: "整理本周进展",
+        kind: "research",
+        status: "completed",
+        isolationMode: "shared_readonly",
+        workspaceRoot: "/repo",
+        workerSessionId: "w-done",
+        outputRef: "notes/weekly.md",
+        createdAt: "2026-12-25T09:20:00.000Z",
+        updatedAt: "2026-12-25T09:30:00.000Z",
+        lastActivityAt: "2026-12-25T09:30:00.000Z",
+      },
+      busy: false,
+      phase: "idle",
+      status: "completed",
+      archived: true,
+      messages: [
+        { id: "u-done", role: "user", text: "任务目标：整理本周进展" },
+        { id: "a-done", role: "assistant", text: "本周完成了 3 项核心需求并已写入周报。" },
+      ],
+    };
+
+    let liveSseController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/personal/alfi") {
+        return new Response(JSON.stringify(initial), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/alfi/events") {
+        return new Response(new ReadableStream(), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url === "/api/personal/tasks/task-live/session") {
+        return new Response(JSON.stringify(liveSessionInitial), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/tasks/task-live/session/events") {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            liveSseController = controller;
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url === "/api/personal/tasks/task-done/session") {
+        return new Response(JSON.stringify(archivedSession), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderAlfi();
+    await screen.findByPlaceholderText("发送消息");
+
+    // Open overview card and verify both running and completed tasks appear in Recent activity.
+    fireEvent.click(screen.getByRole("button", { name: "展开或收起 Alfi 面板" }));
+    const card = await screen.findByRole("complementary", { name: "Alfi 概览" });
+    const liveTaskBtn = within(card).getByRole("button", { name: "查看「排查构建日志」的后台会话" });
+    expect(within(card).getByRole("button", { name: "查看「汇总周报要点」的后台会话" })).toBeTruthy();
+
+    // Click running task -> opens right-side sheet, loads initial snapshot, and streams live updates.
+    fireEvent.click(liveTaskBtn);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("排查构建日志")).toBeTruthy();
+    expect(await within(dialog).findByText("alfi/build-fix")).toBeTruthy();
+    expect(await within(dialog).findByText("待合并指令 2 条")).toBeTruthy();
+    expect((await within(dialog).findAllByText("bun run build")).length).toBeGreaterThan(0);
+    expect(await within(dialog).findByText("Build succeeded in 1.2s")).toBeTruthy();
+
+    // Push live SSE completion update and verify assistant final reply renders.
+    await waitFor(() => expect(liveSseController).toBeDefined());
+    liveSseController?.enqueue(encoder.encode(`data: ${JSON.stringify(liveSessionUpdated)}\n\n`));
+    expect(await within(dialog).findByText("已经定位到缺少环境变量并验证构建通过。")).toBeTruthy();
+
+    // Close sheet, reopen card, and inspect the completed archived task (should NOT open SSE).
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "展开或收起 Alfi 面板" }));
+    const cardAgain = await screen.findByRole("complementary", { name: "Alfi 概览" });
+    fireEvent.click(within(cardAgain).getByRole("button", { name: "查看「汇总周报要点」的后台会话" }));
+
+    const archivedDialog = await screen.findByRole("dialog");
+    expect(await within(archivedDialog).findByText("本周完成了 3 项核心需求并已写入周报。")).toBeTruthy();
+    expect(within(archivedDialog).getByRole("link", { name: "weekly.md" })).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/personal/tasks/task-done/session/events",
+      expect.anything(),
+    );
+  });
 });

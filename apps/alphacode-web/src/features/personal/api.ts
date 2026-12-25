@@ -1,4 +1,4 @@
-import { SessionApiError, type HistoryMessage } from "@/features/sessions/api";
+import { SessionApiError, type HistoryMessage, type ModelActivity } from "@/features/sessions/api";
 import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { ConnectionStatus } from "@/features/sessions/application/session-gateway";
 
@@ -25,6 +25,44 @@ export interface PersonalActiveTaskSummary {
   readonly projectId?: string;
   readonly outputRef?: string;
   readonly workerSessionId: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly resultSummary?: string;
+  readonly pendingInputCount?: number;
+}
+
+export interface PersonalTaskSessionView {
+  readonly instanceId: string;
+  readonly sequence: number;
+  readonly task: {
+    readonly id: string;
+    readonly shortId: string;
+    readonly title: string;
+    readonly goal: string;
+    readonly kind: "personal_doc" | "research" | "coding";
+    readonly status: string;
+    readonly isolationMode: "personal_workspace" | "shared_readonly" | "git_worktree";
+    readonly projectId?: string;
+    readonly workspaceRoot: string;
+    readonly worktreePath?: string;
+    readonly worktreeBranch?: string;
+    readonly workerSessionId: string;
+    readonly outputRef?: string;
+    readonly resultSummary?: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly lastActivityAt: string;
+  };
+  readonly busy: boolean;
+  readonly phase: "idle" | "thinking" | "queued" | "running" | "saving" | "stopping";
+  readonly status: string;
+  readonly modelId?: string;
+  readonly modelActivity?: ModelActivity;
+  readonly activeRunStartedAt?: number;
+  readonly messages: readonly HistoryMessage[];
+  readonly pendingInputCount?: number;
+  readonly archived: boolean;
+  readonly error?: string;
 }
 
 export type PersonalConnectorType = "github" | "notion" | "linear" | "webhook" | "mcp_http";
@@ -128,6 +166,7 @@ export interface AlfiStateView {
   readonly messages: readonly AlfiMessage[];
   readonly pendingConfirms: readonly PersonalPendingConfirm[];
   readonly activeTasks: readonly PersonalActiveTaskSummary[];
+  readonly recentTasks?: readonly PersonalActiveTaskSummary[];
   readonly mergeRecoveries?: readonly PersonalMergeRecoveryView[];
   readonly connectors?: readonly PersonalConnectorView[];
   readonly schedules?: readonly PersonalScheduleView[];
@@ -310,6 +349,30 @@ export function subscribeAlfiState(
   onConnection?: (status: ConnectionStatus) => void,
 ): Promise<void> {
   return subscribeSnapshots<AlfiStateView>("/api/personal/alfi/events", receive, signal, onConnection);
+}
+
+export function fetchAlfiTaskSession(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<PersonalTaskSessionView> {
+  return requestJson<PersonalTaskSessionView>(
+    `/api/personal/tasks/${encodeURIComponent(taskId)}/session`,
+    signal ? { signal } : undefined,
+  );
+}
+
+export function subscribeAlfiTaskSession(
+  taskId: string,
+  receive: (view: PersonalTaskSessionView) => void,
+  signal: AbortSignal,
+  onConnection?: (status: ConnectionStatus) => void,
+): Promise<void> {
+  return subscribeSnapshots<PersonalTaskSessionView>(
+    `/api/personal/tasks/${encodeURIComponent(taskId)}/session/events`,
+    receive,
+    signal,
+    onConnection,
+  );
 }
 
 export function subscribeSchedules(

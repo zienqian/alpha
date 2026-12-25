@@ -28,10 +28,18 @@ import {
 import { executeMemoryCli } from "../memory-cli";
 import { executeScheduleCli } from "../schedule-cli";
 import { createVirtualCliTools, formatBuiltinSkillCatalog } from "../virtual-cli-agent";
-import type { AlfiMessage, AlfiStateView, PersonalConnectorView, PersonalPendingConfirm } from "./contracts";
+import type {
+  AlfiMessage,
+  AlfiStateView,
+  PersonalActiveTaskSummary,
+  PersonalConnectorView,
+  PersonalPendingConfirm,
+  PersonalTaskRecord,
+  PersonalTaskSessionView,
+} from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
 import { streamFastBrainTurn } from "./fast-brain";
-import { createPersonalOrchestrator, type PersonalOrchestrator } from "./orchestrator";
+import { createPersonalOrchestrator, type PersonalOrchestrator, type WorkerTaskSessionSnapshot } from "./orchestrator";
 import { createPersonalScheduler, type PersonalScheduler } from "./scheduler";
 import { createPersonalStore, type PersonalStore } from "./store";
 
@@ -161,19 +169,21 @@ function buildAlfiInstructions(connectedConnectors: readonly string[], skillCata
     "操作机制：你只拥有 2 个工具——`readSkill`（按需查阅内置命令手册）和 `run_cli`（在进程内执行单条受控 `alphacode <namespace> ...` 命令，无系统 Shell）。",
     "高频快捷命令（可直接调用 run_cli，无需先读手册）：",
     "- 查项目：`alphacode task projects`",
-    "- 派后台 Worker：`alphacode task dispatch --title \"<标题>\" --goal \"<目标>\" --kind coding|research|personal_doc [--project <id>]`",
+    "- 派新后台 Worker：`alphacode task dispatch --title \"<标题>\" --goal \"<目标>\" --kind coding|research|personal_doc [--project <id>]`",
+    "- 路由回已有后台会话（排队/运行中自动合并 batch，已结束自动复用原会话与分支续跑）：`alphacode task send <taskId> --goal \"<补充需求或后续指令>\"`",
     "- 执行用户明确确认：`alphacode task confirm <taskId> --choice <merge|keep|allow|deny|send|cancel> [--confirm-id <id>]`",
     ...(skillCatalog ? ["", skillCatalog] : []),
     "",
     "工作原则：",
-    "1. 你自己不直接改代码、读大量文件或跑耗时命令；凡是需要写笔记/整理文档、深入排查项目、或修改代码的任务，立刻用 `alphacode task dispatch` 交给后台隔离 Worker，然后用一句简短自然的话告诉用户已经放后台处理了。",
-    "2. 用户经常会像聊天一样连续发多条消息，你要把多条消息合并理解后自然回应，不必机械逐条复述。",
-    "3. 简单闲聊、快速问答或轻量建议可以直接回复，不必强行派发任务。",
-    "4. 当用户指定某个项目（或你不确定有哪些项目）时，先用 `alphacode task projects` 查到准确 projectId 再派发。",
-    "5. 用户插话改需求、要求停止某项后台工作或回查历史产出时，使用 `alphacode task steer|cancel|recall|list`。",
-    "6. 合并代码分支、执行红线命令、对外发消息等确认全部通过自然对话完成，绝不要让用户去「点按钮」；用户聊完后在消息里同意或拒绝时，直接执行 `alphacode task confirm`。",
-    `7. ${connectorLine}`,
-    "8. 定时巡检与习惯自动化：使用 `readSkill(\"schedule\")` 和 `alphacode schedule ...` 创建/修改/暂停/恢复/删除/立即执行定时任务，并提醒用户可在左侧边栏的「定时任务」模块管理。",
+    "1. 你自己不直接改代码、读大量文件或跑耗时命令；凡是需要写笔记/整理文档、深入排查项目、或修改代码的任务，立刻派给后台隔离 Worker，然后用一句简短自然的话告诉用户已经放后台处理了。",
+    "2. **同主题路由复用优先**：如果用户是在追问、补充需求、继续改同一个分支/同一份文档/同一个排查主题，优先用 `alphacode task send <taskId> --goal \"...\"` 路由回对应已有任务（运行中或排队中会自动攒批合并，已结束会接着原会话继续跑），绝不要重复 `dispatch` 新开割裂会话；只有明确是另一件独立事项时才新建任务。",
+    "3. 用户经常会像聊天一样连续发多条消息，你要把多条消息合并理解后自然回应，不必机械逐条复述。",
+    "4. 简单闲聊、快速问答或轻量建议可以直接回复，不必强行派发任务。",
+    "5. 当用户指定某个项目（或你不确定有哪些项目）时，先用 `alphacode task projects` 查到准确 projectId 再派发。",
+    "6. 需要立即打断正在运行的后台方向用 `alphacode task steer`，停止或回查用 `cancel|recall|list`。",
+    "7. 合并代码分支、执行红线命令、对外发消息等确认全部通过自然对话完成，绝不要让用户去「点按钮」；用户聊完后在消息里同意或拒绝时，直接执行 `alphacode task confirm`。",
+    `8. ${connectorLine}`,
+    "9. 定时巡检与习惯自动化：使用 `readSkill(\"schedule\")` 和 `alphacode schedule ...` 创建/修改/暂停/恢复/删除/立即执行定时任务，并提醒用户可在左侧边栏的「定时任务」模块管理。",
   ].join("\n");
 }
 
@@ -289,6 +299,9 @@ export interface PersonalService {
   ): AsyncIterable<FastVoiceTurnEvent>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
   reconcileMerge(taskId: string): Promise<{ outcome: "completed" | "retry" | "unresolved" | "unchanged"; state: AlfiStateView }>;
+  getTaskSession(taskId: string): Promise<PersonalTaskSessionView | undefined>;
+  peekTaskSession(taskId: string): PersonalTaskSessionView | undefined;
+  refreshTaskSessionMetadata(previous: PersonalTaskSessionView): PersonalTaskSessionView;
   pushNotice(text: string, contextSummary?: string): void;
   cancel(): void;
   invalidateModel(): void;
@@ -309,6 +322,7 @@ export function createPersonalService(options: {
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
   readonly connectorFetch?: typeof fetch;
   readonly onChanged: () => void;
+  readonly onTaskChanged?: (taskId: string) => void;
 }): PersonalService {
   const store = createPersonalStore(`${options.databasePath}.personal.db`);
   store.recoverInterrupted();
@@ -327,6 +341,7 @@ export function createPersonalService(options: {
   let modelDirty = false;
   let fastModelDirty = false;
   let sequence = 0;
+  let taskSequence = 0;
   let busy = false;
   let thinking = false;
   let closed = false;
@@ -628,6 +643,10 @@ export function createPersonalService(options: {
       );
     },
     onChanged: bump,
+    onTaskChanged(taskId) {
+      taskSequence++;
+      options.onTaskChanged?.(taskId);
+    },
   });
 
   const scheduler = createPersonalScheduler({
@@ -667,6 +686,7 @@ export function createPersonalService(options: {
           }),
           hasRegisteredProject: query => Boolean(findRegisteredProject(query)),
           dispatchTask: input => orchestrator.dispatchTask(input),
+          routeToTask: (taskId, instruction) => orchestrator.routeToTask(taskId, instruction),
           listTasks: () => store.listTasks({ limit: 10 }).map(t => ({
             id: t.id,
             title: t.title,
@@ -1104,23 +1124,76 @@ export function createPersonalService(options: {
     return { ok: result.ok, replyText: result.replyText };
   }
 
+  function toTaskSummary(task: PersonalTaskRecord): PersonalActiveTaskSummary {
+    const pendingInputCount = orchestrator.getPendingInputCount(task.id);
+    return {
+      id: task.id,
+      title: task.title,
+      kind: task.kind,
+      status: task.status,
+      ...(task.projectId ? { projectId: task.projectId } : {}),
+      ...(task.outputRef ? { outputRef: task.outputRef } : {}),
+      workerSessionId: task.workerSessionId,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      ...(task.resultSummary ? { resultSummary: task.resultSummary } : {}),
+      ...(pendingInputCount > 0 ? { pendingInputCount } : {}),
+    };
+  }
+
+  function toTaskSessionView(source: WorkerTaskSessionSnapshot): PersonalTaskSessionView {
+    const { task } = source;
+    return {
+      instanceId: options.instanceId,
+      sequence: taskSequence,
+      task: {
+        id: task.id,
+        shortId: task.shortId,
+        title: task.title,
+        goal: task.goal,
+        kind: task.kind,
+        status: task.status,
+        isolationMode: task.isolationMode,
+        ...(task.projectId ? { projectId: task.projectId } : {}),
+        workspaceRoot: task.workspaceRoot,
+        ...(task.worktreePath ? { worktreePath: task.worktreePath } : {}),
+        ...(task.worktreeBranch ? { worktreeBranch: task.worktreeBranch } : {}),
+        workerSessionId: task.workerSessionId,
+        ...(task.outputRef ? { outputRef: task.outputRef } : {}),
+        ...(task.resultSummary ? { resultSummary: task.resultSummary } : {}),
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        lastActivityAt: task.lastActivityAt,
+      },
+      busy: source.busy,
+      phase: source.phase,
+      status: source.status,
+      ...(source.modelId ? { modelId: source.modelId } : {}),
+      ...(source.modelActivity ? { modelActivity: source.modelActivity } : {}),
+      ...(source.activeRunStartedAt !== undefined ? { activeRunStartedAt: source.activeRunStartedAt } : {}),
+      messages: source.messages,
+      ...(source.pendingInputCount > 0 ? { pendingInputCount: source.pendingInputCount } : {}),
+      archived: source.archived,
+      ...(source.error ? { error: source.error } : {}),
+    };
+  }
+
   function snapshot(): AlfiStateView {
     const tasks = readCachedTasks();
     const pendingConfirms = [
       ...tasks.flatMap(task => task.status === "waiting_confirm" && task.pendingConfirm ? [task.pendingConfirm] : []),
       ...pendingConnectorActions.map(item => item.confirm),
     ];
+    const isActiveStatus = (status: PersonalTaskRecord["status"]) => (
+      status === "queued" || status === "running" || status === "waiting_confirm"
+    );
     const activeTasks = tasks
-      .filter(task => task.status === "queued" || task.status === "running" || task.status === "waiting_confirm")
-      .map(task => ({
-        id: task.id,
-        title: task.title,
-        kind: task.kind,
-        status: task.status,
-        projectId: task.projectId,
-        outputRef: task.outputRef,
-        workerSessionId: task.workerSessionId,
-      }));
+      .filter(task => isActiveStatus(task.status))
+      .map(toTaskSummary);
+    const finishedTasks = tasks
+      .filter(task => !isActiveStatus(task.status))
+      .map(toTaskSummary);
+    const recentTasks = [...activeTasks, ...finishedTasks].slice(0, 12);
     return {
       instanceId: options.instanceId,
       sequence,
@@ -1135,6 +1208,7 @@ export function createPersonalService(options: {
       messages,
       pendingConfirms,
       activeTasks,
+      recentTasks,
       mergeRecoveries: orchestrator.listMergeRecoveries(),
       connectors: connectorViews,
       schedules: scheduler.listViews(),
@@ -1251,6 +1325,17 @@ export function createPersonalService(options: {
           }
           if (bgNotes.length > 0) {
             sections.push(`[系统同步：你刚才不在时发生的后台进展]\n${bgNotes.join("\n")}`);
+          }
+          if (handoffItems.length === 0 && !isVoiceBatch) {
+            const recentForRouting = readCachedTasks().slice(0, 8);
+            if (recentForRouting.length > 0) {
+              const taskLines = recentForRouting.map(task => {
+                const pending = orchestrator.getPendingInputCount(task.id);
+                const pendingTag = pending > 0 ? `, pendingBatch=${pending}` : "";
+                return `- id=${task.id}, title="${task.title}", kind=${task.kind}, status=${task.status}${pendingTag}`;
+              });
+              sections.push(`[近期后台会话（若用户本条消息属于同一主题的补充/追问/续改，请优先用 alphacode task send <taskId> --goal "..." 路由回对应会话做 batch 或续跑，不要另开新会话）]\n${taskLines.join("\n")}`);
+            }
           }
           if (openConfirms.length > 0) {
             const lines = openConfirms.map(item =>
@@ -1541,6 +1626,33 @@ export function createPersonalService(options: {
       }).finally(() => { reconciliations.delete(taskId); });
       reconciliations.set(taskId, pending);
       return pending;
+    },
+
+    async getTaskSession(taskId) {
+      await orchestrator.ready();
+      const found = await orchestrator.getTaskSession(taskId);
+      return found ? toTaskSessionView(found) : undefined;
+    },
+
+    peekTaskSession(taskId) {
+      const found = orchestrator.peekTaskSession(taskId);
+      return found ? toTaskSessionView(found) : undefined;
+    },
+
+    refreshTaskSessionMetadata(previous) {
+      const latest = store.getTask(previous.task.id);
+      if (!latest) return previous;
+      return toTaskSessionView({
+        task: latest,
+        busy: false,
+        phase: "idle",
+        status: latest.status,
+        modelId: previous.modelId,
+        messages: previous.messages,
+        pendingInputCount: orchestrator.getPendingInputCount(latest.id),
+        archived: previous.archived,
+        error: previous.error,
+      });
     },
 
     pushNotice(text: string, contextSummary?: string) {

@@ -35,9 +35,13 @@ function fixture(dispatch?: (task: PersonalTaskRecord, scheduler: PersonalSchedu
       return store.getTask(task.id) ?? task;
     },
     async steerTask() { return { ok: false }; },
+    async routeToTask() { return { ok: false, mode: "rejected" as const }; },
     async cancelTask() { return { ok: false }; },
     async resolveConfirm() { return { ok: false, replyText: "" }; },
     recallObject() { return { found: false }; },
+    async getTaskSession() { return undefined; },
+    peekTaskSession() { return undefined; },
+    getPendingInputCount() { return 0; },
     hasActiveWork() { return false; },
     async close() { /* no worker runtimes in this fixture */ },
   };
