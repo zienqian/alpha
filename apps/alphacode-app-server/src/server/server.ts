@@ -30,6 +30,7 @@ import { createSessionCreationStore, type CreationReceipt } from "./session-crea
 import { diagnoseSessionCreation } from "./session-creation-recovery";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
 import { createSkillRoutes } from "./skills";
+import { createPluginRoutes } from "./plugins";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
 import { sessionFile } from "./files";
 import { applyWorkspaceGitFileAction, readWorkspaceGitSnapshot } from "./git";
@@ -183,6 +184,11 @@ export async function startServer(options: ServerOptions) {
   const skillRoutes = createSkillRoutes(registry.configs, {
     onChanged: changed,
     onSkillsSettingsChanged: registry.updateSkills,
+  });
+  const pluginRoutes = createPluginRoutes({
+    configs: registry.configs,
+    configDirectory: options.configDirectory,
+    onChanged: changed,
   });
   const projectRoutes = createProjectRoutes(registry, options.databasePath, changed, options.configDirectory);
   const security = createSecurity(token, () => origin);
@@ -1123,6 +1129,11 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/usage") return await usageRoutes(request, url) ?? fail(404, "NOT_FOUND");
       if (path === "/api/skills" || path.startsWith("/api/skills/")) {
         const res = await skillRoutes(request, url);
+        if (request.method !== "GET") await recordGlobalConfigSnapshot();
+        return res;
+      }
+      if (path === "/api/plugins" || path.startsWith("/api/plugins/")) {
+        const res = await pluginRoutes(request, url);
         if (request.method !== "GET") await recordGlobalConfigSnapshot();
         return res;
       }

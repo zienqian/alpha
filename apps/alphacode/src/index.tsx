@@ -34,6 +34,12 @@ try {
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     process.exitCode = result.exitCode;
+  } else if (rawArgs[0] === "plugin") {
+    const { runPluginCli } = await import("@alpha/alphacode-app-server/plugin-cli");
+    const result = await runPluginCli(rawArgs.slice(1), { env: process.env, cwd: process.cwd() });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    process.exitCode = result.exitCode;
   } else if (preSeparatorArgs.some(arg => arg === "--help" || arg === "-h")) {
     console.log(bootstrapTranslator(locale)("help", { version }));
   } else if (preSeparatorArgs.some(arg => arg === "--version" || arg === "-v")) {

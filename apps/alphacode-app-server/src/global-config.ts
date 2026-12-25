@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
+import type { JsonObject } from "@alpha/adk/core";
+import { KERNEL_SINGLETON_SLOTS, type KernelSingletonSlot } from "@alpha/plugin-sdk";
 import type { InteractionMode, ModelCostRates, PermissionMode, ProviderAdapterKind, ProviderAuthKind, ReasoningEffort } from "./chat/contracts";
 import { ConfigurationError } from "./errors";
 
@@ -92,6 +94,7 @@ export interface GlobalDefaults {
   onboardingDismissed?: boolean;
   skills?: SkillsSettings;
   permissions?: PermissionsSettings;
+  plugins?: PluginsSettings;
   memory?: MemoryGlobalDefaults;
   personal?: PersonalGlobalDefaults;
   modelId?: string;
@@ -164,6 +167,29 @@ export const defaultPermissionsSettings: PermissionsSettings = Object.freeze({
   ask: Object.freeze([]),
   deny: Object.freeze([]),
 });
+
+export interface PluginsSettings {
+  readonly disabled: readonly string[];
+  readonly slots: Readonly<Partial<Record<KernelSingletonSlot, string>>>;
+  readonly config: Readonly<Record<string, JsonObject>>;
+  readonly trustedProjectDigests: Readonly<Record<string, string>>;
+}
+
+export interface PluginsSettingsPatch {
+  readonly disabled?: readonly string[];
+  readonly slots?: Readonly<Partial<Record<KernelSingletonSlot, string | null>>>;
+  readonly config?: Readonly<Record<string, JsonObject | null>>;
+  readonly trustedProjectDigests?: Readonly<Record<string, string | null>>;
+}
+
+export const defaultPluginsSettings: PluginsSettings = Object.freeze({
+  disabled: Object.freeze([]),
+  slots: Object.freeze({}),
+  config: Object.freeze({}),
+  trustedProjectDigests: Object.freeze({}),
+});
+
+const ALLOWED_SINGLETON_SLOTS = new Set<string>(KERNEL_SINGLETON_SLOTS);
 
 function isSafePermissionRuleString(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -433,7 +459,7 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
     throw new ConfigurationError(`${file}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.`, { code: "INVALID_YAML", params: { file } });
   }
   if (value === null) return {};
-  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory", "personal", "onboardingDismissed"]);
+  const root = object(value, file, "root", ["provider", "providers", "model", "models", "profiles", "context", "permissionMode", "permissions", "plugins", "interactionMode", "databasePath", "defaultWorkspace", "skills", "language", "memory", "personal", "onboardingDismissed"]);
   const defaults: GlobalDefaults = {};
   if (root.onboardingDismissed !== undefined) {
     if (typeof root.onboardingDismissed !== "boolean") invalid(file, "onboardingDismissed");
@@ -479,6 +505,58 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
       settings[field] = [...new Set(entries.map(entry => (entry as string).trim()))];
     }
     defaults.permissions = settings;
+  }
+  if (root.plugins !== undefined) {
+    const rawPlugins = object(root.plugins, file, "plugins", ["disabled", "slots", "config", "trustedProjectDigests"]);
+    const disabled: string[] = [];
+    if (rawPlugins.disabled !== undefined) {
+      if (!Array.isArray(rawPlugins.disabled) || rawPlugins.disabled.some(entry => typeof entry !== "string" || !entry.trim() || entry.length > 128 || entry.includes("\0"))) {
+        invalid(file, "plugins.disabled");
+      }
+      disabled.push(...new Set(rawPlugins.disabled.map(entry => (entry as string).trim())));
+    }
+    const slots: Partial<Record<KernelSingletonSlot, string>> = {};
+    if (rawPlugins.slots !== undefined) {
+      if (!rawPlugins.slots || typeof rawPlugins.slots !== "object" || Array.isArray(rawPlugins.slots)) {
+        invalid(file, "plugins.slots");
+      }
+      for (const [slotKey, pluginId] of Object.entries(rawPlugins.slots as Record<string, unknown>)) {
+        if (!ALLOWED_SINGLETON_SLOTS.has(slotKey) || typeof pluginId !== "string" || !pluginId.trim() || pluginId.length > 128) {
+          invalid(file, `plugins.slots.${slotKey}`);
+        }
+        slots[slotKey as KernelSingletonSlot] = pluginId.trim();
+      }
+    }
+    const pluginConfigMap: Record<string, JsonObject> = {};
+    if (rawPlugins.config !== undefined) {
+      if (!rawPlugins.config || typeof rawPlugins.config !== "object" || Array.isArray(rawPlugins.config)) {
+        invalid(file, "plugins.config");
+      }
+      for (const [pluginId, cfg] of Object.entries(rawPlugins.config as Record<string, unknown>)) {
+        if (!pluginId.trim() || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+          invalid(file, `plugins.config.${pluginId}`);
+        }
+        pluginConfigMap[pluginId.trim()] = cfg as JsonObject;
+      }
+    }
+    const trustedProjectDigests: Record<string, string> = {};
+    if (rawPlugins.trustedProjectDigests !== undefined) {
+      if (!rawPlugins.trustedProjectDigests || typeof rawPlugins.trustedProjectDigests !== "object" || Array.isArray(rawPlugins.trustedProjectDigests)) {
+        invalid(file, "plugins.trustedProjectDigests");
+      }
+      for (const [projectPath, digest] of Object.entries(rawPlugins.trustedProjectDigests as Record<string, unknown>)) {
+        if (!isAbsolute(projectPath) || projectPath.includes("\0") || typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) {
+          invalid(file, `plugins.trustedProjectDigests.${projectPath}`);
+        }
+        trustedProjectDigests[projectPath] = digest;
+      }
+    }
+    defaults.plugins = Object.freeze({
+      disabled: Object.freeze(disabled),
+      slots: Object.freeze(slots),
+      config: Object.freeze(pluginConfigMap),
+      trustedProjectDigests: Object.freeze(trustedProjectDigests),
+    });
   }
   if (root.model !== undefined) Object.assign(defaults, parseModelSection(root.model, file, "model"));
   if (root.models !== undefined) defaults.models = parseModelPresets(root.models, file);
@@ -894,4 +972,48 @@ export async function setOnboardingDismissed(directory: string, dismissed: boole
       doc.deleteIn(["onboardingDismissed"]);
     }
   });
+}
+
+export async function updatePluginsSettings(directory: string, patch: PluginsSettingsPatch): Promise<PluginsSettings> {
+  const verified = await mutateGlobalConfig(directory, (doc, current) => {
+    const base = current.plugins ?? defaultPluginsSettings;
+    if (patch.disabled !== undefined) {
+      const nextDisabled = [...new Set(patch.disabled.map(entry => entry.trim()).filter(Boolean))];
+      doc.setIn(["plugins", "disabled"], nextDisabled);
+    }
+    if (patch.slots !== undefined) {
+      const nextSlots: Record<string, string> = { ...base.slots };
+      for (const [slot, pluginId] of Object.entries(patch.slots)) {
+        if (pluginId === null || pluginId === undefined || !pluginId.trim()) {
+          delete nextSlots[slot];
+        } else {
+          nextSlots[slot] = pluginId.trim();
+        }
+      }
+      doc.setIn(["plugins", "slots"], nextSlots);
+    }
+    if (patch.config !== undefined) {
+      const nextConfig: Record<string, JsonObject> = { ...base.config };
+      for (const [pluginId, cfg] of Object.entries(patch.config)) {
+        if (cfg === null || cfg === undefined) {
+          delete nextConfig[pluginId];
+        } else {
+          nextConfig[pluginId] = cfg;
+        }
+      }
+      doc.setIn(["plugins", "config"], nextConfig);
+    }
+    if (patch.trustedProjectDigests !== undefined) {
+      const nextDigests: Record<string, string> = { ...base.trustedProjectDigests };
+      for (const [projectPath, digest] of Object.entries(patch.trustedProjectDigests)) {
+        if (digest === null || digest === undefined) {
+          delete nextDigests[projectPath];
+        } else {
+          nextDigests[projectPath] = digest;
+        }
+      }
+      doc.setIn(["plugins", "trustedProjectDigests"], nextDigests);
+    }
+  });
+  return verified.plugins ?? defaultPluginsSettings;
 }

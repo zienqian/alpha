@@ -68,6 +68,17 @@ approval and a documented rationale in the commit body.
 | **PRUNE-4 (Auto Recent-Window Preservation)** | In `auto` mode, none of the most recent `keepRecentToolResults` tool results are pruned. |
 | **PRUNE-5 (Fixed-Point Idempotence)** | Re-running `selectMicroPrunedToolResults` with its own `nextSticky` on unchanged history in `auto` mode produces `newlyPrunedCount === 0` and identical `references`. |
 
+### 5. Plugin Host Trust, Slot, DAG, Capability & Disposal (`packages/plugin-host/src/resolver.ts`, `runtime-host.ts`, `trust.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **PLUG-1 (Trust Gate Dominance)** | Any plugin with `source === 'project'` never enters `active` / `loadOrder` unless `projectTrusted === true` AND `expectedDigest === currentDigest`. |
+| **PLUG-2 (Singleton Slot Exclusivity)** | For every singleton slot (`kernel.runBoundary`, `kernel.modelContext`), at most one active plugin owns the slot; conflicting non-official contenders fail closed without silent override. |
+| **PLUG-3 (Acyclic Topological Soundness)** | Every `requires` service provider runs strictly before its consumer; missing/failed providers skip downstream dependents, and dependency cycles reject all cycle members. |
+| **PLUG-4 (Capability Enforcement)** | Any registration call without its declared manifest capability throws `PLUGIN_CAPABILITY_DENIED` and rolls back all staged side-effects for that plugin. |
+| **PLUG-5 (Registration Window Closure)** | After `setup(ctx)` resolves or throws, any subsequent call to `ctx.add*` / `ctx.provide*` throws `PLUGIN_REGISTRATION_CLOSED` without mutating the frozen snapshot. |
+| **PLUG-6 (Reverse Reversible Disposal)** | `dispose()` invokes cleanups in strict reverse activation order; an exception in one plugin's disposer never prevents remaining plugins from disposing. |
+
 ---
 
 ## Agent protocol for formal changes

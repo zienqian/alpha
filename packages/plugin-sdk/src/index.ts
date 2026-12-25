@@ -1,0 +1,73 @@
+import type { JsonObject } from "@alpha/adk/core";
+import {
+  KERNEL_SINGLETON_SLOTS,
+  PLUGIN_API_VERSION,
+  PLUGIN_CAPABILITIES,
+  PluginError,
+  createPluginError,
+  formatPluginQualifiedToolName,
+  parsePluginQualifiedToolName,
+  sanitizePluginSegment,
+  type KernelSingletonSlot,
+  type PluginActivationStatus,
+  type PluginCapability,
+  type PluginContributes,
+  type PluginDiagnostic,
+  type PluginErrorCode,
+  type PluginManifest,
+  type PluginServiceMap,
+  type PluginSlashCommand,
+  type PluginSourceKind,
+  type PluginUiPanelContribution,
+  type RuntimePluginContext,
+  type RuntimePluginDefinition,
+  type ServerPluginDefinition,
+  type ServerPluginHost,
+  type ServerRouteContext,
+  type SlashCommandContext,
+  type SlashCommandResult,
+} from "./contracts";
+
+export function defineRuntimePlugin<Config = JsonObject>(
+  definition: RuntimePluginDefinition<Config>,
+): RuntimePluginDefinition<Config> {
+  return Object.freeze({ ...definition });
+}
+
+export function defineServerPlugin<Config = JsonObject>(
+  definition: ServerPluginDefinition<Config>,
+): ServerPluginDefinition<Config> {
+  return Object.freeze({ ...definition });
+}
+
+export {
+  KERNEL_SINGLETON_SLOTS,
+  PLUGIN_API_VERSION,
+  PLUGIN_CAPABILITIES,
+  PluginError,
+  createPluginError,
+  formatPluginQualifiedToolName,
+  parsePluginQualifiedToolName,
+  sanitizePluginSegment,
+};
+
+export type {
+  KernelSingletonSlot,
+  PluginActivationStatus,
+  PluginCapability,
+  PluginContributes,
+  PluginDiagnostic,
+  PluginErrorCode,
+  PluginManifest,
+  PluginServiceMap,
+  PluginSlashCommand,
+  PluginSourceKind,
+  PluginUiPanelContribution,
+  RuntimePluginContext,
+  RuntimePluginDefinition,
+  ServerPluginDefinition,
+  ServerPluginHost,
+  ServerRouteContext,
+  SlashCommandContext,
+  SlashCommandResult,
+};

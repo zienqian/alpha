@@ -1,4 +1,4 @@
-import type { LanguagePreference, MemoryGlobalDefaults, ModelPreset, PermissionsSettings, SkillsSettings } from "./global-config";
+import type { LanguagePreference, MemoryGlobalDefaults, ModelPreset, PermissionsSettings, PluginsSettings, SkillsSettings } from "./global-config";
 import type { InteractionMode, PermissionMode, ProviderAdapterKind, ReasoningEffort } from "./chat/contracts";
 import type { SessionWorktree } from "./runtime/session-worktree";
 
@@ -6,6 +6,9 @@ export interface AppConfig {
   language?: LanguagePreference;
   skills?: SkillsSettings;
   permissions?: PermissionsSettings;
+  plugins?: PluginsSettings;
+  profile?: string;
+  ephemeralPlugins?: readonly string[];
   memory?: MemoryGlobalDefaults;
   workspaceRoot: string;
   /** Parent project workspace root when executing inside an isolated session worktree. */

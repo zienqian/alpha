@@ -2,13 +2,12 @@ import { mkdir, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import type { Agent, Plugin, Tool } from "@alpha/adk/core";
-import { createMemoryPlugin, type MemoryPluginHandle, type MemoryScope, type MemoryWriteMode } from "@alpha/memory";
+import type { ArtifactStore, ContextReader } from "@alpha/artifact";
+import type { MemoryPluginHandle, MemoryScope, MemoryWriteMode } from "@alpha/memory";
 import { createTracePlugin } from "@alpha/trace";
-import { createContextManager, createContextReader } from "@alpha/context";
-import { createSqliteContextStore } from "@alpha/context/sqlite";
-import { createSqliteArtifactStore } from "@alpha/artifact/sqlite";
+import type { PluginDiagnostic } from "@alpha/plugin-sdk";
+import type { RuntimePluginHost } from "@alpha/plugin-host";
 import type { MemoryModelConnection, MemoryService } from "../memory/service";
-import { createSessionHistorySearcher } from "../memory/history-search";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/session";
 import { createSqliteSessionStore } from "@alpha/session/sqlite";
@@ -45,7 +44,6 @@ import { parseInput, encodeAttachmentInput, orderAttachmentsByInlineRefs, stripI
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
 import { modelContext, restoreContext } from "./context-usage";
-import { fileInputReferences } from "./artifact-context";
 import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, detectImageMagic, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
@@ -55,10 +53,15 @@ import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } 
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
-import { createHtmlPreviewTools } from "./html-preview-tools";
-import { createIntelligentUiTools, INTELLIGENT_UI_INSTRUCTIONS } from "./intelligent-ui-tools";
 import { createLoopTools, LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
 import { loadLoopFile } from "./loop-file";
+import {
+  createBuiltinRuntimePlugins,
+  createModelContextBridgePlugin,
+  formatPluginsStatus,
+  loadRuntimePluginHost,
+  type ContextEventsService,
+} from "./plugins";
 import { loadBuiltinSkillDoc } from "../virtual-cli-agent";
 import type { SessionWakeupManager } from "../server/session-wakeup";
 import type { UsageRecorder, UsageSource } from "../usage/contracts";
@@ -184,9 +187,9 @@ export async function createRuntime(config: AppConfig, options: {
   let session: Session | undefined;
   let agent: Agent | undefined;
   let detachTrace: (() => void) | undefined;
-  let contextManager: ReturnType<typeof createContextManager>;
-  let contextStore: ReturnType<typeof createSqliteContextStore> | undefined;
-  let artifactStore: ReturnType<typeof createSqliteArtifactStore> | undefined;
+  let pluginHost: RuntimePluginHost | undefined;
+  let pluginDiscoveryDiagnostics: readonly PluginDiagnostic[] = [];
+  let contextEvents: ContextEventsService | undefined;
   let checkpointStore: FileCheckpointStore | undefined;
   let activeTurnIndex = 0;
   let memoryHandle: MemoryPluginHandle<CodingContext<undefined>> | undefined;
@@ -393,14 +396,9 @@ export async function createRuntime(config: AppConfig, options: {
       noAuth: config.noAuth,
       providerOptions: options.provider,
     };
-    artifactStore = createSqliteArtifactStore(`${config.databasePath}.artifacts.db`);
     if (config.databasePath !== ":memory:") {
       try { checkpointStore = createSqliteFileCheckpointStore(checkpointDatabasePath(config.databasePath)); } catch { /* Best-effort file checkpoints must never block session startup. */ }
     }
-    const artifacts = artifactStore;
-    const readContext = createContextReader({ scope: { namespace, sessionId }, artifacts,
-      messages: () => agent?.state.messages ?? [],
-    });
     let saved = config.sessionId ? await store.read({ namespace, id: config.sessionId }) : undefined;
     if (config.sessionId && !saved) throw settingsError("SESSION_NOT_FOUND");
     // Self-heal an orphaned pending turn or blocked outcome_unknown history left behind by a prior crash/kill.
@@ -433,29 +431,21 @@ export async function createRuntime(config: AppConfig, options: {
       modelContext(settings.modelId, initialLimits.contextWindow));
     sessionPlan = restoreSessionPlan(saved?.data.metadata.alphacodePlan)
       ?? (saved ? extractPlanFromTurns(saved.data.turns) : undefined);
-    try { contextStore = createSqliteContextStore(`${config.databasePath}.context.db`); } catch { /* Derived checkpoints may remain in memory. */ }
     const effectiveMaxOutputTokens = deriveEffectiveMaxOutputTokens(initialLimits.maxOutputTokens, contextUsage.contextWindow);
     if (effectiveMaxOutputTokens !== undefined && contextUsage.maxOutputTokens === undefined) {
       contextUsage = { ...contextUsage, maxOutputTokens: effectiveMaxOutputTokens };
     }
-    contextManager = createContextManager({ namespace, sessionId, contextWindow: contextUsage.contextWindow,
-      maxOutputTokens: effectiveMaxOutputTokens, auto: config.autoCompact, store: contextStore,
-      toolInputReferences: fileInputReferences(artifacts, { namespace, sessionId }),
-      onBeforeCompact(event) {
-        if (options.memory?.service && memoryHandle && memoryWriteMode === "direct" && memoryPrimaryScope && activeModel) {
-          options.memory.service.scheduleStage1({
-            scope: memoryPrimaryScope,
-            sessionKey: `${namespace}:${sessionId}:compact:${event.cutoff}`,
-            sessionId,
-            sessionRevision: event.cutoff,
-            messages: event.messages,
-            alreadyWroteInRun: false,
-            model: activeModel,
-            connection: memoryConnection,
-          });
-        }
-      },
-      onEvent(event) {
+    const builtinPlugins = createBuiltinRuntimePlugins({
+      cwd,
+      namespace,
+      sessionId,
+      databasePath: config.databasePath,
+      contextWindow: contextUsage.contextWindow,
+      maxOutputTokens: effectiveMaxOutputTokens,
+      autoCompact: config.autoCompact,
+      savedSession: Boolean(saved),
+      getMessages: () => agent?.state.messages ?? [],
+      onContextEvent(event) {
         if (event.type === 'usage') {
           const micro = contextUsage.microcompaction && event.prunedCount !== undefined
             ? { ...contextUsage.microcompaction, prunedCount: event.prunedCount }
@@ -492,12 +482,41 @@ export async function createRuntime(config: AppConfig, options: {
         }
         for (const listener of subscriptions.keys()) listener({ type: 'context.usage', usage: contextUsage });
       },
+      uploads,
+      uploadScope,
+      sessionStore,
+      ...(options.memory ? {
+        memory: {
+          ...options.memory,
+          getActiveModel: () => activeModel,
+          connection: memoryConnection,
+        },
+      } : {}),
+      onMemoryReady(output) {
+        memoryHandle = output.handle;
+        memoryCliContext = output.cliContext;
+        memoryWriteMode = output.writeMode;
+        memoryPrimaryScope = output.primaryScope;
+      },
     });
-    if (saved) await contextManager.load();
+    const loadedPlugins = await loadRuntimePluginHost({
+      config,
+      cwd,
+      sessionId,
+      namespace,
+      builtins: builtinPlugins,
+    });
+    pluginHost = loadedPlugins.host;
+    pluginDiscoveryDiagnostics = loadedPlugins.discoveryDiagnostics;
+    const artifacts = pluginHost.getService("@alpha/artifact#store") as ArtifactStore | undefined;
+    contextEvents = pluginHost.getService("@alpha/context#events") as ContextEventsService | undefined;
+    const readContext = pluginHost.getService("@alpha/context#reader") as ContextReader | undefined;
     const agentKey = saved?.data.agentKey && (saved.data.agentKey.startsWith("alphacode-v1:") || saved.data.agentKey.startsWith("alphacode-v2:"))
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
+    const memoryPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/memory" && p.status === "active");
     const memoryEnabledAtStartup = Boolean(
-      options.memory
+      memoryPluginActive
+      && options.memory
       && options.memory.enabled !== false
       && (options.memory.enabled === true || await options.memory.service.isEnabled()),
     );
@@ -508,11 +527,18 @@ export async function createRuntime(config: AppConfig, options: {
       ...(memoryEnabledAtStartup ? ["memory"] : []),
       ...(options.team?.builtinSkillNames ?? []),
     ]));
+    const pluginExtraSkillRoots: SkillRoot[] = pluginHost.skillRoots.map(sr => ({
+      path: sr.path,
+      source: sr.source === "project" ? "project" : "user",
+      trusted: true,
+    }));
+    const combinedExtraSkillRoots: SkillRoot[] = [
+      ...(options.team?.extraSkillRoots ?? []),
+      ...pluginExtraSkillRoots,
+    ];
     loadedSkills = await loadRuntimeSkills(config, cwd, {
-      ...(options.team ? {
-        extraRoots: options.team.extraSkillRoots,
-        allowedNames: options.team.allowedSkillNames,
-      } : {}),
+      ...(combinedExtraSkillRoots.length > 0 ? { extraRoots: combinedExtraSkillRoots } : {}),
+      ...(options.team?.allowedSkillNames ? { allowedNames: options.team.allowedSkillNames } : {}),
       ...(builtinSkillNames.length > 0 ? { builtinNames: builtinSkillNames } : {}),
     });
     loadedHooks = await loadRuntimeHooks(config, cwd);
@@ -578,49 +604,6 @@ export async function createRuntime(config: AppConfig, options: {
       if (agent) return { agent, session };
       const approve = options.approve;
       const policySession = session;
-      const memoryCfg = options.memory;
-      const memoryActive = Boolean(
-        memoryCfg
-        && memoryCfg.enabled !== false
-        && (memoryCfg.enabled === true || await memoryCfg.service.isEnabled()),
-      );
-      if (memoryActive && memoryCfg) {
-        const memSettings = await memoryCfg.service.getSettings();
-        const projectScope: MemoryScope = { type: "project", id: namespace };
-        const userScope: MemoryScope = { type: "user", id: "default" };
-        const readScopes = memoryCfg.readScopes ?? [userScope, projectScope];
-        const writableScopes = memoryCfg.writableScopes ?? [projectScope, userScope];
-        memoryWriteMode = memoryCfg.writeMode ?? "direct";
-        memoryPrimaryScope = memoryCfg.writeScope ?? projectScope;
-        const historySearcher = memoryWriteMode === "direct"
-          ? createSessionHistorySearcher({ store: sessionStore, namespaces: [namespace] })
-          : undefined;
-        memoryHandle = createMemoryPlugin<CodingContext<undefined>>({
-          store: memoryCfg.service.store,
-          readScopes,
-          writeScope: memoryPrimaryScope,
-          writableScopes,
-          writeMode: memoryWriteMode,
-          maxIndexLines: memSettings.maxIndexLines,
-          maxIndexBytes: memSettings.maxIndexBytes,
-          proposedBy: memoryCfg.proposedBy,
-          registerTools: false,
-          cliMode: true,
-          ...(historySearcher ? { historySearcher } : {}),
-        });
-        memoryCliContext = {
-          store: memoryCfg.service.store,
-          readScopes,
-          writeScope: memoryPrimaryScope,
-          writableScopes,
-          writeMode: memoryWriteMode,
-          maxIndexLines: memSettings.maxIndexLines,
-          maxIndexBytes: memSettings.maxIndexBytes,
-          proposedBy: memoryCfg.proposedBy,
-          ...(historySearcher ? { historySearcher } : {}),
-          onWrite: () => memoryHandle?.markWritten(),
-        };
-      }
       if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
         mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
           cwd,
@@ -684,18 +667,9 @@ export async function createRuntime(config: AppConfig, options: {
           return undefined;
         }
         : undefined;
-      const htmlPreviewTools = createHtmlPreviewTools({
-        cwd,
-        artifactStore: artifacts,
-        scope: { namespace, sessionId },
-        uploads,
-        uploadScope,
-      });
-      const intelligentUiTools = createIntelligentUiTools();
       const loopTools = loopBridge ? createLoopTools(loopBridge) : [];
       const mergedExtraTools = [
-        ...intelligentUiTools,
-        ...htmlPreviewTools,
+        ...(pluginHost?.tools ?? []),
         ...loopTools,
         ...(mcpSession ? mcpSession.tools : []),
         ...(options.team?.extraTools ?? []),
@@ -723,7 +697,8 @@ export async function createRuntime(config: AppConfig, options: {
             onHookEvent: execution => recordHookExecution(hookStats, execution),
           }
           : undefined,
-        artifacts: { store: artifacts, scope: { namespace, sessionId } }, readContext,
+        ...(artifacts ? { artifacts: { store: artifacts, scope: { namespace, sessionId } } } : {}),
+        ...(readContext ? { readContext } : {}),
         initialPlan: sessionPlan ?? null,
         subagents: true,
         fileAccess: "host",
@@ -875,7 +850,7 @@ export async function createRuntime(config: AppConfig, options: {
           try {
             const suggestedRule = action.preview.type === "command"
               ? suggestCommandApprovalRule(action.preview.command)
-              : action.call.name.startsWith("mcp__")
+              : (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__"))
                 ? action.call.name
                 : undefined;
             allowed = await approve({
@@ -891,7 +866,7 @@ export async function createRuntime(config: AppConfig, options: {
         } : undefined,
         instructions: [
           "You are AlphaCode. Respond in the user's language. Use Markdown for explanations and fenced blocks for code. Keep answers concise.",
-          INTELLIGENT_UI_INSTRUCTIONS,
+          ...(pluginHost?.instructions ?? []),
           ...(loopsEnabled ? [LOOP_INSTRUCTIONS] : []),
           ...(options.team?.extraInstructions ? [options.team.extraInstructions] : []),
         ].join("\n\n"),
@@ -935,9 +910,9 @@ export async function createRuntime(config: AppConfig, options: {
               agent?.abort();
             },
           })] : []),
-          ...(memoryHandle ? [memoryHandle.plugin] : []),
+          ...(pluginHost?.adkPlugins ?? []),
           createSessionPlugin({ session }),
-          contextManager.plugin<CodingContext<undefined>>(),
+          ...(pluginHost?.modelContext ? [createModelContextBridgePlugin<CodingContext<undefined>>(pluginHost.modelContext, pluginHost.slotOwners["kernel.modelContext"] ?? "custom")] : []),
           ...(options.team?.extraPlugins ?? []),
           ...(options.usage ? [options.usage.createPlugin<CodingContext<undefined>>({
             source: options.usageSource ?? (options.team ? "team" : "chat"),
@@ -955,8 +930,7 @@ export async function createRuntime(config: AppConfig, options: {
     };
     if (saved) await initialize();
   } catch (error) {
-    contextStore?.close();
-    artifactStore?.close();
+    await pluginHost?.dispose().catch(() => undefined);
     checkpointStore?.close();
     detachTrace?.();
     // Startup has not accepted a prompt; release only resources created here.
@@ -1142,7 +1116,7 @@ export async function createRuntime(config: AppConfig, options: {
       let prepared = "";
       if (input.trim()) {
         const command = parseInput(input);
-        if (command.kind === "command" && ["skills", "permission", "permissions", "compact", "remember", "memory", "hooks", "instructions", "mcp", "cost"].includes(command.name)) return false;
+        if (command.kind === "command" && (["skills", "permission", "permissions", "compact", "remember", "memory", "hooks", "instructions", "mcp", "cost", "plugin", "plugins"].includes(command.name) || pluginHost?.slashCommands.has(command.name))) return false;
         prepared = await prepareSkillInput(input, loadedSkills.skills, preparation?.signal ?? new AbortController().signal);
       }
       const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, prepared) : attachments;
@@ -1284,8 +1258,8 @@ export async function createRuntime(config: AppConfig, options: {
         const nextLimits = await resolveModelLimits(cleaned, resolvedProviderId);
         const updatedBase = modelContext(cleaned, nextLimits.contextWindow);
         const nextMaxOutputTokens = deriveEffectiveMaxOutputTokens(nextLimits.maxOutputTokens, updatedBase.contextWindow);
-        contextManager.setContextWindow(updatedBase.contextWindow);
-        contextManager.setMaxOutputTokens(nextMaxOutputTokens);
+        contextEvents?.setContextWindow(updatedBase.contextWindow);
+        contextEvents?.setMaxOutputTokens(nextMaxOutputTokens);
         const windowChanged = updatedBase.contextWindow !== contextUsage.contextWindow;
         contextUsage = {
           ...updatedBase,
@@ -1342,7 +1316,7 @@ export async function createRuntime(config: AppConfig, options: {
           if (saved.data.pending || session.state.historyStatus !== 'ready') throw settingsError('HISTORY_BLOCKED');
           const history = saved.data.turns.flatMap(turn => [...turn.messages]);
           await agent.compact({ messages: history, focus, signal: preparation.signal });
-          await contextManager.persist(history);
+          await contextEvents?.persist(history);
           try {
             const nextMetadata: Record<string, unknown> = {
               ...saved.data.metadata,
@@ -1379,6 +1353,28 @@ export async function createRuntime(config: AppConfig, options: {
             skills: loadedSkills.skills.map(skill => ({ name: skill.name, description: displayText(skill.description, 1024),
               argumentHint: displayText(skill.argumentHint, 256), userInvocable: skill.userInvocable, disableModelInvocation: skill.disableModelInvocation })),
             diagnostics: loadedSkills.diagnostics.map(d => ({ severity: d.severity, code: d.code, path: displayText(d.path, 1024), field: displayText(d.field) })) } };
+        }
+        if (!hasAttachments && command.kind === "command" && (command.name === "plugin" || command.name === "plugins")) {
+          return {
+            status: "completed",
+            localText: pluginHost
+              ? formatPluginsStatus(pluginHost, pluginDiscoveryDiagnostics)
+              : "Plugin host not initialized.",
+          };
+        }
+        if (!hasAttachments && command.kind === "command" && pluginHost?.slashCommands.has(command.name)) {
+          const entry = pluginHost.slashCommands.get(command.name);
+          if (entry) {
+            const cmdResult = await entry.command.execute(command.arguments.trim(), {
+              sessionId,
+              workspaceRoot: cwd,
+              signal: preparation.signal,
+            });
+            return {
+              status: cmdResult.isError ? "failed" : "completed",
+              localText: cmdResult.text,
+            };
+          }
         }
         if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {
           return { status: "completed", localText: formatHooksStatus(loadedHooks, hookStats) };
@@ -1864,7 +1860,7 @@ export async function createRuntime(config: AppConfig, options: {
             const saved = await activeSession.getSnapshot();
             sessionUsage = enrichSessionUsageWithCost(sumSessionUsage(saved.data.turns), settings.modelId, customPricing);
             for (const listener of subscriptions.keys()) listener({ type: "session.usage", usage: sessionUsage });
-            await contextManager.persist(saved.data.turns.flatMap(turn => [...turn.messages]));
+            await contextEvents?.persist(saved.data.turns.flatMap(turn => [...turn.messages]));
             const turn = saved.data.turns.findLast(turn => turn.run.runId === result.runId);
             if (turn?.durationMs !== undefined) completion = {
               durationMs: turn.durationMs, completedAt: Date.parse(turn.committedAt), status: turn.run.status,
@@ -1941,7 +1937,7 @@ export async function createRuntime(config: AppConfig, options: {
         }
         await persistTitle();
         if (session && session.state.persistence?.status === 'saved') {
-          try { await contextManager.persist((await session.getSnapshot()).data.turns.flatMap(turn => [...turn.messages])); }
+          try { await contextEvents?.persist((await session.getSnapshot()).data.turns.flatMap(turn => [...turn.messages])); }
           catch { /* Derived checkpoints never prevent closing a saved session. */ }
         }
         for (const unsubscribe of subscriptions.values()) unsubscribe?.();
@@ -1952,8 +1948,7 @@ export async function createRuntime(config: AppConfig, options: {
         mcpSession = undefined;
         await activeManager.close();
         await activeStore.close();
-        contextStore?.close();
-        artifactStore?.close();
+        await pluginHost?.dispose().catch(() => undefined);
         checkpointStore?.close();
       })().catch(error => {
         closing = undefined;

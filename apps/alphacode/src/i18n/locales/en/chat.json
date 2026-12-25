@@ -93,6 +93,7 @@
     "permission": "Choose how tools and commands are approved",
     "permissions": "Inspect or edit permission allow/ask/deny rules",
     "skills": "List available skills and loading diagnostics",
+    "plugin": "List active plugins, singleton slots, and diagnostics (/plugins)",
     "hooks": "Inspect configured lifecycle hooks, trust status, and session activity",
     "instructions": "Inspect active AGENTS.md instructions, @imports, and scoped rules",
     "mcp": "Inspect configured MCP servers, connection status, and discovered tools",

@@ -15,6 +15,8 @@ export default [
         depConstraints: [
           { sourceTag: 'layer:adk', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider'] },
           { sourceTag: 'layer:provider', onlyDependOnLibsWithTags: ['layer:provider'] },
+          { sourceTag: 'layer:plugin-sdk', onlyDependOnLibsWithTags: ['layer:plugin-sdk', 'layer:adk', 'layer:provider'] },
+          { sourceTag: 'layer:plugin-host', onlyDependOnLibsWithTags: ['layer:plugin-host', 'layer:plugin-sdk', 'layer:adk', 'layer:provider'] },
           { sourceTag: 'layer:session', onlyDependOnLibsWithTags: ['layer:session', 'layer:adk'] },
           { sourceTag: 'layer:trace', onlyDependOnLibsWithTags: ['layer:trace', 'layer:adk'] },
           { sourceTag: 'layer:artifact', onlyDependOnLibsWithTags: ['layer:artifact'] },
@@ -22,8 +24,8 @@ export default [
           { sourceTag: 'layer:memory', onlyDependOnLibsWithTags: ['layer:memory', 'layer:adk'] },
           { sourceTag: 'layer:coding', onlyDependOnLibsWithTags: ['layer:coding', 'layer:adk', 'layer:provider', 'layer:session', 'layer:artifact'] },
           { sourceTag: 'layer:app', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace'] },
-          { sourceTag: 'layer:alphacode-cli', onlyDependOnLibsWithTags: ['layer:app-server', 'layer:provider', 'layer:session'] },
-          { sourceTag: 'layer:app-server', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact', 'layer:memory'] },
+          { sourceTag: 'layer:alphacode-cli', onlyDependOnLibsWithTags: ['layer:app-server', 'layer:provider', 'layer:session', 'layer:plugin-sdk', 'layer:plugin-host'] },
+          { sourceTag: 'layer:app-server', onlyDependOnLibsWithTags: ['layer:adk', 'layer:provider', 'layer:session', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact', 'layer:memory', 'layer:plugin-sdk', 'layer:plugin-host'] },
           { sourceTag: 'layer:eval', onlyDependOnLibsWithTags: ['layer:eval', 'layer:adk', 'layer:provider', 'layer:coding', 'layer:trace', 'layer:context', 'layer:artifact'] },
           { sourceTag: 'layer:web', onlyDependOnLibsWithTags: ['layer:trace'] }
         ]

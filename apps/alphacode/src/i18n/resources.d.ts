@@ -69,6 +69,7 @@ export default interface Resources {
       "permission": "Choose how tools and commands are approved",
       "permissions": "Inspect or edit permission allow/ask/deny rules",
       "plan": "Toggle Plan mode (read-only planning vs Build)",
+      "plugin": "List active plugins, singleton slots, and diagnostics (/plugins)",
       "providers": "Connect, edit, or test custom model providers (/connect)",
       "remember": "Save a pinned note to persistent memory",
       "rename": "Rename the current session",

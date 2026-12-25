@@ -1,9 +1,9 @@
 {
-  "chat.json": "81d16e899f951b2f37abdb99c6d061e82391ea2acd135abcfb53e31f8c4e3275",
+  "chat.json": "7fd37e4691ce37e21a3174a6bf2190fd6e3445b8ae40e7e6f375f8ce44efcbe8",
   "cli.json": "64f8318e4cb7006a6446168d9490ab3f1d67d2799a13dbbc92249372e5ab2756",
   "common.json": "db6bf0a1e2e7a9febabdf27cd159b3d19043d91fc4b4ba3b02368060f2e68fba",
-  "errors.json": "62c835db551add0706fd43e2d982efaf65a4d9a78f353eeb92ed1796abad9373",
+  "errors.json": "fc188f5488fe9cfc31b88a849752391a37ea7eee9119b0099de51b2f88a870ab",
   "permissions.json": "8dcfd77a3a5234291667be637c6a82a594dbca78d60385682431daa62c97804e",
   "skills.json": "9e0c191caa08b1bd7b4b528b0526e0c1bb2ab64c7777ff6ba03c83b3b09b47dc",
-  "tools.json": "0e957705a088f52425b094032f12e3bfc3d735afa256ff7412ee6b804584dc67"
+  "tools.json": "c6778702b7d00eabace370012e01077f69ffe1bb2df06a653b6d4c0d3f8cd9be"
 }

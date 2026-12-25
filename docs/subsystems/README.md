@@ -7,6 +7,8 @@ task and verify the linked source before editing.
 | Subsystem | Source of truth | Reference docs |
 | --- | --- | --- |
 | ADK microkernel (loop, tools, plugins) | `packages/adk` (`@alpha/adk/core`) | [packages/adk/README.md](../../packages/adk/README.md) |
+| Plugin SDK contracts & helpers | `packages/plugin-sdk` (`@alpha/plugin-sdk`) | [packages/plugin-sdk/README.md](../../packages/plugin-sdk/README.md), [plugin-architecture-design.md](../plugin-architecture-design.md) |
+| Plugin Host (manifest, trust, slots, DAG, installer) | `packages/plugin-host` (`@alpha/plugin-host`) | [packages/plugin-host/README.md](../../packages/plugin-host/README.md), [plugin-architecture-design.md](../plugin-architecture-design.md) |
 | Model provider adapters | `packages/provider` | [packages/provider/README.md](../../packages/provider/README.md) |
 | Coding agent tools & shell | `packages/coding-agent` | [packages/coding-agent/README.md](../../packages/coding-agent/README.md) |
 | Session persistence & SQLite archive | `packages/session` | [packages/session/README.md](../../packages/session/README.md) |

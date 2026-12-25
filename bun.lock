@@ -64,6 +64,8 @@
         "@alpha/coding-agent": "workspace:*",
         "@alpha/context": "workspace:*",
         "@alpha/memory": "workspace:*",
+        "@alpha/plugin-host": "workspace:*",
+        "@alpha/plugin-sdk": "workspace:*",
         "@alpha/provider": "workspace:*",
         "@alpha/session": "workspace:*",
         "@alpha/trace": "workspace:*",
@@ -242,6 +244,23 @@
         "@alpha/adk": "workspace:*",
       },
     },
+    "packages/plugin-host": {
+      "name": "@alpha/plugin-host",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+        "@alpha/plugin-sdk": "workspace:*",
+        "@alpha/provider": "workspace:*",
+      },
+    },
+    "packages/plugin-sdk": {
+      "name": "@alpha/plugin-sdk",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+        "@alpha/provider": "workspace:*",
+      },
+    },
     "packages/provider": {
       "name": "@alpha/provider",
       "version": "0.0.0",
@@ -288,6 +307,10 @@
     "@alpha/harness-eval": ["@alpha/harness-eval@workspace:packages/harness-eval"],
 
     "@alpha/memory": ["@alpha/memory@workspace:packages/memory"],
+
+    "@alpha/plugin-host": ["@alpha/plugin-host@workspace:packages/plugin-host"],
+
+    "@alpha/plugin-sdk": ["@alpha/plugin-sdk@workspace:packages/plugin-sdk"],
 
     "@alpha/provider": ["@alpha/provider@workspace:packages/provider"],
 

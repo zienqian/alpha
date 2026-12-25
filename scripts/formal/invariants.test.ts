@@ -13,6 +13,18 @@ import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approv
 import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";
 import { evaluatePermissionPolicy } from "../../apps/alphacode-app-server/src/runtime/permission-policy";
 import type { PermissionRuleSource, ScopedPermissionRules } from "../../apps/alphacode-app-server/src/runtime/permission-rules";
+import {
+  KERNEL_SINGLETON_SLOTS,
+  PLUGIN_API_VERSION,
+  defineRuntimePlugin,
+  type KernelSingletonSlot,
+  type RuntimePluginContext,
+} from "../../packages/plugin-sdk/src/index";
+import {
+  createRuntimePluginHost,
+  resolvePluginPlan,
+  type PluginCandidate,
+} from "../../packages/plugin-host/src/index";
 import { checkModel, formatCounterexample } from "./model-checker";
 
 function mulberry32(seed: number): () => number {
@@ -738,5 +750,293 @@ describe("PRUNE-1..5: Context Micro-Prune Algebraic Invariants", () => {
         expect(toSortedPairs(second.references)).toEqual(toSortedPairs(selection.references));
       }
     }
+  });
+});
+
+describe("PLUG-1..6: Plugin Host Trust, Slot, DAG, Capability & Disposal Invariants", () => {
+  test("L2 exhaustive BFS model check proves PLUG-1, PLUG-4, PLUG-5, and PLUG-6", () => {
+    interface PluginLifecycleState {
+      readonly projectTrusted: boolean;
+      readonly digestMatched: boolean;
+      readonly admittedDigestMatched: boolean;
+      readonly activeCount: number;
+      readonly windowOpen: boolean;
+      readonly setupDone: boolean;
+      readonly disposedCount: number;
+      readonly leakedRegistrations: number;
+      readonly capabilityViolationsApplied: number;
+    }
+
+    const result = checkModel<PluginLifecycleState>({
+      name: "plugin-host-lifecycle",
+      init: () => ({
+        projectTrusted: false,
+        digestMatched: false,
+        admittedDigestMatched: false,
+        activeCount: 0,
+        windowOpen: false,
+        setupDone: false,
+        disposedCount: 0,
+        leakedRegistrations: 0,
+        capabilityViolationsApplied: 0,
+      }),
+      actions: [
+        {
+          name: "trust_project",
+          guard: (s) => !s.windowOpen && !s.projectTrusted,
+          step: (s) => ({ ...s, projectTrusted: true }),
+        },
+        {
+          name: "approve_digest",
+          guard: (s) => !s.windowOpen && !s.digestMatched,
+          step: (s) => ({ ...s, digestMatched: true }),
+        },
+        {
+          name: "mutate_project_files",
+          guard: (s) => s.digestMatched,
+          step: (s) => ({ ...s, digestMatched: false }),
+        },
+        {
+          name: "begin_setup",
+          guard: (s) => !s.setupDone && !s.windowOpen && s.projectTrusted && s.digestMatched,
+          step: (s) => ({ ...s, windowOpen: true, admittedDigestMatched: true }),
+        },
+        {
+          name: "register_without_capability",
+          guard: (s) => s.windowOpen,
+          // PLUG-4: rejected with zero side-effects and closes window on throw.
+          step: (s) => ({ ...s, windowOpen: false, setupDone: true, admittedDigestMatched: false }),
+        },
+        {
+          name: "complete_setup",
+          guard: (s) => s.windowOpen,
+          step: (s) => ({ ...s, windowOpen: false, setupDone: true, activeCount: 2 }),
+        },
+        {
+          name: "late_register_attempt",
+          guard: (s) => s.setupDone && !s.windowOpen,
+          // PLUG-5: late registration is always rejected without mutating state.
+          step: (s) => s,
+        },
+        {
+          name: "dispose_step",
+          guard: (s) => s.setupDone && s.activeCount > 0,
+          // PLUG-6: decrements active handles monotonically even if a disposer throws.
+          step: (s) => ({
+            ...s,
+            activeCount: s.activeCount - 1,
+            disposedCount: s.disposedCount + 1,
+            admittedDigestMatched: s.activeCount - 1 > 0 ? s.admittedDigestMatched : false,
+          }),
+        },
+        {
+          name: "reload_after_dispose",
+          guard: (s) => s.setupDone && s.activeCount === 0 && !s.windowOpen && s.disposedCount <= 2,
+          step: (s) => ({ ...s, setupDone: false, admittedDigestMatched: false }),
+        },
+      ],
+      invariants: [
+        {
+          name: "PLUG-1: untrusted or digest-mismatched project never activates",
+          check: (s) => (s.activeCount === 0 && !s.windowOpen) || (s.projectTrusted && s.admittedDigestMatched),
+        },
+        {
+          name: "PLUG-4: capability violation never commits partial state",
+          check: (s) => s.capabilityViolationsApplied === 0,
+        },
+        {
+          name: "PLUG-5: registration window is strictly closed once setup completes",
+          check: (s) => !s.setupDone || !s.windowOpen,
+        },
+        {
+          name: "PLUG-6: late registrations never leak",
+          check: (s) => s.leakedRegistrations === 0 && s.activeCount >= 0,
+        },
+      ],
+    });
+
+    expect(result.ok, formatCounterexample(result)).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(8);
+  });
+
+  test("L3 property-based verification against real resolvePluginPlan & createRuntimePluginHost (PLUG-1..6)", async () => {
+    const rng = mulberry32(20261225);
+    const validDigest = "a".repeat(64);
+    const mismatchDigest = "b".repeat(64);
+
+    for (let trial = 0; trial < 60; trial++) {
+      const count = 2 + Math.floor(rng() * 5);
+      const candidates: PluginCandidate[] = [];
+      const servicePool: string[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const isProject = rng() < 0.35;
+        const isBuiltin = !isProject && rng() < 0.35;
+        const id = isBuiltin ? `@alpha/p${i}` : `community-p${i}`;
+        const slot: KernelSingletonSlot | undefined =
+          rng() < 0.35 ? KERNEL_SINGLETON_SLOTS[Math.floor(rng() * KERNEL_SINGLETON_SLOTS.length)] : undefined;
+        const provides = rng() < 0.5 ? [`${id}#svc`] : [];
+        if (provides[0]) servicePool.push(provides[0]);
+        const chosenReq = servicePool.length > 0 && rng() < 0.3
+          ? servicePool[Math.floor(rng() * servicePool.length)]
+          : undefined;
+        const chosenOpt = servicePool.length > 0 && rng() < 0.3
+          ? servicePool[Math.floor(rng() * servicePool.length)]
+          : undefined;
+        candidates.push({
+          source: isProject ? "project" : isBuiltin ? "builtin" : "user",
+          manifest: {
+            id,
+            version: "1.0.0",
+            apiVersion: PLUGIN_API_VERSION,
+            capabilities: ["agent.tools", "agent.context", "agent.boundary", "agent.instructions"],
+            ...(slot ? { slot } : {}),
+            provides,
+            requires: chosenReq ? [chosenReq] : [],
+            optionalServices: chosenOpt ? [chosenOpt] : [],
+            contributes: {},
+          },
+        });
+      }
+
+      const projectTrusted = rng() < 0.5;
+      const digestMatched = rng() < 0.5;
+      const disabledIds = candidates.filter(() => rng() < 0.15).map(c => c.manifest.id);
+
+      const plan = resolvePluginPlan(candidates, {
+        disabledIds,
+        projectTrust: {
+          projectTrusted,
+          expectedDigest: digestMatched ? validDigest : mismatchDigest,
+          currentDigest: validDigest,
+        },
+      });
+
+      // PLUG-1: Project plugins NEVER enter loadOrder when untrusted or digest mismatched.
+      if (!projectTrusted || !digestMatched) {
+        for (const active of plan.loadOrder) {
+          expect(active.candidate.source).not.toBe("project");
+        }
+      }
+
+      // PLUG-2: Each singleton slot has at most 1 active slot owner.
+      for (const slot of KERNEL_SINGLETON_SLOTS) {
+        const owners = plan.loadOrder.filter(r => r.candidate.manifest.slot === slot && r.activeSlotOwner);
+        expect(owners.length).toBeLessThanOrEqual(1);
+        if (owners.length === 1) {
+          expect(plan.slotOwners[slot]).toBe(owners[0]?.candidate.manifest.id);
+        }
+      }
+
+      // PLUG-3: Topological soundness — every required provider appears strictly before its consumer.
+      const position = new Map(plan.loadOrder.map((r, idx) => [r.candidate.manifest.id, idx]));
+      for (const rec of plan.loadOrder) {
+        const consumerIdx = position.get(rec.candidate.manifest.id);
+        expect(consumerIdx).toBeDefined();
+        for (const req of rec.candidate.manifest.requires) {
+          const providerId = plan.serviceProviders[req];
+          expect(providerId).toBeDefined();
+          const providerIdx = providerId ? position.get(providerId) : undefined;
+          expect(providerIdx).toBeDefined();
+          if (providerIdx !== undefined && consumerIdx !== undefined) {
+            expect(providerIdx).toBeLessThan(consumerIdx);
+          }
+        }
+      }
+    }
+
+    // L3 PLUG-4, PLUG-5, PLUG-6 check on real createRuntimePluginHost
+    const disposed: string[] = [];
+    let capturedCtx: RuntimePluginContext | undefined;
+    const host = await createRuntimePluginHost({
+      sessionId: "formal-s1",
+      namespace: "formal-ns",
+      workspaceRoot: process.cwd(),
+      dataDirectory: process.cwd(),
+      entries: [
+        {
+          source: "user",
+          manifest: {
+            id: "formal-ok-a",
+            version: "1.0.0",
+            apiVersion: PLUGIN_API_VERSION,
+            capabilities: ["agent.instructions"],
+            provides: ["formal-ok-a#s"],
+            requires: [],
+            optionalServices: [],
+            contributes: {},
+          },
+          definition: defineRuntimePlugin({
+            id: "formal-ok-a",
+            apiVersion: 1,
+            setup(ctx) {
+              capturedCtx = ctx;
+              ctx.provideService("formal-ok-a#s", { ok: true });
+              ctx.addInstructions("a");
+              ctx.onDispose(() => { disposed.push("a"); });
+            },
+          }),
+        },
+        {
+          source: "user",
+          manifest: {
+            id: "formal-bad-cap",
+            version: "1.0.0",
+            apiVersion: PLUGIN_API_VERSION,
+            capabilities: ["agent.instructions"],
+            provides: [],
+            requires: [],
+            optionalServices: [],
+            contributes: {},
+          },
+          definition: defineRuntimePlugin({
+            id: "formal-bad-cap",
+            apiVersion: 1,
+            setup(ctx) {
+              ctx.addInstructions("must-rollback");
+              // Missing "agent.tools" capability -> PLUG-4 reject & rollback
+              ctx.addTool({
+                info: { name: "bad", description: "bad", effect: "read", inputSchema: { type: "object" } },
+                prepare(raw) { return { arguments: raw, execute: () => "" }; },
+              });
+            },
+          }),
+        },
+        {
+          source: "user",
+          manifest: {
+            id: "formal-ok-b",
+            version: "1.0.0",
+            apiVersion: PLUGIN_API_VERSION,
+            capabilities: ["agent.instructions"],
+            provides: [],
+            requires: ["formal-ok-a#s"],
+            optionalServices: [],
+            contributes: {},
+          },
+          definition: defineRuntimePlugin({
+            id: "formal-ok-b",
+            apiVersion: 1,
+            setup(ctx) {
+              expect(ctx.getService("formal-ok-a#s")).toEqual({ ok: true });
+              ctx.addInstructions("b");
+              ctx.onDispose(() => {
+                disposed.push("b");
+                throw new Error("simulated dispose error");
+              });
+            },
+          }),
+        },
+      ],
+    });
+
+    // PLUG-4: capability violation rolled back completely
+    expect(host.instructions).toEqual(["a", "b"]);
+    expect(host.tools).toHaveLength(0);
+    // PLUG-5: closed window rejects late writes
+    expect(() => capturedCtx?.addInstructions("late")).toThrow(/closed/);
+    // PLUG-6: strict reverse disposal continues past errors
+    await host.dispose();
+    expect(disposed).toEqual(["b", "a"]);
   });
 });

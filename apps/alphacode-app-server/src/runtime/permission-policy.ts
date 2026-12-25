@@ -89,7 +89,7 @@ export function evaluatePermissionPolicy(
     if (action.kind === "custom" && (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
       return { decision: "allow", source: "plan" };
     }
-    if (action.kind === "custom" && action.call.name.startsWith("mcp__") && action.call.effect === "read") {
+    if (action.kind === "custom" && (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__")) && action.call.effect === "read") {
       return { decision: "allow", source: "plan" };
     }
     if (action.kind === "command" && action.preview.type === "command"
@@ -128,7 +128,7 @@ export function evaluatePermissionPolicy(
     if (HTML_PREVIEW_TOOL_NAMES.has(action.call.name) || INTELLIGENT_UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
       return { decision: "allow", source: "mode" };
     }
-    if (action.call.name.startsWith("mcp__")) {
+    if (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__")) {
       if (mode === "auto" && action.call.effect === "read") {
         return { decision: "allow", source: "mode" };
       }

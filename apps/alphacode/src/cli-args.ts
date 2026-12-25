@@ -34,6 +34,7 @@ export interface ParsedCliArgs {
   readonly reviewCommit?: string;
   readonly reviewStaged: boolean;
   readonly attachments: readonly string[];
+  readonly ephemeralPlugins: readonly string[];
   readonly positional: readonly string[];
   readonly resume: {
     readonly last: boolean;
@@ -204,6 +205,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
   let reviewCommit: string | undefined;
   let reviewStaged = false;
   const attachments: string[] = [];
+  const ephemeralPlugins: string[] = [];
   let resumeLast = false;
   let resumeAll = false;
   let afterDoubleDash = false;
@@ -302,6 +304,11 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
           : args[++index];
       const flag = arg.startsWith("--attach") ? "--attach" : arg.startsWith("--image") ? "--image" : "-i";
       attachments.push(requireValue(flag, raw));
+      continue;
+    }
+    if (arg === "--plugin" || arg.startsWith("--plugin=")) {
+      const raw = arg.startsWith("--plugin=") ? arg.slice(9) : args[++index];
+      ephemeralPlugins.push(requireValue("--plugin", raw));
       continue;
     }
     if (arg === "--max-turns" || arg.startsWith("--max-turns=")) {
@@ -450,6 +457,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
     reviewCommit,
     reviewStaged,
     attachments,
+    ephemeralPlugins,
     positional: remainingPositional,
     resume: {
       last: resumeLast,
