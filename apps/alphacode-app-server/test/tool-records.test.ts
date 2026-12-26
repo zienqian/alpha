@@ -51,6 +51,14 @@ test("known coding results distinguish transport success, business failure, nonz
   });
   expect(bgStop.status).toBe("succeeded");
   expect(bgStop.output).toContain("bg_1: stopped (killed)");
+  const monStart = completeToolRecord(createToolRecord("a", { id: "t3", name: "monitor", arguments: { command: "tail -f app.log", description: "watch app errors" } }), {
+    execution: "succeeded",
+    content: JSON.stringify({ ok: true, data: { taskId: "bg_2", kind: "monitor", status: "monitoring", description: "watch app errors", timeoutMs: 300000, outputPath: "/tmp/bg_2.log" } }),
+  });
+  expect(monStart.status).toBe("succeeded");
+  expect(monStart.target).toBe("watch app errors");
+  expect(monStart.output).toContain("Monitoring (bg_2): watch app errors (deadline 300s)");
+  expect(monStart.output).toContain("log: /tmp/bg_2.log");
   expect(completeToolRecord(command(), { execution: "outcome_unknown", content: "may have executed" }).status).toBe("outcome_unknown");
   expect(completeToolRecord(command(), { execution: "denied", content: "denied" }).status).toBe("denied");
   const custom = createToolRecord("a", { id: "c", name: "custom", arguments: {} });

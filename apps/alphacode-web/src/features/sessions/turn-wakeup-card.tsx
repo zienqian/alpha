@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Clock, Pause, Play, RefreshCw, Repeat, Sparkles, Square, Terminal, X } from "lucide-react";
+import { ChevronDown, Clock, Pause, Play, Radio, RefreshCw, Repeat, Sparkles, Square, Terminal, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,10 +40,14 @@ export function WakeupTriggerDivider({
   const { t } = useTranslation();
   const icon = trigger.kind === "loop"
     ? <Repeat className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-    : trigger.kind === "subagent"
-      ? <Sparkles className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-      : <Terminal className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />;
-  const firstTaskId = trigger.kind === "background_task" ? trigger.sourceIds[0] : undefined;
+    : trigger.kind === "monitor"
+      ? <Radio className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+      : trigger.kind === "subagent"
+        ? <Sparkles className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+        : <Terminal className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />;
+  const firstTaskId = (trigger.kind === "background_task" || trigger.kind === "monitor")
+    ? trigger.sourceIds[0]
+    : undefined;
 
   return (
     <div className="my-2 flex items-center gap-2.5" role="note" aria-label={trigger.label}>
@@ -175,20 +179,24 @@ export function TurnWakeupCard({
   const visibleTasks = runningTasks;
   const totalCount = visibleTasks.length + loops.length;
 
-  const runningNonDaemonCount = visibleTasks.filter(item => !item.isDaemon).length;
+  const runningMonitorsCount = visibleTasks.filter(item => item.kind === "monitor").length;
+  const runningNonDaemonTasksCount = visibleTasks.filter(item => !item.isDaemon && item.kind !== "monitor").length;
+  const runningNonDaemonCount = runningMonitorsCount + runningNonDaemonTasksCount;
   const runningDaemonCount = visibleTasks.filter(item => item.isDaemon).length;
   const nextActiveLoop = loops.find(item => item.status === "scheduled");
   const nextLoopCountdown = nextActiveLoop
     ? formatElapsed(Math.max(0, nextActiveLoop.nextFireAt - now))
     : undefined;
 
-  const headline = runningNonDaemonCount > 0
-    ? t("sessions:wakeup.runningTasks", { count: runningNonDaemonCount })
-    : nextActiveLoop && nextLoopCountdown
-      ? t("sessions:wakeup.nextWakeupIn", { time: nextLoopCountdown })
-      : runningDaemonCount > 0
-        ? t("sessions:wakeup.runningDaemons", { count: runningDaemonCount })
-        : t("sessions:wakeup.pausedLoops", { count: loops.length });
+  const headline = runningMonitorsCount > 0 && runningNonDaemonTasksCount === 0
+    ? t("sessions:wakeup.runningMonitors", { count: runningMonitorsCount })
+    : runningNonDaemonCount > 0
+      ? t("sessions:wakeup.runningTasks", { count: runningNonDaemonCount })
+      : nextActiveLoop && nextLoopCountdown
+        ? t("sessions:wakeup.nextWakeupIn", { time: nextLoopCountdown })
+        : runningDaemonCount > 0
+          ? t("sessions:wakeup.runningDaemons", { count: runningDaemonCount })
+          : t("sessions:wakeup.pausedLoops", { count: loops.length });
 
   return (
     <>
@@ -240,6 +248,10 @@ export function TurnWakeupCard({
             <div className="space-y-1.5 border-t border-border/70 bg-muted/20 px-2.5 py-2">
               {visibleTasks.map(task => {
                 const elapsed = formatElapsed(now - task.startedAt);
+                const isMonitor = task.kind === "monitor";
+                const remainingDeadline = isMonitor && task.expiresAt !== undefined
+                  ? formatElapsed(Math.max(0, task.expiresAt - now))
+                  : undefined;
                 const isBusy = disabled || pendingId === task.taskId;
                 return (
                   <div
@@ -265,11 +277,20 @@ export function TurnWakeupCard({
                             !task.isDaemon && "bg-status-warning-bg text-status-warning",
                           )}
                         >
-                          {task.isDaemon ? t("sessions:wakeup.daemonBadge") : t("sessions:wakeup.autoWakeBadge")}
+                          {isMonitor
+                            ? t("sessions:wakeup.monitorBadge")
+                            : task.isDaemon
+                              ? t("sessions:wakeup.daemonBadge")
+                              : t("sessions:wakeup.autoWakeBadge")}
                         </Badge>
                       </div>
                       <p className="truncate text-[0.6875rem] text-muted-foreground tabular-nums">
-                        {t("sessions:wakeup.elapsed", { time: elapsed })} · {task.taskId}
+                        {t("sessions:wakeup.elapsed", { time: elapsed })}
+                        {remainingDeadline ? ` · ${t("sessions:wakeup.expiresIn", { time: remainingDeadline })}` : ""}
+                        {isMonitor && task.maxEvents !== undefined
+                          ? ` · ${t("sessions:wakeup.monitorEvents", { count: task.eventCount ?? 0, max: task.maxEvents })}`
+                          : ""}
+                        {` · ${task.taskId}`}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">

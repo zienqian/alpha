@@ -64,3 +64,46 @@ test("permission choices affect real tool authorization and cannot change an act
     expect(await app.chat.setPermissionMode("full")).toBe(false);
   } finally { await app.dispose(); }
 });
+
+test("monitor inherits run_command permission rules (deny/ask/allow/plan) and respects config.monitorCommands switch", async () => {
+  const monitorAction = (command: string): CodingAction => ({
+    kind: "command",
+    cwd: "/project",
+    digest: "monitor-test",
+    call: { name: "monitor", arguments: { command, description: "watch test" }, effect: "unknown", callId: "call", assistantId: "assistant" },
+    preview: { type: "command", command, cwd: "/project", shell: "sh" },
+  });
+
+  // Plan mode denies monitor (write/command confinement).
+  expect(permissionDecision("full", monitorAction("tail -f app.log"), "plan")).toBe("deny");
+  // run_command deny rule also blocks monitor even in full mode (no bypass).
+  expect(permissionDecision("full", monitorAction("rm -rf /tmp/foo"), "default", {
+    user: { deny: ["run_command(rm -rf *)"] },
+  })).toBe("deny");
+  // Explicit monitor deny rule also blocks monitor.
+  expect(permissionDecision("full", monitorAction("tail -f secrets.log"), "default", {
+    user: { deny: ["monitor(tail -f secrets.log)"] },
+  })).toBe("deny");
+  // run_command ask rule forces confirmation for monitor even in auto mode.
+  expect(permissionDecision("auto", monitorAction("git push origin main"), "default", {
+    project: { ask: ["run_command(git push *)"] },
+  })).toBe("ask");
+  // Unknown monitor command asks in ask/auto modes.
+  expect(permissionDecision("ask", monitorAction("tail -f app.log"))).toBe("ask");
+  expect(permissionDecision("auto", monitorAction("tail -f app.log"))).toBe("ask");
+
+  // Runtime switch: enabled by default when backgroundCommands is enabled; omitted when monitorCommands is false.
+  const enabledApp = await fixture(() => textResponse("ok"));
+  try {
+    await enabledApp.chat.send("check tools");
+    const toolNames = (enabledApp.requests[0]?.tools ?? []).map((t: { function?: { name?: string }; name?: string }) => t.function?.name ?? t.name);
+    expect(toolNames).toContain("monitor");
+  } finally { await enabledApp.dispose(); }
+
+  const disabledApp = await fixture(() => textResponse("ok"), undefined, { monitorCommands: false });
+  try {
+    await disabledApp.chat.send("check tools");
+    const toolNames = (disabledApp.requests[0]?.tools ?? []).map((t: { function?: { name?: string }; name?: string }) => t.function?.name ?? t.name);
+    expect(toolNames).not.toContain("monitor");
+  } finally { await disabledApp.dispose(); }
+});

@@ -204,6 +204,7 @@ export async function createRuntime(config: AppConfig, options: {
   const loopsEnabled = Boolean(options.wakeup?.manager) && !isEnvFlagEnabled(["ALPHACODE_DISABLE_LOOP", "CLAUDE_CODE_DISABLE_CRON"]);
   const toBackgroundTaskView = (task: BackgroundCommandSummary): SessionBackgroundTaskView => ({
     taskId: task.taskId,
+    ...(task.kind ? { kind: task.kind } : {}),
     command: task.command,
     ...(task.label ? { label: task.label } : {}),
     cwd: task.cwd,
@@ -211,9 +212,12 @@ export async function createRuntime(config: AppConfig, options: {
     isDaemon: Boolean(task.isDaemon),
     startedAt: task.startedAt,
     ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
+    ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
     ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
     ...(task.outputPath ? { outputPath: task.outputPath } : {}),
     ...(task.notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds: task.notificationTimeoutSeconds } : {}),
+    ...(task.eventCount !== undefined ? { eventCount: task.eventCount } : {}),
+    ...(task.maxEvents !== undefined ? { maxEvents: task.maxEvents } : {}),
   });
   const wakeupManager = loopsEnabled ? options.wakeup?.manager : undefined;
   const loopBridge: RuntimeLoopBridge | undefined = wakeupManager ? {
@@ -440,6 +444,11 @@ export async function createRuntime(config: AppConfig, options: {
     const backgroundCommandsEnabled = config.backgroundCommands !== undefined
       ? config.backgroundCommands
       : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]);
+    const monitorCommandsEnabled = backgroundCommandsEnabled && (
+      config.monitorCommands !== undefined
+        ? config.monitorCommands
+        : !isEnvFlagEnabled(["ALPHACODE_DISABLE_MONITOR", "CLAUDE_CODE_DISABLE_MONITOR"])
+    );
     const builtinPlugins = createBuiltinRuntimePlugins({
       cwd,
       namespace,
@@ -449,6 +458,7 @@ export async function createRuntime(config: AppConfig, options: {
       maxOutputTokens: effectiveMaxOutputTokens,
       autoCompact: config.autoCompact,
       savedSession: Boolean(saved),
+      includeMonitor: monitorCommandsEnabled,
       getMessages: () => agent?.state.messages ?? [],
       onContextEvent(event) {
         if (event.type === 'usage') {
@@ -720,7 +730,12 @@ export async function createRuntime(config: AppConfig, options: {
         commandMaxTimeoutMs: config.commandMaxTimeoutMs !== undefined
           ? config.commandMaxTimeoutMs
           : (parsePositiveEnvInt(["ALPHACODE_BASH_MAX_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"]) ?? 600_000),
-        backgroundCommands: backgroundCommandsEnabled ? { onReady: mgr => { backgroundManager = mgr; } } : false,
+        backgroundCommands: backgroundCommandsEnabled
+          ? {
+            ...(config.monitorMaxTimeoutMs !== undefined ? { monitorMaxTimeoutMs: config.monitorMaxTimeoutMs } : {}),
+            onReady: mgr => { backgroundManager = mgr; },
+          }
+          : false,
         onEvent: event => {
           if (event.type === "background.changed") {
             backgroundTasks = event.tasks.map(toBackgroundTaskView);
@@ -1056,8 +1071,11 @@ export async function createRuntime(config: AppConfig, options: {
       const res = await backgroundManager.stop(taskId);
       return Boolean(res);
     },
-    markBackgroundTaskNotified(taskId) {
-      return backgroundManager?.markNotified(taskId) ?? false;
+    isBackgroundEventPending(taskId, seq) {
+      return backgroundManager?.isEventPending(taskId, seq) ?? false;
+    },
+    markBackgroundTaskNotified(taskId, seq) {
+      return backgroundManager?.markNotified(taskId, seq) ?? false;
     },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },

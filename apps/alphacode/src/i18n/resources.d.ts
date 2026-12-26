@@ -39,7 +39,7 @@ export default interface Resources {
       "argFull": "[full]",
       "argLoop": "[interval] [PROMPT] | list | stop",
       "argMcp": "[tools]",
-      "argMemory": "[on|off|list|search|pending|dream]",
+      "argMemory": "[on|off|list|dream]",
       "argModel": "[MODEL]",
       "argNote": "NOTE",
       "argPermissions": "[allow|ask|deny|remove|clear|test]",
@@ -399,6 +399,8 @@ export default interface Resources {
       "pausedLoops_other": "{{count}} paused loops",
       "runningDaemons_one": "{{count}} daemon",
       "runningDaemons_other": "{{count}} daemons",
+      "runningMonitors_one": "{{count}} monitor",
+      "runningMonitors_other": "{{count}} monitors",
       "runningTasks_one": "{{count}} bg task",
       "runningTasks_other": "{{count}} bg tasks"
     },

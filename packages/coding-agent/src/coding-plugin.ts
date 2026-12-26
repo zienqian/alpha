@@ -24,15 +24,44 @@ function formatActivePlanReminder(plan: SessionPlan): string {
 }
 
 function formatBackgroundNotifications(notifications: readonly BackgroundCommandNotification[]): string {
-  const entries = notifications.map(item => [
-    `- ${item.taskId} (${item.status}${item.exitCode !== undefined && item.exitCode !== null ? `, exitCode=${item.exitCode}` : ''}, ${Math.round(item.elapsedMs / 1000)}s): ${item.command}`,
-    ...(item.outputPath ? [`  log: ${item.outputPath}`] : []),
-    `  output: ${item.tail}`,
-  ].join('\n'));
+  const hasMonitor = notifications.some(item => item.kind === 'monitor' || item.eventType === 'monitor_lines' || item.eventType === 'monitor_expired');
+  const entries = notifications.map(item => {
+    if (item.eventType === 'monitor_lines') {
+      const label = item.label ? ` (${item.label})` : '';
+      const countMeta = item.eventCount !== undefined && item.maxEvents !== undefined
+        ? `, event ${item.eventCount}/${item.maxEvents}`
+        : '';
+      const droppedNote = item.droppedLines && item.droppedLines > 0
+        ? `\n  (... ${item.droppedLines} additional lines omitted from this batch)`
+        : '';
+      return [
+        `- [monitor] ${item.taskId}${label} (${Math.round(item.elapsedMs / 1000)}s${countMeta}):`,
+        ...(item.lines ?? []).map(line => `  ${line}`),
+        ...(droppedNote ? [droppedNote.trimStart()] : []),
+      ].join('\n');
+    }
+    if (item.eventType === 'monitor_expired') {
+      const label = item.label ? ` (${item.label})` : '';
+      const reasonText = item.expireReason === 'quota_reached'
+        ? `event quota reached (${item.eventCount ?? 0}/${item.maxEvents ?? 0})`
+        : 'deadline expired';
+      return [
+        `- [monitor stopped] ${item.taskId}${label} (${reasonText}, ${Math.round(item.elapsedMs / 1000)}s): ${item.command}`,
+        ...(item.outputPath ? [`  log: ${item.outputPath}`] : []),
+        '  Re-arm with a new monitor call if you still need to watch this stream.',
+      ].join('\n');
+    }
+    const prefix = item.kind === 'monitor' ? '[monitor exited] ' : '';
+    return [
+      `- ${prefix}${item.taskId} (${item.status}${item.exitCode !== undefined && item.exitCode !== null ? `, exitCode=${item.exitCode}` : ''}, ${Math.round(item.elapsedMs / 1000)}s): ${item.command}`,
+      ...(item.outputPath ? [`  log: ${item.outputPath}`] : []),
+      `  output: ${item.tail}`,
+    ].join('\n');
+  });
   return [
-    '[Background Command Notifications]',
+    hasMonitor ? '[Background & Monitor Notifications]' : '[Background Command Notifications]',
     ...entries,
-    'Use task_output with fromStart: true or read_file on the log path if you need full output.',
+    'Use task_output / `alphacode bg output <taskId>` or read_file on the log path if you need full output.',
   ].join('\n');
 }
 
@@ -44,6 +73,7 @@ export function createCodingPlugin<C>(
   hasUpdatePlanTool = false,
   hasDelegateTaskTool = false,
   hasBackgroundTaskTools = false,
+  hasMonitorTool = false,
 ): Plugin<CodingContext<C>> {
   const { cwd, shell, controls, state } = context;
   return {
@@ -93,6 +123,7 @@ export function createCodingPlugin<C>(
           hasUpdatePlanTool,
           hasDelegateTaskTool,
           hasBackgroundTaskTools,
+          hasMonitorTool,
         );
         const invocation = Object.freeze({ ...ctx, assistantId: call.assistantId, callId: call.callId });
         checkSignal(ctx.signal);

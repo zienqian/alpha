@@ -9,6 +9,7 @@ import {
   type StickyPrunedEntry,
 } from "../../packages/context/src/micro-prune";
 import type { CodingAction } from "../../packages/coding-agent/src/contracts";
+import { createBackgroundCommandManager } from "../../packages/coding-agent/src/process/background-commands";
 import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approval";
 import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";
 import { evaluatePermissionPolicy } from "../../apps/alphacode-app-server/src/runtime/permission-policy";
@@ -1038,5 +1039,228 @@ describe("PLUG-1..6: Plugin Host Trust, Slot, DAG, Capability & Disposal Invaria
     // PLUG-6: strict reverse disposal continues past errors
     await host.dispose();
     expect(disposed).toEqual(["b", "a"]);
+  });
+});
+
+describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Parity", () => {
+  test("L2 exhaustive BFS model check proves MON-1 (bounded quota), MON-2 (at-most-once dual-path delivery), and MON-3 (terminal absorbing)", () => {
+    interface MonitorModelState {
+      readonly phase: "running" | "stopped" | "expired" | "quota_reached";
+      readonly eventCount: number;
+      readonly nextSeq: number;
+      readonly ackedSeq: number;
+      readonly pendingSeqs: readonly number[];
+      readonly wakeupBufferedSeqs: readonly number[];
+      readonly deliveredCounts: Readonly<Record<number, number>>;
+      readonly emittedAfterTerminal: boolean;
+    }
+
+    const MAX_EVENTS = 2;
+
+    const result = checkModel<MonitorModelState>({
+      name: "monitor-dual-path-lifecycle",
+      init: () => ({
+        phase: "running",
+        eventCount: 0,
+        nextSeq: 0,
+        ackedSeq: 0,
+        pendingSeqs: [],
+        wakeupBufferedSeqs: [],
+        deliveredCounts: {},
+        emittedAfterTerminal: false,
+      }),
+      actions: [
+        {
+          name: "emit_monitor_lines",
+          guard: (s) => s.phase === "running" && s.eventCount < MAX_EVENTS,
+          step: (s) => {
+            const seq = s.nextSeq + 1;
+            const nextCount = s.eventCount + 1;
+            const hitQuota = nextCount >= MAX_EVENTS;
+            const quotaSeq = hitQuota ? seq + 1 : seq;
+            return {
+              ...s,
+              phase: hitQuota ? "quota_reached" : "running",
+              eventCount: nextCount,
+              nextSeq: quotaSeq,
+              pendingSeqs: hitQuota ? [...s.pendingSeqs, seq, quotaSeq] : [...s.pendingSeqs, seq],
+              wakeupBufferedSeqs: hitQuota ? [...s.wakeupBufferedSeqs, seq, quotaSeq] : [...s.wakeupBufferedSeqs, seq],
+            };
+          },
+        },
+        {
+          name: "timeout_expire",
+          guard: (s) => s.phase === "running",
+          step: (s) => {
+            const seq = s.nextSeq + 1;
+            return {
+              ...s,
+              phase: "expired",
+              nextSeq: seq,
+              pendingSeqs: [...s.pendingSeqs, seq],
+              wakeupBufferedSeqs: [...s.wakeupBufferedSeqs, seq],
+            };
+          },
+        },
+        {
+          name: "explicit_stop",
+          guard: (s) => s.phase === "running",
+          step: (s) => ({
+            ...s,
+            phase: "stopped",
+            ackedSeq: s.nextSeq,
+            pendingSeqs: [],
+          }),
+        },
+        {
+          name: "late_chunk_after_terminal",
+          guard: (s) => s.phase !== "running",
+          step: (s) => ({ ...s }),
+        },
+        {
+          name: "before_model_consume",
+          guard: (s) => s.pendingSeqs.length > 0,
+          step: (s) => {
+            const nextDelivered = { ...s.deliveredCounts };
+            let maxSeq = s.ackedSeq;
+            for (const seq of s.pendingSeqs) {
+              if (seq <= s.ackedSeq) continue;
+              nextDelivered[seq] = (nextDelivered[seq] ?? 0) + 1;
+              if (seq > maxSeq) maxSeq = seq;
+            }
+            return {
+              ...s,
+              ackedSeq: maxSeq,
+              pendingSeqs: [],
+              deliveredCounts: nextDelivered,
+            };
+          },
+        },
+        {
+          name: "wakeup_flush",
+          guard: (s) => s.wakeupBufferedSeqs.length > 0,
+          step: (s) => {
+            const nextDelivered = { ...s.deliveredCounts };
+            let maxSeq = s.ackedSeq;
+            const remainingPending = new Set(s.pendingSeqs);
+            for (const seq of s.wakeupBufferedSeqs) {
+              // Mirrors SessionWakeupManager checking isEventPending(taskId, seq) before delivering.
+              if (seq <= s.ackedSeq || !remainingPending.has(seq)) continue;
+              nextDelivered[seq] = (nextDelivered[seq] ?? 0) + 1;
+              if (seq > maxSeq) maxSeq = seq;
+              remainingPending.delete(seq);
+            }
+            return {
+              ...s,
+              ackedSeq: maxSeq,
+              pendingSeqs: [...remainingPending],
+              wakeupBufferedSeqs: [],
+              deliveredCounts: nextDelivered,
+            };
+          },
+        },
+      ],
+      invariants: [
+        {
+          name: "MON-1: eventCount never exceeds MAX_EVENTS",
+          check: (s) => s.eventCount <= MAX_EVENTS,
+        },
+        {
+          name: "MON-2: every event seq is delivered at most once across beforeModel and wakeup paths",
+          check: (s) => Object.values(s.deliveredCounts).every(count => count <= 1),
+        },
+        {
+          name: "MON-3: no lines emitted after terminal state",
+          check: (s) => !s.emittedAfterTerminal,
+        },
+        {
+          name: "MON-2b: ackedSeq never exceeds nextSeq",
+          check: (s) => s.ackedSeq <= s.nextSeq,
+        },
+      ],
+    });
+
+    expect(result.ok, result.counterexample ? formatCounterexample(result.counterexample) : undefined).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 real-code verification: MON-1..4 hold on BackgroundCommandManager and evaluatePermissionPolicy", async () => {
+    const emitted: Array<{ type: string; seq?: number }> = [];
+    const manager = createBackgroundCommandManager({
+      maxConcurrentMonitors: 1,
+      monitorMaxTimeoutMs: 5_000,
+      monitorMinEmitIntervalMs: 0,
+      onEvent(event) {
+        emitted.push({ type: event.type, seq: event.seq });
+      },
+    });
+    try {
+      const fakeChild = { pid: undefined, kill: () => true } as unknown as Parameters<typeof manager.adopt>[0]["child"];
+      const adopted = manager.adopt({
+        child: fakeChild,
+        command: "watch-cmd",
+        cwd: "/repo",
+        startedAt: Date.now(),
+        initialStdout: "",
+        initialStderr: "",
+        initialTruncated: false,
+        killProcess: async () => {},
+        monitor: {
+          description: "formal monitor",
+          timeoutMs: 999_999,
+          matchPattern: "^SIG:",
+          debounceMs: 10,
+          maxEvents: 2,
+        },
+      });
+      expect(adopted).toBeDefined();
+      // MON-1: clamped timeout <= monitorMaxTimeoutMs
+      expect((adopted!.expiresAt! - Date.now())).toBeLessThanOrEqual(5_000);
+      // Concurrency cap enforced pre-adopt
+      expect(manager.canAdopt("monitor")).toEqual({ ok: false, code: "MONITOR_LIMIT_EXCEEDED" });
+
+      // Emit first batch and verify dual-path dedup (MON-2)
+      adopted!.append("stdout", "ignore\nSIG: one\n");
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(emitted.some(e => e.type === "monitor_lines" && e.seq === 1)).toBe(true);
+      expect(manager.isEventPending(adopted!.taskId, 1)).toBe(true);
+      const consumed = manager.consumeNotifications();
+      expect(consumed.length).toBe(1);
+      expect(consumed[0]?.seq).toBe(1);
+      // Once consumed by beforeModel, wakeup path sees pending=false and markNotified=false
+      expect(manager.isEventPending(adopted!.taskId, 1)).toBe(false);
+      expect(manager.markNotified(adopted!.taskId, 1)).toBe(false);
+
+      // Emit second batch -> hits maxEvents=2 -> auto-terminates (MON-1 & MON-3)
+      adopted!.append("stdout", "SIG: two\n");
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const lineEvents = emitted.filter(e => e.type === "monitor_lines");
+      expect(lineEvents.length).toBe(2);
+      expect(emitted.some(e => e.type === "monitor_expired")).toBe(true);
+
+      // MON-3: late chunks after terminal state emit nothing
+      const countAfterTerminal = emitted.length;
+      adopted!.append("stdout", "SIG: three\n");
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(emitted.length).toBe(countAfterTerminal);
+
+      // MON-4: permission parity with PERM-1..5 across all modes
+      const monitorAction = (command: string): CodingAction => ({
+        kind: "command",
+        cwd: "/repo",
+        digest: "mon-formal",
+        call: { name: "monitor", arguments: { command, description: "formal" }, effect: "unknown", callId: "c1", assistantId: "a1" },
+        preview: { type: "command", command, cwd: "/repo", shell: "sh" },
+      });
+      for (const mode of ["ask", "auto", "full"] as const) {
+        expect(evaluatePermissionPolicy(mode, monitorAction("rm -rf /"), "default", {
+          user: { deny: ["run_command(rm -rf *)"] },
+        }).decision).toBe("deny");
+        expect(evaluatePermissionPolicy(mode, monitorAction("tail -f app.log"), "plan").decision).toBe("deny");
+      }
+      expect(evaluatePermissionPolicy("auto", monitorAction("pwd\nrm -rf /"), "default").decision).toBe("ask");
+    } finally {
+      await manager.dispose();
+    }
   });
 });

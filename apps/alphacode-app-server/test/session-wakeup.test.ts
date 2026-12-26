@@ -293,3 +293,92 @@ test("loadLoopFile honors project trust boundary, precedence, and 25KB truncatio
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("monitor events format trigger.kind=monitor, skip already-consumed seqs (MON-2), and surface monitor_expired re-arm guidance", async () => {
+  const delivered: DeliveredWakeup[] = [];
+  const acked: Array<{ taskId: string; seq?: number }> = [];
+  const consumedSeqs = new Set<string>(["bg_1:1"]);
+  const manager = createSessionWakeupManager({
+    coalesceMs: 10,
+    onDeliverWakeup(_sid, wakeup) {
+      delivered.push(wakeup);
+      return true;
+    },
+    onChanged: noop,
+    isBackgroundEventPending(_sid, taskId, seq) {
+      return !consumedSeqs.has(`${taskId}:${seq ?? ""}`);
+    },
+    markBackgroundTaskNotified(_sid, taskId, seq) {
+      acked.push({ taskId, seq });
+      consumedSeqs.add(`${taskId}:${seq ?? ""}`);
+      return true;
+    },
+  });
+
+  try {
+    // seq=1 was already consumed mid-turn by beforeModel -> flush must skip it completely!
+    manager.notifyBackgroundEvent("s1", {
+      type: "monitor_lines",
+      seq: 1,
+      taskId: "bg_1",
+      command: "tail -f app.log",
+      cwd: "/repo",
+      label: "watch app.log",
+      lines: ["ERROR: already seen in beforeModel"],
+      droppedLines: 0,
+      eventCount: 1,
+      maxEvents: 30,
+      elapsedMs: 1200,
+    });
+    const skipped = await manager.flushBuffered("s1");
+    assert.equal(skipped, false);
+    assert.equal(delivered.length, 0);
+
+    // seq=2 is still pending -> delivered with trigger.kind === "monitor" and acked with seq=2.
+    manager.notifyBackgroundEvent("s1", {
+      type: "monitor_lines",
+      seq: 2,
+      taskId: "bg_1",
+      command: "tail -f app.log",
+      cwd: "/repo",
+      label: "watch app.log",
+      lines: ["ERROR: connection reset", "WARN: retrying"],
+      droppedLines: 3,
+      eventCount: 2,
+      maxEvents: 30,
+      elapsedMs: 2500,
+    });
+    const sentLines = await manager.flushBuffered("s1");
+    assert.equal(sentLines, true);
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0]?.trigger.kind, "monitor");
+    assert.deepEqual(delivered[0]?.trigger.sourceIds, ["bg_1"]);
+    assert.match(delivered[0]?.input ?? "", /\[Monitor Event: bg_1 — watch app\.log\]/);
+    assert.match(delivered[0]?.input ?? "", /3 additional lines omitted/);
+    assert.deepEqual(acked, [{ taskId: "bg_1", seq: 2 }]);
+
+    // seq=3 expiry notice includes re-arm guidance.
+    manager.notifyBackgroundEvent("s1", {
+      type: "monitor_expired",
+      seq: 3,
+      taskId: "bg_1",
+      command: "tail -f app.log",
+      cwd: "/repo",
+      label: "watch app.log",
+      reason: "timeout",
+      elapsedMs: 300_000,
+      eventCount: 2,
+      maxEvents: 30,
+      tail: "WARN: retrying",
+    });
+    const sentExpired = await manager.flushBuffered("s1");
+    assert.equal(sentExpired, true);
+    assert.equal(delivered.length, 2);
+    assert.equal(delivered[1]?.trigger.kind, "monitor");
+    assert.match(delivered[1]?.input ?? "", /\[Monitor Stopped: bg_1 — watch app\.log\]/);
+    assert.match(delivered[1]?.input ?? "", /re-arm with a new `monitor` call/);
+    assert.deepEqual(acked, [{ taskId: "bg_1", seq: 2 }, { taskId: "bg_1", seq: 3 }]);
+  } finally {
+    manager.close();
+  }
+});

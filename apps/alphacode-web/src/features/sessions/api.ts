@@ -134,6 +134,7 @@ export interface SessionLoopView {
 
 export interface SessionBackgroundTaskView {
   readonly taskId: string;
+  readonly kind?: "command" | "monitor";
   readonly command: string;
   readonly label?: string;
   readonly cwd: string;
@@ -141,9 +142,12 @@ export interface SessionBackgroundTaskView {
   readonly isDaemon: boolean;
   readonly startedAt: number;
   readonly endedAt?: number;
+  readonly expiresAt?: number;
   readonly exitCode?: number | null;
   readonly outputPath?: string;
   readonly notificationTimeoutSeconds?: number;
+  readonly eventCount?: number;
+  readonly maxEvents?: number;
 }
 
 export interface BackgroundTaskOutputSnapshot {
@@ -161,7 +165,7 @@ export interface BackgroundTaskOutputSnapshot {
 }
 
 export interface ChatMessageTrigger {
-  readonly kind: "background_task" | "loop" | "subagent";
+  readonly kind: "background_task" | "monitor" | "loop" | "subagent";
   readonly sourceIds: readonly string[];
   readonly label: string;
   readonly runNumber?: number;

@@ -29,11 +29,22 @@ export function WakeupStrip(props: {
 
   if (runningTasks.length === 0 && loops.length === 0) return null;
 
-  const nonDaemon = runningTasks.filter(item => !item.isDaemon);
+  const monitors = runningTasks.filter(item => item.kind === "monitor");
+  const nonDaemon = runningTasks.filter(item => !item.isDaemon && item.kind !== "monitor");
   const daemons = runningTasks.filter(item => item.isDaemon);
   const activeLoop = loops.find(item => item.status === "scheduled");
 
   const parts: string[] = [];
+  if (monitors.length > 0) {
+    const nextExpiry = monitors
+      .map(item => item.expiresAt)
+      .filter((ts): ts is number => typeof ts === "number")
+      .sort((a, b) => a - b)[0];
+    const monitorLabel = t("chat:wakeup.runningMonitors", { count: monitors.length });
+    parts.push(nextExpiry !== undefined
+      ? `${monitorLabel} (${formatClock(Math.max(0, nextExpiry - now))})`
+      : monitorLabel);
+  }
   if (nonDaemon.length > 0) {
     parts.push(t("chat:wakeup.runningTasks", { count: nonDaemon.length }));
   }

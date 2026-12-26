@@ -9,6 +9,7 @@ import {
   delegateTaskTool,
   editFileTool,
   listFilesTool,
+  monitorTool,
   readFileTool,
   readSkillTool,
   runCommandTool,
@@ -120,6 +121,7 @@ export interface CodingToolPluginEntry {
 
 export interface CreateCodingToolPluginsOptions {
   readonly includeBackgroundTasks?: boolean;
+  readonly includeMonitor?: boolean;
   readonly includeListFiles?: boolean;
   readonly includeCreateFile?: boolean;
   readonly includeSubagents?: boolean;
@@ -193,6 +195,9 @@ export function createCodingToolPluginEntries(
         capabilities: ["agent.tools"],
         setup(ctx) {
           ctx.addTool(runCommandTool);
+          if (options.includeMonitor) {
+            ctx.addTool(monitorTool);
+          }
           if (options.includeBackgroundTasks) {
             ctx.addTool(taskOutputTool);
             ctx.addTool(taskStopTool);

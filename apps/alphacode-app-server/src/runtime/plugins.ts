@@ -147,6 +147,7 @@ export interface BuiltinPluginsBuildOptions {
   readonly onMemoryReady?: (output: MemoryRuntimeOutput) => void;
   readonly includeHtmlPreviewInstructions?: boolean;
   readonly includeBackgroundTasks?: boolean;
+  readonly includeMonitor?: boolean;
 }
 
 export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions): readonly RuntimePluginEntry[] {
@@ -366,6 +367,7 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
 
   const codingToolEntries = createCodingToolPluginEntries({
     includeBackgroundTasks: options.includeBackgroundTasks === true,
+    includeMonitor: options.includeMonitor === true,
     includeSubagents: false,
     includeSkills: false,
   }).filter(entry => DEFAULT_CODING_TOOL_PLUGIN_IDS.has(entry.manifest.id));

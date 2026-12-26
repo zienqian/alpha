@@ -24,6 +24,8 @@
     "failed": "Run failed"
   },
   "wakeup": {
+    "runningMonitors_one": "{{count}} monitor",
+    "runningMonitors_other": "{{count}} monitors",
     "runningTasks_one": "{{count}} bg task",
     "runningTasks_other": "{{count}} bg tasks",
     "runningDaemons_one": "{{count}} daemon",
@@ -64,7 +66,7 @@
     "argFull": "[full]",
     "argScope": "[scope]",
     "argAttach": "PATH",
-    "argMemory": "[on|off|list|search|pending|dream]",
+    "argMemory": "[on|off|list|dream]",
     "argNote": "NOTE",
     "argCompactFocus": "[focus]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",

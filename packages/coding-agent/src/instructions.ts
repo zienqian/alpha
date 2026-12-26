@@ -1,6 +1,6 @@
 import type { Tool } from '@alpha/adk/core';
 import type { CodingContext } from './contracts';
-import { codingTools, createFileTool, delegateTaskTool, editFileTool, listFilesTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool, taskOutputTool, taskStopTool, updatePlanTool } from './tools/index';
+import { codingTools, createFileTool, delegateTaskTool, editFileTool, listFilesTool, monitorTool, readFileTool, readSkillTool, readContextTool, runCommandTool, searchTool, taskOutputTool, taskStopTool, updatePlanTool } from './tools/index';
 
 const workflow = `You are a coding agent. Complete the user's requested work within the available tools and host policy.
 
@@ -25,7 +25,7 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
   const sections = [workflow];
   const hasFiles = [readFileTool, listFilesTool, searchTool, editFileTool, createFileTool].some(tool => tools.includes(tool));
   const hasCommands = tools.includes(runCommandTool);
-  if ([...codingTools, readSkillTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool].some(tool => tools.includes(tool))) {
+  if ([...codingTools, readSkillTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool, monitorTool].some(tool => tools.includes(tool))) {
     sections.push('Built-in coding tools return JSON: check ok, code, and data or detail before using a result. For truncated results or RESULT_TOO_LARGE, narrow the query or requested range; do not infer that omitted content is absent. Custom tools follow their own result contracts.');
   }
   if (tools.includes(updatePlanTool)) {
@@ -81,6 +81,13 @@ export function buildCodingInstructions<C>(context: CodingContext<C>, tools: rea
         sections.push(context.backgroundCommands
           ? `The foreground command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms. Commands exceeding the foreground deadline are automatically moved to the background rather than killed; set runInBackground: true for long-running commands, isDaemon: true for indefinite services (dev servers, watchers), and notificationTimeoutSeconds to receive a still-running reminder.`
           : `The command deadline defaults to ${context.commandTimeoutMs} ms; timeoutMs can lower or raise it up to ${maxTimeoutMs} ms.`);
+      }
+      if (tools.includes(monitorTool) && context.backgroundCommands) {
+        const defaultMin = Math.round(context.backgroundCommands.monitorDefaultTimeoutMs / 60_000);
+        const maxMin = Math.round(context.backgroundCommands.monitorMaxTimeoutMs / 60_000);
+        sections.push(
+          `Use monitor for event-driven streaming of background stdout lines (e.g., waiting for a server ready signal, tailing logs for errors, watching CI/test runs) instead of polling or shell sleep. Prefer matchPattern (host-side regex) over shell grep pipelines to filter signal lines cleanly across all platforms, and include failure/error signals so silence is never mistaken for success. Monitors enforce a bounded deadline (default ${defaultMin}m, max ${maxMin}m) and event quota; re-arm with a new monitor call if still needed after expiry, and stop watches early when done.`,
+        );
       }
       if (tools.includes(taskOutputTool) || tools.includes(taskStopTool)) {
         sections.push('Background tasks notify you automatically when they finish—do NOT poll task_output in a loop or run shell sleep to wait. Finish your turn (or do independent work) and wait for the wakeup notification. Use task_output on demand to inspect logs or list active tasks, and task_stop to terminate any background command that is stuck or no longer needed.');

@@ -2,7 +2,7 @@ import spawn from 'cross-spawn';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { ChildProcess } from 'node:child_process';
-import type { CommandInput, CommandOutcome, FileAccess } from '../contracts';
+import type { CommandInput, CommandOutcome, FileAccess, MonitorStartConfig } from '../contracts';
 import { byteLength, checkSignal, clip, codeOf, failure, positive, headTail } from '../internal';
 import { resolvePath } from '../files';
 import type { AdoptedBackgroundTask, InternalBackgroundCommandManager } from './background-commands';
@@ -23,6 +23,7 @@ interface ProcessOptions {
   runInBackground?: boolean;
   isDaemon?: boolean;
   notificationTimeoutSeconds?: number;
+  monitor?: MonitorStartConfig;
   backgroundManager?: InternalBackgroundCommandManager;
   onOutput?: (channel: 'stdout' | 'stderr', text: string) => void;
   /** Every decoded chunk, before preview clipping. Capture failures must not alter process facts. */
@@ -124,8 +125,9 @@ export async function runProcess(executable: string, args: readonly string[], op
 
     const promoteToBackground = (autoBackgrounded: boolean): boolean => {
       if (settled || reason || adopted || !options.backgroundManager) return false;
-      const isDaemon = Boolean(options.isDaemon);
-      const notificationTimeoutSeconds = !isDaemon ? options.notificationTimeoutSeconds : undefined;
+      const isMonitor = Boolean(options.monitor);
+      const isDaemon = !isMonitor && Boolean(options.isDaemon);
+      const notificationTimeoutSeconds = !isMonitor && !isDaemon ? options.notificationTimeoutSeconds : undefined;
       const task = options.backgroundManager.adopt({
         child,
         command: options.commandLabel ?? [executable, ...args].join(' '),
@@ -133,6 +135,7 @@ export async function runProcess(executable: string, args: readonly string[], op
         ...(options.taskLabel ? { label: options.taskLabel } : {}),
         isDaemon,
         ...(notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds } : {}),
+        ...(options.monitor ? { monitor: options.monitor } : {}),
         startedAt,
         initialStdout: stdout,
         initialStderr: stderr,
@@ -146,12 +149,15 @@ export async function runProcess(executable: string, args: readonly string[], op
       resolve({
         status: 'backgrounded',
         taskId: task.taskId,
+        ...(task.kind === 'monitor' ? { kind: 'monitor' as const } : {}),
         ...(child.pid !== undefined ? { pid: child.pid } : {}),
         autoBackgrounded,
         ...(isDaemon ? { isDaemon: true } : {}),
         ...(notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds } : {}),
         elapsedMs: Math.max(0, Date.now() - startedAt),
-        ...(autoBackgrounded && timeoutMs !== null ? { timeoutMs } : {}),
+        ...(task.timeoutMs !== undefined ? { timeoutMs: task.timeoutMs } : (autoBackgrounded && timeoutMs !== null ? { timeoutMs } : {})),
+        ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
+        ...(task.maxEvents !== undefined ? { maxEvents: task.maxEvents } : {}),
         stdout,
         stderr,
         truncated,
@@ -223,9 +229,9 @@ export async function runProcess(executable: string, args: readonly string[], op
     child.once('spawn', () => {
       spawned = true;
       if (options.signal?.aborted) { abort(); return; }
-      if (options.runInBackground && options.backgroundManager) {
+      if ((options.runInBackground || options.monitor) && options.backgroundManager) {
         if (!promoteToBackground(false)) {
-          terminate('BACKGROUND_LIMIT_EXCEEDED');
+          terminate(options.monitor ? 'MONITOR_LIMIT_EXCEEDED' : 'BACKGROUND_LIMIT_EXCEEDED');
         }
       }
     });
@@ -267,7 +273,11 @@ export async function runCommand(root: string, shell: Shell | null, input: Comma
     checkSignal(options.signal);
     if (!shell) throw failure('SHELL_UNAVAILABLE');
     if (!input.command || input.command.length > 16384 || input.command.includes('\0')) throw failure('INVALID_COMMAND');
-    if (input.runInBackground && !options.backgroundManager) throw failure('BACKGROUND_COMMANDS_DISABLED');
+    if ((input.runInBackground || input.monitor) && !options.backgroundManager) throw failure('BACKGROUND_COMMANDS_DISABLED');
+    if ((input.runInBackground || input.monitor) && options.backgroundManager) {
+      const cap = options.backgroundManager.canAdopt(input.monitor ? 'monitor' : 'command');
+      if (!cap.ok) throw failure(cap.code);
+    }
     if (options.timeoutMs === null) {
       if (input.timeoutMs !== undefined) positive(input.timeoutMs, 'COMMAND_TIMEOUT', 2_147_483_647);
       effectiveTimeoutMs = null;
@@ -285,15 +295,20 @@ export async function runCommand(root: string, shell: Shell | null, input: Comma
     }
     cwd = await resolvePath(root, input.cwd ?? '.', false, true, access);
   } catch (cause) { return { status: 'not_started', code: codeOf(cause, 'COMMAND_PREFLIGHT_FAILED') }; }
+  const effectiveEnv = input.monitor
+    ? { PYTHONUNBUFFERED: '1', FORCE_COLOR: '0', ...(options.env ?? commandEnv()) }
+    : options.env;
   return runProcess(shell.path, shellArgs(shell, input.command), {
     ...options,
+    ...(effectiveEnv ? { env: effectiveEnv } : {}),
     outputMode: 'head-tail',
     cwd,
     commandLabel: input.command,
-    taskLabel: input.description,
-    runInBackground: input.runInBackground,
-    isDaemon: input.isDaemon,
-    notificationTimeoutSeconds: input.notificationTimeoutSeconds,
+    taskLabel: input.monitor?.description ?? input.description,
+    runInBackground: input.monitor ? true : input.runInBackground,
+    isDaemon: input.monitor ? false : input.isDaemon,
+    notificationTimeoutSeconds: input.monitor ? undefined : input.notificationTimeoutSeconds,
+    ...(input.monitor ? { monitor: input.monitor } : {}),
     timeoutMs: effectiveTimeoutMs,
     windowsVerbatimArguments: shell.family === 'cmd',
   });

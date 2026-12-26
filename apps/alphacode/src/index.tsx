@@ -28,12 +28,6 @@ try {
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     process.exitCode = result.exitCode;
-  } else if (rawArgs[0] === "memory") {
-    const { runMemoryCli } = await import("@alpha/alphacode-app-server/memory-cli");
-    const result = await runMemoryCli(rawArgs.slice(1), { env: process.env, cwd: process.cwd() });
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    process.exitCode = result.exitCode;
   } else if (rawArgs[0] === "plugin") {
     const { runPluginCli } = await import("@alpha/alphacode-app-server/plugin-cli");
     const result = await runPluginCli(rawArgs.slice(1), { env: process.env, cwd: process.cwd() });
@@ -71,7 +65,11 @@ try {
       }
       const { connectWorkspace } = await import("@alpha/alphacode-app-server/client");
       const worktreeOption = parsedArgs.worktree === true ? true : typeof parsedArgs.worktree === "string" ? { name: parsedArgs.worktree } : undefined;
-      const { chat: initialChat, manager } = await connectWorkspace(config, worktreeOption !== undefined ? { worktree: worktreeOption } : undefined);
+      const execConfig = {
+        ...config,
+        monitorMaxTimeoutMs: config.monitorMaxTimeoutMs ?? 600_000,
+      };
+      const { chat: initialChat, manager } = await connectWorkspace(execConfig, worktreeOption !== undefined ? { worktree: worktreeOption } : undefined);
       let activeChat = initialChat;
       try {
         if (parsedArgs.continueSession) {

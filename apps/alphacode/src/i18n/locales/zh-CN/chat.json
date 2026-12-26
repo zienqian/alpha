@@ -24,6 +24,7 @@
     "failed": "运行失败"
   },
   "wakeup": {
+    "runningMonitors_other": "{{count}} 个监听中",
     "runningTasks_other": "{{count}} 个后台任务",
     "runningDaemons_other": "{{count}} 个常驻服务",
     "pausedLoops_other": "{{count}} 个已暂停循环",
@@ -60,7 +61,7 @@
     "argFull": "[full]",
     "argScope": "[范围]",
     "argAttach": "路径",
-    "argMemory": "[on|off|list|search|pending|dream]",
+    "argMemory": "[on|off|list|dream]",
     "argNote": "笔记",
     "argCompactFocus": "[保留重点]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",

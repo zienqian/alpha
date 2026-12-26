@@ -116,7 +116,7 @@ Windows 以 `taskkill /T /F` 终止进程树；Unix 使用 detached 进程组，
 
 PowerShell 5.1/7 使用 UTF-8 和纯文本输出，不加载 profile。退出码是 **Shell 报告的退出码**；PowerShell 需要保留原生命令的具体退出码时使用 `exit $LASTEXITCODE`。命令环境沿用必要的系统变量白名单，不自动继承 Provider 密钥。
 
-当前没有 PTY、后台任务或永久 Shell。命令拥有当前用户权限；路径检查不是操作系统沙箱。已退出父进程的脱离子进程、主动脱离 Unix 进程组的后代、宿主被强杀时的清理不作完整保证。
+当前没有 PTY 或永久 Shell；后台命令与流式事件监听（`monitor`）通过 `BackgroundCommandManager` 托管，带有限期限、进程树清理和磁盘日志落盘。命令拥有当前用户权限；路径检查不是操作系统沙箱。已退出父进程的脱离子进程、主动脱离 Unix 进程组的后代、宿主被强杀时的清理不作完整保证。
 
 ## 工具与审批
 
@@ -127,7 +127,8 @@ PowerShell 5.1/7 使用 UTF-8 和纯文本输出，不加载 profile。退出码
 | `search` | 单行字面搜索；默认 100 项，不算编辑前的读取 |
 | `edit_file` | 当前 Agent 必须先读，oldText 非空且唯一；校验读取版本 |
 | `create_file` | 只创建；父目录必须存在，不覆盖 |
-| `run_command` | 执行已选 Shell 的命令；参数 `command, cwd?, timeoutMs?` |
+| `run_command` | 执行已选 Shell 的命令；参数 `command, cwd?, timeoutMs?, runInBackground?, isDaemon?, notificationTimeoutSeconds?, description?` |
+| `monitor` | 启动非阻塞后台命令并按行流式推送匹配 `stdout`（及可选 `stderr`）事件；参数 `command, description, cwd?, timeoutMs?, matchPattern?, includeStderr?, debounceMs?, maxEvents?`；归属 `@alpha/tool-bash`（由 `includeMonitor` 控制），与 `run_command` 共享 `kind: 'command'` 审批与规则 |
 
 同一模型响应中连续的 `read_file`、`list_files`、`search`、`readSkill` 默认最多 4 个并行；通过 `limits.maxConcurrentTools` 调整，设为 1 恢复串行。审批仍按调用顺序进行。`edit_file`、`create_file` 和 `run_command` 前后形成执行屏障，确保先完成读取再编辑，修改后的读取也不会提前执行。相互依赖的读取应分轮请求。
 

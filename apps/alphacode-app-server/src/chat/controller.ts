@@ -94,8 +94,11 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     stopBackgroundTask(taskId) {
       return runtime.stopBackgroundTask?.(taskId) ?? Promise.resolve(false);
     },
-    markBackgroundTaskNotified(taskId) {
-      return runtime.markBackgroundTaskNotified?.(taskId) ?? false;
+    isBackgroundEventPending(taskId, seq) {
+      return runtime.isBackgroundEventPending?.(taskId, seq) ?? true;
+    },
+    markBackgroundTaskNotified(taskId, seq) {
+      return runtime.markBackgroundTaskNotified?.(taskId, seq) ?? false;
     },
     cancel() {
       if (!state.busy) return;
