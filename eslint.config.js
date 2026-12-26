@@ -66,7 +66,7 @@ export default [
   },
   {
     files: ['packages/memory/src/**/*.ts'],
-    ignores: ['packages/memory/src/sqlite/**', 'packages/memory/src/fs/**'],
+    ignores: ['packages/memory/src/fs/**'],
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: '@alpha/adk' }, { name: '@alpha/adk/core', allowTypeImports: true }], patterns: [{ group: ['@alpha/adk/*', '!@alpha/adk/core', '@alpha/adk/src/**', '@alpha/session', '@alpha/session/**', '@alpha/provider', '@alpha/provider/**', 'bun:*', 'node:*', './sqlite/**', '../sqlite/**', './fs/**', '../fs/**'] }] }] }
   },
   {

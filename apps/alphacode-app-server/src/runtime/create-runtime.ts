@@ -53,7 +53,6 @@ import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } 
 import { createRuntimeBgCommandInterceptor } from "../bg-cli";
 import { createRuntimeLoopCommandInterceptor } from "../loop-cli";
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
-import { createRuntimeMemoryCommandInterceptor, type MemoryCliContext } from "../memory-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
 import { LOOP_INSTRUCTIONS, type RuntimeLoopBridge } from "./loop-tools";
 import { loadLoopFile } from "./loop-file";
@@ -118,7 +117,6 @@ export interface RuntimeMemoryOptions {
   readonly writeScope?: MemoryScope;
   readonly writableScopes?: readonly MemoryScope[];
   readonly writeMode?: MemoryWriteMode;
-  readonly proposedBy?: string;
 }
 
 export interface RuntimeTeamOptions {
@@ -195,7 +193,6 @@ export async function createRuntime(config: AppConfig, options: {
   let checkpointStore: FileCheckpointStore | undefined;
   let activeTurnIndex = 0;
   let memoryHandle: MemoryPluginHandle<CodingContext<undefined>> | undefined;
-  let memoryCliContext: MemoryCliContext | undefined;
   let memoryWriteMode: MemoryWriteMode = "readonly";
   let memoryPrimaryScope: MemoryScope | undefined;
   let activeModel: LanguageModel | undefined;
@@ -499,7 +496,6 @@ export async function createRuntime(config: AppConfig, options: {
       } : {}),
       onMemoryReady(output) {
         memoryHandle = output.handle;
-        memoryCliContext = output.cliContext;
         memoryWriteMode = output.writeMode;
         memoryPrimaryScope = output.primaryScope;
       },
@@ -518,20 +514,12 @@ export async function createRuntime(config: AppConfig, options: {
     const readContext = pluginHost.getService("@alpha/context#reader") as ContextReader | undefined;
     const agentKey = saved?.data.agentKey && (saved.data.agentKey.startsWith("alphacode-v1:") || saved.data.agentKey.startsWith("alphacode-v2:"))
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
-    const memoryPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/memory" && p.status === "active");
     const uiPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/ui" && p.status === "active");
-    const memoryEnabledAtStartup = Boolean(
-      memoryPluginActive
-      && options.memory
-      && options.memory.enabled !== false
-      && (options.memory.enabled === true || await options.memory.service.isEnabled()),
-    );
     const builtinSkillNames = Array.from(new Set([
       "plan",
       "browser-use",
       ...(uiPluginActive ? ["intelligent-ui"] : []),
       ...(options.schedules ? ["schedule"] : []),
-      ...(memoryEnabledAtStartup ? ["memory"] : []),
       ...(options.team?.builtinSkillNames ?? []),
     ]));
     const pluginExtraSkillRoots: SkillRoot[] = pluginHost.skillRoots.map(sr => ({
@@ -660,9 +648,6 @@ export async function createRuntime(config: AppConfig, options: {
             getSessionTitle: () => title || undefined,
           })]
           : []),
-        ...(memoryCliContext
-          ? [createRuntimeMemoryCommandInterceptor(() => memoryCliContext)]
-          : []),
         ...(options.team?.commandInterceptor ? [options.team.commandInterceptor] : []),
       ];
       const browserCommandEnv = options.browser
@@ -712,7 +697,6 @@ export async function createRuntime(config: AppConfig, options: {
         ...(artifacts ? { artifacts: { store: artifacts, scope: { namespace, sessionId } } } : {}),
         ...(readContext ? { readContext } : {}),
         initialPlan: sessionPlan ?? null,
-        subagents: false,
         fileAccess: "host",
         commandTimeoutMs: config.commandTimeoutMs !== undefined
           ? config.commandTimeoutMs
@@ -731,82 +715,10 @@ export async function createRuntime(config: AppConfig, options: {
             options.wakeup?.manager.notifyBackgroundEvent(sessionId, event.event);
             return;
           }
-          if (event.type === "subagent.background.end") {
-            options.wakeup?.manager.notifySubagentEvent(sessionId, {
-              taskId: event.taskId,
-              profile: event.profile,
-              description: event.description,
-              result: event.result,
-            });
-            return;
-          }
           if (event.type === "plan.updated") {
             sessionPlan = event.plan.items.length > 0 ? event.plan : undefined;
             planDirty = true;
             for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: sessionPlan });
-            return;
-          }
-          if (event.type === "subagent.start") {
-            const toolId = `${event.assistantId}:${event.callId}`;
-            for (const listener of subscriptions.keys()) {
-              listener({
-                type: "tool.update",
-                toolId,
-                subagent: { profile: event.profile, status: "running", modelCalls: 0, toolCalls: 0 },
-              });
-            }
-            return;
-          }
-          if (event.type === "subagent.progress") {
-            const toolId = `${event.assistantId}:${event.callId}`;
-            for (const listener of subscriptions.keys()) {
-              listener({
-                type: "tool.update",
-                toolId,
-                subagent: {
-                  profile: event.profile,
-                  status: "running",
-                  ...(event.currentTool ? { currentTool: event.currentTool } : {}),
-                  modelCalls: event.modelCalls,
-                  toolCalls: event.toolCalls,
-                  ...(event.filesChanged > 0 ? { filesChanged: event.filesChanged } : {}),
-                },
-              });
-            }
-            return;
-          }
-          if (event.type === "subagent.end") {
-            if (options.usage && event.stats.usage) {
-              options.usage.record({
-                id: `subagent:${sessionId}:${event.assistantId}:${event.callId}`,
-                timestampMs: Date.now(),
-                source: "subagent",
-                projectId: namespace,
-                sessionId,
-                providerId: settings.providerId,
-                modelId: settings.modelId,
-                inputTokens: event.stats.usage.inputTokens,
-                outputTokens: event.stats.usage.outputTokens,
-                cacheReadTokens: event.stats.usage.cacheReadTokens,
-                cacheWriteTokens: event.stats.usage.cacheWriteTokens,
-              });
-            }
-            const toolId = `${event.assistantId}:${event.callId}`;
-            for (const listener of subscriptions.keys()) {
-              listener({
-                type: "tool.update",
-                toolId,
-                subagent: {
-                  profile: event.profile,
-                  status: event.status,
-                  modelCalls: event.stats.modelCalls,
-                  toolCalls: event.stats.toolCalls,
-                  ...(event.stats.filesChanged > 0 ? { filesChanged: event.stats.filesChanged } : {}),
-                  durationMs: event.stats.durationMs,
-                  ...(event.stats.usage?.totalTokens ? { totalTokens: event.stats.usage.totalTokens } : {}),
-                },
-              });
-            }
             return;
           }
           if (event.type === "file.changed" && checkpointStore && event.afterContent !== undefined) {
@@ -1630,7 +1542,7 @@ export async function createRuntime(config: AppConfig, options: {
             ? { type: "user", id: "default" }
             : (options.memory?.writeScope ?? { type: "project", id: namespace });
           const savedTopic = await memorySvc.rememberExplicit(targetScope, content, isUserScope ? "user" : "feedback");
-          return { status: "completed", localText: `Remembered (${targetScope.type}): ${savedTopic.path} [user-locked]` };
+          return { status: "completed", localText: `Remembered (${targetScope.type}): ${savedTopic.path}` };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "memory") {
           const memorySvc = options.memory?.service;
@@ -1664,7 +1576,7 @@ export async function createRuntime(config: AppConfig, options: {
             return {
               status: "completed",
               localText: report.status === "completed"
-                ? `Auto-Dream completed (${projectScope.type}): consumed ${report.consumedRollouts} rollout(s), updated ${report.upsertedTopics.length} topic(s), deleted ${report.deletedTopics.length}.`
+                ? `Auto-Dream completed (${projectScope.type}): consolidated ${report.sessionsConsolidated} session(s), updated ${report.upsertedTopics.length} topic(s), deleted ${report.deletedTopics.length}.`
                 : `Auto-Dream ${report.status}: ${report.reason ?? "unknown"}.`,
             };
           }
@@ -1680,8 +1592,7 @@ export async function createRuntime(config: AppConfig, options: {
               lines.push(`User topics (${userTopics.length}):`);
               if (!userTopics.length) lines.push("  (none)");
               for (const topic of userTopics) {
-                const lockMark = topic.owner === "user" ? " [user]" : "";
-                lines.push(`  - [${topic.type}] ${topic.slug}${lockMark} (${topic.updatedAt}) — ${topic.description}`);
+                lines.push(`  - [${topic.type}] ${topic.slug} (${topic.updatedAt}) — ${topic.description}`);
               }
             }
             if (!filterScope || filterScope === "project") {
@@ -1690,100 +1601,28 @@ export async function createRuntime(config: AppConfig, options: {
               lines.push(`Project topics (${projectTopics.length}):`);
               if (!projectTopics.length) lines.push("  (none)");
               for (const topic of projectTopics) {
-                const lockMark = topic.owner === "user" ? " [user]" : "";
-                lines.push(`  - [${topic.type}] ${topic.slug}${lockMark} (${topic.updatedAt}) — ${topic.description}`);
+                lines.push(`  - [${topic.type}] ${topic.slug} (${topic.updatedAt}) — ${topic.description}`);
               }
             }
             return { status: "completed", localText: lines.join("\n") };
-          }
-
-          if (sub === "search") {
-            if (!rest) {
-              return { status: "completed", localText: "Usage: /memory search <query>" };
-            }
-            const hits = await memorySvc.store.search(rest, [userScope, projectScope], { limit: 10 });
-            if (!hits.length) {
-              return { status: "completed", localText: `No memory matches found for "${rest}".` };
-            }
-            const lines = [`Memory search results for "${rest}" (${hits.length}):`];
-            for (const hit of hits) {
-              const tag = hit.memType ? `${hit.scope.type}/${hit.memType}` : `${hit.scope.type}/${hit.kind}`;
-              const datePart = hit.updatedAt ? ` · ${hit.updatedAt}` : "";
-              lines.push(`- [${tag}] ${hit.path}${datePart} — ${hit.name}`);
-              if (hit.snippet) lines.push(`  ${hit.snippet}`);
-            }
-            return { status: "completed", localText: lines.join("\n") };
-          }
-
-          if (sub === "pending") {
-            const proposals = await memorySvc.store.listProposals(projectScope);
-            if (!proposals.length) {
-              return { status: "completed", localText: "No pending memory proposals in this project." };
-            }
-            const lines = [`Pending memory proposals (${proposals.length}):`];
-            for (const p of proposals) {
-              const source = p.proposedBy ? ` by ${p.proposedBy}` : "";
-              lines.push(`- [${p.type}] ${p.slug} (${p.updatedAt}${source}) — ${p.description}`);
-            }
-            lines.push("Use /memory approve <slug> to promote or /memory reject <slug> to discard.");
-            return { status: "completed", localText: lines.join("\n") };
-          }
-
-          if (sub === "approve") {
-            if (!rest) {
-              return { status: "completed", localText: "Usage: /memory approve <slug>" };
-            }
-            try {
-              const promoted = await memorySvc.store.approveProposal(projectScope, rest, { owner: "user" });
-              if (!promoted) {
-                return { status: "completed", localText: `No pending proposal found for "${rest}".` };
-              }
-              return {
-                status: "completed",
-                localText: `Approved proposal "${promoted.slug}" -> ${promoted.path} [user-locked] and rebuilt MEMORY.md.`,
-              };
-            } catch (error) {
-              const code = (error as { code?: string }).code;
-              return {
-                status: "completed",
-                localText: code === "MEMORY_LOCKED_BY_USER"
-                  ? `Cannot approve "${rest}": a user-locked topic with that slug already exists.`
-                  : `Could not approve proposal "${rest}": ${error instanceof Error ? error.message : String(error)}`,
-              };
-            }
-          }
-
-          if (sub === "reject") {
-            if (!rest) {
-              return { status: "completed", localText: "Usage: /memory reject <slug>" };
-            }
-            const removed = await memorySvc.store.rejectProposal(projectScope, rest);
-            return {
-              status: "completed",
-              localText: removed
-                ? `Rejected and removed pending proposal "${rest}".`
-                : `No pending proposal found for "${rest}".`,
-            };
           }
 
           if (sub) {
             return {
               status: "completed",
-              localText: "Usage: /memory [list [user|project] | search <query> | pending | approve <slug> | reject <slug> | dream]",
+              localText: "Usage: /memory [list [user|project] | dream]",
             };
           }
 
           const userTopics = await memorySvc.store.listTopics(userScope);
           const projectTopics = await memorySvc.store.listTopics(projectScope);
-          const pendingProposals = await memorySvc.store.listProposals(projectScope);
           return {
             status: "completed",
             localText: [
               `Memory: ${memSettings.enabled ? "enabled" : "disabled"}`,
               `Directory: ${memSettings.memoryDir}`,
               `Topics: ${userTopics.length} user, ${projectTopics.length} project`,
-              `Pending proposals: ${pendingProposals.length}`,
-              "Tip: use /remember <note>, /memory list, /memory search <query>, /memory pending, or /memory dream.",
+              "Tip: use /remember <note>, /memory list, or /memory dream.",
             ].join("\n"),
           };
         }
@@ -1890,10 +1729,9 @@ export async function createRuntime(config: AppConfig, options: {
             }
             if (options.memory?.service && memoryHandle && memoryWriteMode === "direct" && memoryPrimaryScope && activeModel && result.status === "completed") {
               const allMessages = saved.data.turns.flatMap(t => [...t.messages]);
-              options.memory.service.scheduleStage1({
+              options.memory.service.scheduleExtract({
                 scope: memoryPrimaryScope,
                 sessionKey: `${namespace}:${activeSession.id}`,
-                sessionId: activeSession.id,
                 sessionRevision: saved.revision,
                 messages: allMessages,
                 alreadyWroteInRun: memoryHandle.wroteInLastRun(),

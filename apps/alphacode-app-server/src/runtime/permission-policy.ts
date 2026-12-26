@@ -2,7 +2,6 @@ import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
 import { isReadOnlyBgCommand, parseBgCliCommand } from "../bg-cli";
 import { isReadOnlyLoopCommand, parseLoopCliCommand } from "../loop-cli";
-import { isReadOnlyMemoryCommand, parseMemoryCliCommand } from "../memory-cli";
 import { parsePlanCliCommand } from "../plan-cli";
 import { isReadOnlyScheduleCommand, parseScheduleCliCommand } from "../schedule-cli";
 import { parseChannelCliCommands } from "../channels/ch-cli";
@@ -96,7 +95,6 @@ export function evaluatePermissionPolicy(
     if (action.kind === "command" && action.preview.type === "command"
       && (isSafeRoutineCommand(action.preview.command)
         || isReadOnlyScheduleCommand(action.preview.command)
-        || isReadOnlyMemoryCommand(action.preview.command)
         || isReadOnlyBgCommand(action.preview.command)
         || isReadOnlyLoopCommand(action.preview.command)
         || Boolean(parsePlanCliCommand(action.preview.command)))) {
@@ -142,7 +140,6 @@ export function evaluatePermissionPolicy(
   if (action.kind !== "command") return { decision: "allow", source: "mode" };
   if (action.preview.type === "command"
     && (parseScheduleCliCommand(action.preview.command)
-      || parseMemoryCliCommand(action.preview.command)
       || parsePlanCliCommand(action.preview.command)
       || parseBgCliCommand(action.preview.command)
       || parseLoopCliCommand(action.preview.command)

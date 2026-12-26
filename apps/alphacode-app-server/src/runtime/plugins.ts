@@ -35,9 +35,7 @@ import {
   readGlobalDefaults,
   type PluginsSettings,
 } from "../global-config";
-import { createSessionHistorySearcher } from "../memory/history-search";
 import type { MemoryModelConnection, MemoryService } from "../memory/service";
-import type { MemoryCliContext } from "../memory-cli";
 import type { UploadStore } from "../uploads";
 import { fileInputReferences } from "./artifact-context";
 import { createUnifiedUiTool, UNIFIED_UI_INSTRUCTIONS } from "./ui-tool";
@@ -54,7 +52,6 @@ export interface ContextEventsService {
 
 export interface MemoryRuntimeOutput {
   handle?: MemoryPluginHandle<CodingContext<undefined>>;
-  cliContext?: MemoryCliContext;
   writeMode: MemoryWriteMode;
   primaryScope?: MemoryScope;
 }
@@ -98,7 +95,7 @@ export const OFFICIAL_BUILTIN_MANIFESTS: readonly PluginManifest[] = Object.free
     version: "0.1.0",
     apiVersion: PLUGIN_API_VERSION,
     displayName: "Long-Term Memory",
-    description: "Cross-session persistent memory index, recall, and pre-compaction Stage 1 extraction.",
+    description: "Claude Code style file-based auto-memory index injection and pre-compaction extraction.",
     capabilities: Object.freeze(["agent.hooks", "agent.services"] as const),
     provides: Object.freeze(["@alpha/memory#service"]),
     requires: Object.freeze([]),
@@ -140,7 +137,6 @@ export interface BuiltinPluginsBuildOptions {
     readonly writeScope?: MemoryScope;
     readonly writableScopes?: readonly MemoryScope[];
     readonly writeMode?: MemoryWriteMode;
-    readonly proposedBy?: string;
     readonly getActiveModel: () => LanguageModel | undefined;
     readonly connection: MemoryModelConnection;
   };
@@ -280,9 +276,6 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
         const writableScopes = memoryCfg.writableScopes ?? [projectScope, userScope];
         const writeMode: MemoryWriteMode = memoryCfg.writeMode ?? "direct";
         const primaryScope = memoryCfg.writeScope ?? projectScope;
-        const historySearcher = writeMode === "direct"
-          ? createSessionHistorySearcher({ store: options.sessionStore, namespaces: [options.namespace] })
-          : undefined;
         const handle = createMemoryPlugin<CodingContext<undefined>>({
           store: memoryCfg.service.store,
           readScopes,
@@ -291,38 +284,21 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
           writeMode,
           maxIndexLines: memSettings.maxIndexLines,
           maxIndexBytes: memSettings.maxIndexBytes,
-          proposedBy: memoryCfg.proposedBy,
-          registerTools: false,
-          cliMode: true,
-          ...(historySearcher ? { historySearcher } : {}),
         });
-        const cliContext: MemoryCliContext = {
-          store: memoryCfg.service.store,
-          readScopes,
-          writeScope: primaryScope,
-          writableScopes,
-          writeMode,
-          maxIndexLines: memSettings.maxIndexLines,
-          maxIndexBytes: memSettings.maxIndexBytes,
-          proposedBy: memoryCfg.proposedBy,
-          ...(historySearcher ? { historySearcher } : {}),
-          onWrite: () => handle.markWritten(),
-        };
 
         ctx.addAdkPlugin(handle.plugin);
-        ctx.provideService("@alpha/memory#service", { handle, cliContext, writeMode, primaryScope });
-        options.onMemoryReady?.({ handle, cliContext, writeMode, primaryScope });
+        ctx.provideService("@alpha/memory#service", { handle, writeMode, primaryScope });
+        options.onMemoryReady?.({ handle, writeMode, primaryScope });
 
-        // Optionally subscribe to @alpha/context pre-compaction events for Stage 1 extraction.
+        // Optionally subscribe to @alpha/context pre-compaction events for background extraction.
         const contextEvents = ctx.getService("@alpha/context#events") as ContextEventsService | undefined;
         if (contextEvents) {
           const unsub = contextEvents.onBeforeCompact(event => {
             const activeModel = memoryCfg.getActiveModel();
             if (writeMode === "direct" && activeModel) {
-              memoryCfg.service.scheduleStage1({
+              memoryCfg.service.scheduleExtract({
                 scope: primaryScope,
                 sessionKey: `${options.namespace}:${options.sessionId}:compact:${event.cutoff}`,
-                sessionId: options.sessionId,
                 sessionRevision: event.cutoff,
                 messages: event.messages,
                 alreadyWroteInRun: false,
@@ -366,7 +342,6 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
 
   const codingToolEntries = createCodingToolPluginEntries({
     includeBackgroundTasks: options.includeBackgroundTasks === true,
-    includeSubagents: false,
     includeSkills: false,
   }).filter(entry => DEFAULT_CODING_TOOL_PLUGIN_IDS.has(entry.manifest.id));
 

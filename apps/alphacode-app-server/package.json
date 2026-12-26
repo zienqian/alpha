@@ -84,11 +84,6 @@
       "types": "./dist/schedule-cli.d.ts",
       "import": "./dist/schedule-cli.js"
     },
-    "./memory-cli": {
-      "alpha-source": "./src/memory-cli.ts",
-      "types": "./dist/memory-cli.d.ts",
-      "import": "./dist/memory-cli.js"
-    },
     "./plugin-cli": {
       "alpha-source": "./src/plugin-cli.ts",
       "types": "./dist/plugin-cli.d.ts",

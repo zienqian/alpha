@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { createAgent, type Agent, type Tool } from "@alpha/adk/core";
 import { createContextManager } from "@alpha/context";
 import { createSqliteContextStore } from "@alpha/context/sqlite";
-import { createMemoryPlugin, type MemoryPluginHandle } from "@alpha/memory";
+import { createMemoryPlugin } from "@alpha/memory";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore } from "@alpha/session";
 import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import { createTracePlugin } from "@alpha/trace";
@@ -25,7 +25,6 @@ import {
   executeAlfiConnectorCli,
   executeAlfiTaskCli,
 } from "../alfi-cli";
-import { executeMemoryCli } from "../memory-cli";
 import { executeScheduleCli } from "../schedule-cli";
 import { createVirtualCliTools, formatBuiltinSkillCatalog } from "../virtual-cli-agent";
 import type {
@@ -819,11 +818,10 @@ export function createPersonalService(options: {
   });
   schedulerRef.current = scheduler;
 
-  function buildTools(optionsForTools: { readonly memoryEnabled: boolean; readonly memoryHandle?: MemoryPluginHandle<undefined> }): readonly Tool<undefined>[] {
+  function buildTools(): readonly Tool<undefined>[] {
     const allowedSkills = [
       "task",
       "schedule",
-      ...(optionsForTools.memoryEnabled ? ["memory"] : []),
       "connector",
     ];
     return createVirtualCliTools({
@@ -892,22 +890,6 @@ export function createPersonalService(options: {
           },
           { sourceSessionId: "alfi", sourceSessionTitle: "Alfi" },
         ),
-        ...(optionsForTools.memoryEnabled && options.memoryService
-          ? (() => {
-            const memStore = options.memoryService.store;
-            return {
-              memory: (args: readonly string[], signal: AbortSignal) => executeMemoryCli(args, {
-                store: memStore,
-                readScopes: [{ type: "user", id: "default" }],
-                writeScope: { type: "user", id: "default" },
-                writableScopes: [{ type: "user", id: "default" }],
-                writeMode: "direct",
-                onWrite: () => optionsForTools.memoryHandle?.markWritten(),
-                signal,
-              }),
-            };
-          })()
-          : {}),
         connector: args => executeAlfiConnectorCli(args, {
           listConnectors: async () => {
             const views = await connectors.listViews();
@@ -1095,17 +1077,12 @@ export function createPersonalService(options: {
       ];
 
       const memoryEnabled = Boolean(options.memoryService && await options.memoryService.isEnabled());
-      let memoryHandle: MemoryPluginHandle<undefined> | undefined;
       if (memoryEnabled && options.memoryService) {
         const memPlugin = createMemoryPlugin({
           store: options.memoryService.store,
           readScopes: [{ type: "user", id: "default" }],
-          writeScope: { type: "user", id: "default" },
-          writeMode: "direct",
-          registerTools: false,
-          cliMode: true,
+          writeMode: "readonly",
         });
-        memoryHandle = memPlugin;
         plugins.push(memPlugin.plugin);
       }
 
@@ -1139,14 +1116,13 @@ export function createPersonalService(options: {
       const skillCatalog = await formatBuiltinSkillCatalog([
         "task",
         "schedule",
-        ...(memoryEnabled ? ["memory"] : []),
         "connector",
       ]);
 
       agent = await createAgent({
         model: built.model,
         instructions: buildAlfiInstructions(connectedSummary, skillCatalog),
-        tools: [...buildTools({ memoryEnabled, memoryHandle })],
+        tools: [...buildTools()],
         plugins,
         limits: { maxModelCalls: 12, maxToolCalls: 24 },
       });

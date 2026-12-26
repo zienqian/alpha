@@ -1,4 +1,4 @@
-/** Deterministic secret/credential scrubbing and relative path sandboxing. */
+/** Deterministic secret/credential scrubbing and scope path sanitization. */
 
 export interface SanitizeResult {
   readonly text: string;
@@ -43,19 +43,6 @@ export function sanitizeMemoryText(input: string): SanitizeResult {
     }
   }
   return { text, redactedCount };
-}
-
-const allowedRelativePattern = /^(?:MEMORY\.md|(?:topics|rollouts|pending)\/[a-z0-9][a-z0-9._-]{0,120}\.md)$/;
-
-export function assertSafeRelativeMemoryPath(relativePath: string): string {
-  const normalized = relativePath.replaceAll("\\", "/").trim();
-  if (!normalized || normalized.includes("\0") || normalized.includes("..") || normalized.startsWith("/")) {
-    throw Object.assign(new Error("MEMORY_PATH_INVALID"), { code: "MEMORY_PATH_INVALID" });
-  }
-  if (!allowedRelativePattern.test(normalized)) {
-    throw Object.assign(new Error("MEMORY_PATH_INVALID"), { code: "MEMORY_PATH_INVALID" });
-  }
-  return normalized;
 }
 
 export function sanitizeScopeSegment(id: string): string {

@@ -1,5 +1,5 @@
-/** Frontmatter parsing, 200-line MEMORY.md index compaction, and dual lexical+CJK tokenization. */
-import { memoryTypes, type MemoryOwner, type MemoryScope, type MemoryTopic, type MemoryTopicMeta, type MemoryType } from "./contracts";
+/** Frontmatter parsing and 200-line MEMORY.md pointer index compaction (Claude Code style). */
+import { memoryTypes, type MemoryScope, type MemoryTopic, type MemoryTopicMeta, type MemoryType } from "./contracts";
 
 export const defaultMaxIndexLines = 200;
 export const defaultMaxIndexBytes = 12 * 1024;
@@ -46,24 +46,18 @@ export function serializeTopicMarkdown(topic: {
   readonly name: string;
   readonly description: string;
   readonly type: MemoryType;
-  readonly owner: MemoryOwner;
-  readonly updatedAt: string;
-  readonly proposedBy?: string;
   readonly body: string;
 }): string {
-  const lines = [
+  return [
     "---",
     `name: ${escapeFrontmatterValue(topic.name)}`,
     `description: ${escapeFrontmatterValue(topic.description)}`,
     `type: ${topic.type}`,
-    `owner: ${topic.owner}`,
-    `updated_at: ${escapeFrontmatterValue(topic.updatedAt)}`,
-  ];
-  if (topic.proposedBy) {
-    lines.push(`proposed_by: ${escapeFrontmatterValue(topic.proposedBy)}`);
-  }
-  lines.push("---", "", topic.body.trim(), "");
-  return lines.join("\n");
+    "---",
+    "",
+    topic.body.trim(),
+    "",
+  ].join("\n");
 }
 
 export function parseTopicMarkdown(
@@ -86,7 +80,6 @@ export function parseTopicMarkdown(
     }
   }
   const parsedType = memoryTypes.includes(fields.type as MemoryType) ? (fields.type as MemoryType) : "project";
-  const parsedOwner: MemoryOwner = fields.owner === "user" ? "user" : "agent";
   const name = fields.name || fallback.slug;
   const firstBodyLine = body.split("\n").find(line => line.trim() && !line.trim().startsWith("#"))?.trim() ?? name;
   const description = fields.description || firstBodyLine.slice(0, 140);
@@ -98,9 +91,7 @@ export function parseTopicMarkdown(
     name,
     description,
     type: parsedType,
-    owner: parsedOwner,
     updatedAt,
-    ...(fields.proposed_by ? { proposedBy: fields.proposed_by } : {}),
     body,
   };
 }
@@ -138,71 +129,31 @@ function clipPointer(text: string): string {
 }
 
 const sectionOrder: readonly { readonly type: MemoryType; readonly heading: string }[] = [
-  { type: "feedback", heading: "## Feedback & Constraints" },
-  { type: "user", heading: "## User Profile & Preferences" },
-  { type: "project", heading: "## Project Context & Decisions" },
-  { type: "reference", heading: "## References" },
+  { type: "feedback", heading: "## Feedback" },
+  { type: "user", heading: "## User" },
+  { type: "project", heading: "## Project" },
+  { type: "reference", heading: "## Reference" },
 ];
 
 export function buildIndexMarkdown(
   scope: MemoryScope,
   topics: readonly MemoryTopicMeta[],
-  rollouts: readonly { readonly path: string; readonly title: string }[] = [],
   options?: { readonly maxLines?: number; readonly maxBytes?: number },
 ): string {
   const scopeLabel = scope.type === "user" ? "User" : scope.type === "bot" ? `Bot (${scope.id})` : `Project (${scope.id})`;
   const lines: string[] = [
     `# Memory Index · ${scopeLabel}`,
-    "",
-    "<!-- Pointer index only (capped at 200 lines). Read linked files via memory_read for full details. -->",
   ];
-  const sorted = [...topics].sort((a, b) => {
-    if (a.owner !== b.owner) return a.owner === "user" ? -1 : 1;
-    return b.updatedAt.localeCompare(a.updatedAt);
-  });
+  const sorted = [...topics].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug));
   for (const section of sectionOrder) {
     const items = sorted.filter(item => item.type === section.type);
     if (!items.length) continue;
     lines.push("", section.heading);
     for (const item of items) {
-      const lockMark = item.owner === "user" ? " [user]" : "";
-      lines.push(`- [${clipPointer(item.name)}](${item.path})${lockMark} — ${clipPointer(item.description)}`);
-    }
-  }
-  const recentRollouts = rollouts.slice(0, 12);
-  if (recentRollouts.length) {
-    lines.push("", "## Recent Rollout Summaries (On-Demand)");
-    for (const r of recentRollouts) {
-      lines.push(`- [${clipPointer(r.title)}](${r.path})`);
+      lines.push(`- [${clipPointer(item.name)}](${item.path}) — ${clipPointer(item.description)}`);
     }
   }
   const raw = `${lines.join("\n")}\n`;
   const { content } = truncateIndexMarkdown(raw, options?.maxLines ?? defaultMaxIndexLines, options?.maxBytes ?? defaultMaxIndexBytes);
   return `${content}\n`;
-}
-
-/** Split identifiers (camelCase, snake_case, kebab-case, paths) for FTS5 unicode61 indexing. */
-export function tokenizeLexical(text: string): string {
-  const expanded = text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .replace(/[/_.:-]+/g, " ");
-  return `${text} ${expanded}`.replace(/\s+/g, " ").trim();
-}
-
-/** Generate overlapping CJK 2-grams so SQLite FTS5 retrieves Chinese phrases without external extensions. */
-export function tokenizeCjkBigrams(text: string): string {
-  const runs = text.match(/[\u3400-\u9fff\uf900-\ufaff]+/g);
-  if (!runs) return "";
-  const grams: string[] = [];
-  for (const run of runs) {
-    if (run.length === 1) {
-      grams.push(run);
-    } else {
-      for (let i = 0; i < run.length - 1; i++) {
-        grams.push(run.slice(i, i + 2));
-      }
-    }
-  }
-  return grams.join(" ");
 }

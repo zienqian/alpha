@@ -64,7 +64,7 @@
     "argFull": "[full]",
     "argScope": "[scope]",
     "argAttach": "PATH",
-    "argMemory": "[on|off|list|search|pending|dream]",
+    "argMemory": "[on|off|list|dream]",
     "argNote": "NOTE",
     "argCompactFocus": "[focus]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",

@@ -710,7 +710,6 @@ export function describeAlfiCliActivity(command: string): string {
   const trimmed = command.trim();
   if (/^alphacode\s+connector\b/.test(trimmed)) return "正在查看外部服务";
   if (/^alphacode\s+schedule\b/.test(trimmed)) return "正在处理定时安排";
-  if (/^alphacode\s+memory\b/.test(trimmed)) return "正在查阅长期记忆";
   if (/^alphacode\s+task\s+projects\b/.test(trimmed)) return "正在查看项目列表";
   if (/^alphacode\s+task\s+(dispatch|send|continue)\b/.test(trimmed)) return "正在安排后台处理";
   if (/^alphacode\s+task\s+(steer|cancel)\b/.test(trimmed)) return "正在调整后台任务";

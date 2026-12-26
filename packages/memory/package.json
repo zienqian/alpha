@@ -18,11 +18,6 @@
       "alpha-source": "./src/fs/index.ts",
       "types": "./dist/fs/index.d.ts",
       "import": "./dist/fs/index.js"
-    },
-    "./sqlite": {
-      "alpha-source": "./src/sqlite/index.ts",
-      "types": "./dist/sqlite/index.d.ts",
-      "import": "./dist/sqlite/index.js"
     }
   },
   "files": ["dist"],

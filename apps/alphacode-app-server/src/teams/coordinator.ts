@@ -11,7 +11,6 @@ import { defaultWorkspacePath, globalConfigDirectory, readGlobalDefaults } from 
 import type { MemoryService } from "../memory/service";
 import { isRedLineCommand } from "../personal/orchestrator";
 import { executeHrCli } from "../hr-cli";
-import { parseMemoryCliCommand } from "../memory-cli";
 import { parsePlanCliCommand } from "../plan-cli";
 import { createTeamEmployeeCommandInterceptor, parseTeamCliCommand } from "../team-cli";
 import { createVirtualCliTools } from "../virtual-cli-agent";
@@ -138,7 +137,7 @@ export function createTeamPolicyGuard(policy: TeamToolPolicy): (action: CodingAc
     }
     if (action.kind === "command" && action.preview.type === "command") {
       const cmd = action.preview.command;
-      if (parseTeamCliCommand(cmd) || parsePlanCliCommand(cmd) || parseMemoryCliCommand(cmd)) {
+      if (parseTeamCliCommand(cmd) || parsePlanCliCommand(cmd)) {
         return "allow";
       }
       if (isRedLineCommand(cmd) || FORBIDDEN_TEAM_COMMANDS.some(rx => rx.test(cmd))) {

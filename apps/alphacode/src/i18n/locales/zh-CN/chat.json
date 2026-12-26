@@ -60,7 +60,7 @@
     "argFull": "[full]",
     "argScope": "[范围]",
     "argAttach": "路径",
-    "argMemory": "[on|off|list|search|pending|dream]",
+    "argMemory": "[on|off|list|dream]",
     "argNote": "笔记",
     "argCompactFocus": "[保留重点]",
     "argPermissions": "[allow|ask|deny|remove|clear|test]",

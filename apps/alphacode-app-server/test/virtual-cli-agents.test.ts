@@ -10,7 +10,7 @@ import type { TeamAutonomyConfig, TeamEmployeeRecord } from "../src/teams/contra
 test("createVirtualCliTools exposes strictly 2 tools (readSkill + run_cli), loads Builtin Skills, and blocks shell metacharacters", async () => {
   const executed: Array<{ ns: string; args: readonly string[] }> = [];
   const tools = createVirtualCliTools({
-    allowedSkills: ["task", "schedule", "memory", "team", "connector", "hr", "plan"],
+    allowedSkills: ["task", "schedule", "team", "connector", "hr", "plan"],
     handlers: {
       task: args => {
         executed.push({ ns: "task", args });
@@ -28,8 +28,8 @@ test("createVirtualCliTools exposes strictly 2 tools (readSkill + run_cli), load
   const signal = new AbortController().signal;
   const fakeCtx = { agentId: "a", runId: "r", assistantId: "m", callId: "c", signal, app: undefined };
 
-  // All 7 Builtin Skills load cleanly from disk.
-  for (const skillName of ["task", "schedule", "memory", "team", "connector", "hr", "plan"]) {
+  // All 6 Builtin Skills load cleanly from disk.
+  for (const skillName of ["task", "schedule", "team", "connector", "hr", "plan"]) {
     const doc = await loadBuiltinSkillDoc(skillName);
     expect(doc?.name).toBe(skillName);
     expect(doc?.body.length).toBeGreaterThan(50);
@@ -188,7 +188,6 @@ test("executeHrCli dispatches HR subcommands and describeAlfiCliActivity maps na
 
   expect(describeAlfiCliActivity("alphacode task dispatch --title x")).toBe("正在安排后台处理");
   expect(describeAlfiCliActivity("alphacode schedule create --name x")).toBe("正在处理定时安排");
-  expect(describeAlfiCliActivity("alphacode memory search foo")).toBe("正在查阅长期记忆");
   expect(describeAlfiCliActivity("alphacode team message r1 --text hi")).toBe("正在向团队频道转达指令");
   expect(describeAlfiCliActivity("alphacode connector call github list_prs")).toBe("正在查看外部服务");
 });

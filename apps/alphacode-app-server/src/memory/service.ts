@@ -1,22 +1,20 @@
-/** Host-owned Memory service coordinating ~/.alphacode/memory/ + sessions.db.memory.db + background Stage 1/2. */
+/** Host-owned pure Claude Code Memory service (~/.alphacode/memory/ + background Auto-Extract & Auto-Dream). */
 import { randomUUID } from "node:crypto";
 import type { Message } from "@alpha/adk/core";
 import { USAGE_SCOPE_SYSTEM, type UsageRecorder } from "../usage/contracts";
 import { createProvider, type CreateProviderOptions, type LanguageModel } from "@alpha/provider";
 import {
-  runStage1Extraction,
-  runStage2Dream,
+  runAutoDream,
+  runAutoExtract,
   slugifyTopic,
-  type MemoryCoordinatorStore,
+  type AutoDreamResult,
   type MemoryModelRunner,
   type MemoryScope,
   type MemoryStore,
   type MemoryTopic,
   type MemoryType,
-  type Stage2DreamResult,
 } from "@alpha/memory";
 import { createFsMemoryStore } from "@alpha/memory/fs";
-import { createSqliteMemoryStore } from "@alpha/memory/sqlite";
 import {
   defaultMemorySettings,
   globalConfigDirectory,
@@ -41,7 +39,7 @@ export interface MemoryModelConnection {
 
 export interface MemoryServiceOptions {
   readonly instanceId: string;
-  readonly databasePath: string;
+  readonly databasePath?: string;
   readonly configDirectory?: string;
   readonly usage?: UsageRecorder;
 }
@@ -49,15 +47,13 @@ export interface MemoryServiceOptions {
 export interface MemoryService {
   readonly memoryDir: string;
   readonly store: MemoryStore;
-  readonly coordinator: MemoryCoordinatorStore;
   getSettings(): Promise<MemorySettingsView>;
   updateSettings(patch: MemoryGlobalSettingsPatch): Promise<MemorySettingsView>;
   isEnabled(): Promise<boolean>;
   rememberExplicit(scope: MemoryScope, text: string, type?: MemoryType): Promise<MemoryTopic>;
-  scheduleStage1(input: {
+  scheduleExtract(input: {
     readonly scope: MemoryScope;
     readonly sessionKey: string;
-    readonly sessionId: string;
     readonly sessionRevision: number;
     readonly messages: readonly Message[];
     readonly alreadyWroteInRun: boolean;
@@ -68,7 +64,7 @@ export interface MemoryService {
     scope: MemoryScope,
     model: LanguageModel,
     options?: { readonly force?: boolean; readonly connection?: MemoryModelConnection },
-  ): Promise<Stage2DreamResult>;
+  ): Promise<AutoDreamResult>;
   whenIdle(): Promise<void>;
   close(): Promise<void>;
 }
@@ -113,8 +109,7 @@ function modelToRunner(model: LanguageModel, maxOutputTokensCap?: number, usage?
 export function createMemoryService(options: MemoryServiceOptions): MemoryService {
   const configDir = options.configDirectory ?? globalConfigDirectory();
   const memoryDir = memoryDirectoryPath(configDir);
-  const coordinator = createSqliteMemoryStore(`${options.databasePath}.memory.db`);
-  const store = createFsMemoryStore(memoryDir, { coordinator });
+  const store = createFsMemoryStore(memoryDir);
   const abortController = new AbortController();
   const inFlight = new Set<Promise<void>>();
   let closed = false;
@@ -193,7 +188,6 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
   return {
     memoryDir,
     store,
-    coordinator,
 
     getSettings: readSettings,
 
@@ -217,9 +211,8 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
         name,
         description,
         type,
-        owner: "user",
         body: trimmed,
-      }, { actor: "user", allowOverwriteLocked: true });
+      });
       const settings = await readSettings();
       await store.rebuildIndex(scope, {
         maxLines: settings.maxIndexLines,
@@ -228,34 +221,32 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
       return saved;
     },
 
-    scheduleStage1(input) {
+    scheduleExtract(input) {
       if (closed || abortController.signal.aborted) return;
       const work = (async () => {
         const settings = await readSettings();
         if (!settings.enabled || !settings.autoExtract || closed) return;
         const runModel = await resolveBackgroundRunner(input.model, input.connection);
-        const stage1 = await runStage1Extraction({
+        const extracted = await runAutoExtract({
           store,
-          coordinator,
           scope: input.scope,
           sessionKey: input.sessionKey,
-          sessionId: input.sessionId,
           sessionRevision: input.sessionRevision,
           messages: input.messages,
-          leaseOwner: options.instanceId,
           alreadyWroteInRun: input.alreadyWroteInRun,
+          maxIndexLines: settings.maxIndexLines,
+          maxIndexBytes: settings.maxIndexBytes,
           runModel,
           signal: abortController.signal,
         });
-        if (stage1.status === "extracted" && settings.autoDream && !closed) {
-          await runStage2Dream({
+        if (extracted.status === "extracted" && settings.autoDream && !closed) {
+          await runAutoDream({
             store,
-            coordinator,
             scope: input.scope,
             leaseOwner: options.instanceId,
             runModel,
             minIntervalHours: settings.dreamMinIntervalHours,
-            minNewRollouts: settings.dreamMinNewRollouts,
+            minSessions: settings.dreamMinNewRollouts,
             maxIndexLines: settings.maxIndexLines,
             maxIndexBytes: settings.maxIndexBytes,
             signal: abortController.signal,
@@ -268,15 +259,14 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
     async runDream(scope, model, dreamOptions) {
       const settings = await readSettings();
       const runModel = await resolveBackgroundRunner(model, dreamOptions?.connection);
-      return runStage2Dream({
+      return runAutoDream({
         store,
-        coordinator,
         scope,
         leaseOwner: options.instanceId,
         runModel,
         force: dreamOptions?.force ?? true,
         minIntervalHours: settings.dreamMinIntervalHours,
-        minNewRollouts: settings.dreamMinNewRollouts,
+        minSessions: settings.dreamMinNewRollouts,
         maxIndexLines: settings.maxIndexLines,
         maxIndexBytes: settings.maxIndexBytes,
         signal: abortController.signal,
@@ -294,7 +284,6 @@ export function createMemoryService(options: MemoryServiceOptions): MemoryServic
       closed = true;
       abortController.abort();
       await Promise.allSettled([...inFlight]);
-      coordinator.close();
     },
   };
 }

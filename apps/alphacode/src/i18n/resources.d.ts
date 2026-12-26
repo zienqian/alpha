@@ -39,7 +39,7 @@ export default interface Resources {
       "argFull": "[full]",
       "argLoop": "[interval] [PROMPT] | list | stop",
       "argMcp": "[tools]",
-      "argMemory": "[on|off|list|search|pending|dream]",
+      "argMemory": "[on|off|list|dream]",
       "argModel": "[MODEL]",
       "argNote": "NOTE",
       "argPermissions": "[allow|ask|deny|remove|clear|test]",

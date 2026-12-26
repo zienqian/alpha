@@ -21,7 +21,6 @@ const SAFE_READ_ONLY_COMMAND_PREFIXES = [
   'rg ',
   'find ',
   'alphacode plan',
-  'alphacode memory',
   'alphacode schedule',
 ];
 
@@ -129,10 +128,6 @@ export function createCloudPermissionPolicy(opts: CloudPermissionPolicyOptions):
         if (action.call.name === 'update_plan' || action.call.name === 'readSkill' || action.call.name === 'read_context') {
           return 'allow';
         }
-        if (action.call.name === 'delegate_task') {
-          const profile = (action.call.arguments as { profile?: string })?.profile;
-          return profile === 'explore' ? 'allow' : 'deny';
-        }
         if (action.kind === 'command' && action.preview.type === 'command' && isSafeReadOnlyCommand(action.preview.command)) {
           return 'allow';
         }
@@ -154,7 +149,7 @@ export function createCloudPermissionPolicy(opts: CloudPermissionPolicyOptions):
 
       // 5. Safe routine commands & read-only tools.
       if (action.kind === 'read' || action.kind === 'search') return 'allow';
-      if (action.call.name === 'update_plan' || action.call.name === 'readSkill' || action.call.name === 'read_context' || action.call.name === 'delegate_task') {
+      if (action.call.name === 'update_plan' || action.call.name === 'readSkill' || action.call.name === 'read_context') {
         return 'allow';
       }
       if (action.kind === 'command' && action.preview.type === 'command' && isSafeReadOnlyCommand(action.preview.command)) {

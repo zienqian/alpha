@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import type { LanguageModel } from "@alpha/provider";
 import { parseGlobalConfig, updateMemorySettings } from "../src/global-config";
-import { createSessionHistorySearcher } from "../src/memory/history-search";
 import { createMemoryService } from "../src/memory/service";
 import { createRuntime, sessionNamespace } from "../src/runtime/create-runtime";
 import { startServer } from "../src/server/server";
-import { textResponse, type RequestBody } from "./helpers";
+import { textResponse, toolResponse, type RequestBody } from "./helpers";
 
 const tempDirs: string[] = [];
 
@@ -26,7 +24,7 @@ afterEach(async () => {
   }
 });
 
-describe("Memory global config and server toggle", () => {
+describe("Pure Claude Code Memory in app-server", () => {
   test("parses and atomically updates memory.enabled in config.yaml (default false)", async () => {
     const dir = await makeTempDir();
     expect(parseGlobalConfig("", "config.yaml").memory).toBeUndefined();
@@ -57,14 +55,12 @@ describe("Memory global config and server toggle", () => {
     try {
       const auth = { Authorization: "Bearer test-token", "Content-Type": "application/json" };
 
-      // Defaults to disabled (opt-in)
       const get1 = await fetch(`${server.origin}/api/settings/memory`, { headers: auth });
       expect(get1.status).toBe(200);
       const body1 = await get1.json() as { enabled: boolean; memoryDir: string };
       expect(body1.enabled).toBe(false);
       expect(body1.memoryDir).toBe(join(dir, "memory"));
 
-      // Toggle on
       const patch1 = await fetch(`${server.origin}/api/settings/memory`, {
         method: "PATCH",
         headers: auth,
@@ -73,11 +69,9 @@ describe("Memory global config and server toggle", () => {
       expect(patch1.status).toBe(200);
       expect((await patch1.json() as { enabled: boolean }).enabled).toBe(true);
 
-      // Verify persisted on subsequent GET
       const get2 = await fetch(`${server.origin}/api/settings/memory`, { headers: auth });
       expect((await get2.json() as { enabled: boolean }).enabled).toBe(true);
 
-      // Invalid payload rejected
       const bad = await fetch(`${server.origin}/api/settings/memory`, {
         method: "PATCH",
         headers: auth,
@@ -89,11 +83,10 @@ describe("Memory global config and server toggle", () => {
     }
   });
 
-  test("MemoryService writes user-locked topic via rememberExplicit", async () => {
+  test("MemoryService writes flat topic markdown and rebuilds MEMORY.md via rememberExplicit", async () => {
     const dir = await makeTempDir();
     const svc = createMemoryService({
       instanceId: "inst-1",
-      databasePath: join(dir, "sessions.db"),
       configDirectory: dir,
     });
     try {
@@ -102,7 +95,8 @@ describe("Memory global config and server toggle", () => {
       expect(await svc.isEnabled()).toBe(true);
 
       const saved = await svc.rememberExplicit({ type: "project", id: "alpha" }, "Always use bun:test offline fixtures.");
-      expect(saved.owner).toBe("user");
+      expect(saved.path).toMatch(/\.md$/);
+      expect(saved.path).not.toContain("/");
       const index = await svc.store.readIndex({ type: "project", id: "alpha" });
       expect(index).toContain("Always use bun:test offline fixtures");
     } finally {
@@ -110,12 +104,11 @@ describe("Memory global config and server toggle", () => {
     }
   });
 
-  test("createRuntime gates memory on global enabled switch and supports /remember + /memory", async () => {
+  test("createRuntime gates memory on enabled switch and supports /remember + /memory [list|dream]", async () => {
     const dir = await makeTempDir();
     const projectDir = await makeTempDir();
     const svc = createMemoryService({
       instanceId: "inst-rt",
-      databasePath: join(dir, "sessions.db"),
       configDirectory: dir,
     });
     const baseConfig = {
@@ -129,7 +122,6 @@ describe("Memory global config and server toggle", () => {
     };
 
     try {
-      // Disabled by default -> /remember explains how to enable
       const rt1 = await createRuntime(baseConfig, { memory: { service: svc } });
       try {
         const resOff = await rt1.send("/remember Never auto push");
@@ -138,7 +130,6 @@ describe("Memory global config and server toggle", () => {
         await rt1.close();
       }
 
-      // Enable switch -> /remember persists user-locked topic and /memory reports count
       await svc.updateSettings({ enabled: true });
       const rt2 = await createRuntime(baseConfig, { memory: { service: svc } });
       try {
@@ -147,6 +138,10 @@ describe("Memory global config and server toggle", () => {
         const status = await rt2.send("/memory");
         expect(status.localText).toContain("Memory: enabled");
         expect(status.localText).toContain("1 project");
+
+        const listed = await rt2.send("/memory list project");
+        expect(listed.localText).toContain("Project topics (1):");
+        expect(listed.localText).toContain("Never auto push without asking");
       } finally {
         await rt2.close();
       }
@@ -155,7 +150,105 @@ describe("Memory global config and server toggle", () => {
     }
   });
 
-  test("MemoryService honors dedicated memory.model and memory.provider for background Stage 1", async () => {
+  test("coding agent reads and writes memory directly with native read_file/edit_file (zero memory tools, zero memory skill)", async () => {
+    const dir = await makeTempDir();
+    const projectDir = join(dir, "repo");
+    await mkdir(projectDir, { recursive: true });
+    const svc = createMemoryService({
+      instanceId: "inst-native-mem",
+      configDirectory: dir,
+    });
+    await svc.updateSettings({ enabled: true, autoExtract: true, autoDream: false });
+
+    const seenTools: string[][] = [];
+    let backgroundExtractCalls = 0;
+    let projectMemDir = "";
+    let step = 0;
+
+    const rt = await createRuntime({
+      workspaceRoot: projectDir,
+      databasePath: join(dir, "sessions.db"),
+      configDirectory: dir,
+      modelId: "main-model",
+      baseURL: "https://offline.invalid/v1",
+      apiKeyEnv: "UNUSED",
+      noAuth: true,
+      permissionMode: "ask",
+      skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+    }, {
+      memory: { service: svc },
+      provider: {
+        fetch: async (_url, init) => {
+          const body = JSON.parse(String(init?.body)) as RequestBody;
+          if (!body.stream) {
+            return Response.json({ choices: [{ message: { content: "Direct memory test" }, finish_reason: "stop" }] });
+          }
+          const sys = body.messages[0]?.content ?? "";
+          if (sys.includes("background memory distiller")) {
+            backgroundExtractCalls++;
+            return textResponse(JSON.stringify({ skip: true }));
+          }
+          seenTools.push((body.tools ?? []).map(t => t.function.name));
+
+          if (!projectMemDir) {
+            const memMsg = body.messages.find(m => m.role === "user" && typeof m.content === "string" && m.content.includes("<auto_memory>"));
+            const match = typeof memMsg?.content === "string" ? /- project \([^)]+\): (.+)/.exec(memMsg.content) : null;
+            projectMemDir = match?.[1]?.trim() ?? "";
+          }
+
+          step++;
+          if (step === 1) {
+            return toolResponse("edit_file", {
+              path: join(projectMemDir, "deploy-check.md"),
+              content: "---\nname: Deploy Check\ndescription: Run bun test before deploy\ntype: feedback\n---\n\nAlways run `bun test` before deploying.\n",
+            });
+          }
+          if (step === 2) {
+            return toolResponse("edit_file", {
+              path: join(projectMemDir, "MEMORY.md"),
+              content: "# Memory Index\n\n- [Deploy Check](deploy-check.md) — Run bun test before deploy\n",
+            });
+          }
+          if (step === 3) {
+            return toolResponse("read_file", { path: join(projectMemDir, "deploy-check.md") });
+          }
+          return textResponse("Saved directly via native file tools.");
+        },
+      },
+    });
+
+    try {
+      // No builtin memory skill exposed
+      expect(rt.skills?.some(s => s.name === "memory")).toBe(false);
+
+      const res = await rt.send("Remember to always run bun test before deploying.");
+      expect(res.status).toBe("completed");
+      await svc.whenIdle();
+
+      // Zero memory_* tools registered
+      expect(seenTools.length).toBeGreaterThan(0);
+      for (const toolList of seenTools) {
+        for (const legacy of ["memory_read", "memory_search", "memory_history_search", "memory_write", "memory_propose"]) {
+          expect(toolList).not.toContain(legacy);
+        }
+      }
+
+      // Files were written directly via edit_file into the project memory dir
+      expect(projectMemDir).toBeTruthy();
+      const topicContent = await readFile(join(projectMemDir, "deploy-check.md"), "utf8");
+      expect(topicContent).toContain("Always run `bun test` before deploying.");
+      const indexContent = await readFile(join(projectMemDir, "MEMORY.md"), "utf8");
+      expect(indexContent).toContain("deploy-check.md");
+
+      // Because main agent wrote directly to memory via edit_file, background auto-extract was skipped!
+      expect(backgroundExtractCalls).toBe(0);
+    } finally {
+      await rt.close();
+      await svc.close();
+    }
+  });
+
+  test("MemoryService honors dedicated memory.model and memory.provider for background Auto-Extract", async () => {
     const dir = await makeTempDir();
     await writeFile(join(dir, "config.yaml"), [
       "memory:",
@@ -182,7 +275,6 @@ describe("Memory global config and server toggle", () => {
 
     const svc = createMemoryService({
       instanceId: "inst-model",
-      databasePath: join(dir, "sessions.db"),
       configDirectory: dir,
     });
 
@@ -205,10 +297,9 @@ describe("Memory global config and server toggle", () => {
 
     const seenRequests: { url: string; model: string; maxTokens?: number }[] = [];
     try {
-      svc.scheduleStage1({
+      svc.scheduleExtract({
         scope: { type: "project", id: "alpha" },
         sessionKey: "alpha:s1",
-        sessionId: "s1",
         sessionRevision: 1,
         messages: [
           { id: "u1", role: "user", content: "Always verify i18n keys via bun run i18n:check before merging." },
@@ -228,9 +319,14 @@ describe("Memory global config and server toggle", () => {
               });
               return textResponse(JSON.stringify({
                 skip: false,
-                slug: "i18n-gate",
-                title: "i18n check before merge",
-                takeaways: [{ type: "feedback", summary: "Run bun run i18n:check before merging" }],
+                upserts: [{
+                  slug: "i18n-gate",
+                  name: "i18n check before merge",
+                  description: "Run bun run i18n:check before merging",
+                  type: "feedback",
+                  body: "Always verify i18n keys with `bun run i18n:check` before merging.",
+                }],
+                deletes: [],
               }));
             },
           },
@@ -243,85 +339,15 @@ describe("Memory global config and server toggle", () => {
       expect(seenRequests[0]?.model).toBe("gpt-4o-mini-mem");
       expect(seenRequests[0]?.maxTokens).toBeLessThanOrEqual(512);
 
-      const rollouts = await svc.store.listRollouts({ type: "project", id: "alpha" });
-      expect(rollouts).toHaveLength(1);
-      expect(rollouts[0]?.slug).toContain("i18n-gate");
+      const topics = await svc.store.listTopics({ type: "project", id: "alpha" });
+      expect(topics).toHaveLength(1);
+      expect(topics[0]?.path).toBe("i18n-gate.md");
     } finally {
       await svc.close();
     }
   });
 
-  test("createSessionHistorySearcher scopes results by namespace, supports CJK, and scrubs secrets", async () => {
-    const dir = await makeTempDir();
-    const store = await createSqliteSessionStore({ filename: join(dir, "sessions.db") });
-
-    try {
-      const saveSession = async (namespace: string, id: string, title: string, userText: string, updatedAt: string) => {
-        const inputHash = "a".repeat(64);
-        const base = {
-          formatVersion: 1 as const,
-          id,
-          agentKey: "alphacode-v2:test",
-          title,
-          metadata: {},
-          createdAt: updatedAt,
-          updatedAt,
-          pending: null,
-          turns: [],
-        };
-        const created = await store.create({ namespace, id }, base);
-        const admitted = await store.compareAndSet({ namespace, id }, created.revision, {
-          ...base,
-          pending: { requestId: `req-${id}`, inputHash, token: `tok-${id}`, startedAt: updatedAt },
-        });
-        expect(admitted.applied).toBe(true);
-        const nextRev = admitted.applied ? admitted.revision : 0;
-        const committed = await store.compareAndSet({ namespace, id }, nextRev, {
-          ...base,
-          turns: [{
-            requestId: `req-${id}`,
-            inputHash,
-            run: { runId: `run-${id}`, status: "completed", text: "Understood." },
-            messages: [
-              { id: `u-${id}`, role: "user", content: userText },
-              { id: `a-${id}`, role: "assistant", outcome: "completed", text: "Understood.", toolCalls: [], finishReason: "stop" },
-            ],
-            historyStatus: "ready",
-            committedAt: updatedAt,
-            committedRevision: nextRev + 1,
-          }],
-        });
-        expect(committed.applied).toBe(true);
-      };
-
-      await saveSession(
-        "project-a",
-        "sess-a1",
-        "灰度发布讨论",
-        "灰度发布策略要求先放量 10% 并观察错误率，绝不能硬编码 OPENAI_API_KEY=sk-proj-1234567890abcdef1234567890。",
-        "2026-11-26T10:00:00.000Z",
-      );
-      await saveSession(
-        "project-b",
-        "sess-b1",
-        "Other project",
-        "灰度发布策略 in project B must stay isolated from project A.",
-        "2026-11-27T10:00:00.000Z",
-      );
-
-      const searcher = createSessionHistorySearcher({ store, namespaces: ["project-a"] });
-      const hits = await searcher("灰度发布策略", { limit: 5, signal: new AbortController().signal });
-      expect(hits).toHaveLength(1);
-      expect(hits[0]?.sessionId).toBe("sess-a1");
-      expect(hits[0]?.snippet).toContain("灰度发布策略");
-      expect(hits[0]?.snippet).not.toContain("sk-proj-");
-      expect(hits[0]?.snippet).toContain("[REDACTED]");
-    } finally {
-      await store.close();
-    }
-  });
-
-  test("pre-compaction flush triggers Stage 1 extraction on /compact via onBeforeCompact", async () => {
+  test("pre-compaction flush triggers background extraction on /compact via onBeforeCompact", async () => {
     const dir = await makeTempDir();
     const projectDir = await makeTempDir();
     await writeFile(join(dir, "config.yaml"), [
@@ -336,7 +362,6 @@ describe("Memory global config and server toggle", () => {
 
     const svc = createMemoryService({
       instanceId: "inst-compact",
-      databasePath: join(dir, "sessions.db"),
       configDirectory: dir,
     });
 
@@ -372,9 +397,14 @@ describe("Memory global config and server toggle", () => {
             extractorModels.push(body.model);
             return textResponse(JSON.stringify({
               skip: false,
-              slug: "compact-preserved-rule",
-              title: "Pre-compaction preserved rule",
-              takeaways: [{ type: "feedback", summary: "Always run bun:test offline before release" }],
+              upserts: [{
+                slug: "compact-preserved-rule",
+                name: "Pre-compaction preserved rule",
+                description: "Always run bun:test offline before release",
+                type: "feedback",
+                body: "Always run `bun:test` offline before release.",
+              }],
+              deletes: [],
             }));
           }
           if (!body.stream) {
@@ -390,7 +420,6 @@ describe("Memory global config and server toggle", () => {
     });
 
     try {
-      // Turn 1 (large enough that /compact strictly shrinks context) and Turn 2 so lastEnd > 0.
       const res1 = await rt.send(`Always run bun:test offline before release. ${"Detailed engineering context note. ".repeat(80)}`);
       expect(res1.status).toBe("completed");
       await svc.whenIdle();
@@ -399,173 +428,19 @@ describe("Memory global config and server toggle", () => {
       expect(res2.status).toBe("completed");
       await svc.whenIdle();
 
-      const beforeCompactPending = svc.coordinator.listPendingStage1(`project:${sessionNamespace(rt.workspaceRoot)}`);
       const compactRes = await rt.send("/compact");
       expect(compactRes.status).toBe("completed");
       expect(compactRes.localResult?.kind).toBe("compact");
       await svc.whenIdle();
 
-      const afterCompactPending = svc.coordinator.listPendingStage1(`project:${sessionNamespace(rt.workspaceRoot)}`);
-      const compactOutput = afterCompactPending.find(item => item.sessionKey.includes(":compact:"));
-      expect(compactOutput).toBeDefined();
-      expect(afterCompactPending.length).toBeGreaterThan(beforeCompactPending.length);
+      const projectScope = { type: "project" as const, id: sessionNamespace(rt.workspaceRoot) };
+      const savedState = await svc.store.readDreamState(projectScope);
+      expect(Object.keys(savedState.lastSessionRevisionByKey ?? {}).some(key => key.includes(":compact:"))).toBe(true);
       expect(extractorModels).toContain("light-extractor");
+      const topic = await svc.store.readTopic(projectScope, "compact-preserved-rule");
+      expect(topic?.path).toBe("compact-preserved-rule.md");
     } finally {
       await rt.close();
-      await svc.close();
-    }
-  });
-
-  test("createSessionHistorySearcher matches non-exact CJK bigrams, camelCase symbols, and weights recency", async () => {
-    const dir = await makeTempDir();
-    const store = await createSqliteSessionStore({ filename: join(dir, "sessions.db") });
-
-    try {
-      const saveSession = async (namespace: string, id: string, title: string, userText: string, updatedAt: string) => {
-        const inputHash = "b".repeat(64);
-        const base = {
-          formatVersion: 1 as const,
-          id,
-          agentKey: "alphacode-v2:test",
-          title,
-          metadata: {},
-          createdAt: updatedAt,
-          updatedAt,
-          pending: null,
-          turns: [],
-        };
-        const created = await store.create({ namespace, id }, base);
-        const admitted = await store.compareAndSet({ namespace, id }, created.revision, {
-          ...base,
-          pending: { requestId: `req-${id}`, inputHash, token: `tok-${id}`, startedAt: updatedAt },
-        });
-        expect(admitted.applied).toBe(true);
-        const nextRev = admitted.applied ? admitted.revision : 0;
-        const committed = await store.compareAndSet({ namespace, id }, nextRev, {
-          ...base,
-          turns: [{
-            requestId: `req-${id}`,
-            inputHash,
-            run: { runId: `run-${id}`, status: "completed", text: "Done." },
-            messages: [
-              { id: `u-${id}`, role: "user", content: userText },
-              { id: `a-${id}`, role: "assistant", outcome: "completed", text: "Done.", toolCalls: [], finishReason: "stop" },
-            ],
-            historyStatus: "ready",
-            committedAt: updatedAt,
-            committedRevision: nextRev + 1,
-          }],
-        });
-        expect(committed.applied).toBe(true);
-      };
-
-      await saveSession(
-        "proj-cjk",
-        "sess-old",
-        "记忆回退策略",
-        "检查点上下文压缩需要保护 promptCacheKey 不被频繁失效。",
-        "2026-01-10T10:00:00.000Z",
-      );
-      await saveSession(
-        "proj-cjk",
-        "sess-new",
-        "最新记忆策略",
-        "检查点上下文压缩需要保护 promptCacheKey 不被频繁失效。",
-        "2026-12-09T10:00:00.000Z",
-      );
-
-      const searcher = createSessionHistorySearcher({
-        store,
-        namespaces: ["proj-cjk"],
-        nowMs: Date.parse("2026-12-10T00:00:00.000Z"),
-      });
-
-      // Non-exact CJK bigram query ("上下文压缩保护" does not appear verbatim, only overlapping bigrams)
-      const cjkHits = await searcher("上下文压缩保护", { limit: 5, signal: new AbortController().signal });
-      expect(cjkHits.length).toBe(2);
-      expect(cjkHits[0]?.sessionId).toBe("sess-new");
-      expect(cjkHits[1]?.sessionId).toBe("sess-old");
-
-      // Split camelCase query matches camelCase identifier in transcript
-      const camelHits = await searcher("prompt cache key", { limit: 5, signal: new AbortController().signal });
-      expect(camelHits.length).toBe(2);
-      expect(camelHits[0]?.sessionId).toBe("sess-new");
-    } finally {
-      await store.close();
-    }
-  });
-
-  test("createRuntime /memory supports list, search, pending, approve, and reject subcommands", async () => {
-    const dir = await makeTempDir();
-    const projectDir = await makeTempDir();
-    const svc = createMemoryService({
-      instanceId: "inst-subcmds",
-      databasePath: join(dir, "sessions.db"),
-      configDirectory: dir,
-    });
-    const baseConfig = {
-      workspaceRoot: projectDir,
-      databasePath: join(dir, "sessions.db"),
-      configDirectory: dir,
-      modelId: "mock-model",
-      baseURL: "http://127.0.0.1:1/v1",
-      apiKeyEnv: "OPENAI_API_KEY",
-      noAuth: true,
-    };
-
-    try {
-      await svc.updateSettings({ enabled: true });
-      const rt = await createRuntime(baseConfig, { memory: { service: svc } });
-      try {
-        const projectScope = { type: "project" as const, id: sessionNamespace(rt.workspaceRoot) };
-        await rt.send("/remember Always check Bun SQLite WAL mode");
-        await svc.store.writeProposal(projectScope, {
-          slug: "worker-cache-rule",
-          name: "Cache Stability Rule",
-          description: "Freeze initial memory snapshot at turn 0",
-          type: "project",
-          proposedBy: "worker-alpha",
-          body: "Do not mutate injected auto_memory mid-session.",
-        });
-        await svc.store.writeProposal(projectScope, {
-          slug: "worker-discard",
-          name: "Discard Me",
-          description: "Temporary scratch note",
-          type: "project",
-          proposedBy: "worker-beta",
-          body: "Unneeded finding.",
-        });
-
-        const status = await rt.send("/memory");
-        expect(status.localText).toContain("Pending proposals: 2");
-
-        const listed = await rt.send("/memory list project");
-        expect(listed.localText).toContain("Project topics (1):");
-        expect(listed.localText).toContain("Always check Bun SQLite WAL mode");
-
-        const searched = await rt.send("/memory search WAL mode");
-        expect(searched.localText).toContain("Memory search results");
-        expect(searched.localText).toContain("WAL mode");
-
-        const pending = await rt.send("/memory pending");
-        expect(pending.localText).toContain("Pending memory proposals (2):");
-        expect(pending.localText).toContain("worker-cache-rule");
-        expect(pending.localText).toContain("worker-alpha");
-
-        const approved = await rt.send("/memory approve worker-cache-rule");
-        expect(approved.localText).toContain('Approved proposal "worker-cache-rule"');
-        expect(approved.localText).toContain("[user-locked]");
-
-        const rejected = await rt.send("/memory reject worker-discard");
-        expect(rejected.localText).toContain('Rejected and removed pending proposal "worker-discard"');
-
-        const statusAfter = await rt.send("/memory");
-        expect(statusAfter.localText).toContain("2 project");
-        expect(statusAfter.localText).toContain("Pending proposals: 0");
-      } finally {
-        await rt.close();
-      }
-    } finally {
       await svc.close();
     }
   });
@@ -583,28 +458,24 @@ describe("Memory global config and server toggle", () => {
     try {
       const auth = { Authorization: "Bearer test-token", "Content-Type": "application/json" };
 
-      // Empty directory lists zero files gracefully
       const emptyRes = await fetch(`${server.origin}/api/settings/memory/files`, { headers: auth });
       expect(emptyRes.status).toBe(200);
       expect((await emptyRes.json() as { files: unknown[] }).files).toEqual([]);
 
-      // Seed a markdown file + a non-markdown file (which must be ignored in listings)
       await Bun.write(join(memoryDir, "user", "preferences.md"), "# User Prefs\n\nPrefer Bun.\n");
       await Bun.write(join(memoryDir, "user", "secret.txt"), "not markdown");
 
       const listRes = await fetch(`${server.origin}/api/settings/memory/files`, { headers: auth });
       expect(listRes.status).toBe(200);
-      const listed = await listRes.json() as { files: Array<{ relativePath: string; sizeBytes: number }> };
+      const listed = await listRes.json() as { files: Array<{ relativePath: string }> };
       expect(listed.files.map(f => f.relativePath)).toEqual(["user/preferences.md"]);
 
-      // Read markdown file
       const readRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, { headers: auth });
       expect(readRes.status).toBe(200);
       const readBody = await readRes.json() as { relativePath: string; content: string };
       expect(readBody.relativePath).toBe("user/preferences.md");
       expect(readBody.content).toContain("Prefer Bun.");
 
-      // Update markdown file via PUT
       const putRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, {
         method: "PUT",
         headers: auth,
@@ -614,13 +485,11 @@ describe("Memory global config and server toggle", () => {
       const updatedOnDisk = await readFile(join(memoryDir, "user", "preferences.md"), "utf8");
       expect(updatedOnDisk).toContain("Prefer Bun + Vitest.");
 
-      // Reject path traversal & non-.md extensions
       const traversalRes = await fetch(`${server.origin}/api/settings/memory/files/..%2Fconfig.yaml`, { headers: auth });
       expect(traversalRes.status).toBe(400);
       const nonMdRes = await fetch(`${server.origin}/api/settings/memory/files/user/secret.txt`, { headers: auth });
       expect(nonMdRes.status).toBe(400);
 
-      // Delete markdown file
       const delRes = await fetch(`${server.origin}/api/settings/memory/files/user/preferences.md`, {
         method: "DELETE",
         headers: auth,
