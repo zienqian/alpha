@@ -351,7 +351,6 @@ export class RunExecutor {
           instructions: instructions + projectInstructionsBlock,
           projectInstructions: false,
           initialPlan: req.initialPlan ?? null,
-          subagents: req.subagents !== false,
           extraTools,
           plugins: [
             createPlanModePlugin(interactionMode === 'plan'),
@@ -426,51 +425,6 @@ export class RunExecutor {
                 type: 'plan.updated',
                 run_id: req.runId,
                 plan: codingEvent.plan as SessionPlan,
-              });
-            } else if (codingEvent.type === 'subagent.start') {
-              emit({
-                type: 'tool.subagent',
-                run_id: req.runId,
-                call_id: codingEvent.callId,
-                subagent: {
-                  profile: codingEvent.profile,
-                  status: 'running',
-                  description: codingEvent.description,
-                  modelCalls: 0,
-                  toolCalls: 0,
-                },
-              });
-            } else if (codingEvent.type === 'subagent.progress') {
-              emit({
-                type: 'tool.subagent',
-                run_id: req.runId,
-                call_id: codingEvent.callId,
-                subagent: {
-                  profile: codingEvent.profile,
-                  status: 'running',
-                  description: codingEvent.description,
-                  currentTool: codingEvent.currentTool,
-                  modelCalls: codingEvent.modelCalls,
-                  toolCalls: codingEvent.toolCalls,
-                  filesChanged: codingEvent.filesChanged,
-                },
-              });
-            } else if (codingEvent.type === 'subagent.end') {
-              emit({
-                type: 'tool.subagent',
-                run_id: req.runId,
-                call_id: codingEvent.callId,
-                subagent: {
-                  profile: codingEvent.profile,
-                  status: codingEvent.status,
-                  description: codingEvent.description,
-                  modelCalls: codingEvent.stats.modelCalls,
-                  toolCalls: codingEvent.stats.toolCalls,
-                  filesChanged: codingEvent.stats.filesChanged,
-                  durationMs: codingEvent.stats.durationMs,
-                  totalTokens: codingEvent.stats.usage?.totalTokens,
-                  stats: codingEvent.stats,
-                },
               });
             }
           },

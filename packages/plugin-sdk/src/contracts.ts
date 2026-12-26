@@ -126,12 +126,99 @@ export interface PluginDiagnostic {
   readonly message: string;
 }
 
+export interface HostWakeupEvent {
+  readonly sourceId: string;
+  readonly label: string;
+  readonly promptFragment: string;
+  readonly kind?: "background_task" | "subagent" | "swarm";
+}
+
+export interface HostWakeupService {
+  enqueueWakeup(event: HostWakeupEvent): void;
+}
+
+export interface HostManagedAgentUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
+}
+
+export interface HostManagedAgentRunResult {
+  readonly status: "completed" | "limited" | "cancelled" | "failed" | "refused" | "incomplete" | "unknown";
+  readonly text: string;
+  readonly modelCalls: number;
+  readonly toolCalls: number;
+  readonly filesChanged: number;
+  readonly durationMs: number;
+  readonly usage?: HostManagedAgentUsage;
+}
+
+export interface HostManagedAgentHandle {
+  prompt(input: string, options?: { readonly signal?: AbortSignal }): Promise<HostManagedAgentRunResult>;
+  steer?(input: string): void;
+  close(): Promise<void>;
+}
+
+export interface HostSpawnAgentOptions {
+  readonly name: string;
+  readonly cwd: string;
+  readonly instructions: string;
+  readonly modelId?: string;
+  readonly readOnly?: boolean;
+  readonly extraTools?: readonly Tool<any>[];
+  readonly extraAdkPlugins?: readonly Plugin<any>[];
+  readonly maxModelCalls?: number;
+  readonly maxToolCalls?: number;
+  readonly timeoutMs?: number;
+  readonly onEvent?: (event: {
+    readonly type: "model.start" | "tool.start" | "tool.end" | "file.changed";
+    readonly toolName?: string;
+    readonly path?: string;
+  }) => void;
+}
+
+export interface HostAgentFactoryService {
+  spawnAgent(options: HostSpawnAgentOptions): Promise<HostManagedAgentHandle>;
+}
+
+export interface HostWorktreeRef {
+  readonly path: string;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly baseCommit: string;
+  readonly repoRoot: string;
+}
+
+export interface HostWorktreeMergeResult {
+  readonly merged: boolean;
+  readonly alreadyUpToDate: boolean;
+  readonly autoCommitted: boolean;
+  readonly cleanedUp: boolean;
+  readonly targetBranch?: string;
+  readonly mergeCommit?: string;
+}
+
+export interface HostWorktreeService {
+  allocate(options?: { readonly name?: string }): Promise<HostWorktreeRef>;
+  merge(
+    ref: HostWorktreeRef,
+    options?: { readonly cleanup?: boolean; readonly commitMessage?: string },
+  ): Promise<HostWorktreeMergeResult>;
+  cleanup(ref: HostWorktreeRef): Promise<{ readonly cleanedUp: boolean }>;
+}
+
 export interface PluginServiceMap {
   "@alpha/artifact#store": unknown;
   "@alpha/context#events": unknown;
   "@alpha/context#reader": unknown;
   "@alpha/session#store": unknown;
   "@alpha/memory#service": unknown;
+  "@alpha/plugin-host#wakeup": HostWakeupService;
+  "@alpha/plugin-host#agentFactory": HostAgentFactoryService;
+  "@alpha/plugin-host#worktree": HostWorktreeService;
+  "@alpha/swarm#runtime": unknown;
   [serviceId: string]: unknown;
 }
 
@@ -144,6 +231,8 @@ export interface SlashCommandContext {
 export interface SlashCommandResult {
   readonly text: string;
   readonly isError?: boolean;
+  /** When true, fall through and send the prompt to the model (e.g. `/swarm <goal>`). */
+  readonly passthrough?: boolean;
 }
 
 export interface PluginSlashCommand {

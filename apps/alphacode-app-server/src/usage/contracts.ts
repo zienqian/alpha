@@ -6,6 +6,7 @@ export type UsageRange = "24h" | "7d" | "30d" | "90d";
 export type UsageSource =
   | "chat"
   | "subagent"
+  | "swarm"
   | "personal"
   | "team"
   | "memory"

@@ -444,6 +444,7 @@ export default { id: "local/evil", apiVersion: 1, capabilities: [], setup() {} }
       "tool-search",
       "tool-edit",
       "ui",
+      "swarm",
     ], { env, cwd: f.config.workspaceRoot });
     expect(disableRes.exitCode).toBe(0);
 
@@ -545,7 +546,9 @@ export default {
         .map(t => t.function?.name ?? t.name ?? "")
         .sort();
       expect(tools).toEqual([
+        "agent",
         "edit_file",
+        "monitor",
         "read_file",
         "run_command",
         "search",

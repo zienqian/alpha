@@ -4,7 +4,7 @@ import { parseMcpQualifiedToolName } from "@alpha/coding-agent";
 import type { ToolDiffLine, ToolDiffPreview, ToolEditMatchStrategy, ToolHtmlPreview, ToolRecord, ToolSubagentSummary } from "../chat/contracts";
 
 interface Call { id: string; name: string; arguments: Readonly<Record<string, unknown>> }
-const codingTools = new Set(["run_command", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "ui", "html_render", "html_preview", "render_html", "preview_html", "ui_check", "ui_component_docs"]);
+const codingTools = new Set(["run_command", "monitor", "task_output", "task_stop", "read_file", "edit_file", "create_file", "search", "list_files", "readSkill", "read_context", "update_plan", "delegate_task", "ui", "html_render", "html_preview", "render_html", "preview_html", "ui_check", "ui_component_docs"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function plain(value: string): string {
@@ -167,9 +167,9 @@ function buildCreateDiff(content: string, maxLines = 14): ToolDiffPreview {
 export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const name = displayText(call.name, 80), args = call.arguments;
   const mcpParts = parseMcpQualifiedToolName(call.name);
-  const command = call.name === "run_command" ? displayText(args.command, 512) : undefined;
+  const command = (call.name === "run_command" || call.name === "monitor") ? displayText(args.command, 512) : undefined;
   const path = displayText(args.path, 256) || undefined;
-  const target = command
+  const target = (call.name === "monitor" ? (displayText(args.description, 160) || command) : command)
     || (call.name === "search" ? (displayText(args.query, 256) || path || ".")
       : call.name === "readSkill" ? displayText(args.name, 64)
       : call.name === "update_plan" ? (Array.isArray(args.plan) ? (args.plan.length === 0 ? "clear" : `${args.plan.length} steps`) : "plan")
@@ -193,6 +193,7 @@ export function createToolRecord(assistantId: string, call: Call): ToolRecord {
   const isCreateEdit = call.name === "edit_file" && typeof args.content === "string";
   const isListSearch = call.name === "search" && args.query === undefined;
   const fallback = call.name === "run_command" ? `Run command: ${command || name}`
+    : call.name === "monitor" ? `Monitor: ${target}`
     : call.name === "read_file" ? `Read file: ${path || "file"}`
     : call.name === "readSkill" ? `Read skill: ${target}`
     : isCreateEdit || call.name === "create_file" ? `Create file: ${path || "file"}`
@@ -288,6 +289,14 @@ function codingOutput(name: string, data: Record<string, unknown>): string {
       }
     }
     return [stdout, stderr].filter(Boolean).join("\n");
+  }
+  if (name === "monitor") {
+    const taskId = typeof data.taskId === "string" ? data.taskId : "monitor";
+    const description = typeof data.description === "string" && data.description ? `: ${displayText(data.description, 160)}` : "";
+    const timeoutLabel = typeof data.timeoutMs === "number" ? ` (deadline ${Math.round(data.timeoutMs / 1000)}s)` : "";
+    const header = `Monitoring (${taskId})${description}${timeoutLabel}`;
+    const logLine = typeof data.outputPath === "string" && data.outputPath ? `log: ${data.outputPath}` : "";
+    return [header, logLine].filter(Boolean).join("\n");
   }
   if (name === "task_output") {
     if (Array.isArray(data.tasks)) {

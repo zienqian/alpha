@@ -108,6 +108,7 @@ const TOOL_ALIASES: Readonly<Record<string, string>> = {
   shell: "run_command",
   command: "run_command",
   run_command: "run_command",
+  monitor: "monitor",
   edit: "edit_file",
   edit_file: "edit_file",
   create: "create_file",
@@ -407,6 +408,9 @@ function toolMatchesRule(ruleTool: string, action: CodingAction): boolean {
   if (ruleTool === "write") {
     return action.kind === "edit" || action.kind === "create"
       || action.call.name === "edit_file" || action.call.name === "create_file";
+  }
+  if (ruleTool === "run_command" && action.kind === "command") {
+    return true;
   }
   if (ruleTool.includes("*") || ruleTool.includes("?")) {
     return matchWildcard(ruleTool, action.call.name);

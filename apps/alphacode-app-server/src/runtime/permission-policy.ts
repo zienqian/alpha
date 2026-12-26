@@ -1,4 +1,5 @@
 import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
+import { SWARM_TOOL_NAMES, isReadOnlySwarmCommand, parseSwarmCliCommand } from "@alpha/swarm";
 import type { InteractionMode, PermissionMode } from "../chat/contracts";
 import { isReadOnlyBgCommand, parseBgCliCommand } from "../bg-cli";
 import { isReadOnlyLoopCommand, parseLoopCliCommand } from "../loop-cli";
@@ -86,6 +87,13 @@ export function evaluatePermissionPolicy(
 
   if (interactionMode === "plan") {
     if (action.kind === "read") return { decision: "allow", source: "plan" };
+    if (action.kind === "custom" && action.call.name === "agent") {
+      const agentType = (action.call.arguments as { readonly type?: unknown })?.type;
+      if (agentType === "explore" || agentType === "plan") {
+        return { decision: "allow", source: "plan" };
+      }
+      return { decision: "deny", source: "plan", reason: "Plan mode only allows read-only explore/plan agents." };
+    }
     if (action.kind === "custom" && (UI_TOOL_NAMES.has(action.call.name) || LOOP_READ_ONLY_TOOL_NAMES.has(action.call.name))) {
       return { decision: "allow", source: "plan" };
     }
@@ -97,6 +105,7 @@ export function evaluatePermissionPolicy(
         || isReadOnlyScheduleCommand(action.preview.command)
         || isReadOnlyBgCommand(action.preview.command)
         || isReadOnlyLoopCommand(action.preview.command)
+        || isReadOnlySwarmCommand(action.preview.command)
         || Boolean(parsePlanCliCommand(action.preview.command)))) {
       return { decision: "allow", source: "plan" };
     }
@@ -126,7 +135,7 @@ export function evaluatePermissionPolicy(
 
   if (mode === "full") return { decision: "allow", source: "mode" };
   if (action.kind === "custom") {
-    if (UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name)) {
+    if (UI_TOOL_NAMES.has(action.call.name) || LOOP_TOOL_NAMES.has(action.call.name) || SWARM_TOOL_NAMES.has(action.call.name)) {
       return { decision: "allow", source: "mode" };
     }
     if (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__")) {
@@ -143,6 +152,7 @@ export function evaluatePermissionPolicy(
       || parsePlanCliCommand(action.preview.command)
       || parseBgCliCommand(action.preview.command)
       || parseLoopCliCommand(action.preview.command)
+      || Boolean(parseSwarmCliCommand(action.preview.command))
       || parseTeamCliCommand(action.preview.command)
       || Boolean(parseChannelCliCommands(action.preview.command)))) {
     return { decision: "allow", source: "mode" };

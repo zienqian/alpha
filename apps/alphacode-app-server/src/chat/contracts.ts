@@ -292,6 +292,7 @@ export interface SessionLoopView {
 
 export interface SessionBackgroundTaskView {
   readonly taskId: string;
+  readonly kind?: "command" | "monitor";
   readonly command: string;
   readonly label?: string;
   readonly cwd: string;
@@ -299,13 +300,16 @@ export interface SessionBackgroundTaskView {
   readonly isDaemon: boolean;
   readonly startedAt: number;
   readonly endedAt?: number;
+  readonly expiresAt?: number;
   readonly exitCode?: number | null;
   readonly outputPath?: string;
   readonly notificationTimeoutSeconds?: number;
+  readonly eventCount?: number;
+  readonly maxEvents?: number;
 }
 
 export interface ChatMessageTrigger {
-  readonly kind: "background_task" | "loop" | "subagent";
+  readonly kind: "background_task" | "monitor" | "loop" | "subagent" | "swarm";
   readonly sourceIds: readonly string[];
   readonly label: string;
   readonly runNumber?: number;
@@ -425,7 +429,8 @@ export interface Chat {
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[], options?: { readonly trigger?: ChatMessageTrigger }): Promise<void>;
   getBackgroundTaskOutput?(taskId: string, options?: { readonly fromStart?: boolean }): Promise<BackgroundTaskOutputSnapshot | undefined>;
   stopBackgroundTask?(taskId: string): Promise<boolean>;
-  markBackgroundTaskNotified?(taskId: string): boolean;
+  isBackgroundEventPending?(taskId: string, seq?: number): boolean;
+  markBackgroundTaskNotified?(taskId: string, seq?: number): boolean;
   cancel(): void;
   answerApproval(allow: boolean, options?: ApprovalAnswerOptions): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
@@ -580,7 +585,8 @@ export interface ChatRuntime {
   send(input: string, requestId?: string, attachments?: readonly ChatAttachment[]): Promise<{ status: ChatRunStatus; error?: string; errorDetail?: string; notice?: ChatNotice; localText?: string; localResult?: LocalResult; completion?: ChatMessage["completion"] }>;
   getBackgroundTaskOutput?(taskId: string, options?: { readonly fromStart?: boolean }): Promise<BackgroundTaskOutputSnapshot | undefined>;
   stopBackgroundTask?(taskId: string): Promise<boolean>;
-  markBackgroundTaskNotified?(taskId: string): boolean;
+  isBackgroundEventPending?(taskId: string, seq?: number): boolean;
+  markBackgroundTaskNotified?(taskId: string, seq?: number): boolean;
   cancel(): void;
   /** Drain execution and persist before resolving; a failed close may be retried. */
   close(): Promise<void>;

@@ -147,6 +147,10 @@ Teams 的本地合并先向 `.teams.db` 的 `team_merge_journal` 保存原仓库
 
 内置文件工具生成的文档也保存到同一产物库。运行时校验快照、工具结果及写入版本后，在后续模型输入中将 `create_file.content` 替换为 Artifact 引用；超过 1024 字符的 `edit_file.oldText/newText` 使用正式消息引用，以便恢复精确编辑参数。原始会话归档保留全部输入，带 provider continuation 的消息保持原样。文档链接在浏览器打开或下载快照，应用内不提供预览，普通文件路径链接则按对应回复之前的最后一次文件写入查找版本。快照保存失败时使用当前文件，不拿旧版本代替；旧会话没有快照的链接继续读取项目文件。
 
+### 会话内实时监听（`monitor`）
+
+启用 `backgroundCommands` 且未禁用 `monitorCommands`（或环境变量 `ALPHACODE_DISABLE_MONITOR` / `CLAUDE_CODE_DISABLE_MONITOR`）时，`@alpha/tool-bash` 额外暴露独立的 `monitor` 工具。工具调用启动后台子进程并立即返回回执；匹配 `matchPattern` 的 `stdout` 行经防洪合批后分配单调序号 `seq`，运行中经 `beforeModel` 注入、空闲时经 `SessionWakeupManager` 以 `trigger.kind = "monitor"` 队列唤醒，双路径通过 `isEventPending` / `markNotified(taskId, seq)` 精确去重（见 [formal-verification.md](../../docs/formal-verification.md) `MON-1..4`）。监听默认 5 分钟、交互上限 30 分钟（`alphacode exec` / `review` 上限 10 分钟），到期发一次 `monitor_expired` 通知由模型按需重新挂载；权限与 `run_command` 等价，不跨热更新或重启迁移子进程。
+
 | 入口 | 用途 |
 | --- | --- |
 | `@alpha/alphacode-app-server/client` | 原生客户端连接、发现服务、HTTP/SSE、Chat 适配器 |

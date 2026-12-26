@@ -514,6 +514,8 @@ export function parseGlobalConfig(source: string, file: string): GlobalDefaults 
         invalid(file, "plugins.disabled");
       }
       disabled.push(...new Set(rawPlugins.disabled.map(entry => (entry as string).trim())));
+    } else {
+      disabled.push(...defaultPluginsSettings.disabled);
     }
     const slots: Partial<Record<KernelSingletonSlot, string>> = {};
     if (rawPlugins.slots !== undefined) {

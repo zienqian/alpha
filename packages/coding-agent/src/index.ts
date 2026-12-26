@@ -1,5 +1,5 @@
 export { createCodingAgent } from './create-coding-agent';
-export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool } from './tools/index';
+export { codingTools, readFileTool, listFilesTool, searchTool, editFileTool, createFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, taskOutputTool, taskStopTool, monitorTool } from './tools/index';
 export {
   CODING_TOOL_PLUGIN_IDS,
   CODING_TOOL_PLUGIN_MANIFESTS,
@@ -42,8 +42,7 @@ export type {
   CodingDecision, FileAccess, CodingExecutionOptions, CodingActionKind, CodingCallContext, CodingPreview, CodingAction,
   CodingPolicy, CodingApproval, CodingEvent, CodingControls, CodingAgentOptions, CodingContext,
   PlanItemStatus, PlanItem, SessionPlan,
-  SubagentProfile, SubagentStatus, SubagentUsage, SubagentStats, SubagentOptions, SubagentRunInput, SubagentRunResult, SubagentRunner,
-  BackgroundCommandStatus, BackgroundCommandEvent, BackgroundCommandOptions, BackgroundCommandSummary, BackgroundCommandOutputResult, BackgroundCommandStopResult, BackgroundCommandNotification, BackgroundCommandManager,
+  BackgroundCommandKind, BackgroundCommandStatus, MonitorStartConfig, BackgroundCommandEvent, BackgroundCommandOptions, BackgroundCommandSummary, BackgroundCommandOutputResult, BackgroundCommandStopResult, BackgroundCommandNotification, BackgroundCommandManager,
   LoopGuardInterventionKind, LoopGuardIntervention, LoopGuardOptions,
   ProjectInstructionLayerKind, ProjectInstructionDiagnosticCode, ProjectInstructionSource,
   ProjectInstructionDiagnostic, ProjectInstructionsSnapshot, ProjectInstructionsOptions,

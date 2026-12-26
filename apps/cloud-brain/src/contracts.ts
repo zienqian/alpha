@@ -1,5 +1,5 @@
 import type { Json, Message, Usage } from '@alpha/adk/core';
-import type { CodingPreview, SessionPlan, SubagentProfile, SubagentStats } from '@alpha/coding-agent';
+import type { CodingPreview, SessionPlan } from '@alpha/coding-agent';
 
 export type WorkspacePermissionMode = 'ask' | 'auto' | 'full';
 export type InteractionMode = 'default' | 'plan';
@@ -112,7 +112,7 @@ export interface BrainRunRequest {
 }
 
 export interface BrainSubagentProgress {
-  readonly profile: SubagentProfile;
+  readonly profile: 'explore' | 'general';
   readonly status?: string;
   readonly description?: string;
   readonly currentTool?: string;
@@ -121,7 +121,7 @@ export interface BrainSubagentProgress {
   readonly filesChanged?: number;
   readonly durationMs?: number;
   readonly totalTokens?: number;
-  readonly stats?: SubagentStats;
+  readonly stats?: Readonly<Record<string, unknown>>;
 }
 
 export interface BrainUsage extends Usage {

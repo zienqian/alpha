@@ -79,6 +79,26 @@ approval and a documented rationale in the commit body.
 | **PLUG-5 (Registration Window Closure)** | After `setup(ctx)` resolves or throws, any subsequent call to `ctx.add*` / `ctx.provide*` throws `PLUGIN_REGISTRATION_CLOSED` without mutating the frozen snapshot. |
 | **PLUG-6 (Reverse Reversible Disposal)** | `dispose()` invokes cleanups in strict reverse activation order; an exception in one plugin's disposer never prevents remaining plugins from disposing. |
 
+### 6. Swarm Plugin DAG, Atomic Claim, Protocol Settlement & Confinement (`packages/swarm/src/store.ts`, `coordinator.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **SWARM-1 (DAG Acyclicity & Blocking Soundness)** | Cyclic `blockedBy` edges are always rejected; no task with any incomplete prerequisite can be claimed or transitioned to `in_progress` / `completed`. |
+| **SWARM-2 (Atomic Single-Owner Claim)** | Each task is claimed by at most one worker across any concurrent or interleaved claim sequence; non-`pending` tasks cannot be reclaimed. |
+| **SWARM-3 (Protocol Single-Settlement)** | Every `shutdown_request` / `plan_approval_request` settles at most once (`pending -> approved | rejected | cancelled`), and unauthorized responders are rejected without mutating state. |
+| **SWARM-4 (Plan Gate Confinement)** | A worker with `requirePlanApproval === true` and `planApproved === false` is denied all mutating non-swarm tools until Lead approves its plan. |
+| **SWARM-5 (Lead Delegate Confinement)** | While an active swarm has `leadMode === 'delegate'`, Lead is denied all mutating non-swarm tools. |
+| **SWARM-6 (Bounded Concurrency & Clean Teardown)** | Active workers never exceed `maxWorkers`; closing or disposing a swarm transitions all active workers to terminal states, cancels pending protocols, leaves zero live handles, and rejects subsequent spawns. |
+
+### 6. Monitor Event Stream, Quota, Dual-Path Dedup & Permission Parity (`packages/coding-agent/src/process/background-commands.ts`, `packages/coding-agent/src/tools/monitor.ts`, `apps/alphacode-app-server/src/runtime/permission-rules.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **MON-1 (Bounded Lifetime & Quota)** | Every monitor watch satisfies `expiresAt - startedAt <= monitorMaxTimeoutMs` and emits at most `maxEvents` `monitor_lines` batches before transitioning to a terminal state. |
+| **MON-2 (At-Most-Once Dual-Path Delivery)** | Across interleaved `beforeModel.consumeNotifications()` and `SessionWakeupManager.flushBuffered()` calls, each `(taskId, seq)` notification is delivered at most once and `ackedSeq <= eventSeq`. |
+| **MON-3 (Terminal Absorbing)** | Once a monitor enters a terminal state (`completed` / `failed` / `killed` / `timed_out`) or is explicitly stopped, no further `monitor_lines` events are emitted from late chunks or timers. |
+| **MON-4 (Permission Parity)** | `monitor` actions always carry `kind === 'command'` and obey `PERM-1..5` (including `run_command(...)` deny/ask rules and `plan` read-only confinement). |
+
 ---
 
 ## Agent protocol for formal changes

@@ -399,6 +399,8 @@ export default interface Resources {
       "pausedLoops_other": "{{count}} paused loops",
       "runningDaemons_one": "{{count}} daemon",
       "runningDaemons_other": "{{count}} daemons",
+      "runningMonitors_one": "{{count}} monitor",
+      "runningMonitors_other": "{{count}} monitors",
       "runningTasks_one": "{{count}} bg task",
       "runningTasks_other": "{{count}} bg tasks"
     },

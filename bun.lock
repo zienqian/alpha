@@ -68,6 +68,7 @@
         "@alpha/plugin-sdk": "workspace:*",
         "@alpha/provider": "workspace:*",
         "@alpha/session": "workspace:*",
+        "@alpha/swarm": "workspace:*",
         "@alpha/trace": "workspace:*",
         "@open-intelligent-ui/core": "0.5.0",
         "https-proxy-agent": "9.1.0",
@@ -275,6 +276,15 @@
         "@alpha/adk": "workspace:*",
       },
     },
+    "packages/swarm": {
+      "name": "@alpha/swarm",
+      "version": "0.1.0",
+      "dependencies": {
+        "@alpha/adk": "workspace:*",
+        "@alpha/plugin-sdk": "workspace:*",
+        "zod": "^4.1.12",
+      },
+    },
     "packages/trace": {
       "name": "@alpha/trace",
       "version": "0.0.0",
@@ -318,6 +328,8 @@
     "@alpha/provider": ["@alpha/provider@workspace:packages/provider"],
 
     "@alpha/session": ["@alpha/session@workspace:packages/session"],
+
+    "@alpha/swarm": ["@alpha/swarm@workspace:packages/swarm"],
 
     "@alpha/trace": ["@alpha/trace@workspace:packages/trace"],
 

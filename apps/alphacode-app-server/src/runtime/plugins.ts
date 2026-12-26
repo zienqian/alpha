@@ -14,9 +14,13 @@ import { createMemoryPlugin, type MemoryPluginHandle, type MemoryScope, type Mem
 import {
   PLUGIN_API_VERSION,
   defineRuntimePlugin,
+  type HostAgentFactoryService,
+  type HostWakeupService,
+  type HostWorktreeService,
   type PluginDiagnostic,
   type PluginManifest,
 } from "@alpha/plugin-sdk";
+import { SWARM_PLUGIN_MANIFEST, createSwarmPlugin } from "@alpha/swarm";
 import {
   computeProjectPluginsDigest,
   createRuntimePluginHost,
@@ -114,6 +118,23 @@ export const OFFICIAL_BUILTIN_MANIFESTS: readonly PluginManifest[] = Object.free
     optionalServices: Object.freeze(["@alpha/artifact#store"]),
     contributes: Object.freeze({}),
   }),
+  Object.freeze<PluginManifest>({
+    id: "@alpha/plugin-host",
+    version: "0.1.0",
+    apiVersion: PLUGIN_API_VERSION,
+    displayName: "Host Runtime Services",
+    description: "Thin host service bridge exposing reactive wakeup, managed child agent spawning, and git worktrees to plugins.",
+    capabilities: Object.freeze(["agent.services"] as const),
+    provides: Object.freeze([
+      "@alpha/plugin-host#wakeup",
+      "@alpha/plugin-host#agentFactory",
+      "@alpha/plugin-host#worktree",
+    ]),
+    requires: Object.freeze([]),
+    optionalServices: Object.freeze([]),
+    contributes: Object.freeze({}),
+  }),
+  SWARM_PLUGIN_MANIFEST,
 ]);
 
 export interface BuiltinPluginsBuildOptions {
@@ -143,6 +164,12 @@ export interface BuiltinPluginsBuildOptions {
   readonly onMemoryReady?: (output: MemoryRuntimeOutput) => void;
   readonly includeHtmlPreviewInstructions?: boolean;
   readonly includeBackgroundTasks?: boolean;
+  readonly includeMonitor?: boolean;
+  readonly hostServices?: {
+    readonly wakeup: HostWakeupService;
+    readonly agentFactory: HostAgentFactoryService;
+    readonly worktree?: HostWorktreeService;
+  };
 }
 
 export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions): readonly RuntimePluginEntry[] {
@@ -342,8 +369,42 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
 
   const codingToolEntries = createCodingToolPluginEntries({
     includeBackgroundTasks: options.includeBackgroundTasks === true,
+    includeMonitor: options.includeMonitor === true,
     includeSkills: false,
   }).filter(entry => DEFAULT_CODING_TOOL_PLUGIN_IDS.has(entry.manifest.id));
+
+  const hostServices = options.hostServices;
+  const hostServicesEntry: RuntimePluginEntry | undefined = hostServices
+    ? {
+      source: "builtin",
+      manifest: getManifest("@alpha/plugin-host"),
+      definition: defineRuntimePlugin({
+        id: "@alpha/plugin-host",
+        apiVersion: PLUGIN_API_VERSION,
+        capabilities: ["agent.services"],
+        provides: [
+          "@alpha/plugin-host#wakeup",
+          "@alpha/plugin-host#agentFactory",
+          ...(hostServices.worktree ? ["@alpha/plugin-host#worktree"] : []),
+        ],
+        setup(ctx) {
+          ctx.provideService("@alpha/plugin-host#wakeup", hostServices.wakeup);
+          ctx.provideService("@alpha/plugin-host#agentFactory", hostServices.agentFactory);
+          if (hostServices.worktree) {
+            ctx.provideService("@alpha/plugin-host#worktree", hostServices.worktree);
+          }
+        },
+      }),
+    }
+    : undefined;
+
+  const swarmEntry: RuntimePluginEntry | undefined = options.hostServices
+    ? {
+      source: "builtin",
+      manifest: SWARM_PLUGIN_MANIFEST,
+      definition: createSwarmPlugin(),
+    }
+    : undefined;
 
   return Object.freeze([
     ...codingToolEntries,
@@ -351,6 +412,8 @@ export function createBuiltinRuntimePlugins(options: BuiltinPluginsBuildOptions)
     contextEntry,
     memoryEntry,
     uiEntry,
+    ...(hostServicesEntry ? [hostServicesEntry] : []),
+    ...(swarmEntry ? [swarmEntry] : []),
   ]);
 }
 

@@ -6,9 +6,9 @@ import {
 } from "@alpha/plugin-sdk";
 import {
   createFileTool,
-  delegateTaskTool,
   editFileTool,
   listFilesTool,
+  monitorTool,
   readFileTool,
   readSkillTool,
   runCommandTool,
@@ -17,14 +17,13 @@ import {
   taskStopTool,
 } from "./tools/index";
 
-export type CodingToolPluginShortName = "bash" | "read" | "search" | "edit" | "subagent" | "skills";
+export type CodingToolPluginShortName = "bash" | "read" | "search" | "edit" | "skills";
 
 export const CODING_TOOL_PLUGIN_IDS = Object.freeze({
   bash: "@alpha/tool-bash",
   read: "@alpha/tool-read",
   search: "@alpha/tool-search",
   edit: "@alpha/tool-edit",
-  subagent: "@alpha/tool-subagent",
   skills: "@alpha/tool-skills",
 } as const);
 
@@ -87,18 +86,6 @@ export const CODING_TOOL_PLUGIN_MANIFESTS: readonly PluginManifest[] = Object.fr
     contributes: Object.freeze({}),
   }),
   Object.freeze<PluginManifest>({
-    id: CODING_TOOL_PLUGIN_IDS.subagent,
-    version: "0.1.0",
-    apiVersion: PLUGIN_API_VERSION,
-    displayName: "Subagent Delegation Tool",
-    description: "Parallel and scoped child coding subagent execution (delegate_task).",
-    capabilities: Object.freeze(["agent.tools"] as const),
-    provides: Object.freeze([]),
-    requires: Object.freeze([]),
-    optionalServices: Object.freeze([]),
-    contributes: Object.freeze({}),
-  }),
-  Object.freeze<PluginManifest>({
     id: CODING_TOOL_PLUGIN_IDS.skills,
     version: "0.1.0",
     apiVersion: PLUGIN_API_VERSION,
@@ -120,14 +107,14 @@ export interface CodingToolPluginEntry {
 
 export interface CreateCodingToolPluginsOptions {
   readonly includeBackgroundTasks?: boolean;
+  readonly includeMonitor?: boolean;
   readonly includeListFiles?: boolean;
   readonly includeCreateFile?: boolean;
-  readonly includeSubagents?: boolean;
   readonly includeSkills?: boolean;
 }
 
 /**
- * Returns the 6 official atomic coding-tool plugins so any host (App Server, harness-eval,
+ * Returns the 5 official atomic coding-tool plugins so any host (App Server, harness-eval,
  * custom apps) can compose `bash-only`, `bash+edit`, `core-4`, or `default` toolsets through
  * `@alpha/plugin-host` without duplicating tool registration logic.
  */
@@ -193,23 +180,12 @@ export function createCodingToolPluginEntries(
         capabilities: ["agent.tools"],
         setup(ctx) {
           ctx.addTool(runCommandTool);
+          if (options.includeMonitor) {
+            ctx.addTool(monitorTool);
+          }
           if (options.includeBackgroundTasks) {
             ctx.addTool(taskOutputTool);
             ctx.addTool(taskStopTool);
-          }
-        },
-      }),
-    },
-    {
-      source: "builtin" as const,
-      manifest: manifest(CODING_TOOL_PLUGIN_IDS.subagent),
-      definition: defineRuntimePlugin({
-        id: CODING_TOOL_PLUGIN_IDS.subagent,
-        apiVersion: PLUGIN_API_VERSION,
-        capabilities: ["agent.tools"],
-        setup(ctx) {
-          if (options.includeSubagents === true) {
-            ctx.addTool(delegateTaskTool);
           }
         },
       }),
@@ -236,7 +212,6 @@ const ALL_SHORT_NAMES: readonly CodingToolPluginShortName[] = [
   "read",
   "search",
   "edit",
-  "subagent",
   "skills",
 ];
 

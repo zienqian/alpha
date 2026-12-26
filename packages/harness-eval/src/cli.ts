@@ -197,7 +197,7 @@ function parseAlphaHarnessSpec(name: string): {
     const raw = name.slice('alpha-sdk:tools='.length);
     const parsed = parseCodingToolSelectionSpec(raw);
     if (!parsed) {
-      throw new Error(`Invalid tool plugin specification "${name}". Allowed short names: bash, read, search, edit, subagent, skills (joined by "+").`);
+      throw new Error(`Invalid tool plugin specification "${name}". Allowed short names: bash, read, search, edit, skills (joined by "+").`);
     }
     return { toolsPreset: 'default', toolPlugins: parsed, variant: `tools=${parsed.join('+')}` };
   }

@@ -279,8 +279,11 @@ export async function startServer(options: ServerOptions) {
       });
       return loaded?.content;
     },
-    markBackgroundTaskNotified(sessionId, taskId) {
-      return entries.get(sessionId)?.chat.markBackgroundTaskNotified?.(taskId) ?? false;
+    isBackgroundEventPending(sessionId, taskId, seq) {
+      return entries.get(sessionId)?.chat.isBackgroundEventPending?.(taskId, seq) ?? true;
+    },
+    markBackgroundTaskNotified(sessionId, taskId, seq) {
+      return entries.get(sessionId)?.chat.markBackgroundTaskNotified?.(taskId, seq) ?? false;
     },
   });
   const factory = options.createChat ?? ((config, credential, restore) => createApplication(config, {

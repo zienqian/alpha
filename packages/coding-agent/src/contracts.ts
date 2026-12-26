@@ -55,65 +55,21 @@ export interface SessionPlan {
   readonly items: readonly PlanItem[];
   readonly updatedAt: string;
 }
-export type SubagentProfile = 'explore' | 'general';
-export type SubagentStatus = 'completed' | 'limited' | 'cancelled' | 'failed' | 'refused' | 'incomplete' | 'unknown';
-export interface SubagentUsage {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly totalTokens: number;
-  readonly cacheReadTokens?: number;
-  readonly cacheWriteTokens?: number;
-}
-export interface SubagentStats {
-  readonly durationMs: number;
-  readonly modelCalls: number;
-  readonly toolCalls: number;
-  readonly filesChanged: number;
-  readonly usage?: SubagentUsage;
-}
-export interface SubagentOptions {
-  /** Default model calls for explore subagents. Default: 8. */
-  readonly exploreMaxModelCalls?: number;
-  /** Default model calls for general subagents. Default: 12. */
-  readonly generalMaxModelCalls?: number;
-  /** Hard upper bound on model-requested maxTurns. Default: 20. */
-  readonly maxModelCallsLimit?: number;
-  /** Hard tool call budget per subagent run. Default: 40. */
-  readonly maxToolCalls?: number;
-  /** Optional wall-clock timeout per subagent run in ms. null disables. Default: 120000. */
-  readonly timeoutMs?: number | null;
-  /** Maximum concurrent subagents per parent agent. Default: 4. */
-  readonly maxConcurrent?: number;
-  /** Optional override model for all subagents. */
-  readonly model?: LanguageModel;
-  /** Optional fast/lightweight model override for read-only explore subagents. */
-  readonly exploreModel?: LanguageModel;
-}
-export interface SubagentRunInput {
-  readonly profile: SubagentProfile;
-  readonly description: string;
-  readonly prompt: string;
-  readonly maxTurns?: number;
-  readonly runInBackground?: boolean;
-}
-export interface SubagentRunResult {
-  readonly ok: boolean;
-  readonly code?: string;
-  readonly status: SubagentStatus;
-  readonly summary: string;
-  readonly warning?: string;
-  readonly stats: SubagentStats;
-  readonly background?: boolean;
-  readonly taskId?: string;
-}
-export type SubagentRunner = (
-  input: SubagentRunInput,
-  context: CodingCallContext,
-) => Promise<SubagentRunResult>;
+export type BackgroundCommandKind = 'command' | 'monitor';
 export type BackgroundCommandStatus = 'running' | 'completed' | 'failed' | 'killed' | 'timed_out';
+export interface MonitorStartConfig {
+  readonly description: string;
+  readonly timeoutMs?: number;
+  readonly matchPattern?: string;
+  readonly includeStderr?: boolean;
+  readonly debounceMs?: number;
+  readonly maxEvents?: number;
+}
 export type BackgroundCommandEvent =
   | {
       readonly type: 'exited';
+      readonly seq?: number;
+      readonly kind?: BackgroundCommandKind;
       readonly taskId: string;
       readonly command: string;
       readonly cwd: string;
@@ -127,6 +83,7 @@ export type BackgroundCommandEvent =
     }
   | {
       readonly type: 'still_running';
+      readonly seq?: number;
       readonly taskId: string;
       readonly command: string;
       readonly cwd: string;
@@ -135,15 +92,51 @@ export type BackgroundCommandEvent =
       readonly timeoutSeconds: number;
       readonly outputPath?: string;
       readonly tail: string;
+    }
+  | {
+      readonly type: 'monitor_lines';
+      readonly seq: number;
+      readonly taskId: string;
+      readonly command: string;
+      readonly cwd: string;
+      readonly label: string;
+      readonly lines: readonly string[];
+      readonly droppedLines: number;
+      readonly eventCount: number;
+      readonly maxEvents: number;
+      readonly elapsedMs: number;
+      readonly outputPath?: string;
+    }
+  | {
+      readonly type: 'monitor_expired';
+      readonly seq: number;
+      readonly taskId: string;
+      readonly command: string;
+      readonly cwd: string;
+      readonly label: string;
+      readonly reason: 'timeout' | 'quota_reached';
+      readonly elapsedMs: number;
+      readonly eventCount: number;
+      readonly maxEvents: number;
+      readonly outputPath?: string;
+      readonly tail: string;
     };
 export interface BackgroundCommandOptions {
   /** Maximum concurrent running background commands per session. Default: 16. */
   readonly maxConcurrent?: number;
+  /** Maximum concurrent running monitor watches per session. Default: 4. */
+  readonly maxConcurrentMonitors?: number;
   /** Maximum lifetime for a background command in ms before it is terminated. null disables. Default: 1800000 (30m). */
   readonly maxBackgroundTimeoutMs?: number | null;
+  /** Default lifetime for a monitor watch in ms. Default: 300000 (5m). */
+  readonly monitorDefaultTimeoutMs?: number;
+  /** Maximum lifetime for a monitor watch in ms. Default: 1800000 (30m). */
+  readonly monitorMaxTimeoutMs?: number;
+  /** Minimum interval in ms between consecutive monitor_lines batches from the same watch. Default: 1000. */
+  readonly monitorMinEmitIntervalMs?: number;
   /** Maximum in-memory output bytes retained per channel for background commands. Default: 262144 (256 KiB). */
   readonly maxOutputBytes?: number;
-  /** Event callback fired when a background task exits or exceeds its notification timeout. */
+  /** Event callback fired when a background task emits monitor events, exits, or exceeds its notification timeout. */
   readonly onEvent?: (event: BackgroundCommandEvent) => void;
   /** Observation callback fired whenever the background task list or status changes. */
   readonly onChanged?: (tasks: readonly BackgroundCommandSummary[]) => void;
@@ -152,6 +145,7 @@ export interface BackgroundCommandOptions {
 }
 export interface BackgroundCommandSummary {
   readonly taskId: string;
+  readonly kind?: BackgroundCommandKind;
   readonly command: string;
   readonly cwd: string;
   readonly label?: string;
@@ -161,9 +155,12 @@ export interface BackgroundCommandSummary {
   readonly pid?: number;
   readonly startedAt: number;
   readonly endedAt?: number;
+  readonly expiresAt?: number;
   readonly elapsedMs: number;
   readonly exitCode?: number | null;
   readonly outputPath?: string;
+  readonly eventCount?: number;
+  readonly maxEvents?: number;
 }
 export interface BackgroundCommandOutputResult extends BackgroundCommandSummary {
   readonly stdout: string;
@@ -179,24 +176,37 @@ export interface BackgroundCommandStopResult extends BackgroundCommandSummary {
   readonly truncated: boolean;
 }
 export interface BackgroundCommandNotification {
+  readonly kind?: BackgroundCommandKind;
+  readonly eventType?: 'exited' | 'monitor_lines' | 'monitor_expired';
+  readonly seq?: number;
   readonly taskId: string;
   readonly command: string;
-  readonly status: Exclude<BackgroundCommandStatus, 'running'>;
+  readonly label?: string;
+  readonly status: BackgroundCommandStatus;
   readonly exitCode?: number | null;
   readonly elapsedMs: number;
   readonly outputPath?: string;
   readonly tail: string;
+  readonly lines?: readonly string[];
+  readonly droppedLines?: number;
+  readonly eventCount?: number;
+  readonly maxEvents?: number;
+  readonly expireReason?: 'timeout' | 'quota_reached';
 }
 export interface BackgroundCommandManager {
   readonly maxConcurrent: number;
+  readonly maxConcurrentMonitors: number;
   readonly maxBackgroundTimeoutMs: number | null;
+  readonly monitorDefaultTimeoutMs: number;
+  readonly monitorMaxTimeoutMs: number;
   list(): readonly BackgroundCommandSummary[];
   getOutput(
     taskId: string,
     options?: { readonly block?: boolean; readonly timeoutMs?: number; readonly fromStart?: boolean; readonly signal?: AbortSignal },
   ): Promise<BackgroundCommandOutputResult | undefined>;
   stop(taskId: string): Promise<BackgroundCommandStopResult | undefined>;
-  markNotified(taskId: string): boolean;
+  isEventPending(taskId: string, seq?: number): boolean;
+  markNotified(taskId: string, seq?: number): boolean;
   consumeNotifications(): readonly BackgroundCommandNotification[];
   dispose(): Promise<void>;
 }
@@ -209,17 +219,7 @@ export type CodingEvent =
   | { readonly type: 'plan.updated'; readonly runId: string; readonly callId: string;
       readonly plan: SessionPlan }
   | { readonly type: 'background.changed'; readonly tasks: readonly BackgroundCommandSummary[] }
-  | { readonly type: 'background.event'; readonly event: BackgroundCommandEvent }
-  | { readonly type: 'subagent.start'; readonly runId: string; readonly assistantId: string; readonly callId: string;
-      readonly profile: SubagentProfile; readonly description: string }
-  | { readonly type: 'subagent.progress'; readonly runId: string; readonly assistantId: string; readonly callId: string;
-      readonly profile: SubagentProfile; readonly description: string; readonly currentTool?: string;
-      readonly modelCalls: number; readonly toolCalls: number; readonly filesChanged: number }
-  | { readonly type: 'subagent.end'; readonly runId: string; readonly assistantId: string; readonly callId: string;
-      readonly profile: SubagentProfile; readonly description: string; readonly status: SubagentStatus;
-      readonly stats: SubagentStats }
-  | { readonly type: 'subagent.background.end'; readonly taskId: string; readonly profile: SubagentProfile;
-      readonly description: string; readonly result: SubagentRunResult };
+  | { readonly type: 'background.event'; readonly event: BackgroundCommandEvent };
 export interface CodingControls {
   /** Default: read/search/edit/create allow; command ask; custom deny. */
   readonly policy?: CodingPolicy;
@@ -239,7 +239,6 @@ export interface CodingContext<C = unknown> {
   readonly shell: Shell | null;
   readonly hands: HandsBackend;
   readonly backgroundCommands?: BackgroundCommandManager;
-  readonly subagentRunner?: SubagentRunner;
   /** Caller-owned application data, separate from coding execution state. */
   readonly data: C;
   readonly controls: CodingControls;
@@ -299,8 +298,6 @@ export type CodingContextOptions<C = undefined> = CodingControls & CodingExecuti
   readonly initialPlan?: SessionPlan | null;
   /** Opt-in background command support (auto-background on timeout, runInBackground, task_output, task_stop). */
   readonly backgroundCommands?: boolean | BackgroundCommandOptions;
-  /** Internal subagent runner injected by createCodingAgent when subagents are enabled. */
-  readonly subagentRunner?: SubagentRunner;
 };
 export type LoopGuardInterventionKind =
   | 'repeated_call_nudge'
@@ -410,8 +407,6 @@ export type CodingAgentOptions<C = undefined> = Omit<AgentOptions<CodingContext<
   readonly initialPlan?: SessionPlan | null;
   /** Opt-in background command support (auto-background on foreground timeout, explicit runInBackground, task_output, task_stop). */
   readonly backgroundCommands?: boolean | BackgroundCommandOptions;
-  /** Opt-in scoped subagent delegation (`delegate_task` tool with explore/general profiles and depth=1 guard). */
-  readonly subagents?: boolean | SubagentOptions;
   /** Additional custom tools (such as MCP tools) appended alongside the built-in coding tools. */
   readonly extraTools?: readonly Tool<CodingContext<C>>[];
 };
@@ -448,13 +443,14 @@ export interface CommandInput {
   readonly isDaemon?: boolean;
   readonly notificationTimeoutSeconds?: number;
   readonly description?: string;
+  readonly monitor?: MonitorStartConfig;
 }
 export type CommandOutcome =
   | { readonly status: 'exited'; readonly exitCode: number;
       readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputIncomplete: boolean }
-  | { readonly status: 'backgrounded'; readonly taskId: string; readonly pid?: number;
+  | { readonly status: 'backgrounded'; readonly taskId: string; readonly kind?: BackgroundCommandKind; readonly pid?: number;
       readonly autoBackgrounded: boolean; readonly isDaemon?: boolean; readonly notificationTimeoutSeconds?: number;
-      readonly elapsedMs: number; readonly timeoutMs?: number;
+      readonly elapsedMs: number; readonly timeoutMs?: number; readonly expiresAt?: number; readonly maxEvents?: number;
       readonly stdout: string; readonly stderr: string; readonly truncated: boolean; readonly outputPath?: string }
   | { readonly status: 'not_started'; readonly code: string }
   | { readonly status: 'unknown'; readonly code: string };

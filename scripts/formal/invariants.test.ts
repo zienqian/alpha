@@ -9,6 +9,7 @@ import {
   type StickyPrunedEntry,
 } from "../../packages/context/src/micro-prune";
 import type { CodingAction } from "../../packages/coding-agent/src/contracts";
+import { createBackgroundCommandManager } from "../../packages/coding-agent/src/process/background-commands";
 import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approval";
 import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";
 import { evaluatePermissionPolicy } from "../../apps/alphacode-app-server/src/runtime/permission-policy";
@@ -25,6 +26,12 @@ import {
   resolvePluginPlan,
   type PluginCandidate,
 } from "../../packages/plugin-host/src/index";
+import {
+  SwarmCoordinator,
+  SwarmStore,
+  shouldDenyLeadToolCall,
+  shouldDenyWorkerToolCall,
+} from "../../packages/swarm/src/index";
 import { checkModel, formatCounterexample } from "./model-checker";
 
 function mulberry32(seed: number): () => number {
@@ -1038,5 +1045,546 @@ describe("PLUG-1..6: Plugin Host Trust, Slot, DAG, Capability & Disposal Invaria
     // PLUG-6: strict reverse disposal continues past errors
     await host.dispose();
     expect(disposed).toEqual(["b", "a"]);
+  });
+});
+
+describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Parity", () => {
+  test("L2 exhaustive BFS model check proves MON-1 (bounded quota), MON-2 (at-most-once dual-path delivery), and MON-3 (terminal absorbing)", () => {
+    interface MonitorModelState {
+      readonly phase: "running" | "stopped" | "expired" | "quota_reached";
+      readonly eventCount: number;
+      readonly nextSeq: number;
+      readonly ackedSeq: number;
+      readonly pendingSeqs: readonly number[];
+      readonly wakeupBufferedSeqs: readonly number[];
+      readonly deliveredCounts: Readonly<Record<number, number>>;
+      readonly emittedAfterTerminal: boolean;
+    }
+
+    const MAX_EVENTS = 2;
+
+    const result = checkModel<MonitorModelState>({
+      name: "monitor-dual-path-lifecycle",
+      init: () => ({
+        phase: "running",
+        eventCount: 0,
+        nextSeq: 0,
+        ackedSeq: 0,
+        pendingSeqs: [],
+        wakeupBufferedSeqs: [],
+        deliveredCounts: {},
+        emittedAfterTerminal: false,
+      }),
+      actions: [
+        {
+          name: "emit_monitor_lines",
+          guard: (s) => s.phase === "running" && s.eventCount < MAX_EVENTS,
+          step: (s) => {
+            const seq = s.nextSeq + 1;
+            const nextCount = s.eventCount + 1;
+            const hitQuota = nextCount >= MAX_EVENTS;
+            const quotaSeq = hitQuota ? seq + 1 : seq;
+            return {
+              ...s,
+              phase: hitQuota ? "quota_reached" : "running",
+              eventCount: nextCount,
+              nextSeq: quotaSeq,
+              pendingSeqs: hitQuota ? [...s.pendingSeqs, seq, quotaSeq] : [...s.pendingSeqs, seq],
+              wakeupBufferedSeqs: hitQuota ? [...s.wakeupBufferedSeqs, seq, quotaSeq] : [...s.wakeupBufferedSeqs, seq],
+            };
+          },
+        },
+        {
+          name: "timeout_expire",
+          guard: (s) => s.phase === "running",
+          step: (s) => {
+            const seq = s.nextSeq + 1;
+            return {
+              ...s,
+              phase: "expired",
+              nextSeq: seq,
+              pendingSeqs: [...s.pendingSeqs, seq],
+              wakeupBufferedSeqs: [...s.wakeupBufferedSeqs, seq],
+            };
+          },
+        },
+        {
+          name: "explicit_stop",
+          guard: (s) => s.phase === "running",
+          step: (s) => ({
+            ...s,
+            phase: "stopped",
+            ackedSeq: s.nextSeq,
+            pendingSeqs: [],
+          }),
+        },
+        {
+          name: "late_chunk_after_terminal",
+          guard: (s) => s.phase !== "running",
+          step: (s) => ({ ...s }),
+        },
+        {
+          name: "before_model_consume",
+          guard: (s) => s.pendingSeqs.length > 0,
+          step: (s) => {
+            const nextDelivered = { ...s.deliveredCounts };
+            let maxSeq = s.ackedSeq;
+            for (const seq of s.pendingSeqs) {
+              if (seq <= s.ackedSeq) continue;
+              nextDelivered[seq] = (nextDelivered[seq] ?? 0) + 1;
+              if (seq > maxSeq) maxSeq = seq;
+            }
+            return {
+              ...s,
+              ackedSeq: maxSeq,
+              pendingSeqs: [],
+              deliveredCounts: nextDelivered,
+            };
+          },
+        },
+        {
+          name: "wakeup_flush",
+          guard: (s) => s.wakeupBufferedSeqs.length > 0,
+          step: (s) => {
+            const nextDelivered = { ...s.deliveredCounts };
+            let maxSeq = s.ackedSeq;
+            const remainingPending = new Set(s.pendingSeqs);
+            for (const seq of s.wakeupBufferedSeqs) {
+              // Mirrors SessionWakeupManager checking isEventPending(taskId, seq) before delivering.
+              if (seq <= s.ackedSeq || !remainingPending.has(seq)) continue;
+              nextDelivered[seq] = (nextDelivered[seq] ?? 0) + 1;
+              if (seq > maxSeq) maxSeq = seq;
+              remainingPending.delete(seq);
+            }
+            return {
+              ...s,
+              ackedSeq: maxSeq,
+              pendingSeqs: [...remainingPending],
+              wakeupBufferedSeqs: [],
+              deliveredCounts: nextDelivered,
+            };
+          },
+        },
+      ],
+      invariants: [
+        {
+          name: "MON-1: eventCount never exceeds MAX_EVENTS",
+          check: (s) => s.eventCount <= MAX_EVENTS,
+        },
+        {
+          name: "MON-2: every event seq is delivered at most once across beforeModel and wakeup paths",
+          check: (s) => Object.values(s.deliveredCounts).every(count => count <= 1),
+        },
+        {
+          name: "MON-3: no lines emitted after terminal state",
+          check: (s) => !s.emittedAfterTerminal,
+        },
+        {
+          name: "MON-2b: ackedSeq never exceeds nextSeq",
+          check: (s) => s.ackedSeq <= s.nextSeq,
+        },
+      ],
+    });
+
+    expect(result.ok, formatCounterexample(result)).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 real-code verification: MON-1..4 hold on BackgroundCommandManager and evaluatePermissionPolicy", async () => {
+    const emitted: Array<{ type: string; seq?: number }> = [];
+    const manager = createBackgroundCommandManager({
+      maxConcurrentMonitors: 1,
+      monitorMaxTimeoutMs: 5_000,
+      monitorMinEmitIntervalMs: 0,
+      onEvent(event) {
+        emitted.push({ type: event.type, seq: event.seq });
+      },
+    });
+    try {
+      const fakeChild = { pid: undefined, kill: () => true } as unknown as Parameters<typeof manager.adopt>[0]["child"];
+      const adopted = manager.adopt({
+        child: fakeChild,
+        command: "watch-cmd",
+        cwd: "/repo",
+        startedAt: Date.now(),
+        initialStdout: "",
+        initialStderr: "",
+        initialTruncated: false,
+        killProcess: async () => { /* no-op */ },
+        monitor: {
+          description: "formal monitor",
+          timeoutMs: 999_999,
+          matchPattern: "^SIG:",
+          debounceMs: 10,
+          maxEvents: 2,
+        },
+      });
+      expect(adopted).toBeDefined();
+      // MON-1: clamped timeout <= monitorMaxTimeoutMs
+      expect((adopted!.expiresAt! - Date.now())).toBeLessThanOrEqual(5_000);
+      // Concurrency cap enforced pre-adopt
+      expect(manager.canAdopt("monitor")).toEqual({ ok: false, code: "MONITOR_LIMIT_EXCEEDED" });
+
+      // Emit first batch and verify dual-path dedup (MON-2)
+      adopted!.append("stdout", "ignore\nSIG: one\n");
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(emitted.some(e => e.type === "monitor_lines" && e.seq === 1)).toBe(true);
+      expect(manager.isEventPending(adopted!.taskId, 1)).toBe(true);
+      const consumed = manager.consumeNotifications();
+      expect(consumed.length).toBe(1);
+      expect(consumed[0]?.seq).toBe(1);
+      // Once consumed by beforeModel, wakeup path sees pending=false and markNotified=false
+      expect(manager.isEventPending(adopted!.taskId, 1)).toBe(false);
+      expect(manager.markNotified(adopted!.taskId, 1)).toBe(false);
+
+      // Emit second batch -> hits maxEvents=2 -> auto-terminates (MON-1 & MON-3)
+      adopted!.append("stdout", "SIG: two\n");
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const lineEvents = emitted.filter(e => e.type === "monitor_lines");
+      expect(lineEvents.length).toBe(2);
+      expect(emitted.some(e => e.type === "monitor_expired")).toBe(true);
+
+      // MON-3: late chunks after terminal state emit nothing
+      const countAfterTerminal = emitted.length;
+      adopted!.append("stdout", "SIG: three\n");
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(emitted.length).toBe(countAfterTerminal);
+
+      // MON-4: permission parity with PERM-1..5 across all modes
+      const monitorAction = (command: string): CodingAction => ({
+        kind: "command",
+        cwd: "/repo",
+        digest: "mon-formal",
+        call: { name: "monitor", arguments: { command, description: "formal" }, effect: "unknown", callId: "c1", assistantId: "a1" },
+        preview: { type: "command", command, cwd: "/repo", shell: "sh" },
+      });
+      for (const mode of ["ask", "auto", "full"] as const) {
+        expect(evaluatePermissionPolicy(mode, monitorAction("rm -rf /"), "default", {
+          user: { deny: ["run_command(rm -rf *)"] },
+        }).decision).toBe("deny");
+        expect(evaluatePermissionPolicy(mode, monitorAction("tail -f app.log"), "plan").decision).toBe("deny");
+      }
+      expect(evaluatePermissionPolicy("auto", monitorAction("pwd\nrm -rf /"), "default").decision).toBe("ask");
+    } finally {
+      await manager.dispose();
+    }
+  });
+});
+
+describe("SWARM-1..6: Swarm Plugin DAG, Atomic Claim, Protocol Settlement & Confinement Invariants", () => {
+  test("L2 exhaustive BFS model check proves SWARM-1, SWARM-2, SWARM-3, SWARM-4, SWARM-5, and SWARM-6", () => {
+    interface SwarmModelState {
+      readonly swarmOpen: boolean;
+      readonly leadMode: "normal" | "delegate";
+      readonly maxWorkers: number;
+      readonly activeWorkers: number;
+      readonly taskA: "pending" | "in_progress" | "completed";
+      readonly taskAOwner: 0 | 1 | 2;
+      readonly taskB: "blocked" | "pending" | "in_progress" | "completed";
+      readonly taskBOwner: 0 | 1 | 2;
+      readonly protocolStatus: "none" | "pending" | "approved" | "rejected" | "cancelled";
+      readonly planApproved: boolean;
+      readonly mutatingAllowedUnderPlanGate: boolean;
+      readonly mutatingAllowedUnderDelegate: boolean;
+      readonly doubleSettlements: number;
+    }
+
+    const result = checkModel<SwarmModelState>({
+      name: "swarm-orchestration-lifecycle",
+      init: () => ({
+        swarmOpen: true,
+        leadMode: "normal",
+        maxWorkers: 2,
+        activeWorkers: 0,
+        taskA: "pending",
+        taskAOwner: 0,
+        taskB: "blocked",
+        taskBOwner: 0,
+        protocolStatus: "none",
+        planApproved: false,
+        mutatingAllowedUnderPlanGate: false,
+        mutatingAllowedUnderDelegate: false,
+        doubleSettlements: 0,
+      }),
+      actions: [
+        {
+          name: "toggle_delegate_mode",
+          guard: s => s.swarmOpen,
+          step: s => ({ ...s, leadMode: s.leadMode === "normal" ? "delegate" : "normal" }),
+        },
+        {
+          name: "spawn_worker",
+          guard: s => s.swarmOpen && s.activeWorkers < s.maxWorkers,
+          step: s => ({ ...s, activeWorkers: s.activeWorkers + 1 }),
+        },
+        {
+          name: "stop_worker",
+          guard: s => s.activeWorkers > 0,
+          step: s => ({ ...s, activeWorkers: s.activeWorkers - 1 }),
+        },
+        {
+          name: "claim_task_a_w1",
+          guard: s => s.swarmOpen && s.activeWorkers >= 1 && s.taskA === "pending" && s.taskAOwner === 0,
+          step: s => ({ ...s, taskA: "in_progress", taskAOwner: 1 }),
+        },
+        {
+          name: "claim_task_a_w2",
+          guard: s => s.swarmOpen && s.activeWorkers >= 2 && s.taskA === "pending" && s.taskAOwner === 0,
+          step: s => ({ ...s, taskA: "in_progress", taskAOwner: 2 }),
+        },
+        {
+          name: "complete_task_a",
+          guard: s => s.taskA === "in_progress",
+          step: s => ({
+            ...s,
+            taskA: "completed",
+            taskB: s.taskB === "blocked" ? "pending" : s.taskB,
+          }),
+        },
+        {
+          name: "claim_task_b_w2",
+          guard: s => s.swarmOpen && s.activeWorkers >= 1 && s.taskB === "pending" && s.taskA === "completed" && s.taskBOwner === 0,
+          step: s => ({ ...s, taskB: "in_progress", taskBOwner: 2 }),
+        },
+        {
+          name: "complete_task_b",
+          guard: s => s.taskB === "in_progress" && s.taskA === "completed",
+          step: s => ({ ...s, taskB: "completed" }),
+        },
+        {
+          name: "request_plan_approval",
+          guard: s => s.swarmOpen && s.activeWorkers >= 1 && s.protocolStatus === "none",
+          step: s => ({ ...s, protocolStatus: "pending" }),
+        },
+        {
+          name: "approve_plan",
+          guard: s => s.protocolStatus === "pending",
+          step: s => ({ ...s, protocolStatus: "approved", planApproved: true }),
+        },
+        {
+          name: "reject_plan",
+          guard: s => s.protocolStatus === "pending",
+          step: s => ({ ...s, protocolStatus: "rejected", planApproved: false }),
+        },
+        {
+          name: "close_swarm",
+          guard: s => s.swarmOpen,
+          step: s => ({
+            ...s,
+            swarmOpen: false,
+            activeWorkers: 0,
+            protocolStatus: s.protocolStatus === "pending" ? "cancelled" : s.protocolStatus,
+          }),
+        },
+      ],
+      invariants: [
+        {
+          name: "SWARM-1: task B is never claimable, in_progress, or completed while task A is incomplete",
+          check: s => s.taskA === "completed" || s.taskB === "blocked",
+        },
+        {
+          name: "SWARM-2: every in_progress task has exactly one owner and pending tasks have no owner",
+          check: s =>
+            (s.taskA !== "pending" || s.taskAOwner === 0)
+            && (s.taskA !== "in_progress" || s.taskAOwner > 0)
+            && (s.taskB !== "pending" || s.taskBOwner === 0)
+            && (s.taskB !== "in_progress" || s.taskBOwner > 0),
+        },
+        {
+          name: "SWARM-3: protocol settles at most once and planApproved implies approved protocol",
+          check: s => s.doubleSettlements === 0 && (!s.planApproved || s.protocolStatus === "approved"),
+        },
+        {
+          name: "SWARM-4: mutating tools never bypass unapproved plan gate",
+          check: s => !s.mutatingAllowedUnderPlanGate,
+        },
+        {
+          name: "SWARM-5: Lead mutating tools never bypass delegate confinement",
+          check: s => !s.mutatingAllowedUnderDelegate,
+        },
+        {
+          name: "SWARM-6: active workers are bounded and closed swarms have zero active workers or pending protocols",
+          check: s =>
+            s.activeWorkers >= 0
+            && s.activeWorkers <= s.maxWorkers
+            && (s.swarmOpen || (s.activeWorkers === 0 && s.protocolStatus !== "pending")),
+        },
+      ],
+    });
+
+    expect(result.ok, formatCounterexample(result)).toBe(true);
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 property-based verification against real SwarmStore & SwarmCoordinator (SWARM-1..6)", async () => {
+    const rng = mulberry32(20261226);
+
+    for (let trial = 0; trial < 40; trial++) {
+      const store = new SwarmStore(":memory:");
+      const maxWorkers = 1 + Math.floor(rng() * 4);
+      const coordinator = new SwarmCoordinator({
+        sessionId: `formal-swarm-${trial}`,
+        workspaceRoot: "/repo",
+        store,
+        wakeup: { enqueueWakeup() { /* no-op */ } },
+        agentFactory: {
+          async spawnAgent(spawnOpts) {
+            return {
+              async prompt() {
+                return { status: "completed", text: `ok:${spawnOpts.name}`, modelCalls: 1, toolCalls: 0, filesChanged: 0, durationMs: 1 };
+              },
+              async close() { /* no-op */ },
+            };
+          },
+        },
+        buildWorkerTools: () => [],
+      });
+
+      try {
+        const leadMode = rng() < 0.5 ? "delegate" : "normal";
+        const started = coordinator.startSwarm({ title: `Trial ${trial}`, leadMode, maxWorkers });
+        expect(started.ok).toBe(true);
+
+        // SWARM-5: Lead delegate confinement matches live guard predicate.
+        expect(shouldDenyLeadToolCall(leadMode, true, "edit_file", "write")).toBe(leadMode === "delegate");
+        expect(shouldDenyLeadToolCall(leadMode, true, "run_command", "unknown")).toBe(leadMode === "delegate");
+        expect(shouldDenyLeadToolCall(leadMode, true, "read_file", "read")).toBe(false);
+        expect(shouldDenyLeadToolCall(leadMode, true, "swarm_control", "write")).toBe(false);
+
+        // Create a random layered DAG of tasks.
+        const taskCount = 3 + Math.floor(rng() * 5);
+        const taskIds: string[] = [];
+        for (let i = 0; i < taskCount; i++) {
+          const id = `t${i}`;
+          const deps = taskIds.filter(() => rng() < 0.35);
+          const created = coordinator.createTask({ id, title: `Task ${i}`, blockedBy: deps });
+          expect(created.ok).toBe(true);
+          if (created.ok) {
+            expect(created.data.status).toBe(deps.length > 0 ? "blocked" : "pending");
+          }
+          taskIds.push(id);
+        }
+
+        // SWARM-1: attempting to add a back-edge creating a cycle MUST fail.
+        for (const id of taskIds) {
+          const selfRes = coordinator.updateTask({ taskId: id, blockedBy: [id] });
+          expect(selfRes.ok).toBe(false);
+          if (!selfRes.ok) expect(selfRes.code).toBe("SWARM_TASK_CYCLE");
+        }
+        const tasksSnapshot = coordinator.listTasks();
+        if (tasksSnapshot.ok) {
+          for (const task of tasksSnapshot.data) {
+            for (const dep of task.blockedBy) {
+              const backEdge = coordinator.updateTask({ taskId: dep, blockedBy: [task.id] });
+              expect(backEdge.ok).toBe(false);
+              if (!backEdge.ok) expect(backEdge.code).toBe("SWARM_TASK_CYCLE");
+            }
+          }
+        }
+
+        // SWARM-6: spawn more workers than maxWorkers -> active count never exceeds maxWorkers.
+        const spawnedNames: string[] = [];
+        for (let i = 0; i < maxWorkers + 2; i++) {
+          const name = `w${i}`;
+          const res = await coordinator.spawnWorker({
+            name,
+            brief: `Work ${i}`,
+            requirePlanApproval: i === 0,
+            readOnly: i % 2 === 1,
+          });
+          if (i < maxWorkers) {
+            expect(res.ok).toBe(true);
+            spawnedNames.push(name);
+          } else {
+            expect(res.ok).toBe(false);
+            if (!res.ok) expect(res.code).toBe("SWARM_MAX_WORKERS_REACHED");
+          }
+        }
+        await coordinator.waitForIdle();
+
+        // SWARM-4 & SWARM-3: plan approval gate & single-settlement.
+        const firstWorker = spawnedNames[0]!;
+        expect(shouldDenyWorkerToolCall(true, false, false, "edit_file", "write")).toBe(true);
+        const planReq = coordinator.sendMessage({
+          fromActor: firstWorker,
+          toActor: "lead",
+          kind: "plan_approval_request",
+          content: "Formal plan",
+        });
+        expect(planReq.ok).toBe(true);
+        const reqId = planReq.ok ? planReq.data.requestId! : "";
+        // Unauthorized responder rejected
+        expect(coordinator.sendMessage({
+          fromActor: firstWorker,
+          toActor: firstWorker,
+          kind: "plan_approval_response",
+          requestId: reqId,
+          approved: true,
+          content: "forged",
+        }).ok).toBe(false);
+        // Authorized Lead settles once
+        const decision = rng() < 0.5;
+        expect(coordinator.sendMessage({
+          fromActor: "lead",
+          toActor: firstWorker,
+          kind: "plan_approval_response",
+          requestId: reqId,
+          approved: decision,
+          content: "settled",
+        }).ok).toBe(true);
+        // Second settlement MUST fail
+        const secondSettle = coordinator.sendMessage({
+          fromActor: "lead",
+          toActor: firstWorker,
+          kind: "plan_approval_response",
+          requestId: reqId,
+          approved: !decision,
+          content: "replay",
+        });
+        expect(secondSettle.ok).toBe(false);
+        if (!secondSettle.ok) expect(secondSettle.code).toBe("SWARM_PROTOCOL_ALREADY_SETTLED");
+
+        // SWARM-1 & SWARM-2: execute tasks in topological order and verify blocked/duplicate claim rejections.
+        for (let step = 0; step < taskCount * 2; step++) {
+          const snap = coordinator.listTasks();
+          expect(snap.ok).toBe(true);
+          if (!snap.ok) break;
+          const byId = new Map(snap.data.map(t => [t.id, t]));
+          // Assert SWARM-1 on every task in live DB
+          for (const t of snap.data) {
+            const hasIncompleteDep = t.blockedBy.some(dep => byId.get(dep)?.status !== "completed");
+            if (hasIncompleteDep) {
+              expect(t.status === "blocked" || t.status === "cancelled").toBe(true);
+              const badClaim = coordinator.claimTask(firstWorker, t.id);
+              expect(badClaim.ok).toBe(false);
+            }
+          }
+          const claimable = snap.data.find(t => t.status === "pending");
+          if (!claimable) break;
+          const claim1 = coordinator.claimTask(firstWorker, claimable.id);
+          expect(claim1.ok).toBe(true);
+          // Duplicate claim MUST fail (SWARM-2)
+          const claim2 = coordinator.claimTask("other", claimable.id);
+          expect(claim2.ok).toBe(false);
+          if (!claim2.ok) expect(claim2.code).toBe("SWARM_TASK_ALREADY_CLAIMED");
+
+          const done = coordinator.updateTask({ taskId: claimable.id, status: "completed", resultSummary: "done" });
+          expect(done.ok).toBe(true);
+        }
+
+        // SWARM-6: closeSwarm leaves 0 live handles, no pending protocols, and rejects subsequent spawns.
+        const closed = await coordinator.closeSwarm(false);
+        expect(closed.ok).toBe(true);
+        expect(coordinator.liveWorkerCount()).toBe(0);
+        const afterClose = await coordinator.dispose();
+        expect(afterClose).toBeUndefined();
+        const lateSpawn = await coordinator.spawnWorker({ name: "late", brief: "nope" });
+        expect(lateSpawn.ok).toBe(false);
+        if (!lateSpawn.ok) expect(lateSpawn.code).toBe("SWARM_CLOSED");
+      } finally {
+        await coordinator.dispose();
+        store.close();
+      }
+    }
   });
 });

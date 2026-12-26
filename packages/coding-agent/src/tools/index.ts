@@ -10,20 +10,20 @@ import { runCommandTool, prepareCommand } from './run-command';
 import { readSkillTool, prepareReadSkill } from './read-skill';
 import { readContextTool, prepareReadContext } from './read-context';
 import { updatePlanTool, prepareUpdatePlan } from './update-plan';
-import { delegateTaskTool, prepareDelegateTask } from './delegate-task';
 import { taskOutputTool, prepareTaskOutput } from './task-output';
 import { taskStopTool, prepareTaskStop } from './task-stop';
+import { monitorTool, prepareMonitor } from './monitor';
 import type { Prepare } from './shared';
 
-export { readFileTool, listFilesTool, searchTool, createFileTool, editFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, delegateTaskTool, taskOutputTool, taskStopTool };
+export { readFileTool, listFilesTool, searchTool, createFileTool, editFileTool, runCommandTool, readSkillTool, readContextTool, updatePlanTool, taskOutputTool, taskStopTool, monitorTool };
 export const codingTools = Object.freeze([readFileTool, searchTool, editFileTool, runCommandTool]);
 const preparations: Readonly<Record<string, readonly [CodingActionKind, Prepare]>> = Object.freeze({
   read_file: ['read', prepareRead], list_files: ['search', prepareList], search: ['search', prepareSearch],
   create_file: ['create', prepareCreate], edit_file: ['edit', prepareEdit], run_command: ['command', prepareCommand],
+  monitor: ['command', prepareMonitor],
   readSkill: ['read', prepareReadSkill],
   read_context: ['read', prepareReadContext],
   update_plan: ['read', prepareUpdatePlan],
-  delegate_task: ['read', prepareDelegateTask],
   task_output: ['read', prepareTaskOutput],
   task_stop: ['read', prepareTaskStop],
 });
@@ -34,15 +34,15 @@ export async function prepareCodingCall(
   hasReadSkillTool = false,
   hasReadContextTool = false,
   hasUpdatePlanTool = false,
-  hasDelegateTaskTool = false,
   hasBackgroundTaskTools = false,
+  hasMonitorTool = false,
 ): Promise<CodingPlan> {
   const entry = Object.hasOwn(preparations, call.name)
     && (call.name !== 'readSkill' || hasReadSkillTool)
     && (call.name !== 'read_context' || hasReadContextTool)
     && (call.name !== 'update_plan' || hasUpdatePlanTool)
-    && (call.name !== 'delegate_task' || hasDelegateTaskTool)
     && ((call.name !== 'task_output' && call.name !== 'task_stop') || hasBackgroundTaskTools)
+    && (call.name !== 'monitor' || hasMonitorTool)
     ? preparations[call.name]
     : undefined;
   const initialKind: CodingActionKind = call.name === 'edit_file' && typeof call.arguments.content === 'string'

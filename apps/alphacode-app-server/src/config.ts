@@ -35,6 +35,10 @@ export interface AppConfig {
   commandMaxTimeoutMs?: number | null;
   /** Enable Claude Code-style background commands (auto-background on timeout, runInBackground, task_output, task_stop). Defaults to true. */
   backgroundCommands?: boolean;
+  /** Enable event-driven `monitor` tool inside `@alpha/tool-bash` when background commands are enabled. Defaults to true. */
+  monitorCommands?: boolean;
+  /** Optional maximum lifetime in ms for `monitor` watches (defaults to 1_800_000 = 30m; headless exec may cap at 600_000 = 10m). */
+  monitorMaxTimeoutMs?: number;
   autoCompact?: boolean;
   baseURL: string;
   apiKeyEnv: string;

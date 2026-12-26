@@ -1,0 +1,36 @@
+{
+  "name": "@alpha/swarm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "alpha-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "bun --bun run tsrs -p tsconfig.json",
+    "typecheck": "bun --bun run tsrs -p tsconfig.json --noEmit",
+    "lint": "bun --bun run eslint src test",
+    "test": "bun test ./test --timeout 30000"
+  },
+  "nx": {
+    "tags": ["layer:swarm"],
+    "targets": {
+      "typecheck": {
+        "dependsOn": ["build"]
+      }
+    }
+  },
+  "dependencies": {
+    "@alpha/adk": "workspace:*",
+    "@alpha/plugin-sdk": "workspace:*",
+    "zod": "^4.1.12"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

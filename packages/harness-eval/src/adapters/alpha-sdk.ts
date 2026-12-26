@@ -266,7 +266,6 @@ export function createAlphaSdkAdapter(options: AlphaSdkAdapterOptions): HarnessA
 
       const builtinToolEntries = createCodingToolPluginEntries({
         includeCreateFile: preset === 'bash-edit',
-        includeSubagents: explicitSelection ? explicitSelection.includes('subagent') : false,
         includeSkills: explicitSelection ? explicitSelection.includes('skills') : false,
       });
 

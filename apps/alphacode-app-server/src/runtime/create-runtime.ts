@@ -1,17 +1,24 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { Agent, Plugin, Tool } from "@alpha/adk/core";
 import type { ArtifactStore, ContextReader } from "@alpha/artifact";
 import type { MemoryPluginHandle, MemoryScope, MemoryWriteMode } from "@alpha/memory";
 import { createTracePlugin } from "@alpha/trace";
-import type { PluginDiagnostic } from "@alpha/plugin-sdk";
+import type {
+  HostAgentFactoryService,
+  HostManagedAgentHandle,
+  HostWakeupService,
+  HostWorktreeRef,
+  HostWorktreeService,
+  PluginDiagnostic,
+} from "@alpha/plugin-sdk";
 import type { RuntimePluginHost } from "@alpha/plugin-host";
 import type { MemoryModelConnection, MemoryService } from "../memory/service";
 import type { RuntimeTrace } from "./trace-bridge";
 import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/session";
 import { createSqliteSessionStore } from "@alpha/session/sqlite";
-import { connectMcpServers, createCodingAgent, inspectProjectInstructions, type BackgroundCommandManager, type BackgroundCommandSummary, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
+import { codingTools, connectMcpServers, createCodingAgent, inspectProjectInstructions, readFileTool, searchTool, type BackgroundCommandManager, type BackgroundCommandSummary, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
 import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
@@ -49,7 +56,14 @@ import { createUploadStore, defaultUploadsDirectory, detectImageMagic, sessionUp
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
 import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
 import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
-import { parseSessionWorktree, serializeSessionWorktree, type SessionWorktree } from "./session-worktree";
+import {
+  createSessionWorktree,
+  mergeSessionWorktree,
+  parseSessionWorktree,
+  removeSessionWorktree,
+  serializeSessionWorktree,
+  type SessionWorktree,
+} from "./session-worktree";
 import { createRuntimeBgCommandInterceptor } from "../bg-cli";
 import { createRuntimeLoopCommandInterceptor } from "../loop-cli";
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
@@ -201,6 +215,7 @@ export async function createRuntime(config: AppConfig, options: {
   const loopsEnabled = Boolean(options.wakeup?.manager) && !isEnvFlagEnabled(["ALPHACODE_DISABLE_LOOP", "CLAUDE_CODE_DISABLE_CRON"]);
   const toBackgroundTaskView = (task: BackgroundCommandSummary): SessionBackgroundTaskView => ({
     taskId: task.taskId,
+    ...(task.kind ? { kind: task.kind } : {}),
     command: task.command,
     ...(task.label ? { label: task.label } : {}),
     cwd: task.cwd,
@@ -208,9 +223,12 @@ export async function createRuntime(config: AppConfig, options: {
     isDaemon: Boolean(task.isDaemon),
     startedAt: task.startedAt,
     ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
+    ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
     ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
     ...(task.outputPath ? { outputPath: task.outputPath } : {}),
     ...(task.notificationTimeoutSeconds !== undefined ? { notificationTimeoutSeconds: task.notificationTimeoutSeconds } : {}),
+    ...(task.eventCount !== undefined ? { eventCount: task.eventCount } : {}),
+    ...(task.maxEvents !== undefined ? { maxEvents: task.maxEvents } : {}),
   });
   const wakeupManager = loopsEnabled ? options.wakeup?.manager : undefined;
   const loopBridge: RuntimeLoopBridge | undefined = wakeupManager ? {
@@ -437,6 +455,221 @@ export async function createRuntime(config: AppConfig, options: {
     const backgroundCommandsEnabled = config.backgroundCommands !== undefined
       ? config.backgroundCommands
       : !isEnvFlagEnabled(["ALPHACODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]);
+    const monitorCommandsEnabled = backgroundCommandsEnabled && (
+      config.monitorCommands !== undefined
+        ? config.monitorCommands
+        : !isEnvFlagEnabled(["ALPHACODE_DISABLE_MONITOR", "CLAUDE_CODE_DISABLE_MONITOR"])
+    );
+    let childApprovalQueue: Promise<unknown> = Promise.resolve();
+    let childWorktreeMergeQueue: Promise<unknown> = Promise.resolve();
+
+    const hostWakeupService: HostWakeupService = {
+      enqueueWakeup(event) {
+        options.wakeup?.manager.notifyPluginEvent(sessionId, event);
+      },
+    };
+
+    const hostAgentFactoryService: HostAgentFactoryService = {
+      async spawnAgent(spawnOpts): Promise<HostManagedAgentHandle> {
+        const chosenModel = spawnOpts.modelId && spawnOpts.modelId !== settings.modelId
+          ? await buildModel(spawnOpts.modelId, settings.providerId).catch(() => activeModel)
+          : activeModel;
+        if (!chosenModel) {
+          throw new Error("No active model is configured for this session.");
+        }
+        const childTools = spawnOpts.readOnly
+          ? [readFileTool, searchTool]
+          : [...codingTools];
+        const parentApprove = options.approve;
+        const childApprove = parentApprove
+          ? (action: CodingAction, callCtx: { readonly callId: string; readonly assistantId: string; readonly runId: string; readonly signal: AbortSignal }): Promise<"allow" | "deny"> => {
+            const run = async (): Promise<"allow" | "deny"> => {
+              const suggestedRule = action.preview.type === "command"
+                ? suggestCommandApprovalRule(action.preview.command)
+                : (action.call.name.startsWith("mcp__") || action.call.name.startsWith("plugin__"))
+                  ? action.call.name
+                  : undefined;
+              const allowed = await parentApprove({
+                name: action.call.name,
+                assistantId: callCtx.assistantId,
+                callId: callCtx.callId,
+                ...(suggestedRule ? { suggestedRule } : {}),
+                preview: action.preview.type === "command"
+                  ? action.preview
+                  : { type: "tool" },
+              }, callCtx.signal);
+              return allowed ? "allow" : "deny";
+            };
+            const queued = childApprovalQueue.then(run, run);
+            childApprovalQueue = queued.then(() => undefined, () => undefined);
+            return queued;
+          }
+          : undefined;
+
+        let modelCalls = 0;
+        let toolCalls = 0;
+        let filesChanged = 0;
+
+        const extraToolNames = new Set((spawnOpts.extraTools ?? []).map(t => t.info.name));
+        const child = await createCodingAgent({
+          model: chosenModel,
+          cwd: spawnOpts.cwd,
+          shell: spawnOpts.readOnly ? false : undefined,
+          fileAccess: "host",
+          backgroundCommands: false,
+          tools: childTools,
+          extraTools: spawnOpts.extraTools,
+          plugins: spawnOpts.extraAdkPlugins ?? [],
+          instructions: spawnOpts.instructions,
+          limits: {
+            maxModelCalls: spawnOpts.maxModelCalls ?? 24,
+            maxToolCalls: spawnOpts.maxToolCalls ?? 64,
+            ...(spawnOpts.timeoutMs !== undefined ? { timeoutMs: spawnOpts.timeoutMs } : { timeoutMs: undefined }),
+          },
+          policy: {
+            decide(action) {
+              const guarded = options.team?.policyGuard?.(action);
+              if (guarded) return guarded;
+              const evaluation = evaluatePermissionPolicy(
+                settings.permissionMode,
+                action,
+                settings.interactionMode ?? "default",
+                activePermissionRules(),
+              );
+              if (evaluation.decision === "deny") return "deny";
+              if (spawnOpts.readOnly && action.kind !== "read" && action.kind !== "search" && !extraToolNames.has(action.call.name)) {
+                return "deny";
+              }
+              return evaluation.decision;
+            },
+          },
+          approve: spawnOpts.readOnly ? undefined : childApprove,
+          onEvent(event) {
+            if (event.type === "file.changed") {
+              filesChanged++;
+              spawnOpts.onEvent?.({ type: "file.changed", path: event.path });
+            }
+          },
+        });
+
+        const unsub = child.subscribe(event => {
+          if (event.type === "model.start") {
+            modelCalls++;
+            spawnOpts.onEvent?.({ type: "model.start" });
+          } else if (event.type === "tool.start") {
+            toolCalls++;
+            spawnOpts.onEvent?.({ type: "tool.start", toolName: event.name });
+          } else if (event.type === "tool.end") {
+            spawnOpts.onEvent?.({ type: "tool.end" });
+          }
+        });
+
+        return {
+          async prompt(promptInput, promptOpts) {
+            const startedAt = Date.now();
+            const startModelCalls = modelCalls;
+            const startToolCalls = toolCalls;
+            const startFilesChanged = filesChanged;
+            const runResult = await child.prompt(promptInput, promptOpts);
+            const durationMs = Math.max(0, Date.now() - startedAt);
+            const rawUsage = runResult.usage;
+            if (options.usage && rawUsage) {
+              options.usage.record({
+                id: `swarm:${sessionId}:${spawnOpts.name}:${randomUUID().slice(0, 8)}`,
+                timestampMs: Date.now(),
+                source: "swarm",
+                projectId: namespace,
+                sessionId,
+                providerId: settings.providerId,
+                modelId: spawnOpts.modelId ?? settings.modelId,
+                inputTokens: rawUsage.inputTokens ?? 0,
+                outputTokens: rawUsage.outputTokens ?? 0,
+                cacheReadTokens: rawUsage.cacheReadTokens,
+                cacheWriteTokens: rawUsage.cacheWriteTokens,
+              });
+            }
+            let fallbackText = "";
+            for (let i = child.state.messages.length - 1; i >= 0; i--) {
+              const message = child.state.messages[i];
+              if (message?.role === "assistant" && message.text.trim()) {
+                fallbackText = message.text.trim();
+                break;
+              }
+            }
+            const text = runResult.text.trim() || fallbackText;
+            const inputTokens = rawUsage?.inputTokens ?? 0;
+            const outputTokens = rawUsage?.outputTokens ?? 0;
+            return {
+              status: runResult.status,
+              text,
+              modelCalls: Math.max(0, modelCalls - startModelCalls),
+              toolCalls: Math.max(0, toolCalls - startToolCalls),
+              filesChanged: Math.max(0, filesChanged - startFilesChanged),
+              durationMs,
+              ...(rawUsage ? {
+                usage: {
+                  inputTokens,
+                  outputTokens,
+                  totalTokens: inputTokens + outputTokens,
+                  ...(rawUsage.cacheReadTokens !== undefined ? { cacheReadTokens: rawUsage.cacheReadTokens } : {}),
+                  ...(rawUsage.cacheWriteTokens !== undefined ? { cacheWriteTokens: rawUsage.cacheWriteTokens } : {}),
+                },
+              } : {}),
+            };
+          },
+          steer(steerInput) {
+            void child.steer(steerInput).catch(() => undefined);
+          },
+          async close() {
+            unsub();
+            await child.close();
+          },
+        };
+      },
+    };
+
+    const hostWorktreeService: HostWorktreeService = {
+      async allocate(allocOpts): Promise<HostWorktreeRef> {
+        const wt = await createSessionWorktree({
+          workspaceRoot: cwd,
+          worktreeBaseDir: join(dirname(config.databasePath), "worktrees"),
+          projectId: namespace,
+          sessionId,
+          name: allocOpts?.name,
+        });
+        return {
+          path: wt.path,
+          branch: wt.branch,
+          ...(wt.baseBranch ? { baseBranch: wt.baseBranch } : {}),
+          baseCommit: wt.baseCommit,
+          repoRoot: wt.repoRoot,
+        };
+      },
+      merge(ref, mergeOpts) {
+        const run = () => mergeSessionWorktree(
+          {
+            path: ref.path,
+            branch: ref.branch,
+            ...(ref.baseBranch ? { baseBranch: ref.baseBranch } : {}),
+            baseCommit: ref.baseCommit,
+            repoRoot: ref.repoRoot,
+            createdAt: new Date().toISOString(),
+          },
+          mergeOpts,
+        );
+        const queued = childWorktreeMergeQueue.then(run, run);
+        childWorktreeMergeQueue = queued.then(() => undefined, () => undefined);
+        return queued;
+      },
+      async cleanup(ref) {
+        await removeSessionWorktree(
+          { repoRoot: ref.repoRoot, path: ref.path, branch: ref.branch },
+          { deleteBranch: true },
+        );
+        return { cleanedUp: true };
+      },
+    };
+
     const builtinPlugins = createBuiltinRuntimePlugins({
       cwd,
       namespace,
@@ -446,6 +679,12 @@ export async function createRuntime(config: AppConfig, options: {
       maxOutputTokens: effectiveMaxOutputTokens,
       autoCompact: config.autoCompact,
       savedSession: Boolean(saved),
+      includeMonitor: monitorCommandsEnabled,
+      hostServices: {
+        wakeup: hostWakeupService,
+        agentFactory: hostAgentFactoryService,
+        worktree: hostWorktreeService,
+      },
       getMessages: () => agent?.state.messages ?? [],
       onContextEvent(event) {
         if (event.type === 'usage') {
@@ -515,10 +754,12 @@ export async function createRuntime(config: AppConfig, options: {
     const agentKey = saved?.data.agentKey && (saved.data.agentKey.startsWith("alphacode-v1:") || saved.data.agentKey.startsWith("alphacode-v2:"))
       ? saved.data.agentKey : `alphacode-v2:${settings.modelId}`;
     const uiPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/ui" && p.status === "active");
+    const swarmPluginActive = pluginHost.plugins.some(p => p.id === "@alpha/swarm" && p.status === "active");
     const builtinSkillNames = Array.from(new Set([
       "plan",
       "browser-use",
       ...(uiPluginActive ? ["intelligent-ui"] : []),
+      ...(swarmPluginActive ? ["swarm"] : []),
       ...(options.schedules ? ["schedule"] : []),
       ...(options.team?.builtinSkillNames ?? []),
     ]));
@@ -648,6 +889,7 @@ export async function createRuntime(config: AppConfig, options: {
             getSessionTitle: () => title || undefined,
           })]
           : []),
+        ...(pluginHost?.commandInterceptors.map(item => item.interceptor as CommandInterceptor) ?? []),
         ...(options.team?.commandInterceptor ? [options.team.commandInterceptor] : []),
       ];
       const browserCommandEnv = options.browser
@@ -704,7 +946,12 @@ export async function createRuntime(config: AppConfig, options: {
         commandMaxTimeoutMs: config.commandMaxTimeoutMs !== undefined
           ? config.commandMaxTimeoutMs
           : (parsePositiveEnvInt(["ALPHACODE_BASH_MAX_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"]) ?? 600_000),
-        backgroundCommands: backgroundCommandsEnabled ? { onReady: mgr => { backgroundManager = mgr; } } : false,
+        backgroundCommands: backgroundCommandsEnabled
+          ? {
+            ...(config.monitorMaxTimeoutMs !== undefined ? { monitorMaxTimeoutMs: config.monitorMaxTimeoutMs } : {}),
+            onReady: mgr => { backgroundManager = mgr; },
+          }
+          : false,
         onEvent: event => {
           if (event.type === "background.changed") {
             backgroundTasks = event.tasks.map(toBackgroundTaskView);
@@ -968,8 +1215,11 @@ export async function createRuntime(config: AppConfig, options: {
       const res = await backgroundManager.stop(taskId);
       return Boolean(res);
     },
-    markBackgroundTaskNotified(taskId) {
-      return backgroundManager?.markNotified(taskId) ?? false;
+    isBackgroundEventPending(taskId, seq) {
+      return backgroundManager?.isEventPending(taskId, seq) ?? false;
+    },
+    markBackgroundTaskNotified(taskId, seq) {
+      return backgroundManager?.markNotified(taskId, seq) ?? false;
     },
     skills: Object.freeze(loadedSkills.skills.map(({ name, description, argumentHint, userInvocable }) => Object.freeze({ name, description: displayText(description, 1024), argumentHint: argumentHint === undefined ? undefined : displayText(argumentHint, 256), userInvocable }))),
     get modelId() { return settings.modelId; },
@@ -1292,10 +1542,12 @@ export async function createRuntime(config: AppConfig, options: {
               workspaceRoot: cwd,
               signal: preparation.signal,
             });
-            return {
-              status: cmdResult.isError ? "failed" : "completed",
-              localText: cmdResult.text,
-            };
+            if (!cmdResult.passthrough) {
+              return {
+                status: cmdResult.isError ? "failed" : "completed",
+                localText: cmdResult.text,
+              };
+            }
           }
         }
         if (!hasAttachments && command.kind === "command" && command.name === "hooks" && !command.arguments.trim()) {

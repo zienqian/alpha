@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { BackgroundCommandEvent, SubagentProfile, SubagentRunResult } from "@alpha/coding-agent";
+import type { BackgroundCommandEvent } from "@alpha/coding-agent";
 import type {
   ChatMessageTrigger,
   ChatRunStatus,
@@ -42,11 +42,11 @@ export interface CreateCronLoopInput {
   readonly useLoopFile?: boolean;
 }
 
-export interface SubagentBackgroundEvent {
-  readonly taskId: string;
-  readonly profile: SubagentProfile;
-  readonly description: string;
-  readonly result: SubagentRunResult;
+export interface PluginWakeupEvent {
+  readonly sourceId: string;
+  readonly label: string;
+  readonly promptFragment: string;
+  readonly kind?: "background_task" | "subagent" | "swarm";
 }
 
 export interface DeliveredWakeup {
@@ -68,7 +68,8 @@ export interface SessionWakeupManagerOptions {
   readonly onChanged: (sessionId: string) => void;
   readonly resolveLoopFile?: (sessionId: string) => Promise<string | undefined>;
   readonly runCheckCommand?: (sessionId: string, command: string) => Promise<{ readonly ok: boolean; readonly hash?: string; readonly summary?: string }>;
-  readonly markBackgroundTaskNotified?: (sessionId: string, taskId: string) => boolean;
+  readonly isBackgroundEventPending?: (sessionId: string, taskId: string, seq?: number) => boolean;
+  readonly markBackgroundTaskNotified?: (sessionId: string, taskId: string, seq?: number) => boolean;
 }
 
 interface InternalLoopRecord {
@@ -95,8 +96,9 @@ interface InternalLoopRecord {
 }
 
 interface BufferedEvent {
-  readonly kind: "background_task" | "subagent";
+  readonly kind: "background_task" | "monitor" | "subagent" | "swarm";
   readonly sourceId: string;
+  readonly seq?: number;
   readonly label: string;
   readonly promptFragment: string;
 }
@@ -194,10 +196,45 @@ function formatDurationSeconds(ms: number): string {
   return rem > 0 ? `${mins}m${rem}s` : `${mins}m`;
 }
 
-function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { label: string; promptFragment: string } {
+function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { kind: "background_task" | "monitor"; label: string; promptFragment: string } {
   const shortCmd = (event.label ?? event.command).trim().slice(0, 80);
+  if (event.type === "monitor_lines") {
+    const droppedNote = event.droppedLines > 0
+      ? `\n(... ${event.droppedLines} additional lines omitted from this batch; inspect full log via \`alphacode bg output ${event.taskId}\`)`
+      : "";
+    return {
+      kind: "monitor",
+      label: `监听事件 ${event.taskId} (${shortCmd}) · ${event.lines.length} 行 · ${event.eventCount}/${event.maxEvents}`,
+      promptFragment: [
+        `[Monitor Event: ${event.taskId} — ${event.label}]`,
+        `Command: ${event.command}`,
+        `Elapsed: ${formatDurationSeconds(event.elapsedMs)} (event ${event.eventCount}/${event.maxEvents})`,
+        ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
+        `Matched output:\n${event.lines.join("\n")}${droppedNote}`,
+        `React to these events if needed, or stop the watch via \`alphacode bg stop ${event.taskId}\` when done.`,
+      ].join("\n"),
+    };
+  }
+  if (event.type === "monitor_expired") {
+    const reasonLabel = event.reason === "quota_reached"
+      ? `达到事件上限 (${event.eventCount}/${event.maxEvents})`
+      : "已到达监听期限";
+    return {
+      kind: "monitor",
+      label: `监听已结束 ${event.taskId} (${shortCmd}) · ${reasonLabel}`,
+      promptFragment: [
+        `[Monitor Stopped: ${event.taskId} — ${event.label}]`,
+        `Command: ${event.command}`,
+        `Reason: ${event.reason === "quota_reached" ? `event quota reached (${event.eventCount}/${event.maxEvents})` : "deadline expired"} (elapsed=${formatDurationSeconds(event.elapsedMs)})`,
+        ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
+        `Output tail:\n${event.tail}`,
+        `If you still need to observe this stream, re-arm with a new \`monitor\` call (consider narrowing \`matchPattern\` if quota was reached).`,
+      ].join("\n"),
+    };
+  }
   if (event.type === "still_running") {
     return {
+      kind: "background_task",
       label: `后台任务 ${event.taskId} 已运行 ${event.timeoutSeconds}s 仍在进行`,
       promptFragment: [
         `[Background Task Still Running: ${event.taskId}]`,
@@ -210,7 +247,22 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { label: st
     };
   }
   const exitLabel = event.exitCode !== null ? `exit ${event.exitCode}` : event.status;
+  if (event.kind === "monitor") {
+    return {
+      kind: "monitor",
+      label: `监听进程 ${event.taskId} (${shortCmd}) ${event.status === "completed" ? "已退出" : event.status} · ${exitLabel} · ${formatDurationSeconds(event.elapsedMs)}`,
+      promptFragment: [
+        `[Monitor Process Exited: ${event.taskId}${event.label ? ` — ${event.label}` : ""}]`,
+        `Command: ${event.command}`,
+        `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${formatDurationSeconds(event.elapsedMs)})`,
+        ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
+        `Output tail:\n${event.tail}`,
+        `The monitored command has exited. Inspect full logs with \`alphacode bg output ${event.taskId} --from-start\` if needed.`,
+      ].join("\n"),
+    };
+  }
   return {
+    kind: "background_task",
     label: `后台任务 ${event.taskId} (${shortCmd}) ${event.status === "completed" ? "已完成" : event.status} · ${exitLabel} · ${formatDurationSeconds(event.elapsedMs)}`,
     promptFragment: [
       `[Background Task Finished: ${event.taskId}]`,
@@ -219,21 +271,6 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { label: st
       ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
       `Output tail:\n${event.tail}`,
       `Continue handling the task based on this result. Use \`alphacode bg output ${event.taskId} --from-start\` via run_command or read_file on the log path if you need complete output.`,
-    ].join("\n"),
-  };
-}
-
-function formatSubagentEventPrompt(event: SubagentBackgroundEvent): { label: string; promptFragment: string } {
-  const duration = formatDurationSeconds(event.result.stats.durationMs);
-  return {
-    label: `后台子代理 ${event.taskId} (${event.description}) ${event.result.status} · ${duration}`,
-    promptFragment: [
-      `[Background Subagent Finished: ${event.taskId}]`,
-      `Profile: ${event.profile}`,
-      `Description: ${event.description}`,
-      `Status: ${event.result.status} (elapsed=${duration}, modelCalls=${event.result.stats.modelCalls}, toolCalls=${event.result.stats.toolCalls})`,
-      ...(event.result.warning ? [`Warning: ${event.result.warning}`] : []),
-      `Summary:\n${event.result.summary || "(no summary)"}`,
     ].join("\n"),
   };
 }
@@ -248,7 +285,7 @@ export interface SessionWakeupManager {
   cancelAllLoops(sessionId: string): number;
   cancelWakeups(sessionId: string, includeNever?: boolean): number;
   notifyBackgroundEvent(sessionId: string, event: BackgroundCommandEvent): void;
-  notifySubagentEvent(sessionId: string, event: SubagentBackgroundEvent): void;
+  notifyPluginEvent(sessionId: string, event: PluginWakeupEvent): void;
   onUserInteraction(sessionId: string): void;
   onWakeupTurnSettled(sessionId: string, trigger: ChatMessageTrigger, status: ChatRunStatus): void;
   onBudgetExceeded(sessionId: string): void;
@@ -344,13 +381,27 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
       clearTimeout(bucket.coalesceTimer);
       bucket.coalesceTimer = undefined;
     }
-    const items = bucket.buffered.splice(0, bucket.buffered.length);
-    const kind = items.every(item => item.kind === "subagent") ? "subagent" : "background_task";
-    const sourceIds = items.map(item => item.sourceId);
+    const rawItems = bucket.buffered.splice(0, bucket.buffered.length);
+    const items = rawItems.filter(item => {
+      if (item.kind !== "background_task" && item.kind !== "monitor") return true;
+      if (!options.isBackgroundEventPending) return true;
+      return options.isBackgroundEventPending(sessionId, item.sourceId, item.seq);
+    });
+    if (items.length === 0) return false;
+    const kind = items.every(item => item.kind === "swarm")
+      ? "swarm"
+      : items.every(item => item.kind === "subagent")
+        ? "subagent"
+        : items.every(item => item.kind === "monitor")
+          ? "monitor"
+          : "background_task";
+    const sourceIds = Array.from(new Set(items.map(item => item.sourceId)));
     const first = items[0];
     const label = items.length === 1 && first
       ? first.label
-      : `${items.length} 个后台任务状态更新 (${sourceIds.join(", ")})`;
+      : kind === "monitor"
+        ? `${items.length} 条监听事件 (${sourceIds.join(", ")})`
+        : `${items.length} 个后台任务状态更新 (${sourceIds.join(", ")})`;
     const input = items.map(item => item.promptFragment).join("\n\n---\n\n");
     const delivered = await options.onDeliverWakeup(sessionId, {
       input,
@@ -358,8 +409,8 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
     });
     if (delivered) {
       for (const item of items) {
-        if (item.kind === "background_task") {
-          options.markBackgroundTaskNotified?.(sessionId, item.sourceId);
+        if (item.kind === "background_task" || item.kind === "monitor") {
+          options.markBackgroundTaskNotified?.(sessionId, item.sourceId, item.seq);
         }
       }
     }
@@ -677,20 +728,20 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
       }
       const formatted = formatBackgroundEventPrompt(event);
       enqueueBufferedEvent(sessionId, {
-        kind: "background_task",
+        kind: formatted.kind,
         sourceId: event.taskId,
+        ...(event.seq !== undefined ? { seq: event.seq } : {}),
         label: formatted.label,
         promptFragment: formatted.promptFragment,
       });
     },
 
-    notifySubagentEvent(sessionId, event) {
-      const formatted = formatSubagentEventPrompt(event);
+    notifyPluginEvent(sessionId, event) {
       enqueueBufferedEvent(sessionId, {
-        kind: "subagent",
-        sourceId: event.taskId,
-        label: formatted.label,
-        promptFragment: formatted.promptFragment,
+        kind: event.kind ?? "swarm",
+        sourceId: event.sourceId,
+        label: event.label,
+        promptFragment: event.promptFragment,
       });
     },
 

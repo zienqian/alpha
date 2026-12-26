@@ -9,6 +9,7 @@ task and verify the linked source before editing.
 | ADK microkernel (loop, tools, plugins) | `packages/adk` (`@alpha/adk/core`) | [packages/adk/README.md](../../packages/adk/README.md) |
 | Plugin SDK contracts & helpers | `packages/plugin-sdk` (`@alpha/plugin-sdk`) | [packages/plugin-sdk/README.md](../../packages/plugin-sdk/README.md), [plugin-architecture-design.md](../plugin-architecture-design.md) |
 | Plugin Host (manifest, trust, slots, DAG, installer) | `packages/plugin-host` (`@alpha/plugin-host`) | [packages/plugin-host/README.md](../../packages/plugin-host/README.md), [plugin-architecture-design.md](../plugin-architecture-design.md) |
+| Swarm Orchestrator plugin (Task DAG, mailbox, actors) | `packages/swarm` (`@alpha/swarm`) | [packages/swarm/README.md](../../packages/swarm/README.md), [swarm-technical-design.md](../swarm-technical-design.md) |
 | Model provider adapters | `packages/provider` | [packages/provider/README.md](../../packages/provider/README.md) |
 | Coding agent tools & shell | `packages/coding-agent` | [packages/coding-agent/README.md](../../packages/coding-agent/README.md) |
 | Session persistence & SQLite archive | `packages/session` | [packages/session/README.md](../../packages/session/README.md) |

@@ -75,7 +75,6 @@ export function createCodingContext<C = undefined>(options: CodingContextOptions
     fileAccess, commandTimeoutMs, commandMaxTimeoutMs,
     cwd: options.cwd, shell, hands,
     ...(backgroundManager ? { backgroundCommands: backgroundManager } : {}),
-    ...(options.subagentRunner ? { subagentRunner: options.subagentRunner } : {}),
     data: options.appContext as C,
     controls: Object.freeze({ policy: options.policy, approve: options.approve, onEvent: options.onEvent }),
     state: { budget, plans: new Map(), observations: new Map(), skillReads: new Map(), plan: normalizeSessionPlan(options.initialPlan), used: false },
