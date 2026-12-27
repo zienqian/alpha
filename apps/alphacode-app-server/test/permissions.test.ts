@@ -107,3 +107,24 @@ test("monitor inherits run_command permission rules (deny/ask/allow/plan) and re
     expect(toolNames).not.toContain("monitor");
   } finally { await disabledApp.dispose(); }
 });
+
+test("plan mode allows read-only search/list tools while still denying mutating actions", () => {
+  const searchAction: CodingAction = {
+    kind: "search",
+    cwd: "/project",
+    digest: "search-test",
+    call: { name: "search", arguments: { query: "foo" }, effect: "read", callId: "c1", assistantId: "a1" },
+    preview: { type: "custom", description: "search" },
+  };
+  const listAction: CodingAction = {
+    kind: "search",
+    cwd: "/project",
+    digest: "list-test",
+    call: { name: "list_files", arguments: { path: "." }, effect: "read", callId: "c2", assistantId: "a1" },
+    preview: { type: "custom", description: "list_files" },
+  };
+  expect(permissionDecision("ask", searchAction, "plan")).toBe("allow");
+  expect(permissionDecision("auto", searchAction, "plan")).toBe("allow");
+  expect(permissionDecision("full", listAction, "plan")).toBe("allow");
+  expect(permissionDecision("full", commandAction("echo hi"), "plan")).toBe("deny");
+});

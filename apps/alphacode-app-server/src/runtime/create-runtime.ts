@@ -183,6 +183,7 @@ function isEnvFlagEnabled(names: readonly string[]): boolean {
 
 export async function createRuntime(config: AppConfig, options: {
   approve?: RequestApproval;
+  policyGuard?: (action: CodingAction) => CodingDecision | undefined;
   provider?: CreateProviderOptions;
   draftSessionId?: string;
   trace?: RuntimeTrace;
@@ -358,7 +359,8 @@ export async function createRuntime(config: AppConfig, options: {
   const hookStats = createHookSessionStats();
   const permissionStats = createPermissionSessionStats();
   const sessionPermissions: { allow: string[]; ask: string[]; deny: string[] } = { allow: [], ask: [], deny: [] };
-  const policyDenials = new Map<string, { rule: string; origin?: PermissionRuleSource; reason: string }>();
+  const policyDenials = new Map<string, { code: string; rule?: string; origin?: PermissionRuleSource; reason: string }>();
+  const resolvedPolicyGuard = options.policyGuard ?? options.team?.policyGuard;
   const activePermissionRules = (): ScopedPermissionRules => ({
     user: loadedPermissions.user,
     project: loadedPermissions.project,
@@ -528,14 +530,18 @@ export async function createRuntime(config: AppConfig, options: {
           },
           policy: {
             decide(action) {
-              const guarded = options.team?.policyGuard?.(action);
-              if (guarded) return guarded;
               const evaluation = evaluatePermissionPolicy(
                 settings.permissionMode,
                 action,
                 settings.interactionMode ?? "default",
                 activePermissionRules(),
               );
+              // PERM-1: explicit deny rules always dominate any runtime guard.
+              if (evaluation.decision === "deny" && evaluation.source === "deny") return "deny";
+              const guarded = resolvedPolicyGuard?.(action);
+              if (guarded === "deny") return "deny";
+              if (guarded === "ask" && evaluation.source !== "allow") return "ask";
+              if (guarded === "allow") return "allow";
               if (evaluation.decision === "deny") return "deny";
               if (spawnOpts.readOnly && action.kind !== "read" && action.kind !== "search" && !extraToolNames.has(action.call.name)) {
                 return "deny";
@@ -994,8 +1000,6 @@ export async function createRuntime(config: AppConfig, options: {
           // A second process may have changed metadata before this run's admission.
           const current = readSessionSettings((await policySession.getSnapshot()).data);
           if (!sameSettings(current, settings)) return "deny";
-          const guarded = options.team?.policyGuard?.(action);
-          if (guarded) return guarded;
           const evaluation = evaluatePermissionPolicy(
             settings.permissionMode,
             action,
@@ -1003,11 +1007,35 @@ export async function createRuntime(config: AppConfig, options: {
             activePermissionRules(),
           );
           recordPermissionEvaluation(permissionStats, action, evaluation);
+          const key = `${ctx.assistantId}:${ctx.callId}`;
+          // PERM-1: explicit deny rules always dominate any runtime guard.
           if (evaluation.decision === "deny" && evaluation.source === "deny" && evaluation.matchedRule) {
-            policyDenials.set(`${ctx.assistantId}:${ctx.callId}`, {
+            policyDenials.set(key, {
+              code: "PERMISSION_RULE_DENIED",
               rule: evaluation.matchedRule,
               origin: evaluation.ruleOrigin,
               reason: evaluation.reason ?? `Blocked by deny rule "${evaluation.matchedRule}".`,
+            });
+            return "deny";
+          }
+          const guarded = resolvedPolicyGuard?.(action);
+          if (guarded === "deny") {
+            policyDenials.set(key, {
+              code: "POLICY_GUARD_DENIED",
+              reason: "Blocked by runtime safety policy.",
+            });
+            return "deny";
+          }
+          if (guarded === "ask" && evaluation.source !== "allow") {
+            return "ask";
+          }
+          if (guarded === "allow") {
+            return "allow";
+          }
+          if (evaluation.decision === "deny" && evaluation.source === "plan") {
+            policyDenials.set(key, {
+              code: "PLAN_MODE_READ_ONLY",
+              reason: evaluation.reason ?? "Plan mode is read-only.",
             });
           }
           return evaluation.decision;
@@ -1028,6 +1056,12 @@ export async function createRuntime(config: AppConfig, options: {
               ...(suggestedRule ? { suggestedRule } : {}),
               preview: action.preview.type === "command" ? action.preview : { type: "tool" },
             }, ctx.signal);
+            if (!allowed) {
+              policyDenials.set(`${action.call.assistantId}:${action.call.callId}`, {
+                code: "APPROVAL_DENIED",
+                reason: "Action was not approved by the user.",
+              });
+            }
             return allowed ? "allow" : "deny";
           } finally {
             options.trace?.service.recordApproval(scope, ctx.runId, action.call.assistantId, action.call.callId, 'end', allowed);
@@ -1053,9 +1087,9 @@ export async function createRuntime(config: AppConfig, options: {
                 policyDenials.delete(key);
                 return JSON.stringify({
                   ok: false,
-                  code: "PERMISSION_RULE_DENIED",
+                  code: denial.code,
                   detail: {
-                    rule: denial.rule,
+                    ...(denial.rule ? { rule: denial.rule } : {}),
                     ...(denial.origin ? { origin: denial.origin } : {}),
                     reason: denial.reason,
                   },

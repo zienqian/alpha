@@ -86,7 +86,7 @@ export function evaluatePermissionPolicy(
   }
 
   if (interactionMode === "plan") {
-    if (action.kind === "read") return { decision: "allow", source: "plan" };
+    if (action.kind === "read" || action.kind === "search") return { decision: "allow", source: "plan" };
     if (action.kind === "custom" && action.call.name === "agent") {
       const agentType = (action.call.arguments as { readonly type?: unknown })?.type;
       if (agentType === "explore" || agentType === "plan") {
