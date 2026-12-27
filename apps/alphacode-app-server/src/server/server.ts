@@ -218,6 +218,8 @@ export async function startServer(options: ServerOptions) {
     configDirectory: options.configDirectory,
     registry,
     memoryService,
+    uploads,
+    browser: browserStreams,
     trace,
     usage: usageService,
     providerOverride: options.personalProvider,

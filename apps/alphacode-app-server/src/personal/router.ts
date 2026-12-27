@@ -14,10 +14,11 @@ import type { ProviderAdapterKind } from "../chat/contracts";
 import type { AppConfig } from "../config";
 import { defaultWorkspacePath, globalConfigDirectory, readGlobalConfig, type GlobalDefaults, type PersonalModelOverride } from "../global-config";
 import type { MemoryService } from "../memory/service";
-import { sessionNamespace } from "../runtime/create-runtime";
+import { sessionNamespace, type RuntimeBrowserOptions } from "../runtime/create-runtime";
 import { subscribeToAgent } from "../runtime/events";
 import { restoreMessages } from "../runtime/history";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
+import type { UploadStore } from "../uploads";
 import { USAGE_SCOPE_PERSONAL, type UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
 import {
@@ -187,7 +188,7 @@ function buildAlfiInstructions(connectedConnectors: readonly string[], skillCata
     "操作机制：你只拥有 2 个工具——`readSkill`（按需查阅内置命令手册）和 `run_cli`（在进程内执行单条受控 `alphacode <namespace> ...` 命令，无系统 Shell）。",
     "高频快捷命令（可直接调用 run_cli，无需先读手册）：",
     "- 查项目：`alphacode task projects`",
-    "- 派新后台 Worker：`alphacode task dispatch --title \"<标题>\" --goal \"<目标>\" --kind coding|research|personal_doc [--project <id>]`",
+    "- 派新后台 Worker：`alphacode task dispatch --title \"<标题>\" --goal \"<目标>\" [--project <id>]`",
     "- 路由回已有后台会话（排队/运行中自动合并 batch，已结束自动复用原会话与分支续跑）：`alphacode task send <taskId> --goal \"<补充需求或后续指令>\"`",
     "- 执行用户明确确认：`alphacode task confirm <taskId> --choice <merge|keep|allow|deny|send|cancel> [--confirm-id <id>]`",
     ...(skillCatalog ? ["", skillCatalog] : []),
@@ -337,6 +338,8 @@ export function createPersonalService(options: {
   readonly configDirectory?: string;
   readonly registry: Awaited<ReturnType<typeof createRegistry>>;
   readonly memoryService?: MemoryService;
+  readonly uploads?: UploadStore;
+  readonly browser?: RuntimeBrowserOptions;
   readonly trace?: RuntimeTrace;
   readonly usage?: UsageRecorder;
   readonly providerOverride?: (config: AppConfig, credential?: string) => CreateProviderOptions | undefined;
@@ -630,14 +633,22 @@ export function createPersonalService(options: {
     const { defaults, instructions, instructionsPath } = await readGlobalConfig(configDir);
 
     const finalize = (resolved: { projectId: string; config: AppConfig; credential?: string }) => {
-      if (!role) return resolved;
+      const hydrated: AppConfig = {
+        ...resolved.config,
+        ...(defaults.permissions ? { permissions: defaults.permissions } : {}),
+        ...(defaults.plugins ? { plugins: defaults.plugins } : {}),
+        ...(defaults.skills ? { skills: defaults.skills } : {}),
+        ...(defaults.language ? { language: defaults.language } : {}),
+        ...(instructions !== undefined ? { globalInstructions: instructions, globalInstructionsPath: instructionsPath } : {}),
+      };
+      if (!role) return { ...resolved, config: hydrated };
       const override = role === "router" ? defaults.personal?.routerModel : defaults.personal?.workerModel;
       const envModel = role === "router" ? process.env.ALPHACODE_ALFI_ROUTER_MODEL : process.env.ALPHACODE_ALFI_WORKER_MODEL;
-      const config = applyPersonalModelOverride(resolved.config, override, envModel, defaults);
-      const endpointChanged = config.providerId !== resolved.config.providerId
-        || config.baseURL !== resolved.config.baseURL
-        || config.apiKeyEnv !== resolved.config.apiKeyEnv
-        || config.noAuth !== resolved.config.noAuth;
+      const config = applyPersonalModelOverride(hydrated, override, envModel, defaults);
+      const endpointChanged = config.providerId !== hydrated.providerId
+        || config.baseURL !== hydrated.baseURL
+        || config.apiKeyEnv !== hydrated.apiKeyEnv
+        || config.noAuth !== hydrated.noAuth;
       return {
         projectId: resolved.projectId,
         config,
@@ -684,7 +695,10 @@ export function createPersonalService(options: {
               ? false
               : defaults.noAuth ?? false,
         permissionMode: "ask",
+        permissions: defaults.permissions,
+        plugins: defaults.plugins,
         skills: defaults.skills,
+        language: defaults.language,
         memory: defaults.memory,
         traceEnabled: process.env.ALPHACODE_TRACE !== "0",
         globalInstructions: instructions,
@@ -785,6 +799,21 @@ export function createPersonalService(options: {
     trace: options.trace,
     usage: options.usage,
     memoryService: options.memoryService,
+    uploads: options.uploads,
+    browser: options.browser,
+    resolveSchedules(projectId) {
+      const currentScheduler = schedulerRef.current;
+      if (!currentScheduler) return undefined;
+      return {
+        scheduler: currentScheduler,
+        ...(projectId ? { projectId } : {}),
+        listProjects: () => [...options.registry.configs.entries()].map(([id, cfg]) => ({
+          id,
+          name: cfg.projectName || basename(cfg.workspaceRoot),
+        })),
+        resolveProject: (query: string) => findRegisteredProject(query)?.projectId,
+      };
+    },
     onEvent(notice) {
       const scheduleOutcome = schedulerRef.current?.handleTaskEvent(notice);
       if (scheduleOutcome?.suppressNotice) {
@@ -1547,7 +1576,7 @@ export function createPersonalService(options: {
             const lines = openConfirms.map(item =>
               `- kind=${item.kind}, taskId=${item.taskId}, confirmId=${item.id}, options=[${item.options.map(o => `${o.id}:${o.label}`).join(", ")}], prompt="${item.prompt}"`,
             );
-            sections.push(`[当前待用户对话确认事项（若用户本条消息表达了同意/拒绝，直接调用 resolve_pending_action；若用户只是追问细节，先如实回答并保留待确认）]\n${lines.join("\n")}`);
+            sections.push(`[当前待用户对话确认事项（若用户本条消息表达了同意/拒绝，直接通过 run_cli 执行 \`alphacode task confirm <taskId> --choice <optionId> --confirm-id <confirmId>\`；若用户只是追问细节，先如实回答并保留待确认）]\n${lines.join("\n")}`);
           }
           const promptInput = userBlock
             ? (sections.length > 0 ? `${sections.join("\n\n")}\n\n[用户最新消息]\n${userBlock}` : userBlock)
