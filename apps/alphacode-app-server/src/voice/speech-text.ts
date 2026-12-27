@@ -60,6 +60,32 @@ export function sanitizeForSpeech(input: string): string {
   return text;
 }
 
+const CJK_CHAR_RE = /[\u3400-\u9fff]/;
+
+/**
+ * Normalize text for on-device ONNX phonemizers (Kokoro / Matcha):
+ * - Replaces "Alfi" inside Chinese utterances with "阿尔菲" so it is not skipped as OOV.
+ * - Converts `℃` to "度" / "degrees".
+ * - Splits camelCase identifiers (`GitHub` -> `Git Hub`, `iPhone` -> `i Phone`) and
+ *   spells out short uppercase acronyms (`API` -> `A P I`, `MLX` -> `M L X`) so
+ *   lexicon-based engines never silently drop technical terms.
+ */
+export function normalizeOnnxSpeechText(input: string): string {
+  if (!input) return "";
+  const hasCjk = CJK_CHAR_RE.test(input);
+  let text = input;
+  if (hasCjk) {
+    text = text.replace(/\bAlfi\b/gi, "阿尔菲");
+    text = text.replace(/℃/g, "度");
+  } else {
+    text = text.replace(/\s*℃/g, " degrees");
+  }
+  text = text
+    .replace(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
+    .replace(/(?<![A-Za-z])[A-Z]{2,4}(?![A-Za-z])/g, match => match.split("").join(" "));
+  return text;
+}
+
 const SOFT_BOUNDARY_RE = /[，,、：:\n]/;
 const HARD_BOUNDARY_RE = /[。！？!?;；]/;
 
@@ -69,21 +95,26 @@ export interface ClauseSplitResult {
 }
 
 /**
- * Splits spoken text into TTS-ready clauses.
- * - First clause splits aggressively (>= 2 chars on earliest punctuation) for minimum TTFA.
- * - Subsequent clauses batch 14-48 chars on hard sentence boundaries for natural prosody.
+ * Splits spoken text into TTS-ready clauses with progressive size ramping:
+ * - Clause 0 (first): hard boundary >= 2 chars, soft punctuation >= 4 chars, max 12 chars
+ *   for sub-500ms Time-To-First-Audio on Kokoro FP32 (~55ms on Matcha).
+ * - Clause 1 (second): 10-22 chars so synthesis finishes well inside Clause 0's playback window.
+ * - Clause 2+ (subsequent): 14-44 chars on sentence boundaries for natural prosody.
  */
 export function splitSpeechClauses(
   buffer: string,
-  options: { readonly isFirst?: boolean; readonly flush?: boolean } = {},
+  options: { readonly isFirst?: boolean; readonly clauseIndex?: number; readonly flush?: boolean } = {},
 ): ClauseSplitResult {
   const clauses: string[] = [];
   let rest = buffer;
-  let isFirst = Boolean(options.isFirst);
+  let clauseIndex = options.clauseIndex ?? (options.isFirst ? 0 : 2);
 
   while (rest.length > 0) {
-    const minLen = isFirst ? 2 : 14;
-    const maxLen = isFirst ? 14 : 48;
+    const isFirst = clauseIndex === 0;
+    const isSecond = clauseIndex === 1;
+    const minLen = isFirst ? 2 : isSecond ? 6 : 14;
+    const minSoftFirst = 4;
+    const maxLen = isFirst ? 12 : isSecond ? 16 : 40;
 
     if (rest.length < minLen && !options.flush) {
       break;
@@ -95,14 +126,34 @@ export function splitSpeechClauses(
     if (isFirst) {
       for (let i = minLen - 1; i < scanLimit; i++) {
         const ch = rest[i] ?? "";
-        if (HARD_BOUNDARY_RE.test(ch) || SOFT_BOUNDARY_RE.test(ch)) {
+        if (HARD_BOUNDARY_RE.test(ch) || (i + 1 >= minSoftFirst && SOFT_BOUNDARY_RE.test(ch))) {
           splitAt = i + 1;
           break;
         }
       }
       if (splitAt < 0 && rest.length >= maxLen + 2) {
         const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minSoftFirst ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
+      }
+    } else if (isSecond) {
+      // Keep Clause 1 compact (6-16 chars on either hard or soft punctuation) so it always
+      // finishes synthesizing within Clause 0's playback window (zero inter-clause gap).
+      for (let i = minLen - 1; i < scanLimit; i++) {
+        const ch = rest[i] ?? "";
+        if (HARD_BOUNDARY_RE.test(ch) || SOFT_BOUNDARY_RE.test(ch)) {
+          splitAt = i + 1;
+          break;
+        }
+      }
+      if (splitAt < 0 && rest.length >= maxLen + 6) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
         splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
       }
     } else {
       // Prefer a hard sentence boundary first once minimum length is reached.
@@ -114,8 +165,8 @@ export function splitSpeechClauses(
         }
       }
 
-      // For long sentences, allow soft punctuation boundaries.
-      if (splitAt < 0 && rest.length >= maxLen) {
+      // Allow soft punctuation boundaries once clause reaches comfortable length.
+      if (splitAt < 0 && (isSecond ? rest.length >= 14 : rest.length >= maxLen)) {
         for (let i = minLen - 1; i < scanLimit; i++) {
           const ch = rest[i] ?? "";
           if (SOFT_BOUNDARY_RE.test(ch)) {
@@ -126,9 +177,12 @@ export function splitSpeechClauses(
       }
 
       // Hard cap fallback so very long unpunctuated streams still speak smoothly.
-      if (splitAt < 0 && rest.length >= maxLen + 12) {
+      if (splitAt < 0 && rest.length >= maxLen + 10) {
         const spaceIdx = rest.lastIndexOf(" ", maxLen);
         splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
       }
     }
 
@@ -145,7 +199,7 @@ export function splitSpeechClauses(
     rest = rest.slice(splitAt).trimStart();
     if (piece) {
       clauses.push(piece);
-      isFirst = false;
+      clauseIndex += 1;
     }
   }
 

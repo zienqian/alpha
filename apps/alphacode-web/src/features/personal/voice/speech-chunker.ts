@@ -49,15 +49,18 @@ const HARD_BOUNDARY_RE = /[。！？!?;；]/;
 
 export function splitSpeechClauses(
   buffer: string,
-  options: { readonly isFirst?: boolean; readonly flush?: boolean } = {},
+  options: { readonly isFirst?: boolean; readonly clauseIndex?: number; readonly flush?: boolean } = {},
 ): { readonly clauses: readonly string[]; readonly remainder: string } {
   const clauses: string[] = [];
   let rest = buffer;
-  let isFirst = Boolean(options.isFirst);
+  let clauseIndex = options.clauseIndex ?? (options.isFirst ? 0 : 2);
 
   while (rest.length > 0) {
-    const minLen = isFirst ? 2 : 14;
-    const maxLen = isFirst ? 14 : 48;
+    const isFirst = clauseIndex === 0;
+    const isSecond = clauseIndex === 1;
+    const minLen = isFirst ? 2 : isSecond ? 6 : 14;
+    const minSoftFirst = 4;
+    const maxLen = isFirst ? 12 : isSecond ? 16 : 40;
 
     if (rest.length < minLen && !options.flush) break;
 
@@ -65,8 +68,21 @@ export function splitSpeechClauses(
     const scanLimit = Math.min(rest.length, maxLen);
 
     if (isFirst) {
-      // For the very first clause, split on the earliest hard OR soft boundary
-      // (e.g. "好的，", "我在呢，", "收到！") to minimize Time-To-First-Audio.
+      for (let i = minLen - 1; i < scanLimit; i++) {
+        const ch = rest[i] ?? "";
+        if (HARD_BOUNDARY_RE.test(ch) || (i + 1 >= minSoftFirst && SOFT_BOUNDARY_RE.test(ch))) {
+          splitAt = i + 1;
+          break;
+        }
+      }
+      if (splitAt < 0 && rest.length >= maxLen + 2) {
+        const spaceIdx = rest.lastIndexOf(" ", maxLen);
+        splitAt = spaceIdx >= minSoftFirst ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
+      }
+    } else if (isSecond) {
       for (let i = minLen - 1; i < scanLimit; i++) {
         const ch = rest[i] ?? "";
         if (HARD_BOUNDARY_RE.test(ch) || SOFT_BOUNDARY_RE.test(ch)) {
@@ -74,9 +90,12 @@ export function splitSpeechClauses(
           break;
         }
       }
-      if (splitAt < 0 && rest.length >= maxLen + 2) {
+      if (splitAt < 0 && rest.length >= maxLen + 6) {
         const spaceIdx = rest.lastIndexOf(" ", maxLen);
         splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
       }
     } else {
       for (let i = minLen - 1; i < scanLimit; i++) {
@@ -86,7 +105,7 @@ export function splitSpeechClauses(
         }
       }
 
-      if (splitAt < 0 && rest.length >= maxLen) {
+      if (splitAt < 0 && (isSecond ? rest.length >= 14 : rest.length >= maxLen)) {
         for (let i = minLen - 1; i < scanLimit; i++) {
           if (SOFT_BOUNDARY_RE.test(rest[i] ?? "")) {
             splitAt = i + 1;
@@ -95,9 +114,12 @@ export function splitSpeechClauses(
         }
       }
 
-      if (splitAt < 0 && rest.length >= maxLen + 12) {
+      if (splitAt < 0 && rest.length >= maxLen + 10) {
         const spaceIdx = rest.lastIndexOf(" ", maxLen);
         splitAt = spaceIdx >= minLen ? spaceIdx + 1 : maxLen;
+        while (splitAt < rest.length && (HARD_BOUNDARY_RE.test(rest[splitAt] ?? "") || SOFT_BOUNDARY_RE.test(rest[splitAt] ?? ""))) {
+          splitAt += 1;
+        }
       }
     }
 
@@ -114,7 +136,7 @@ export function splitSpeechClauses(
     rest = rest.slice(splitAt).trimStart();
     if (piece) {
       clauses.push(piece);
-      isFirst = false;
+      clauseIndex += 1;
     }
   }
 

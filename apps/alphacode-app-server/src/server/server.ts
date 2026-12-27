@@ -61,6 +61,7 @@ import { createGovernanceRoutes } from "./governance";
 import { createProviderRoutes } from "./providers";
 import { BrowserStreamManager, parseBrowserAction, parseBrowserInput } from "./browser-stream";
 import { createPersonalRoutes } from "./personal";
+import { createDesktopRoutes } from "./desktop";
 import { createPersonalService } from "../personal/router";
 import { createVoiceRoutes } from "./voice";
 import { createVoiceService, type VoiceService } from "../voice/service";
@@ -136,8 +137,6 @@ export interface ServerOptions {
   teamsGhBridge?: GhBridge;
   /** Optional Voice service override for offline testing. */
   voiceService?: VoiceService;
-  /** Proactively pre-warm installed local ASR/TTS models in the background on daemon startup. */
-  autoWarmupVoice?: boolean;
   browserStreams?: BrowserStreamManager;
 }
 
@@ -456,6 +455,9 @@ export async function startServer(options: ServerOptions) {
     service: personalService,
     stream: (read, signal, scope) => stream(read, signal, undefined, scope ?? "personal"),
   });
+  const desktopRoutes = createDesktopRoutes({
+    desktop: personalService.desktop,
+  });
   const ownsVoiceService = !options.voiceService;
   const voiceService = options.voiceService ?? createVoiceService({
     configDirectory: options.configDirectory ?? globalConfigDirectory(),
@@ -464,6 +466,7 @@ export async function startServer(options: ServerOptions) {
   const voiceRoutes = createVoiceRoutes({
     service: voiceService,
     personal: personalService,
+    desktop: personalService.desktop,
     stream: (read, signal) => stream(read, signal, undefined, "voice"),
   });
   const traceRoutes = createTraceRoutes({ service: traces,
@@ -1173,6 +1176,11 @@ export async function startServer(options: ServerOptions) {
         if (path.endsWith("/events")) server.timeout(request, 0);
         else await syncGlobalConfig();
         return personalRoutes(request, url);
+      }
+      if (path.startsWith("/api/desktop/")) {
+        if (path === "/api/desktop/turn") server.timeout(request, 0);
+        await syncGlobalConfig();
+        return desktopRoutes(request, url);
       }
       if (path.startsWith("/api/voice/")) {
         if (
@@ -2323,28 +2331,8 @@ export async function startServer(options: ServerOptions) {
     }, 150);
     usageBackfillTimer.unref?.();
   };
-  let eagerWarmupTimer: ReturnType<typeof setTimeout> | undefined;
-  let eagerWarmupTriggered = false;
-  const triggerEagerVoiceWarmup = () => {
-    if (
-      eagerWarmupTriggered
-      || !options.autoWarmupVoice
-      || !ownsVoiceService
-      || process.env.ALPHACODE_VOICE_AUTO_WARMUP === "0"
-    ) {
-      return;
-    }
-    eagerWarmupTriggered = true;
-    eagerWarmupTimer = setTimeout(() => {
-      eagerWarmupTimer = undefined;
-      if (closed || stopping || updating) return;
-      void voiceService.warmup({ asr: true, tts: true, backgroundGpu: true }).catch(() => undefined);
-    }, 300);
-    eagerWarmupTimer.unref?.();
-  };
   if (!updating) {
     scheduleUsageBackfill();
-    triggerEagerVoiceWarmup();
   }
   const settled = () => !operations && !opening.size && !running.size && !personalService.hasActiveWork() && !voiceService.hasActiveWork() && !teamsService.hasActiveWork() && !channelsService.hasActiveWork() && [...entries.values()].every(entry => {
     const state = entry.chat.state;
@@ -2361,10 +2349,6 @@ export async function startServer(options: ServerOptions) {
     if (usageBackfillTimer) {
       clearTimeout(usageBackfillTimer);
       usageBackfillTimer = undefined;
-    }
-    if (eagerWarmupTimer) {
-      clearTimeout(eagerWarmupTimer);
-      eagerWarmupTimer = undefined;
     }
     personalService.scheduler.setSuspended(true);
     sessionWakeups.close();
@@ -2427,6 +2411,5 @@ export async function startServer(options: ServerOptions) {
       personalService.scheduler.setSuspended(false);
       sessionWakeups.setSuspended(false);
       scheduleUsageBackfill();
-      triggerEagerVoiceWarmup();
     } };
 }

@@ -57,8 +57,6 @@ export function resolveAlfiCallPhase(input: AlfiCallPhaseInput): AlfiCallPhase {
   if (input.awaitingReply) {
     return input.delayedThinking ? "thinking" : "responding";
   }
-  // When System 2 is asynchronously executing a Fast Brain handoff in the background,
-  // keep the call phase in calm "listening" so the user knows they can keep talking freely.
   if (input.backgroundHandoff) return "listening";
   if (input.hasActivityHint && (input.viewBusy || input.viewThinking)) return "thinking";
   if (input.viewBusy || input.viewThinking) {
@@ -68,7 +66,7 @@ export function resolveAlfiCallPhase(input: AlfiCallPhaseInput): AlfiCallPhase {
 }
 
 const DELAYED_THINKING_MS = 2200;
-const IDLE_ACK_PREFETCH_DELAY_MS = 650;
+const IDLE_ACK_PREFETCH_DELAY_MS = 2500;
 const TOOL_ACK_DELAY_MS = 550;
 
 export interface UseAlfiCallOptions {
@@ -107,7 +105,7 @@ export interface AlfiCallController {
   readonly saveVoiceSettings: (patch: Partial<VoiceSettings>) => Promise<void>;
   readonly previewVoice: (
     sampleText: string,
-    overrides?: Partial<Pick<VoiceSettings, "ttsModelId" | "speakerId" | "speed" | "instruct">>,
+    overrides?: Partial<Pick<VoiceSettings, "ttsModelId" | "speakerId" | "speed">>,
   ) => Promise<void>;
   readonly stopPreview: () => void;
   readonly previewing: boolean;
@@ -166,7 +164,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
   slowBrainGoalRef.current = slowBrainGoal;
   const slowBrainHandoffAtRef = useRef(0);
 
-  // Per-call message speech tracking.
   const ignoredMessageIdsRef = useRef<Set<string>>(new Set());
   const completedMessageIdsRef = useRef<Set<string>>(new Set());
   const spokenLengthByMsgRef = useRef<Map<string, number>>(new Map());
@@ -183,9 +180,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       : error instanceof Error
         ? (error.message || error.name)
         : String(error || "VOICE_ERROR");
-    if (code === "QWEN3_INSUFFICIENT_VRAM") return t("workspace:alfiVoiceErrorVram");
-    if (code === "QWEN3_TTS_TIMEOUT" || code === "PREVIEW_TIMEOUT") return t("workspace:alfiVoiceErrorTimeout");
-    if (code === "QWEN3_RUNTIME_NOT_INSTALLED") return t("workspace:alfiVoiceErrorRuntime");
+    if (code === "PREVIEW_TIMEOUT") return t("workspace:alfiVoiceErrorTimeout");
     if (code === "VOICE_MODEL_NOT_INSTALLED" || code === "VOICE_MODEL_NOT_FOUND") return t("workspace:alfiVoiceErrorModelMissing");
     if (code === "MIC_UNSUPPORTED" || code === "MIC_PERMISSION_DENIED" || code === "NotAllowedError" || code === "NotFoundError") {
       return t("workspace:alfiVoiceErrorMic");
@@ -224,42 +219,22 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     };
   }, []);
 
-  // Proactively pre-warm voice engines in the background shortly after entering Alfi
-  // so ASR + fast fallback TTS (and GPU TTS) are already hot before the user clicks Call.
+  // Only fetch lightweight voice metadata on mount (zero ONNX models loaded until a call starts).
   useEffect(() => {
     if (disabled) return;
-    const controller = new AbortController();
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const initial = voiceStateRef.current ?? await fetchVoiceState();
-          if (cancelled || controller.signal.aborted) return;
-          setVoiceState(initial);
-          voiceStateRef.current = initial;
-          setVoiceLoaded(true);
-          if (!initial.available) return;
-          const activeTts = initial.models.find(m => m.id === initial.settings.ttsModelId);
-          const activeAsr = initial.models.find(m => m.id === initial.settings.asrModelId);
-          if (activeTts?.status !== "installed" || activeAsr?.status !== "installed") return;
-          const alreadyHot = initial.activeAsrLoaded === initial.settings.asrModelId
-            && initial.activeTtsLoaded === initial.settings.ttsModelId;
-          if (alreadyHot) return;
-          const warmed = await warmupVoiceEngine({ background: true, signal: controller.signal });
-          if (!cancelled && warmed) {
-            setVoiceState(warmed);
-            voiceStateRef.current = warmed;
-          }
-        } catch {
-          // Best-effort background pre-warm; ignore errors until user explicitly starts a call.
-        }
-      })();
-    }, 500);
-
+    void fetchVoiceState()
+      .then(initial => {
+        if (cancelled) return;
+        setVoiceState(initial);
+        voiceStateRef.current = initial;
+        setVoiceLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setVoiceLoaded(true);
+      });
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
-      controller.abort();
     };
   }, [disabled]);
 
@@ -351,7 +326,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     setPendingAutoStart(false);
   }, [cancelAckPrefetch, clearAwaitingSafetyTimer]);
 
-  // Ensure mic & audio engine are cleaned up on unmount.
   useEffect(() => () => {
     asrAbortRef.current?.abort();
     warmupAbortRef.current?.abort();
@@ -371,7 +345,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     asrAbortRef.current = null;
     engineRef.current?.stopPlayback();
     clearAwaitingSafetyTimer();
-    // Ignore any remaining tail of currently streaming messages.
     const currentMessages = viewRef.current?.messages ?? [];
     for (const msg of currentMessages) {
       if (msg.role === "assistant" && msg.streaming) {
@@ -398,7 +371,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
 
     ackPrefetchTimerRef.current = window.setTimeout(() => {
       ackPrefetchTimerRef.current = null;
-      // Never compete with an active user turn or live TTS queue.
       if (
         !engineRef.current
         || userSpeakingRef.current
@@ -418,7 +390,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
         modelId: s.ttsModelId,
         speakerId: s.speakerId,
         speed: s.speed,
-        instruct: s.instruct,
         signal: controller.signal,
       })
         .then(wav => {
@@ -435,6 +406,168 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     }, IDLE_ACK_PREFETCH_DELAY_MS);
   }, [cancelAckPrefetch, t]);
 
+  const dispatchVoiceTurn = useCallback((
+    input: { readonly utteranceId: string } | { readonly wavBytes: Uint8Array },
+  ) => {
+    cancelAckPrefetch();
+    clearAwaitingSafetyTimer();
+    setUserSpeaking(false);
+    setAwaitingReply(true);
+    setDelayedThinking(false);
+    setStreamingSubtitle("");
+    inFlightAsrCountRef.current += 1;
+
+    if (transcribingDelayRef.current === null) {
+      transcribingDelayRef.current = window.setTimeout(() => {
+        transcribingDelayRef.current = null;
+        if (inFlightAsrCountRef.current > 0) setTranscribing(true);
+      }, 420);
+    }
+
+    asrAbortRef.current?.abort();
+    const controller = new AbortController();
+    asrAbortRef.current = controller;
+
+    const requestId = crypto.randomUUID();
+    ignoredMessageIdsRef.current.add(`fast-voice:${requestId}`);
+    const currentSettings = voiceStateRef.current?.settings;
+
+    let turnStreamingText = "";
+    let subtitleRafId: number | null = null;
+    const scheduleSubtitleUpdate = () => {
+      if (subtitleRafId !== null) return;
+      subtitleRafId = window.requestAnimationFrame(() => {
+        subtitleRafId = null;
+        if (!controller.signal.aborted) {
+          setStreamingSubtitle(turnStreamingText);
+        }
+      });
+    };
+    let currentClauseText = "";
+    let receivedAudio = false;
+    let receivedTranscript = false;
+    let playbackGen: number | null = null;
+    let externalStreamStarted = false;
+
+    const ensureExternalPlaybackStarted = () => {
+      if (externalStreamStarted) return;
+      const liveEngine = engineRef.current;
+      if (!liveEngine) return;
+      liveEngine.stopPlayback();
+      playbackGen = liveEngine.beginExternalStream();
+      externalStreamStarted = true;
+    };
+
+    const clearTranscribingBadge = () => {
+      if (transcribingDelayRef.current !== null) {
+        window.clearTimeout(transcribingDelayRef.current);
+        transcribingDelayRef.current = null;
+      }
+      setTranscribing(false);
+    };
+
+    void runVoiceTurnStream(
+      input,
+      {
+        requestId,
+        sampleRate: 16000,
+        modelId: currentSettings?.ttsModelId,
+        speakerId: currentSettings?.speakerId,
+        speed: currentSettings?.speed,
+        signal: controller.signal,
+      },
+      {
+        onEvent(event) {
+          if (controller.signal.aborted) return;
+          if (event.type === "transcript") {
+            receivedTranscript = true;
+            clearTranscribingBadge();
+            const transcript = event.text.trim();
+            const meaningful = transcript.replace(/[\s，,。.！？!?、；;：:…~～'"()（）[\]【】-]+/g, "");
+            if (meaningful) {
+              ensureExternalPlaybackStarted();
+              setLastUserTranscript(transcript);
+              ackPlayedForTurnRef.current = false;
+            }
+          } else if (event.type === "text-delta") {
+            if (!receivedTranscript) clearTranscribingBadge();
+            ensureExternalPlaybackStarted();
+            turnStreamingText += event.text;
+            scheduleSubtitleUpdate();
+            setDelayedThinking(false);
+          } else if (event.type === "clause-queued") {
+            ensureExternalPlaybackStarted();
+            if (playbackGen !== null) {
+              engineRef.current?.notifyExternalClauseQueued(event.text, playbackGen);
+            }
+          } else if (event.type === "clause") {
+            ensureExternalPlaybackStarted();
+            currentClauseText = event.text;
+            if (playbackGen !== null) {
+              engineRef.current?.notifyExternalClauseBegin(playbackGen);
+            }
+          } else if (event.type === "clause-done") {
+            if (playbackGen !== null) {
+              engineRef.current?.notifyExternalClauseEnd(event.text, playbackGen, event.inferenceMs);
+            }
+          } else if (event.type === "text-done") {
+            if (playbackGen !== null) {
+              engineRef.current?.notifyExternalTextDone(playbackGen);
+            }
+          } else if (event.type === "handoff") {
+            slowBrainHandoffAtRef.current = Date.now();
+            setSlowBrainGoal(event.goal);
+          } else if (event.type === "done") {
+            if (event.messageId) {
+              ignoredMessageIdsRef.current.add(event.messageId);
+            }
+            if (!event.text && !receivedAudio) {
+              setAwaitingReply(false);
+            }
+          } else if (event.type === "error") {
+            if (event.code !== "VOICE_ABORTED") {
+              setCallError(formatVoiceError(new Error(event.code)));
+            }
+          }
+        },
+        async onAudio(chunk) {
+          if (controller.signal.aborted) return;
+          const liveEngine = engineRef.current;
+          if (!liveEngine) return;
+          ensureExternalPlaybackStarted();
+          receivedAudio = true;
+          await liveEngine.playStreamedPcmChunk(
+            chunk.samples,
+            chunk.sampleRate,
+            currentClauseText || turnStreamingText,
+            playbackGen ?? liveEngine.getPlaybackGeneration(),
+          );
+        },
+      },
+    )
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setCallError(formatVoiceError(error));
+      })
+      .finally(() => {
+        if (subtitleRafId !== null) {
+          window.cancelAnimationFrame(subtitleRafId);
+          subtitleRafId = null;
+        }
+        if (externalStreamStarted && playbackGen !== null) {
+          engineRef.current?.endExternalStream(playbackGen);
+        }
+        inFlightAsrCountRef.current = Math.max(0, inFlightAsrCountRef.current - 1);
+        if (inFlightAsrCountRef.current === 0) {
+          clearTranscribingBadge();
+          if (!alfiSpeakingRef.current && !engineRef.current?.hasPendingSpeech()) {
+            setAwaitingReply(false);
+            setStreamingSubtitle("");
+          }
+        }
+      });
+  }, [cancelAckPrefetch, clearAwaitingSafetyTimer, formatVoiceError]);
+
   const launchCallEngine = useCallback(async (preUnlockedCtx?: AudioContext | null) => {
     if (disabled) {
       void preUnlockedCtx?.close().catch(() => undefined);
@@ -444,7 +577,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     setCallError(null);
     setConnecting(true);
 
-    // Snapshot existing messages so prior chat history is not read aloud.
     const existing = viewRef.current?.messages ?? [];
     ignoredMessageIdsRef.current = new Set(existing.map(m => m.id));
     completedMessageIdsRef.current = new Set();
@@ -456,18 +588,20 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     setDelayedThinking(false);
     setTtsPending(false);
 
-    // Kick off non-blocking backend warmup (ASR + fast CPU fallback ready immediately,
-    // GPU Qwen3-TTS upgrades silently in background so the first turn never blocks!).
+    // Lazily load lightweight on-device ONNX ASR & TTS only when the user actually starts a call.
     warmupAbortRef.current?.abort();
     cancelAckPrefetch();
     const warmupController = new AbortController();
     warmupAbortRef.current = warmupController;
     const prevVoiceState = voiceStateRef.current;
-    const needsAsrWarmup = Boolean(
-      prevVoiceState && prevVoiceState.activeAsrLoaded !== prevVoiceState.settings.asrModelId,
+    const needsWarmup = Boolean(
+      prevVoiceState && (
+        prevVoiceState.activeAsrLoaded !== prevVoiceState.settings.asrModelId
+        || prevVoiceState.activeTtsLoaded !== prevVoiceState.settings.ttsModelId
+      ),
     );
-    if (needsAsrWarmup) setWarmingUp(true);
-    void warmupVoiceEngine({ background: true, signal: warmupController.signal })
+    if (needsWarmup) setWarmingUp(true);
+    void warmupVoiceEngine(warmupController.signal)
       .then(nextState => {
         if (warmupController.signal.aborted) return;
         setWarmingUp(false);
@@ -491,138 +625,11 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       onSpeechCancel() {
         setUserSpeaking(false);
       },
+      onUtteranceId(utteranceId) {
+        dispatchVoiceTurn({ utteranceId });
+      },
       onUtterance(wavBytes) {
-        cancelAckPrefetch();
-        clearAwaitingSafetyTimer();
-        setUserSpeaking(false);
-        setAwaitingReply(true);
-        setDelayedThinking(false);
-        setStreamingSubtitle("");
-        inFlightAsrCountRef.current += 1;
-
-        // Only reveal a "transcribing" state if local ASR takes longer than 420ms;
-        // normal ~140ms SenseVoice turns glide directly into Fast Brain streaming.
-        if (transcribingDelayRef.current === null) {
-          transcribingDelayRef.current = window.setTimeout(() => {
-            transcribingDelayRef.current = null;
-            if (inFlightAsrCountRef.current > 0) setTranscribing(true);
-          }, 420);
-        }
-
-        // Cancel any previous fast voice turn and pre-ignore its assistant bubble so
-        // the SSE message mirror never double-speaks audio already streamed by `/api/voice/turn`.
-        asrAbortRef.current?.abort();
-        const controller = new AbortController();
-        asrAbortRef.current = controller;
-
-        const requestId = crypto.randomUUID();
-        ignoredMessageIdsRef.current.add(`fast-voice:${requestId}`);
-        const currentSettings = voiceStateRef.current?.settings;
-
-        let turnStreamingText = "";
-        let currentClauseText = "";
-        let receivedAudio = false;
-        let receivedTranscript = false;
-        let playbackGen: number | null = null;
-        let externalStreamStarted = false;
-
-        const ensureExternalPlaybackStarted = () => {
-          if (externalStreamStarted) return;
-          const liveEngine = engineRef.current;
-          if (!liveEngine) return;
-          liveEngine.stopPlayback();
-          playbackGen = liveEngine.beginExternalStream();
-          externalStreamStarted = true;
-        };
-
-        const clearTranscribingBadge = () => {
-          if (transcribingDelayRef.current !== null) {
-            window.clearTimeout(transcribingDelayRef.current);
-            transcribingDelayRef.current = null;
-          }
-          setTranscribing(false);
-        };
-
-        void runVoiceTurnStream(
-          wavBytes,
-          {
-            requestId,
-            sampleRate: 16000,
-            modelId: currentSettings?.ttsModelId,
-            speakerId: currentSettings?.speakerId,
-            speed: currentSettings?.speed,
-            signal: controller.signal,
-          },
-          {
-            onEvent(event) {
-              if (controller.signal.aborted) return;
-              if (event.type === "transcript") {
-                receivedTranscript = true;
-                clearTranscribingBadge();
-                const transcript = event.text.trim();
-                const meaningful = transcript.replace(/[\s，,。.！？!?、；;：:…~～'"()（）[\]【】-]+/g, "");
-                if (meaningful) {
-                  // Only stop prior playback once ASR confirms real speech (not a cough/click).
-                  ensureExternalPlaybackStarted();
-                  setLastUserTranscript(transcript);
-                  ackPlayedForTurnRef.current = false;
-                }
-              } else if (event.type === "text-delta") {
-                if (!receivedTranscript) clearTranscribingBadge();
-                ensureExternalPlaybackStarted();
-                turnStreamingText += event.text;
-                setStreamingSubtitle(turnStreamingText);
-                setDelayedThinking(false);
-              } else if (event.type === "clause") {
-                currentClauseText = event.text;
-              } else if (event.type === "handoff") {
-                slowBrainHandoffAtRef.current = Date.now();
-                setSlowBrainGoal(event.goal);
-              } else if (event.type === "done") {
-                if (event.messageId) {
-                  ignoredMessageIdsRef.current.add(event.messageId);
-                }
-                if (!event.text && !receivedAudio) {
-                  setAwaitingReply(false);
-                }
-              } else if (event.type === "error") {
-                if (event.code !== "VOICE_ABORTED") {
-                  setCallError(formatVoiceError(new Error(event.code)));
-                }
-              }
-            },
-            async onAudio(chunk) {
-              if (controller.signal.aborted) return;
-              const liveEngine = engineRef.current;
-              if (!liveEngine) return;
-              ensureExternalPlaybackStarted();
-              receivedAudio = true;
-              await liveEngine.playStreamedPcmChunk(
-                chunk.samples,
-                chunk.sampleRate,
-                currentClauseText || turnStreamingText,
-                playbackGen ?? liveEngine.getPlaybackGeneration(),
-              );
-            },
-          },
-        )
-          .catch(error => {
-            if (controller.signal.aborted) return;
-            setCallError(formatVoiceError(error));
-          })
-          .finally(() => {
-            if (externalStreamStarted && playbackGen !== null) {
-              engineRef.current?.endExternalStream(playbackGen);
-            }
-            inFlightAsrCountRef.current = Math.max(0, inFlightAsrCountRef.current - 1);
-            if (inFlightAsrCountRef.current === 0) {
-              clearTranscribingBadge();
-              if (!alfiSpeakingRef.current && !engineRef.current?.hasPendingSpeech()) {
-                setAwaitingReply(false);
-                setStreamingSubtitle("");
-              }
-            }
-          });
+        dispatchVoiceTurn({ wavBytes });
       },
       onBargeIn() {
         asrAbortRef.current?.abort();
@@ -641,8 +648,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
         setDelayedThinking(false);
         setLiveSubtitle("");
         setStreamingSubtitle("");
-        // Tool-safe & Dual-Brain-safe barge-in: stop Fast Brain + TTS immediately, but NEVER
-        // abort an in-flight Slow Brain handoff or tool execution so background work always lands.
         const isRunningBackgroundWork = Boolean(viewRef.current?.activityHint) || Boolean(slowBrainGoalRef.current);
         if (!isRunningBackgroundWork && (viewRef.current?.busy || viewRef.current?.thinking)) {
           void cancelAlfiRun().catch(() => undefined);
@@ -689,13 +694,12 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       setConnecting(false);
       setCallError(formatVoiceError(error));
     }
-  }, [cancelAckPrefetch, clearAwaitingSafetyTimer, disabled, formatVoiceError, scheduleIdleAckPrefetch, stopPreview]);
+  }, [cancelAckPrefetch, clearAwaitingSafetyTimer, disabled, dispatchVoiceTurn, formatVoiceError, scheduleIdleAckPrefetch, stopPreview]);
 
   const startCall = useCallback(async () => {
     if (disabled || callActive || connecting) return;
     setCallError(null);
 
-    // Unlock an AudioContext synchronously inside the user's click gesture before any awaits.
     let preUnlockedCtx: AudioContext | null = null;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (AudioCtx) {
@@ -741,7 +745,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     await launchCallEngine(preUnlockedCtx);
   }, [callActive, connecting, disabled, formatVoiceError, launchCallEngine]);
 
-  // If the user triggered Call while models were missing, auto-start once downloads complete.
   useEffect(() => {
     if (!pendingAutoStart || !modelsReady || callActive || connecting) return;
     setPendingAutoStart(false);
@@ -749,7 +752,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     void launchCallEngine();
   }, [pendingAutoStart, modelsReady, callActive, connecting, launchCallEngine]);
 
-  // Stream newly arriving assistant messages into local TTS clause-by-clause.
   useEffect(() => {
     if (!callActive || !engineRef.current || !view) return;
     const currentSettings = voiceStateRef.current?.settings;
@@ -769,8 +771,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
           ignoredMessageIdsRef.current.add(msg.id);
           continue;
         }
-        // Polite background notice delivery: if a live turn is in progress, defer
-        // speaking this background worker update until the conversation hits a quiet pause.
         const conversationBusy = userSpeakingRef.current
           || alfiSpeakingRef.current
           || inFlightAsrCountRef.current > 0
@@ -787,8 +787,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
           continue;
         }
       } else if (userSpeakingRef.current || inFlightAsrCountRef.current > 0) {
-        // Polite Slow Brain handoff delivery: if the user is actively speaking with Fast Brain,
-        // wait until Slow Brain finishes and defer speaking its report to the next quiet pause.
         if (!msg.streaming) {
           const followUpText = sanitizeSpeechText(msg.text, {
             codeCue: t("workspace:alfiVoiceCodeCue"),
@@ -834,7 +832,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
             modelId: currentSettings?.ttsModelId,
             speakerId: currentSettings?.speakerId,
             speed: currentSettings?.speed,
-            instruct: currentSettings?.instruct,
           });
         }
       }
@@ -858,7 +855,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       setSlowBrainGoal(undefined);
     }
 
-    // Clear turn waiting state once backend has finished and no local ASR/TTS is pending.
     if (
       !view.busy
       && !view.thinking
@@ -900,7 +896,11 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
   const downloadDefaultBundle = useCallback(async () => {
     const current = voiceStateRef.current;
     if (!current) return;
-    const targets = [current.settings.ttsModelId, current.settings.asrModelId];
+    const targets = [
+      current.settings.vadModelId,
+      current.settings.ttsModelId,
+      current.settings.asrModelId,
+    ].filter((id): id is string => Boolean(id));
     for (const id of targets) {
       const item = current.models.find(m => m.id === id);
       if (item && item.status !== "installed" && item.status !== "downloading" && item.status !== "extracting") {
@@ -920,7 +920,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
 
   const previewVoice = useCallback(async (
     sampleText: string,
-    overrides?: Partial<Pick<VoiceSettings, "ttsModelId" | "speakerId" | "speed" | "instruct">>,
+    overrides?: Partial<Pick<VoiceSettings, "ttsModelId" | "speakerId" | "speed">>,
   ) => {
     const current = voiceStateRef.current;
     if (!current) return;
@@ -930,7 +930,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     const generation = ++previewGenerationRef.current;
     setPreviewing(true);
 
-    // Unlock AudioContext synchronously inside the user's click gesture BEFORE any async fetch.
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) {
       setPreviewError(formatVoiceError(new Error("AUDIO_CONTEXT_UNSUPPORTED")));
@@ -949,7 +948,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     const targetModelId = overrides?.ttsModelId ?? current.settings.ttsModelId;
     const targetSpeakerId = overrides?.speakerId ?? current.settings.speakerId;
     const targetSpeed = overrides?.speed ?? current.settings.speed;
-    const targetInstruct = overrides?.instruct ?? current.settings.instruct;
     const cacheKey = `${targetModelId}:${targetSpeakerId}:${targetSpeed}:${sampleText}`;
 
     const playSingleBuffer = async (samples: Float32Array, sampleRate: number) => {
@@ -1019,8 +1017,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
           modelId: targetModelId,
           speakerId: targetSpeakerId,
           speed: targetSpeed,
-          instruct: targetInstruct,
-          allowFallback: false,
           signal: controller.signal,
         },
         async chunk => {
@@ -1043,7 +1039,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
           };
 
           const now = ctx.currentTime;
-          const startAt = Math.max(now + 0.012, nextStartTime);
+          const startAt = Math.max(now + 0.015, nextStartTime);
           nextStartTime = startAt + audioBuffer.duration;
           lastExpectedEndMs = Math.max(500, Math.ceil((nextStartTime - now) * 1000) + 1500);
           lastSource = source;
@@ -1054,7 +1050,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       window.clearTimeout(timeoutId);
       if (generation !== previewGenerationRef.current || controller.signal.aborted) return;
 
-      // Save full stitched preview in LRU memory cache for instant (<5ms) replays.
       if (totalSamples > 0 && streamSampleRate > 0) {
         const merged = new Float32Array(totalSamples);
         let offset = 0;
@@ -1069,7 +1064,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
         previewCacheRef.current.set(cacheKey, { samples: merged, sampleRate: streamSampleRate });
       }
 
-      // Wait until the final scheduled streaming chunk finishes playing.
       const tail = lastSource as AudioBufferSourceNode | null;
       if (tail && previewSourcesRef.current.has(tail)) {
         await new Promise<void>(resolve => {
@@ -1104,8 +1098,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     }
   }, [formatVoiceError, stopPreview]);
 
-  // Only escalate from calm "responding" to "thinking" if a turn genuinely waits
-  // past DELAYED_THINKING_MS with zero text output, zero pending TTS, and no active speech.
   const waitingWithoutOutput = Boolean(
     callActive
     && !alfiSpeaking
@@ -1129,8 +1121,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     return () => window.clearTimeout(timer);
   }, [waitingWithoutOutput]);
 
-  // Reset ack flag whenever a turn ends; play a subtle pre-cached ack only if Slow Brain is
-  // running directly without Fast Brain having already acknowledged the user verbally.
   useEffect(() => {
     if (!callActive || !view?.busy) {
       ackPlayedForTurnRef.current = false;
@@ -1148,12 +1138,10 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     return () => window.clearTimeout(timer);
   }, [callActive, view?.busy, view?.activityHint, alfiSpeaking, slowBrainGoal, t]);
 
-  // Drain deferred background worker notices once the live conversation returns to quiet listening.
   useEffect(() => {
     if (!callActive || !engineRef.current) return;
     if (userSpeaking || transcribing || alfiSpeaking || ttsPending || awaitingReply || view?.thinking || view?.busy) return;
     if (deferredNoticesRef.current.length === 0) {
-      // Quiet window: lazily pre-cache the short spoken ack if it wasn't cached yet.
       if (!warmingUp) {
         scheduleIdleAckPrefetch(voiceStateRef.current);
       }
@@ -1172,7 +1160,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
           modelId: currentSettings?.ttsModelId,
           speakerId: currentSettings?.speakerId,
           speed: currentSettings?.speed,
-          instruct: currentSettings?.instruct,
         });
       }
     }, 360);

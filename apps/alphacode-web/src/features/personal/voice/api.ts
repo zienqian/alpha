@@ -2,13 +2,12 @@ import { SessionApiError } from "@/features/sessions/api";
 import { subscribeSnapshots } from "@/features/sessions/stream";
 import type { ConnectionStatus } from "@/features/sessions/application/session-gateway";
 
-export type VoiceModelKind = "tts" | "asr";
-export type VoiceEngineKind = "matcha" | "kokoro" | "qwen3-custom" | "sense-voice";
+export type VoiceModelKind = "tts" | "asr" | "vad";
+export type VoiceEngineKind = "matcha" | "kokoro" | "sense-voice" | "silero-vad";
 export type VoiceModelStatus = "not_installed" | "downloading" | "extracting" | "installed" | "error";
 
 export interface VoiceSpeakerOption {
   readonly id: number;
-  readonly voiceKey?: string;
   readonly label: string;
   readonly lang: "zh" | "en" | "zh-en";
   readonly gender?: "female" | "male";
@@ -22,7 +21,6 @@ export interface VoiceModelView {
   readonly description: string;
   readonly sizeMb: number;
   readonly recommended?: boolean;
-  readonly supportsInstruct?: boolean;
   readonly defaultSpeakerId: number;
   readonly speakers: readonly VoiceSpeakerOption[];
   readonly status: VoiceModelStatus;
@@ -36,20 +34,20 @@ export interface VoiceModelView {
 export interface VoiceSettings {
   readonly ttsModelId: string;
   readonly asrModelId: string;
+  readonly vadModelId: string;
   readonly speakerId: number;
   readonly speed: number;
-  readonly instruct?: string;
   readonly autoSpeakNotices: boolean;
 }
 
 export interface VoiceStateView {
   readonly available: boolean;
   readonly unavailableReason?: string;
-  readonly qwen3RuntimeReady?: boolean;
   readonly activeTtsDevice?: string;
   readonly modelsDir: string;
   readonly activeTtsLoaded: string | null;
   readonly activeAsrLoaded: string | null;
+  readonly activeVadLoaded: string | null;
   readonly settings: VoiceSettings;
   readonly models: readonly VoiceModelView[];
 }
@@ -60,6 +58,23 @@ export interface VoiceTranscriptionResponse {
   readonly durationMs: number;
   readonly inferenceMs: number;
   readonly modelId: string;
+}
+
+export interface VadSessionInfo {
+  readonly sessionId: string;
+  readonly engine: "silero-vad" | "energy-fallback";
+}
+
+export interface VadFeedEvent {
+  readonly kind: "start" | "barge_in" | "end" | "cancel";
+  readonly utteranceId?: string;
+  readonly voicedMs?: number;
+}
+
+export interface VadFeedResponse {
+  readonly engine: "silero-vad" | "energy-fallback";
+  readonly speaking: boolean;
+  readonly events: readonly VadFeedEvent[];
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -121,16 +136,54 @@ export function updateVoiceSettings(patch: Partial<VoiceSettings>): Promise<Voic
   });
 }
 
-export async function warmupVoiceEngine(
-  options?: AbortSignal | { readonly signal?: AbortSignal; readonly background?: boolean },
-): Promise<VoiceStateView | null> {
-  const signal = options instanceof AbortSignal ? options : options?.signal;
-  const background = options instanceof AbortSignal ? false : Boolean(options?.background);
-  const payload = await requestJson<unknown>(`/api/voice/warmup${background ? "?background=1" : ""}`, {
+export async function warmupVoiceEngine(signal?: AbortSignal): Promise<VoiceStateView | null> {
+  const payload = await requestJson<unknown>("/api/voice/warmup", {
     method: "POST",
     signal,
   });
   return isVoiceStateView(payload) ? payload : null;
+}
+
+export function createVoiceVadSession(signal?: AbortSignal): Promise<VadSessionInfo> {
+  return requestJson<VadSessionInfo>("/api/voice/vad/session", {
+    method: "POST",
+    signal,
+  });
+}
+
+export function feedVoiceVadSession(
+  sessionId: string,
+  pcm16Bytes: Uint8Array,
+  strict: boolean,
+  signal?: AbortSignal,
+): Promise<VadFeedResponse> {
+  const body = pcm16Bytes.buffer.slice(
+    pcm16Bytes.byteOffset,
+    pcm16Bytes.byteOffset + pcm16Bytes.byteLength,
+  ) as ArrayBuffer;
+  return requestJson<VadFeedResponse>(
+    `/api/voice/vad/session/${encodeURIComponent(sessionId)}/feed?strict=${strict ? "1" : "0"}`,
+    {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/octet-stream" },
+      body,
+    },
+  );
+}
+
+export function resetVoiceVadSession(sessionId: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(
+    `/api/voice/vad/session/${encodeURIComponent(sessionId)}/reset`,
+    { method: "POST" },
+  );
+}
+
+export function closeVoiceVadSession(sessionId: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(
+    `/api/voice/vad/session/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export function downloadVoiceModel(modelId: string): Promise<{ model: VoiceModelView; state: VoiceStateView }> {
@@ -159,8 +212,6 @@ export async function synthesizeVoiceClause(options: {
   readonly modelId?: string;
   readonly speakerId?: number;
   readonly speed?: number;
-  readonly instruct?: string;
-  readonly allowFallback?: boolean;
   readonly signal?: AbortSignal;
 }): Promise<ArrayBuffer | null> {
   const response = await fetch("/api/voice/tts", {
@@ -178,8 +229,6 @@ export async function synthesizeVoiceClause(options: {
       ...(options.modelId ? { modelId: options.modelId } : {}),
       ...(options.speakerId !== undefined ? { speakerId: options.speakerId } : {}),
       ...(options.speed !== undefined ? { speed: options.speed } : {}),
-      ...(options.instruct !== undefined ? { instruct: options.instruct } : {}),
-      ...(options.allowFallback !== undefined ? { allowFallback: options.allowFallback } : {}),
     }),
   });
   if (response.status === 204) return null;
@@ -220,8 +269,6 @@ export async function synthesizeVoiceStream(
     readonly modelId?: string;
     readonly speakerId?: number;
     readonly speed?: number;
-    readonly instruct?: string;
-    readonly allowFallback?: boolean;
     readonly signal?: AbortSignal;
   },
   onChunk: (chunk: VoiceAudioChunk) => void | Promise<void>,
@@ -241,8 +288,6 @@ export async function synthesizeVoiceStream(
       ...(options.modelId ? { modelId: options.modelId } : {}),
       ...(options.speakerId !== undefined ? { speakerId: options.speakerId } : {}),
       ...(options.speed !== undefined ? { speed: options.speed } : {}),
-      ...(options.instruct !== undefined ? { instruct: options.instruct } : {}),
-      ...(options.allowFallback !== undefined ? { allowFallback: options.allowFallback } : {}),
     }),
   });
   if (response.status === 204) return;
@@ -307,8 +352,12 @@ const TURN_FRAME_AUDIO = 2;
 
 export type VoiceTurnJsonEvent =
   | { readonly type: "transcript"; readonly text: string; readonly durationMs: number; readonly inferenceMs: number }
+  | { readonly type: "activity"; readonly text: string | null }
   | { readonly type: "text-delta"; readonly text: string }
+  | { readonly type: "clause-queued"; readonly text: string }
   | { readonly type: "clause"; readonly text: string }
+  | { readonly type: "clause-done"; readonly text: string; readonly inferenceMs: number; readonly durationMs: number }
+  | { readonly type: "text-done" }
   | { readonly type: "handoff"; readonly goal: string }
   | {
       readonly type: "done";
@@ -365,28 +414,43 @@ export function createVoiceTurnFrameDecoder(handlers: VoiceTurnStreamHandlers) {
 
 /**
  * Single-roundtrip Fast-Slow Dual Brain voice turn:
- * Audio WAV -> Local ASR -> Fast Brain LLM stream -> Server-pipelined TTS PCM16 -> Async Slow Brain handoff.
+ * Silero VAD utteranceId (or raw WAV) -> Local SenseVoice ASR -> Fast Brain LLM -> Local Kokoro/Matcha TTS.
  */
 export async function runVoiceTurnStream(
-  wavBytes: Uint8Array,
+  input: { readonly utteranceId: string } | { readonly wavBytes: Uint8Array },
   options: {
     readonly requestId?: string;
     readonly sampleRate?: number;
     readonly modelId?: string;
     readonly speakerId?: number;
     readonly speed?: number;
+    readonly desktopMode?: boolean;
+    readonly deepThinking?: boolean;
     readonly signal?: AbortSignal;
   },
   handlers: VoiceTurnStreamHandlers,
 ): Promise<void> {
   const params = new URLSearchParams();
-  if (options.sampleRate) params.set("sampleRate", String(options.sampleRate));
+  if ("utteranceId" in input) {
+    params.set("utteranceId", input.utteranceId);
+  } else if (options.sampleRate) {
+    params.set("sampleRate", String(options.sampleRate));
+  }
   if (options.requestId) params.set("requestId", options.requestId);
   if (options.modelId) params.set("modelId", options.modelId);
   if (options.speakerId !== undefined) params.set("speakerId", String(options.speakerId));
   if (options.speed !== undefined) params.set("speed", String(options.speed));
+  if (options.desktopMode) params.set("desktopMode", "1");
+  if (options.deepThinking) params.set("deepThinking", "1");
   const qs = params.toString();
-  const body = wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer;
+
+  const isUtteranceRef = "utteranceId" in input;
+  const body = isUtteranceRef
+    ? undefined
+    : (input.wavBytes.buffer.slice(
+        input.wavBytes.byteOffset,
+        input.wavBytes.byteOffset + input.wavBytes.byteLength,
+      ) as ArrayBuffer);
 
   const response = await fetch(`/api/voice/turn${qs ? `?${qs}` : ""}`, {
     method: "POST",
@@ -395,10 +459,10 @@ export async function runVoiceTurnStream(
     cache: "no-store",
     signal: options.signal,
     headers: {
-      "Content-Type": "audio/wav",
+      ...(isUtteranceRef ? {} : { "Content-Type": "audio/wav" }),
       Accept: "application/octet-stream, application/json",
     },
-    body,
+    ...(body ? { body } : {}),
   });
 
   if (!response.ok) {

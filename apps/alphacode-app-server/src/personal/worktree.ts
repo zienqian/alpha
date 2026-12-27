@@ -66,7 +66,8 @@ async function inspectGitRepo(workspaceRoot: string) {
 }
 
 export async function allocateTaskWorkspace(input: {
-  kind: PersonalTaskKind;
+  /** Legacy optional label retained for backward compatibility; isolation is determined solely by workspace type. */
+  kind?: PersonalTaskKind;
   workspaceRoot: string;
   projectId?: string;
   shortId: string;
@@ -77,13 +78,6 @@ export async function allocateTaskWorkspace(input: {
   }
   await mkdir(input.workspaceRoot, { recursive: true });
   const workspaceRoot = await realpath(input.workspaceRoot);
-
-  if (input.kind === "personal_doc") {
-    return { isolationMode: "personal_workspace", executionCwd: workspaceRoot };
-  }
-  if (input.kind === "research") {
-    return { isolationMode: "shared_readonly", executionCwd: workspaceRoot };
-  }
 
   const repo = await inspectGitRepo(workspaceRoot);
   if (!repo) {

@@ -14,9 +14,9 @@ Use the built-in `alphacode task` command via `run_cli` to inspect registered pr
   ```bash
   alphacode task projects
   ```
-- **Dispatch an async background worker** (`--kind personal_doc|research|coding`; `--priority urgent|normal|background`; pass `--task <taskId>` to route into an existing task's worker session; duplicate active tasks with the same project/kind/title auto-batch into the active worker unless `--force-new` is passed):
+- **Dispatch an async background worker** (`--priority urgent|normal|background`; pass `--task <taskId>` to route into an existing task's worker session; duplicate active tasks with the same project/title auto-batch into the active worker unless `--force-new` is passed; git repos automatically isolate in a git worktree and auto-clean if unchanged):
   ```bash
-  alphacode task dispatch --title "<Short title>" --goal "<Full goal and constraints>" --kind coding [--priority urgent|normal|background] [--project <projectId-or-name>] [--task <existingTaskId>] [--force-new]
+  alphacode task dispatch --title "<Short title>" --goal "<Full goal and constraints>" [--priority urgent|normal|background] [--project <projectId-or-name>] [--task <existingTaskId>] [--force-new]
   ```
 - **Route a follow-up into an existing task's worker session** (batches automatically if queued or running; resumes the same session & branch if finished):
   ```bash

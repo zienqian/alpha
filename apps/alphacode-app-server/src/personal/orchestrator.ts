@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
+import type { CodingAction, CodingDecision } from "@alpha/coding-agent";
 import type { SessionSnapshot, SessionStore } from "@alpha/session";
 import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import type { CreateProviderOptions } from "@alpha/provider";
@@ -10,9 +11,11 @@ import type { ApprovalRequest, ChatMessage, ChatRuntime, ChatState, ModelActivit
 import { applyApproval, applyChatEvent, settlePendingTools } from "../chat/messages";
 import type { AppConfig } from "../config";
 import type { MemoryService } from "../memory/service";
-import { createRuntime, sessionNamespace } from "../runtime/create-runtime";
+import { createRuntime, sessionNamespace, type RuntimeBrowserOptions, type RuntimeScheduleOptions } from "../runtime/create-runtime";
 import { restoreMessages } from "../runtime/history";
+import { splitShellSegments } from "../runtime/permission-rules";
 import type { RuntimeTrace } from "../runtime/trace-bridge";
+import type { UploadStore } from "../uploads";
 import type { UsageRecorder } from "../usage/contracts";
 import type { createRegistry } from "../server/storage";
 import type {
@@ -35,22 +38,109 @@ import {
 const defaultMaxConcurrentWorkers = 4;
 const defaultStallTimeoutMs = 180_000;
 const defaultWatchdogIntervalMs = 15_000;
+const defaultBackgroundConfirmTimeoutMs = 15 * 60_000;
 
 /**
- * Red-line commands that should NEVER execute silently even inside an isolated
- * worktree — they pause the worker and surface as a lightweight conversational
- * confirmation pill directly inside Alfi's chat stream.
+ * Streamlined red-line command rules aligned with personal-agent ergonomics:
+ * personal workers run full-access by default, and only genuinely destructive,
+ * irreversible, or externally mutating commands pause and surface for explicit
+ * user confirmation.
+ *
+ * Each pattern matches against a normalized single shell segment (after
+ * splitting chained commands on `&&`, `||`, `;`, `|`, `&`, and newlines and
+ * stripping leading wrappers like `sudo`, `env`, `command`, `nohup`, `time`)
+ * so ordinary commands such as `Get-Date -Format`, `Format-List`, or
+ * `rg "rm -rf"` never trigger false positives.
  */
-const redLinePatterns: readonly RegExp[] = [
-  /\bgit\s+push\b/i,
-  /\bgit\s+reset\s+--hard\b/i,
-  /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/|~|\$HOME|C:\\)/i,
-  /\bRemove-Item\b.*-Recurse.*(?:C:\\|~|\$HOME)/i,
-  /\b(?:npm|bun|yarn|pnpm)\s+publish\b/i,
+const redLineSegmentPatterns: readonly RegExp[] = [
+  // Destructive recursive + forced deletion (POSIX & PowerShell/Windows)
+  /^rm(?=\s)(?=.*\s(?:-[a-z]*r[a-z]*|--recursive)(?:\s|$))(?=.*\s(?:-[a-z]*f[a-z]*|--force)(?:\s|$))/i,
+  /^Remove-Item\b(?=.*\s-Recurse\b)(?=.*\s-Force\b)/i,
+  /^Remove-Item\b.*\s-Recurse\b.*(?:C:\\|~|\$HOME|\s\/(?:\s|$))/i,
+  /^(?:rmdir|rd)\b(?=.*\s\/s\b)/i,
+  /^(?:del|erase)\b(?=.*\s\/s\b)(?=.*\s\/f\b)/i,
+  // Disk / filesystem wipe
+  /^(?:mkfs(?:\.[a-z0-9]+)?|diskpart)(?:\s|$)/i,
+  /^format(?:\.com)?\s+[a-z]:/i,
+  /^dd\b(?=.*\bof=\/dev\/)/i,
+  // Irreversible git remote / worktree destruction & package publishing
+  /^git(?:\s+(?:-[A-Za-z]|--[a-z-]+(?:=[^\s]+)?)(?:\s+[^\s-]+)?)*\s+push\b/i,
+  /^git(?:\s+(?:-[A-Za-z]|--[a-z-]+(?:=[^\s]+)?)(?:\s+[^\s-]+)?)*\s+reset\s+--hard\b/i,
+  /^git(?:\s+(?:-[A-Za-z]|--[a-z-]+(?:=[^\s]+)?)(?:\s+[^\s-]+)?)*\s+clean(?=\s)(?=.*\s(?:-[a-z]*f[a-z]*|--force)(?:\s|$))/i,
+  /^(?:npm|bun|yarn|pnpm|cargo)\s+publish\b/i,
+  // System power / root permission destruction
+  /^(?:shutdown|reboot|Stop-Computer|Restart-Computer)(?:\s|$)/i,
+  /^chmod(?=\s)(?=.*\s(?:-R|--recursive)(?:\s|$))(?=.*\s777(?:\s|$)).*\s\/(?:\s|$)/i,
 ];
 
+const SHELL_WRAPPERS = new Set(["sudo", "doas", "command", "nohup", "time", "env", "exec"]);
+const NESTED_SHELL_RE = /^(?:sh|bash|zsh|dash|fish|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?)\s+(?:-[a-z]*c|-Command|-EncodedCommand|\/c)\s+(.+)$/i;
+
+function stripSegmentWrappers(segment: string): string {
+  let current = segment.trim();
+  while (current) {
+    // Strip leading environment variable assignments like `FOO=bar cmd ...`.
+    const envMatch = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)\s+(.+)$/.exec(current);
+    if (envMatch?.[1]) {
+      current = envMatch[1].trim();
+      continue;
+    }
+    const tokenMatch = /^([^\s]+)(?:\s+(.+))?$/.exec(current);
+    const head = tokenMatch?.[1]?.toLowerCase();
+    const rest = tokenMatch?.[2]?.trim();
+    if (!head || !rest || !SHELL_WRAPPERS.has(head)) break;
+    // Skip short/long flags on wrappers such as `sudo -n` or `env -i`.
+    let next = rest;
+    while (/^-[A-Za-z-]+(?:\s+|$)/.test(next)) {
+      next = next.replace(/^-[A-Za-z-]+\s*/, "").trim();
+    }
+    if (!next || next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function unquoteShellPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2
+    && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function isRedLineSegment(segment: string, depth = 0): boolean {
+  const normalized = stripSegmentWrappers(segment);
+  if (!normalized) return false;
+  if (redLineSegmentPatterns.some(pattern => pattern.test(normalized))) {
+    return true;
+  }
+  if (depth < 2) {
+    const nested = NESTED_SHELL_RE.exec(normalized);
+    if (nested?.[1]) {
+      const inner = unquoteShellPayload(nested[1]);
+      if (inner && splitShellSegments(inner).some(part => isRedLineSegment(part, depth + 1))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isRedLineCommand(command: string): boolean {
-  return redLinePatterns.some(pattern => pattern.test(command));
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  const segments = splitShellSegments(trimmed);
+  return segments.some(segment => isRedLineSegment(segment));
+}
+
+export function evaluatePersonalWorkerPolicyGuard(action: CodingAction): CodingDecision | undefined {
+  if (action.kind === "command" && action.preview.type === "command" && isRedLineCommand(action.preview.command)) {
+    return "ask";
+  }
+  return undefined;
 }
 
 function makeShortId(): string {
@@ -70,7 +160,7 @@ export interface DispatchTaskInput {
   readonly forceNew?: boolean;
   readonly title: string;
   readonly goal: string;
-  readonly kind: PersonalTaskKind;
+  readonly kind?: PersonalTaskKind;
   readonly priority?: PersonalTaskPriority;
   readonly projectId?: string;
 }
@@ -314,12 +404,16 @@ export function createPersonalOrchestrator(options: {
   readonly trace?: RuntimeTrace;
   readonly usage?: UsageRecorder;
   readonly memoryService?: MemoryService;
+  readonly uploads?: UploadStore;
+  readonly browser?: RuntimeBrowserOptions;
+  readonly resolveSchedules?: (projectId?: string) => RuntimeScheduleOptions | undefined;
   readonly createWorkerRuntime?: typeof createRuntime;
   readonly mergeWorktree?: typeof mergeTaskWorktree;
   readonly maxConcurrentWorkers?: number;
   readonly reservedUrgentSlots?: number;
   readonly stallTimeoutMs?: number;
   readonly watchdogIntervalMs?: number;
+  readonly backgroundConfirmTimeoutMs?: number;
   readonly onEvent?: (notice: WorkerEventNotice) => void;
   readonly onChanged?: () => void;
   readonly onTaskChanged?: (taskId: string) => void;
@@ -332,6 +426,7 @@ export function createPersonalOrchestrator(options: {
   const backgroundSlotCap = maxConcurrent - reservedUrgentSlots;
   const stallTimeoutMs = options.stallTimeoutMs ?? defaultStallTimeoutMs;
   const watchdogIntervalMs = options.watchdogIntervalMs ?? defaultWatchdogIntervalMs;
+  const backgroundConfirmTimeoutMs = options.backgroundConfirmTimeoutMs ?? defaultBackgroundConfirmTimeoutMs;
   const workersDbPath = options.databasePath === ":memory:" ? undefined : `${options.databasePath}.workers.db`;
   let workerArchiveStorePromise: Promise<SessionStore> | undefined;
   const active = new Map<string, ActiveWorker>();
@@ -555,22 +650,27 @@ export function createPersonalOrchestrator(options: {
         sessionNamespace: existingArchive?.namespace ?? resolved.projectId,
         ...(existingArchive ? { sessionId: initialTask.workerSessionId } : {}),
         workspaceRoot: initialTask.worktreePath ?? initialTask.workspaceRoot,
-        permissionMode: initialTask.isolationMode === "shared_readonly" ? "auto" : "full",
-        interactionMode: initialTask.isolationMode === "shared_readonly" ? "plan" : "default",
+        // Preserve the parent project root when executing inside an isolated git worktree
+        // so project trust (skills, MCP servers, plugins, and .alphacode/permissions.json)
+        // resolves identically to a main session worktree.
+        projectRoot: resolved.config.projectRoot ?? initialTask.workspaceRoot,
+        // Personal workers run full-access by default; destructive/irreversible
+        // red-line commands (and explicit user `ask` rules) escalate via policyGuard
+        // into Alfi's `waiting_confirm` confirmation flow instead of silently denying.
+        permissionMode: "full",
+        interactionMode: "default",
       };
 
       const approve = async (action: ApprovalRequest, signal: AbortSignal): Promise<boolean> => {
         if (signal.aborted || closed || worker.stopReason) return false;
         const command = action.preview.type === "command" ? action.preview.command : undefined;
-        if (!command || !isRedLineCommand(command)) {
-          return true;
-        }
+        const actionLabel = command ? `\`${command.slice(0, 140)}\`` : `工具 \`${action.name}\``;
         const confirmId = randomUUID();
         const confirm: PersonalPendingConfirm = {
           id: confirmId,
           taskId: initialTask.id,
           kind: "tool_confirm",
-          prompt: `后台处理「${initialTask.title}」时准备执行 \`${command.slice(0, 140)}\`，确认要继续吗？`,
+          prompt: `后台处理「${initialTask.title}」时准备执行 ${actionLabel}，确认要继续吗？`,
           options: [
             { id: "allow", label: "继续执行", style: "primary" },
             { id: "deny", label: "先别执行", style: "neutral" },
@@ -592,15 +692,28 @@ export function createPersonalOrchestrator(options: {
           });
         }
         return await new Promise<boolean>(resolve => {
-          const onAbort = () => {
+          let settled = false;
+          let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+          const cleanup = () => {
+            if (confirmTimer) {
+              clearTimeout(confirmTimer);
+              confirmTimer = undefined;
+            }
+            signal.removeEventListener("abort", onAbort);
             if (worker.pendingApprovalResolve === finish) worker.pendingApprovalResolve = undefined;
+          };
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
             worker.sessionState = { ...worker.sessionState, ...applyApproval(worker.sessionState, undefined) };
             notifyTaskNow(initialTask.id);
             resolve(false);
           };
           const finish = (allow: boolean) => {
-            signal.removeEventListener("abort", onAbort);
-            if (worker.pendingApprovalResolve === finish) worker.pendingApprovalResolve = undefined;
+            if (settled) return;
+            settled = true;
+            cleanup();
             worker.lastActivityAt = Date.now();
             worker.sessionState = { ...worker.sessionState, ...applyApproval(worker.sessionState, undefined) };
             notifyTaskNow(initialTask.id);
@@ -608,6 +721,19 @@ export function createPersonalOrchestrator(options: {
           };
           worker.pendingApprovalResolve = finish;
           signal.addEventListener("abort", onAbort, { once: true });
+          // Unattended scheduled/background tasks auto-deny after the fallback timeout
+          // so a 3 AM cron hit on a red-line command cannot wedge a concurrency slot forever.
+          if (worker.priority === "background" && backgroundConfirmTimeoutMs > 0) {
+            confirmTimer = setTimeout(() => {
+              const current = options.store.getTask(initialTask.id);
+              if (current?.status === "waiting_confirm" && current.pendingConfirm?.id === confirmId) {
+                options.store.updateTask(initialTask.id, { status: "running", pendingConfirm: null });
+                options.onChanged?.();
+              }
+              finish(false);
+            }, backgroundConfirmTimeoutMs);
+            confirmTimer.unref?.();
+          }
           // The notification above can synchronously trigger cancellation.
           if (signal.aborted || closed || worker.stopReason) finish(false);
         });
@@ -619,15 +745,28 @@ export function createPersonalOrchestrator(options: {
           : process.env[name],
       };
 
+      const schedules = options.resolveSchedules?.(resolved.projectId);
       runtime = await (options.createWorkerRuntime ?? createRuntime)(executionConfig, {
         approve,
+        policyGuard: evaluatePersonalWorkerPolicyGuard,
         provider: providerOptions,
         ...(existingArchive ? {} : { draftSessionId: initialTask.workerSessionId }),
         trace: executionConfig.traceEnabled === false ? undefined : options.trace,
         usage: options.usage,
         usageSource: "personal",
         memory: options.memoryService ? { service: options.memoryService, writeMode: "readonly" } : undefined,
+        ...(options.uploads ? { uploads: options.uploads } : {}),
+        ...(options.browser ? { browser: options.browser } : {}),
+        ...(schedules ? { schedules } : {}),
       });
+      // Heal legacy archived workers that persisted `permissionMode: "auto"` or
+      // `interactionMode: "plan"` before personal workers moved to full-access + red-line guard.
+      if (runtime.permissionMode !== "full") {
+        await runtime.setPermissionMode("full");
+      }
+      if ((runtime.interactionMode ?? "default") !== "default") {
+        await runtime.setInteractionMode?.("default");
+      }
       worker.runtime = runtime;
       worker.modelId = runtime.modelId || worker.modelId;
       if (worker.stopReason) return;
@@ -656,11 +795,9 @@ export function createPersonalOrchestrator(options: {
       });
 
       try {
-        const promptPrefix = initialTask.isolationMode === "shared_readonly"
-          ? "你正在作为 Alfi 的后台只读调研 Worker 执行任务。不要修改任何文件或执行写命令，专注查清事实并给出清晰精炼的结论。"
-          : initialTask.isolationMode === "git_worktree"
-            ? "你正在作为 Alfi 的后台代码 Worker 在独立 git worktree 分支中执行任务。直接完成修改并运行相关验证，最后用 2~3 句话简明总结改动与验证结果。"
-            : "你正在作为 Alfi 的后台个人工作区 Worker 执行任务。请将整理好的笔记/文档保存在当前工作区，最后用 1~2 句话告诉用户保存的文件名和核心要点。";
+        const promptPrefix = initialTask.isolationMode === "git_worktree"
+          ? "你正在作为 Alfi 的后台独立 Worker 在隔离的 git worktree 中执行任务。完成后用简明的话汇报结果与关键产物。"
+          : "你正在作为 Alfi 的后台独立 Worker 在当前工作区执行任务。完成后用简明的话汇报结果与关键产物。";
 
         const isResume = Boolean(queuedBatch?.isResume);
         const initialInputs = isResume
@@ -933,11 +1070,10 @@ export function createPersonalOrchestrator(options: {
       worktreeBranch?: string;
       baseCommit?: string;
     } = {};
-    if (task.kind === "coding" && task.isolationMode === "git_worktree") {
+    if (task.isolationMode === "git_worktree") {
       const hasLiveWorktree = Boolean(task.worktreePath && existsSync(task.worktreePath));
       if (!hasLiveWorktree) {
         const allocation = await allocateTaskWorkspace({
-          kind: "coding",
           workspaceRoot: task.workspaceRoot,
           projectId: task.projectId,
           shortId: makeShortId(),
@@ -1020,7 +1156,6 @@ export function createPersonalOrchestrator(options: {
 
     const candidates = options.store.listTasks({ limit: 30, statuses: ["queued", "running", "waiting_confirm"] });
     return candidates.find(task => {
-      if (task.kind !== input.kind) return false;
       if ((task.projectId ?? "") !== resolvedProjectId) return false;
       // Only auto-deduplicate into genuinely in-flight tasks (queued/running, or a live worker waiting on tool approval).
       // Avoid silently clearing a settled worktree's merge_worktree confirmation pill.
@@ -1076,7 +1211,6 @@ export function createPersonalOrchestrator(options: {
     const id = input.taskId ?? randomUUID();
     const shortId = makeShortId();
     const allocation = await allocateTaskWorkspace({
-      kind: input.kind,
       workspaceRoot: resolved.config.workspaceRoot,
       projectId: resolved.projectId,
       shortId,
@@ -1092,7 +1226,7 @@ export function createPersonalOrchestrator(options: {
       shortId,
       title: input.title.trim().slice(0, 120),
       goal: input.goal.trim().slice(0, 8000),
-      kind: input.kind,
+      kind: input.kind ?? "coding",
       projectId: resolved.projectId,
       workspaceRoot: resolved.config.workspaceRoot,
       isolationMode: allocation.isolationMode,

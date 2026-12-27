@@ -105,13 +105,36 @@ async function personalFixture(
   };
 }
 
-test("red-line command classifier flags push/publish/destructive commands and allows normal local tests", () => {
+test("red-line command classifier flags destructive/irreversible commands (including chained/wrapped) without false positives", () => {
+  // Direct red-line commands
   expect(isRedLineCommand("git push origin main")).toBe(true);
+  expect(isRedLineCommand("git -C repo push --force origin feat/x")).toBe(true);
   expect(isRedLineCommand("git reset --hard HEAD~1")).toBe(true);
+  expect(isRedLineCommand("git clean -fd")).toBe(true);
   expect(isRedLineCommand("rm -rf /")).toBe(true);
+  expect(isRedLineCommand("rm -fr ./dist")).toBe(true);
+  expect(isRedLineCommand("rm -r -f build")).toBe(true);
+  expect(isRedLineCommand("Remove-Item -Recurse -Force C:\\temp\\x")).toBe(true);
+  expect(isRedLineCommand("rmdir /s /q build")).toBe(true);
+  expect(isRedLineCommand("del /s /f *")).toBe(true);
+  expect(isRedLineCommand("format C:")).toBe(true);
+  expect(isRedLineCommand("dd if=/dev/zero of=/dev/sda")).toBe(true);
   expect(isRedLineCommand("bun publish")).toBe(true);
+  expect(isRedLineCommand("shutdown /s /t 0")).toBe(true);
+  expect(isRedLineCommand("chmod -R 777 /")).toBe(true);
+  // Chained, wrapped, and nested shell commands cannot bypass the guard
+  expect(isRedLineCommand("echo ok && rm -rf ./tmp")).toBe(true);
+  expect(isRedLineCommand("git status; git push origin main")).toBe(true);
+  expect(isRedLineCommand("sudo rm -rf /tmp/x")).toBe(true);
+  expect(isRedLineCommand('sh -c "echo hi && rm -rf /"')).toBe(true);
+  // Everyday commands (including PowerShell time/format queries & code search) must pass freely
+  expect(isRedLineCommand('Get-Date -Format "yyyy-MM-dd HH:mm K"; Get-TimeZone | Select-Object Id, DisplayName | Format-List')).toBe(false);
+  expect(isRedLineCommand('rg "rm -rf" apps/')).toBe(false);
+  expect(isRedLineCommand('git commit -m "guard rm -rf commands"')).toBe(false);
+  expect(isRedLineCommand("bun run format")).toBe(false);
   expect(isRedLineCommand("bun test auth")).toBe(false);
   expect(isRedLineCommand("git status")).toBe(false);
+  expect(isRedLineCommand("curl -s https://example.com")).toBe(false);
 });
 
 test("PersonalStore persists tasks, links, schedules and recovers interrupted work on restart", async () => {
@@ -1381,6 +1404,353 @@ personal:
       `/api/personal/tasks/${encodeURIComponent(capturedTaskId)}/session`,
     );
     expect(taskSession.modelId).toBe("deep-worker-model");
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("research worker runs everyday shell commands and search without plan-mode denial", async () => {
+  let routerCalls = 0;
+  let workerCalls = 0;
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  let commandOutputSeen = "";
+  let searchResultSeen = "";
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      routerCalls++;
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("查好了，机器时间已拿到。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+        if (parsed.taskId) capturedTaskId = parsed.taskId;
+        return textResponse("我让后台查一下。");
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task dispatch --title "查当前时间" --goal "执行命令输出标记并搜索 README" --kind research --project "${targetProjectId}"`,
+      });
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return toolResponse("run_command", { command: "echo worker-clock-ok" });
+    }
+    if (workerCalls === 2) {
+      const lastTool = body.messages.at(-1);
+      commandOutputSeen = typeof lastTool?.content === "string" ? lastTool.content : "";
+      return toolResponse("search", { query: "Demo" });
+    }
+    const lastTool = body.messages.at(-1);
+    searchResultSeen = typeof lastTool?.content === "string" ? lastTool.content : "";
+    return textResponse("已拿到输出 worker-clock-ok 并完成搜索。");
+  }, { initGit: true });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-research-full",
+      input: "帮我看下当前时间",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && !state.busy
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    expect(routerCalls).toBeGreaterThanOrEqual(2);
+    expect(commandOutputSeen).toContain("worker-clock-ok");
+    expect(commandOutputSeen).not.toContain("denied");
+    expect(searchResultSeen).toContain("README.md");
+    expect(searchResultSeen).not.toContain("denied");
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("full-access worker escalates red-line commands to waiting_confirm and resumes on deny/allow", async () => {
+  let workerCalls = 0;
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  let deniedToolContent = "";
+  let allowedToolContent = "";
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("后台有高危命令等待你确认，或者已经处理完成。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+        if (parsed.taskId) capturedTaskId = parsed.taskId;
+        return textResponse("已经放后台处理了。");
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task dispatch --title "测试红线审批" --goal "执行清理和检查" --kind coding --project "${targetProjectId}"`,
+      });
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      // Chained red-line command must pause in waiting_confirm even though worker runs in full mode.
+      return toolResponse("run_command", { command: "echo safe && rm -rf ./nonexistent-temp-dir" });
+    }
+    if (workerCalls === 2) {
+      const lastTool = body.messages.at(-1);
+      deniedToolContent = typeof lastTool?.content === "string" ? lastTool.content : "";
+      // Second red-line command will be approved by the user and run cleanly.
+      return toolResponse("run_command", { command: "echo approved-ok && rm -rf ./still-nonexistent-temp-dir" });
+    }
+    const lastTool = body.messages.at(-1);
+    allowedToolContent = typeof lastTool?.content === "string" ? lastTool.content : "";
+    return textResponse("已按你的审批要求处理完毕。");
+  }, { initGit: true });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-redline",
+      input: "帮我清理下临时目录",
+    });
+
+    // Wait for first red-line command to pause and surface as tool_confirm.
+    let firstConfirm: AlfiStateView["pendingConfirms"][number] | undefined;
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      firstConfirm = state.pendingConfirms.find(item => item.kind === "tool_confirm");
+      return Boolean(firstConfirm);
+    }, 10_000);
+    expect(firstConfirm?.prompt).toContain("rm -rf ./nonexistent-temp-dir");
+    if (!firstConfirm) throw new Error("Expected first tool_confirm");
+
+    // User denies the first red-line command -> worker receives APPROVAL_DENIED and continues.
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi/confirm", {
+      taskId: firstConfirm.taskId,
+      confirmId: firstConfirm.id,
+      choice: "deny",
+    });
+
+    // Wait for second red-line command to surface as a new tool_confirm.
+    let secondConfirm: AlfiStateView["pendingConfirms"][number] | undefined;
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      secondConfirm = state.pendingConfirms.find(item => item.kind === "tool_confirm" && item.id !== firstConfirm?.id);
+      return Boolean(secondConfirm);
+    }, 10_000);
+    expect(secondConfirm?.prompt).toContain("still-nonexistent-temp-dir");
+    if (!secondConfirm) throw new Error("Expected second tool_confirm");
+
+    // User approves the second red-line command -> command actually executes and worker completes.
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi/confirm", {
+      taskId: secondConfirm.taskId,
+      confirmId: secondConfirm.id,
+      choice: "allow",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    expect(deniedToolContent).toContain("APPROVAL_DENIED");
+    expect(allowedToolContent).toContain("approved-ok");
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("explicit user deny rule still blocks red-line commands directly without downgrading to confirmation", async () => {
+  let workerCalls = 0;
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  let deniedToolContent = "";
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("该命令被你的拒绝规则直接拦下了。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+        if (parsed.taskId) capturedTaskId = parsed.taskId;
+        return textResponse("已交给后台处理。");
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task dispatch --title "验证拒绝规则优先" --goal "尝试执行 git push" --kind research --project "${targetProjectId}"`,
+      });
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return toolResponse("run_command", { command: "git push origin main" });
+    }
+    const lastTool = body.messages.at(-1);
+    deniedToolContent = typeof lastTool?.content === "string" ? lastTool.content : "";
+    return textResponse("git push 被用户显式 deny 规则直接阻止。");
+  }, {
+    initGit: true,
+    configYaml: `
+permissions:
+  deny:
+    - "run_command(git push *)"
+`,
+  });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-deny-dominance",
+      input: "帮我 push 下代码",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    expect(deniedToolContent).toContain("PERMISSION_RULE_DENIED");
+    const finalState = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    expect(finalState.pendingConfirms).toHaveLength(0);
+  } finally {
+    await fixture.dispose();
+  }
+}, 20_000);
+
+test("resuming a legacy archived worker session heals stale plan/auto metadata to full/default", async () => {
+  const { Database } = await import("bun:sqlite");
+  let targetProjectId = "";
+  let capturedTaskId = "";
+  let workerCalls = 0;
+  let resumedToolOutput = "";
+
+  const fixture = await personalFixture(body => {
+    const systemText = body.messages
+      .filter(m => m.role === "system" || m.role === "developer")
+      .map(m => typeof m.content === "string" ? m.content : "")
+      .join("\n");
+    const isRouter = systemText.includes("Super-agent Router");
+
+    if (isRouter) {
+      const lastUser = [...body.messages].reverse().find(m => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      if (lastUserText.includes("[后台任务进展汇报")) {
+        return textResponse("后台查到了。");
+      }
+      const lastTool = body.messages.at(-1);
+      if (lastTool?.role === "tool") {
+        const parsed = JSON.parse(typeof lastTool.content === "string" ? lastTool.content : "{}") as { taskId?: string };
+        if (parsed.taskId) capturedTaskId = parsed.taskId;
+        return textResponse("已发给后台继续查。");
+      }
+      if (lastUserText.includes("再查一次")) {
+        return toolResponse("run_cli", {
+          command: `alphacode task send ${capturedTaskId} --goal "再次运行命令输出 healed-ok"`,
+        });
+      }
+      return toolResponse("run_cli", {
+        command: `alphacode task dispatch --title "历史时间任务" --goal "初次查询" --kind research --project "${targetProjectId}"`,
+      });
+    }
+
+    workerCalls++;
+    if (workerCalls === 1) {
+      return textResponse("初次完成。");
+    }
+    if (workerCalls === 2) {
+      return toolResponse("run_command", { command: "echo healed-ok" });
+    }
+    const lastTool = body.messages.at(-1);
+    resumedToolOutput = typeof lastTool?.content === "string" ? lastTool.content : "";
+    return textResponse("续跑命令成功输出 healed-ok。");
+  }, { initGit: true });
+  targetProjectId = fixture.projectId;
+
+  try {
+    await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-heal-1",
+      input: "先建一个历史任务",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return Boolean(capturedTaskId)
+        && !state.busy
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    // Simulate a legacy archived worker session persisted with old `auto` + `plan` metadata.
+    const workersDbPath = `${fixture.paths.database}.workers.db`;
+    const db = new Database(workersDbPath);
+    try {
+      const rows = db.query<{ id: string; namespace: string; body: string }, []>("SELECT id, namespace, body FROM sessions").all();
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        const parsed = JSON.parse(row.body) as { metadata?: Record<string, unknown> };
+        parsed.metadata = {
+          ...(parsed.metadata ?? {}),
+          alphacode: { version: 1, modelId: "offline-model", permissionMode: "auto", interactionMode: "plan" },
+        };
+        db.query("UPDATE sessions SET body = ?1 WHERE id = ?2 AND namespace = ?3").run(
+          JSON.stringify(parsed),
+          row.id,
+          row.namespace,
+        );
+      }
+    } finally {
+      db.close();
+    }
+
+    // Resume the SAME legacy task; orchestrator must heal it to full/default instead of hitting PLAN_MODE_READ_ONLY.
+    await fixture.browser().request("/api/personal/alfi/messages", {
+      requestId: "req-heal-2",
+      input: "再查一次",
+    });
+
+    await waitFor(async () => {
+      const state = await fixture.browser().request<AlfiStateView>("/api/personal/alfi");
+      return workerCalls >= 3
+        && !state.busy
+        && Boolean(state.recentTasks?.some(t => t.id === capturedTaskId && t.status === "completed"));
+    }, 10_000);
+
+    expect(resumedToolOutput).toContain("healed-ok");
+    expect(resumedToolOutput).not.toContain("PLAN_MODE_READ_ONLY");
   } finally {
     await fixture.dispose();
   }

@@ -20,7 +20,7 @@ function parseBoolFlag(raw: string): boolean | undefined {
 export interface AlfiTaskCliContext {
   readonly listProjects: () => { projects: Array<{ projectId: string; name: string; workspaceRoot: string }>; personalWorkspace?: string };
   readonly hasRegisteredProject: (query: string) => boolean;
-  readonly dispatchTask: (input: { title: string; goal: string; kind: PersonalTaskKind; priority?: PersonalTaskPriority; projectId?: string; routeToTaskId?: string; forceNew?: boolean }) => Promise<PersonalTaskRecord>;
+  readonly dispatchTask: (input: { title: string; goal: string; kind?: PersonalTaskKind; priority?: PersonalTaskPriority; projectId?: string; routeToTaskId?: string; forceNew?: boolean }) => Promise<PersonalTaskRecord>;
   readonly routeToTask?: (taskId: string, instruction: string) => Promise<{
     ok: boolean;
     mode: "batched_queued" | "batched_running" | "resumed" | "rejected";
@@ -100,7 +100,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
   if (sub === "dispatch") {
     let title: string | undefined;
     let goal: string | undefined;
-    let kind: PersonalTaskKind = "coding";
+    let kind: PersonalTaskKind | undefined;
     let priority: PersonalTaskPriority | undefined;
     let projectId: string | undefined;
     let routeToTaskId: string | undefined;
@@ -118,8 +118,11 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
       }
       if (arg === "--kind" || arg.startsWith("--kind=")) {
         const res = takeVal(rest, i, arg); if ("error" in res) return { exitCode: 1, stdout: "", stderr: `${res.error}\n` };
+        if (res.value === "worker") {
+          kind = "coding"; i = res.nextIndex; continue;
+        }
         if (res.value !== "personal_doc" && res.value !== "research" && res.value !== "coding") {
-          return { exitCode: 1, stdout: "", stderr: `Invalid --kind "${res.value}". Use personal_doc, research, or coding.\n` };
+          return { exitCode: 1, stdout: "", stderr: `Invalid --kind "${res.value}". Use coding, research, personal_doc, or omit --kind.\n` };
         }
         kind = res.value; i = res.nextIndex; continue;
       }
@@ -192,7 +195,7 @@ export async function executeAlfiTaskCli(args: readonly string[], ctx: AlfiTaskC
     const task = await ctx.dispatchTask({
       title: title.trim().slice(0, 120),
       goal: goal.trim().slice(0, 8000),
-      kind,
+      ...(kind ? { kind } : {}),
       ...(priority ? { priority } : {}),
       ...(requestedProject ? { projectId: requestedProject } : {}),
       ...(routeToTaskId?.trim() ? { routeToTaskId: routeToTaskId.trim().slice(0, 100) } : {}),

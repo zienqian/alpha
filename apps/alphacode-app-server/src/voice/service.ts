@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -6,11 +7,13 @@ import { join } from "node:path";
 import {
   DEFAULT_ASR_MODEL_ID,
   DEFAULT_TTS_MODEL_ID,
+  DEFAULT_VAD_MODEL_ID,
   DEFAULT_VOICE_SETTINGS,
-  KOKORO_TTS_MODEL_ID,
   findVoiceModelSpec,
 } from "./catalog";
 import type {
+  VadFeedEvent,
+  VadFeedResult,
   VoiceModelSpec,
   VoiceModelView,
   VoiceSettings,
@@ -19,13 +22,14 @@ import type {
   VoiceTranscriptionResult,
 } from "./contracts";
 import { createVoiceModelManager, type VoiceFileDownloader } from "./model-manager";
+import { normalizeOnnxSpeechText, sanitizeForSpeech } from "./speech-text";
 import {
-  createQwen3CustomTtsHandle,
-  resolveQwen3PythonPath,
-  type Qwen3CustomTtsHandle,
-} from "./qwen3-sidecar";
-import { sanitizeForSpeech } from "./speech-text";
-import { decodeWavToFloat32, pcm16BytesToFloat32, resampleLinear } from "./wav";
+  VAD_SAMPLE_RATE,
+  VAD_WINDOW_SAMPLES,
+  VadEndpointing,
+  type VoiceActivityDetector,
+} from "./vad-endpointing";
+import { decodeWavToFloat32, pcm16BytesToFloat32, resampleLinear, trimSpeechSilence } from "./wav";
 
 interface SherpaGeneratedAudio {
   samples: Float32Array;
@@ -56,6 +60,15 @@ interface SherpaOfflineRecognizerInstance {
   }>;
 }
 
+interface SherpaVadInstance {
+  acceptWaveform(samples: Float32Array): void;
+  isEmpty(): boolean;
+  isDetected(): boolean;
+  pop(): void;
+  clear(): void;
+  reset(): void;
+}
+
 interface SherpaOnnxModule {
   OfflineTts: {
     createAsync(config: Record<string, unknown>): Promise<SherpaOfflineTtsInstance>;
@@ -63,14 +76,15 @@ interface SherpaOnnxModule {
   OfflineRecognizer: {
     createAsync(config: Record<string, unknown>): Promise<SherpaOfflineRecognizerInstance>;
   };
+  Vad: new (config: Record<string, unknown>, bufferSizeInSeconds: number) => SherpaVadInstance;
 }
 
 export interface VoiceRuntimeAdapter {
   readonly available: boolean;
   readonly unavailableReason?: string;
   createTts(spec: VoiceModelSpec, modelDir: string): Promise<SherpaOfflineTtsInstance>;
-  createQwen3Tts?(spec: VoiceModelSpec, modelDir: string): Promise<Qwen3CustomTtsHandle>;
   createAsr(spec: VoiceModelSpec, modelDir: string): Promise<SherpaOfflineRecognizerInstance>;
+  createVad?(spec: VoiceModelSpec, modelDir: string): Promise<VoiceActivityDetector>;
 }
 
 export interface VoiceService {
@@ -85,9 +99,7 @@ export interface VoiceService {
       readonly modelId?: string;
       readonly speakerId?: number;
       readonly speed?: number;
-      readonly instruct?: string;
       readonly raw?: boolean;
-      readonly allowFallback?: boolean;
       readonly signal?: AbortSignal;
     },
   ): Promise<VoiceSynthesisResult>;
@@ -97,12 +109,16 @@ export interface VoiceService {
       readonly modelId?: string;
       readonly speakerId?: number;
       readonly speed?: number;
-      readonly instruct?: string;
       readonly raw?: boolean;
-      readonly allowFallback?: boolean;
       readonly signal?: AbortSignal;
     },
-  ): AsyncIterable<{ readonly samples: Float32Array; readonly sampleRate: number; readonly modelId: string }>;
+  ): AsyncIterable<{
+    readonly samples: Float32Array;
+    readonly sampleRate: number;
+    readonly modelId: string;
+    readonly inferenceMs: number;
+    readonly durationMs: number;
+  }>;
   transcribe(
     audioBytes: Uint8Array,
     options?: {
@@ -112,13 +128,43 @@ export interface VoiceService {
       readonly signal?: AbortSignal;
     },
   ): Promise<VoiceTranscriptionResult>;
-  warmup(options?: { readonly tts?: boolean; readonly asr?: boolean; readonly backgroundGpu?: boolean }): Promise<VoiceStateView>;
+  createVadSession(): Promise<{ readonly sessionId: string; readonly engine: "silero-vad" | "energy-fallback" }>;
+  feedVadSession(sessionId: string, pcm16: Uint8Array, strict: boolean): VadFeedResult;
+  resetVadSession(sessionId: string): boolean;
+  closeVadSession(sessionId: string): boolean;
+  consumeVadUtterance(utteranceId: string): Uint8Array | undefined;
+  /** Consume a closed VAD utterance, reusing its speculative background ASR decode when ready. */
+  transcribeVadUtterance(
+    utteranceId: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<VoiceTranscriptionResult | undefined>;
+  warmup(options?: { readonly tts?: boolean; readonly asr?: boolean }): Promise<VoiceStateView>;
+  unload(): void;
   hasActiveWork(): boolean;
   close(): Promise<void>;
 }
 
-const IDLE_UNLOAD_MS = 30 * 60 * 1000;
+/** Release idle ONNX models after 2 minutes so background RAM returns to zero. */
+const IDLE_UNLOAD_MS = 2 * 60 * 1000;
 const MIN_ASR_RMS = 0.008;
+const MAX_VAD_SESSIONS = 8;
+const MAX_STORED_UTTERANCES = 16;
+const UTTERANCE_TTL_MS = 30_000;
+const MAX_UTTERANCE_BYTES = VAD_SAMPLE_RATE * 2 * 30; // 30s at 16kHz PCM16
+/** Small in-memory LRU for short conversational openers & repeated previews (cleared on unload). */
+const MAX_TTS_CACHE_ENTRIES = 32;
+const MAX_TTS_CACHE_CHARS = 18;
+
+/**
+ * Resolve optimal ONNX CPU threads for TTS/ASR on the current host.
+ * Benchmarked on 8C/16T desktop CPUs (Ryzen 7 5800H): 6 threads is the exact
+ * sweet spot (Kokoro FP32 RTF 0.35, Matcha RTF 0.03, SenseVoice ~80ms) while
+ * avoiding SMT/L3 contention at 8+ threads and leaving cores free for UI.
+ */
+function resolveSherpaNumThreads(): number {
+  const logical = cpus().length || 4;
+  return Math.max(2, Math.min(6, Math.floor(logical / 2)));
+}
 
 function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0;
@@ -130,13 +176,28 @@ function computeRms(samples: Float32Array): number {
   return Math.sqrt(sumSq / samples.length);
 }
 
+const CJK_FILLER_CHARS = new Set([..."嗯啊哦噢唉哎呃额诶欸呀哈嘿唔呣恩哼"]);
+const EN_FILLER_RE = /^(?:u+m+|u+h+|h+m+|m+|a+h+|o+h+|e+r+|e+h+)$/;
 const SENSEVOICE_EN_NOISE_FILLERS = new Set(["the", "a", "uh", "um", "er", "ah", "oh", "hmm", "hm"]);
 const SENSEVOICE_LOW_ENERGY_EN_ARTIFACTS = new Set(["yeah", "you", "i", "it", "is"]);
 
 /**
- * Filter known SenseVoice CTC silence/noise hallucinations (e.g. `<|ko|>` `"그."`, `<|nospeech|>`,
- * or short ambient English filler hallucinations like `"The."` / low-energy `"Yeah."`).
- * Preserves short valid Chinese/English utterances such as "好", "可以", "OK", "yes".
+ * Returns true when text consists purely of vocal fillers / breaths (`嗯`, `啊`, `uh`, `um`…),
+ * matching NearSide's `isFillerUtterance`. Preserves "喂" and meaningful 1-char replies like "好".
+ */
+export function isFillerUtterance(text: string): boolean {
+  const bare = text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  if (!bare) return true;
+  const chars = [...bare];
+  if (chars.length <= 4 && chars.every(ch => CJK_FILLER_CHARS.has(ch))) {
+    return true;
+  }
+  return EN_FILLER_RE.test(bare);
+}
+
+/**
+ * Filter known SenseVoice CTC silence/noise hallucinations and filler breaths.
+ * Preserves short valid Chinese/English utterances such as "好", "可以", "OK", "yes", "喂".
  */
 export function filterSenseVoiceTranscript(
   decoded: {
@@ -155,6 +216,7 @@ export function filterSenseVoiceTranscript(
 
   const meaningful = raw.replace(/[\s，,。.！？!?、；;：:…~～'"()（）[\]【】-]+/g, "");
   if (!meaningful) return "";
+  if (isFillerUtterance(raw)) return "";
 
   const nonSpeechEvent = decoded.event && decoded.event !== "<|Speech|>" && decoded.event !== "<|Event_UNK|>";
   if (nonSpeechEvent && meaningful.length <= 2) return "";
@@ -164,7 +226,6 @@ export function filterSenseVoiceTranscript(
     return "";
   }
 
-  // SenseVoice auto-language frequently decodes laptop fan/breath/click bursts as single English filler words.
   const lower = meaningful.toLowerCase();
   if (decoded.lang === "<|en|>" || /^[a-z]+$/i.test(meaningful)) {
     if (SENSEVOICE_EN_NOISE_FILLERS.has(lower)) {
@@ -182,20 +243,6 @@ export function filterSenseVoiceTranscript(
   return raw;
 }
 
-function defaultNumThreads(): number {
-  // Benchmarked on 8-core/16-thread laptop CPUs: 6 threads pushes Kokoro to ~0.50 RTF
-  // (2x faster than real-time) and SenseVoice ASR to ~120ms while keeping desktop UI silky.
-  return Math.max(2, Math.min(6, Math.floor((cpus().length || 4) / 2)));
-}
-
-function normalizeOnnxSpeechText(text: string): string {
-  // Avoid sherpa-onnx lexicon OOV skips for "Alfi" inside Chinese utterances.
-  if (/[\u4e00-\u9fff]/.test(text)) {
-    return text.replace(/\bAlfi\b/gi, "阿尔菲");
-  }
-  return text;
-}
-
 function existingPaths(dir: string, files: readonly string[]): string {
   return files
     .map(name => join(dir, name))
@@ -204,7 +251,7 @@ function existingPaths(dir: string, files: readonly string[]): string {
 }
 
 function buildSherpaTtsConfig(spec: VoiceModelSpec, modelDir: string): Record<string, unknown> {
-  const numThreads = defaultNumThreads();
+  const numThreads = resolveSherpaNumThreads();
   const ruleFsts = existingPaths(modelDir, [
     "phone.fst",
     "date.fst",
@@ -236,12 +283,16 @@ function buildSherpaTtsConfig(spec: VoiceModelSpec, modelDir: string): Record<st
     };
   }
 
-  // Kokoro multi-lang v1.1
+  // Prefer FP32 model.onnx (3.5-5x faster than emulated INT8 on x86-64 CPUs without AVX-512 VNNI);
+  // fall back to model.int8.onnx only if FP32 weights are absent.
+  const kokoroModel = existsSync(join(modelDir, "model.onnx"))
+    ? join(modelDir, "model.onnx")
+    : join(modelDir, "model.int8.onnx");
   const lexicon = existingPaths(modelDir, ["lexicon-us-en.txt", "lexicon-zh.txt"]);
   return {
     model: {
       kokoro: {
-        model: join(modelDir, "model.onnx"),
+        model: kokoroModel,
         voices: join(modelDir, "voices.bin"),
         tokens: join(modelDir, "tokens.txt"),
         ...(lexicon ? { lexicon } : {}),
@@ -257,12 +308,13 @@ function buildSherpaTtsConfig(spec: VoiceModelSpec, modelDir: string): Record<st
 }
 
 function buildSherpaAsrConfig(modelDir: string): Record<string, unknown> {
+  const numThreads = resolveSherpaNumThreads();
   const modelFile = existsSync(join(modelDir, "model.int8.onnx"))
     ? join(modelDir, "model.int8.onnx")
     : join(modelDir, "model.onnx");
   return {
     featConfig: {
-      sampleRate: 16000,
+      sampleRate: VAD_SAMPLE_RATE,
       featureDim: 80,
     },
     modelConfig: {
@@ -272,14 +324,33 @@ function buildSherpaAsrConfig(modelDir: string): Record<string, unknown> {
         useInverseTextNormalization: 1,
       },
       tokens: join(modelDir, "tokens.txt"),
-      numThreads: defaultNumThreads(),
+      numThreads,
       debug: 0,
       provider: "cpu",
     },
   };
 }
 
-function createSherpaRuntimeAdapter(configDirectory: string): VoiceRuntimeAdapter {
+function buildSherpaVadConfig(modelDir: string): Record<string, unknown> {
+  return {
+    sileroVad: {
+      model: join(modelDir, "silero_vad.onnx"),
+      threshold: 0.5,
+      minSpeechDuration: 0.16,
+      // Keep Silero internal silence debounce to 1 window (40ms) so VadEndpointing owns the
+      // exact 352ms turn-end timer without double-counting silence (~120ms faster turn handoff).
+      minSilenceDuration: 0.04,
+      windowSize: VAD_WINDOW_SAMPLES,
+      maxSpeechDuration: 60,
+    },
+    sampleRate: VAD_SAMPLE_RATE,
+    numThreads: 1,
+    debug: 0,
+    provider: "cpu",
+  };
+}
+
+function createSherpaRuntimeAdapter(): VoiceRuntimeAdapter {
   let loadedModule: SherpaOnnxModule | undefined;
   let loadError: string | undefined;
 
@@ -304,10 +375,6 @@ function createSherpaRuntimeAdapter(configDirectory: string): VoiceRuntimeAdapte
       return loadedModule.OfflineTts.createAsync(buildSherpaTtsConfig(spec, modelDir));
     },
 
-    async createQwen3Tts(_spec, modelDir) {
-      return createQwen3CustomTtsHandle({ configDirectory, modelDir });
-    },
-
     async createAsr(_spec, modelDir) {
       if (!loadedModule) {
         throw Object.assign(new Error(loadError ?? "VOICE_ENGINE_UNAVAILABLE"), {
@@ -316,6 +383,36 @@ function createSherpaRuntimeAdapter(configDirectory: string): VoiceRuntimeAdapte
         });
       }
       return loadedModule.OfflineRecognizer.createAsync(buildSherpaAsrConfig(modelDir));
+    },
+
+    async createVad(_spec, modelDir) {
+      if (!loadedModule?.Vad) {
+        throw Object.assign(new Error(loadError ?? "VOICE_ENGINE_UNAVAILABLE"), {
+          status: 503,
+          code: "VOICE_ENGINE_UNAVAILABLE",
+        });
+      }
+      const vad = new loadedModule.Vad(buildSherpaVadConfig(modelDir), 70);
+      let disposed = false;
+      return {
+        accept(window: Float32Array): boolean {
+          if (disposed) return false;
+          vad.acceptWaveform(window);
+          // Only live speech detection is used; pop closed segments so they never pile up.
+          while (!vad.isEmpty()) {
+            vad.pop();
+          }
+          return vad.isDetected();
+        },
+        reset() {
+          if (!disposed) vad.reset();
+        },
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          try { vad.clear(); } catch { /* ignore */ }
+        },
+      };
     },
   };
 }
@@ -331,14 +428,17 @@ function loadSettingsFromDisk(settingsPath: string): VoiceSettings {
     const raw = JSON.parse(readFileSync(settingsPath, "utf8")) as Partial<VoiceSettings>;
     const ttsSpec = typeof raw.ttsModelId === "string" ? findVoiceModelSpec(raw.ttsModelId) : undefined;
     const asrSpec = typeof raw.asrModelId === "string" ? findVoiceModelSpec(raw.asrModelId) : undefined;
+    const vadSpec = typeof raw.vadModelId === "string" ? findVoiceModelSpec(raw.vadModelId) : undefined;
+    const resolvedTts = ttsSpec?.kind === "tts" ? ttsSpec : findVoiceModelSpec(DEFAULT_TTS_MODEL_ID);
+    const speakerMatchesModel = ttsSpec?.kind === "tts";
     return {
-      ttsModelId: ttsSpec?.kind === "tts" ? ttsSpec.id : DEFAULT_TTS_MODEL_ID,
+      ttsModelId: resolvedTts?.id ?? DEFAULT_TTS_MODEL_ID,
       asrModelId: asrSpec?.kind === "asr" ? asrSpec.id : DEFAULT_ASR_MODEL_ID,
-      speakerId: typeof raw.speakerId === "number" && Number.isInteger(raw.speakerId) && raw.speakerId >= 0
+      vadModelId: vadSpec?.kind === "vad" ? vadSpec.id : DEFAULT_VAD_MODEL_ID,
+      speakerId: speakerMatchesModel && typeof raw.speakerId === "number" && Number.isInteger(raw.speakerId) && raw.speakerId >= 0
         ? raw.speakerId
-        : (ttsSpec?.defaultSpeakerId ?? DEFAULT_VOICE_SETTINGS.speakerId),
+        : (resolvedTts?.defaultSpeakerId ?? DEFAULT_VOICE_SETTINGS.speakerId),
       speed: typeof raw.speed === "number" ? clampSpeed(raw.speed) : DEFAULT_VOICE_SETTINGS.speed,
-      instruct: typeof raw.instruct === "string" ? raw.instruct.slice(0, 240) : DEFAULT_VOICE_SETTINGS.instruct,
       autoSpeakNotices: typeof raw.autoSpeakNotices === "boolean"
         ? raw.autoSpeakNotices
         : DEFAULT_VOICE_SETTINGS.autoSpeakNotices,
@@ -346,6 +446,42 @@ function loadSettingsFromDisk(settingsPath: string): VoiceSettings {
   } catch {
     return DEFAULT_VOICE_SETTINGS;
   }
+}
+
+interface VadSessionEntry {
+  readonly id: string;
+  readonly endpointing: VadEndpointing;
+  readonly chunks: Uint8Array[];
+  bytes: number;
+  voicedBytes: number;
+  strictAtStart: boolean;
+  bargeInSent: boolean;
+  lastTouchedAt: number;
+}
+
+interface StoredUtterance {
+  readonly pcm16: Uint8Array;
+  readonly createdAt: number;
+  readonly abortController?: AbortController;
+  readonly preDecode?: Promise<VoiceTranscriptionResult | undefined>;
+}
+
+interface CachedTtsAudio {
+  readonly samples: Float32Array;
+  readonly sampleRate: number;
+  readonly durationMs: number;
+}
+
+function concatUint8Arrays(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 export function createVoiceService(options: {
@@ -356,7 +492,7 @@ export function createVoiceService(options: {
 }): VoiceService {
   const modelsDir = join(options.configDirectory, "voice-models");
   const settingsPath = join(options.configDirectory, "voice-settings.json");
-  const runtime = options.runtime ?? createSherpaRuntimeAdapter(options.configDirectory);
+  const runtime = options.runtime ?? createSherpaRuntimeAdapter();
   const manager = createVoiceModelManager({
     modelsDir,
     downloader: options.downloader,
@@ -364,37 +500,68 @@ export function createVoiceService(options: {
   });
 
   let settings: VoiceSettings = loadSettingsFromDisk(settingsPath);
-  let loadedTts: { modelId: string; instance: SherpaOfflineTtsInstance } | undefined;
-  let loadedQwen3Tts: { modelId: string; handle: Qwen3CustomTtsHandle } | undefined;
-  let qwen3Loading: { modelId: string; promise: Promise<Qwen3CustomTtsHandle> } | undefined;
-  let loadedAsr: { modelId: string; instance: SherpaOfflineRecognizerInstance } | undefined;
-  // Independent queues for ASR, CPU TTS, and GPU TTS so user barge-in ASR (~140ms)
-  // NEVER waits behind ongoing CPU Matcha/Kokoro TTS synthesis or GPU warmup!
+  let loadedTts: { modelId: string; instance: SherpaOfflineTtsInstance; warmed: boolean } | undefined;
+  let loadedAsr: { modelId: string; instance: SherpaOfflineRecognizerInstance; warmed: boolean } | undefined;
+  // Separate queues so fast ASR (~80ms) never waits behind ongoing TTS synthesis.
   let asrChain: Promise<unknown> = Promise.resolve();
-  let cpuTtsChain: Promise<unknown> = Promise.resolve();
-  let gpuTtsChain: Promise<unknown> = Promise.resolve();
+  let ttsChain: Promise<unknown> = Promise.resolve();
   let idleUnloadTimer: ReturnType<typeof setTimeout> | undefined;
   let activeOps = 0;
   let closed = false;
 
-  async function unloadQwen3Tts() {
-    if (!loadedQwen3Tts) return;
-    const prev = loadedQwen3Tts;
-    loadedQwen3Tts = undefined;
-    await prev.handle.close().catch(() => undefined);
+  const vadSessions = new Map<string, VadSessionEntry>();
+  const storedUtterances = new Map<string, StoredUtterance>();
+  const shortTtsCache = new Map<string, CachedTtsAudio>();
+
+  function getCachedTts(key: string): CachedTtsAudio | undefined {
+    const hit = shortTtsCache.get(key);
+    if (!hit) return undefined;
+    // Refresh LRU order.
+    shortTtsCache.delete(key);
+    shortTtsCache.set(key, hit);
+    return hit;
   }
 
-  function scheduleIdleUnload() {
+  function putCachedTts(key: string, value: CachedTtsAudio) {
+    if (shortTtsCache.has(key)) shortTtsCache.delete(key);
+    shortTtsCache.set(key, value);
+    while (shortTtsCache.size > MAX_TTS_CACHE_ENTRIES) {
+      const oldest = shortTtsCache.keys().next().value;
+      if (!oldest) break;
+      shortTtsCache.delete(oldest);
+    }
+  }
+
+  function pruneStaleUtterances(now = Date.now()) {
+    for (const [id, item] of storedUtterances.entries()) {
+      if (now - item.createdAt > UTTERANCE_TTL_MS) {
+        item.abortController?.abort();
+        storedUtterances.delete(id);
+      }
+    }
+    while (storedUtterances.size > MAX_STORED_UTTERANCES) {
+      const oldest = storedUtterances.keys().next().value;
+      if (!oldest) break;
+      storedUtterances.get(oldest)?.abortController?.abort();
+      storedUtterances.delete(oldest);
+    }
+  }
+
+  function unloadLoadedModels() {
+    shortTtsCache.clear();
+    if (!loadedTts && !loadedAsr) return;
+    loadedTts = undefined;
+    loadedAsr = undefined;
+    options.onChanged();
+  }
+
+  function scheduleIdleUnload(delayMs = IDLE_UNLOAD_MS) {
     if (idleUnloadTimer) clearTimeout(idleUnloadTimer);
     idleUnloadTimer = setTimeout(() => {
       idleUnloadTimer = undefined;
-      if (activeOps > 0) return;
-      if (loadedTts || loadedAsr || loadedQwen3Tts) {
-        loadedTts = undefined;
-        loadedAsr = undefined;
-        void unloadQwen3Tts().finally(() => options.onChanged());
-      }
-    }, IDLE_UNLOAD_MS);
+      if (activeOps > 0 || vadSessions.size > 0) return;
+      unloadLoadedModels();
+    }, delayMs);
     idleUnloadTimer.unref?.();
   }
 
@@ -403,10 +570,7 @@ export function createVoiceService(options: {
     await writeFile(settingsPath, JSON.stringify(next, null, 2), "utf8");
   }
 
-  async function ensureTtsInstance(
-    modelId: string,
-    opts?: { readonly keepQwen3?: boolean },
-  ): Promise<SherpaOfflineTtsInstance> {
+  async function ensureTtsInstance(modelId: string): Promise<SherpaOfflineTtsInstance> {
     const spec = findVoiceModelSpec(modelId);
     if (!spec || spec.kind !== "tts") {
       throw Object.assign(new Error("VOICE_MODEL_NOT_FOUND"), { status: 404, code: "VOICE_MODEL_NOT_FOUND" });
@@ -417,87 +581,11 @@ export function createVoiceService(options: {
     if (loadedTts && loadedTts.modelId === spec.id) {
       return loadedTts.instance;
     }
-    if (!opts?.keepQwen3) {
-      await unloadQwen3Tts();
-    }
     loadedTts = undefined;
     const instance = await runtime.createTts(spec, manager.modelDir(spec.id));
-    loadedTts = { modelId: spec.id, instance };
+    loadedTts = { modelId: spec.id, instance, warmed: false };
     options.onChanged();
     return instance;
-  }
-
-  async function ensureQwen3TtsHandle(modelId: string, opts?: { readonly background?: boolean }): Promise<Qwen3CustomTtsHandle> {
-    const spec = findVoiceModelSpec(modelId);
-    if (!spec || spec.kind !== "tts" || spec.engine !== "qwen3-custom") {
-      throw Object.assign(new Error("VOICE_MODEL_NOT_FOUND"), { status: 404, code: "VOICE_MODEL_NOT_FOUND" });
-    }
-    if (!manager.isInstalled(spec.id)) {
-      throw Object.assign(new Error("VOICE_MODEL_NOT_INSTALLED"), { status: 409, code: "VOICE_MODEL_NOT_INSTALLED" });
-    }
-    if (loadedQwen3Tts && loadedQwen3Tts.modelId === spec.id) {
-      return loadedQwen3Tts.handle;
-    }
-    if (qwen3Loading && qwen3Loading.modelId === spec.id) {
-      return qwen3Loading.promise;
-    }
-    await unloadQwen3Tts();
-    const createQwen3 = runtime.createQwen3Tts
-      ?? ((_s: VoiceModelSpec, dir: string) => createQwen3CustomTtsHandle({ configDirectory: options.configDirectory, modelDir: dir }));
-    const trackOp = !opts?.background;
-    let loadingPromise: Promise<Qwen3CustomTtsHandle> | undefined;
-    loadingPromise = (async () => {
-      if (trackOp) activeOps++;
-      try {
-        const handle = await createQwen3(spec, manager.modelDir(spec.id));
-        if (closed) {
-          await handle.close().catch(() => undefined);
-          throw Object.assign(new Error("VOICE_CLOSED"), { status: 503, code: "VOICE_CLOSED" });
-        }
-        loadedQwen3Tts = { modelId: spec.id, handle };
-        options.onChanged();
-        return handle;
-      } finally {
-        if (trackOp) activeOps = Math.max(0, activeOps - 1);
-        scheduleIdleUnload();
-        if (qwen3Loading?.promise === loadingPromise) {
-          qwen3Loading = undefined;
-        }
-      }
-    })();
-    qwen3Loading = { modelId: spec.id, promise: loadingPromise };
-    return loadingPromise;
-  }
-
-  function kickOffQwen3Warmup(modelId: string) {
-    if (closed || loadedQwen3Tts?.modelId === modelId || qwen3Loading?.modelId === modelId) return;
-    if (!manager.isInstalled(modelId)) return;
-    void ensureQwen3TtsHandle(modelId, { background: true }).catch(() => undefined);
-  }
-
-  function findCpuFallbackModelId(): string | undefined {
-    // Prefer natural multi-voice Kokoro v1.1-zh over robotic Matcha whenever installed
-    // so even 0-second fallback turns during Qwen3 cold boot sound warm and human-like.
-    if (manager.isInstalled(KOKORO_TTS_MODEL_ID)) return KOKORO_TTS_MODEL_ID;
-    if (manager.isInstalled(DEFAULT_TTS_MODEL_ID)) return DEFAULT_TTS_MODEL_ID;
-    return undefined;
-  }
-
-  function resolveFallbackSpeakerId(
-    fallbackId: string,
-    targetSpec: VoiceModelSpec | undefined,
-    targetSpeakerId: number,
-  ): number {
-    const fallbackSpec = findVoiceModelSpec(fallbackId);
-    if (!fallbackSpec) return 0;
-    const requestedSpeaker = targetSpec?.speakers.find(item => item.id === targetSpeakerId);
-    if (requestedSpeaker?.gender) {
-      const matchedGender = fallbackSpec.speakers.find(
-        item => item.gender === requestedSpeaker.gender && item.lang.includes("zh"),
-      );
-      if (matchedGender) return matchedGender.id;
-    }
-    return fallbackSpec.defaultSpeakerId;
   }
 
   async function ensureAsrInstance(modelId: string): Promise<SherpaOfflineRecognizerInstance> {
@@ -513,7 +601,7 @@ export function createVoiceService(options: {
     }
     loadedAsr = undefined;
     const instance = await runtime.createAsr(spec, manager.modelDir(spec.id));
-    loadedAsr = { modelId: spec.id, instance };
+    loadedAsr = { modelId: spec.id, instance, warmed: false };
     options.onChanged();
     return instance;
   }
@@ -524,29 +612,28 @@ export function createVoiceService(options: {
     return next;
   }
 
-  function enqueueCpuTts<T>(work: () => Promise<T>): Promise<T> {
-    const next = cpuTtsChain.then(work, work);
-    cpuTtsChain = next.catch(() => undefined);
+  function enqueueTts<T>(work: () => Promise<T>): Promise<T> {
+    const next = ttsChain.then(work, work);
+    ttsChain = next.catch(() => undefined);
     return next;
   }
 
-  function enqueueGpuTts<T>(work: () => Promise<T>): Promise<T> {
-    const next = gpuTtsChain.then(work, work);
-    gpuTtsChain = next.catch(() => undefined);
-    return next;
+  function hasActiveSileroVad(): boolean {
+    for (const session of vadSessions.values()) {
+      if (session.endpointing.engine === "silero-vad") return true;
+    }
+    return false;
   }
 
   function stateView(): VoiceStateView {
-    const activeTtsLoaded = loadedQwen3Tts?.modelId ?? loadedTts?.modelId ?? null;
-    const activeTtsDevice = loadedQwen3Tts?.handle.device ?? (loadedTts ? "cpu" : undefined);
     return {
       available: runtime.available,
       ...(runtime.unavailableReason ? { unavailableReason: runtime.unavailableReason } : {}),
-      qwen3RuntimeReady: Boolean(resolveQwen3PythonPath(options.configDirectory)),
-      ...(activeTtsDevice ? { activeTtsDevice } : {}),
+      ...(loadedTts ? { activeTtsDevice: "cpu" } : {}),
       modelsDir,
-      activeTtsLoaded,
+      activeTtsLoaded: loadedTts?.modelId ?? null,
       activeAsrLoaded: loadedAsr?.modelId ?? null,
+      activeVadLoaded: hasActiveSileroVad() ? settings.vadModelId : null,
       settings,
       models: manager.listModels(),
     };
@@ -558,6 +645,7 @@ export function createVoiceService(options: {
     async updateSettings(patch) {
       let ttsModelId = settings.ttsModelId;
       let asrModelId = settings.asrModelId;
+      let vadModelId = settings.vadModelId;
       let speakerId = settings.speakerId;
 
       if (patch.ttsModelId !== undefined) {
@@ -567,15 +655,11 @@ export function createVoiceService(options: {
         }
         if (spec.id !== ttsModelId) {
           ttsModelId = spec.id;
-          // Reset speaker to new model's default unless explicitly specified.
           if (patch.speakerId === undefined) {
             speakerId = spec.defaultSpeakerId;
           }
           if (loadedTts?.modelId !== spec.id) {
             loadedTts = undefined;
-          }
-          if (loadedQwen3Tts?.modelId !== spec.id) {
-            await unloadQwen3Tts();
           }
         }
       }
@@ -591,6 +675,14 @@ export function createVoiceService(options: {
         }
       }
 
+      if (patch.vadModelId !== undefined) {
+        const spec = findVoiceModelSpec(patch.vadModelId);
+        if (!spec || spec.kind !== "vad") {
+          throw Object.assign(new Error("INVALID_VAD_MODEL"), { status: 400, code: "INVALID_VAD_MODEL" });
+        }
+        vadModelId = spec.id;
+      }
+
       if (patch.speakerId !== undefined) {
         if (!Number.isInteger(patch.speakerId) || patch.speakerId < 0 || patch.speakerId > 512) {
           throw Object.assign(new Error("INVALID_SPEAKER_ID"), { status: 400, code: "INVALID_SPEAKER_ID" });
@@ -599,12 +691,11 @@ export function createVoiceService(options: {
       }
 
       const speed = patch.speed !== undefined ? clampSpeed(patch.speed) : settings.speed;
-      const instruct = patch.instruct !== undefined ? patch.instruct.trim().slice(0, 240) : settings.instruct;
       const autoSpeakNotices = patch.autoSpeakNotices !== undefined
         ? Boolean(patch.autoSpeakNotices)
         : settings.autoSpeakNotices;
 
-      settings = { ttsModelId, asrModelId, speakerId, speed, instruct, autoSpeakNotices };
+      settings = { ttsModelId, asrModelId, vadModelId, speakerId, speed, autoSpeakNotices };
       await saveSettings(settings);
       options.onChanged();
       return stateView();
@@ -616,8 +707,8 @@ export function createVoiceService(options: {
 
     async deleteModel(modelId) {
       if (loadedTts?.modelId === modelId) loadedTts = undefined;
-      if (loadedQwen3Tts?.modelId === modelId) await unloadQwen3Tts();
       if (loadedAsr?.modelId === modelId) loadedAsr = undefined;
+      shortTtsCache.clear();
       return manager.deleteModel(modelId);
     },
 
@@ -626,7 +717,7 @@ export function createVoiceService(options: {
       if (!cleaned) {
         return Promise.resolve({
           samples: new Float32Array(0),
-          sampleRate: 16000,
+          sampleRate: 24000,
           durationMs: 0,
           inferenceMs: 0,
           modelId: synthOptions.modelId ?? settings.ttsModelId,
@@ -636,129 +727,68 @@ export function createVoiceService(options: {
       const targetModelId = synthOptions.modelId ?? settings.ttsModelId;
       const targetSpeakerId = synthOptions.speakerId ?? settings.speakerId;
       const targetSpeed = clampSpeed(synthOptions.speed ?? settings.speed);
-      const targetInstruct = synthOptions.instruct !== undefined ? synthOptions.instruct : settings.instruct;
       const signal = synthOptions.signal;
-      const allowFallback = Boolean(synthOptions.allowFallback);
-      const targetSpec = findVoiceModelSpec(targetModelId);
+      const onnxText = normalizeOnnxSpeechText(cleaned);
+      const cacheKey = onnxText.length <= MAX_TTS_CACHE_CHARS
+        ? `${targetModelId}:${targetSpeakerId}:${targetSpeed}:${onnxText}`
+        : undefined;
 
-      const synthesizeWithCpuTts = async (
-        cpuModelId: string,
-        speakerId: number,
-        started: number,
-        keepQwen3 = false,
-      ): Promise<VoiceSynthesisResult> => {
-        const tts = await ensureTtsInstance(cpuModelId, { keepQwen3 });
-        if (signal?.aborted) {
-          throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-        }
-        const safeSid = tts.numSpeakers > 0
-          ? Math.min(Math.max(0, speakerId), tts.numSpeakers - 1)
-          : 0;
-        const onnxText = normalizeOnnxSpeechText(cleaned);
-        const generated = await tts.generateAsync({
-          text: onnxText,
-          sid: safeSid,
-          speed: targetSpeed,
-          onProgress: () => (signal?.aborted ? 0 : 1),
-        });
-        if (signal?.aborted) {
-          throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-        }
-        const sampleRate = generated.sampleRate || tts.sampleRate || 16000;
-        const samples = generated.samples instanceof Float32Array
-          ? generated.samples
-          : new Float32Array(generated.samples);
-        const durationMs = Math.round((samples.length / sampleRate) * 1000);
-        return {
-          samples,
-          sampleRate,
-          durationMs,
-          inferenceMs: Math.round(performance.now() - started),
-          modelId: cpuModelId,
-        };
-      };
-
-      // Zero-wait instant fallback during Qwen3 GPU cold start: if Qwen3 is not loaded yet and
-      // caller permits fallback (live voice call), kick off Qwen3 in background and speak immediately
-      // with fast CPU TTS (~150ms) so the very first turn never stalls waiting for GPU warmup!
-      if (
-        targetSpec?.engine === "qwen3-custom"
-        && allowFallback
-        && !(loadedQwen3Tts && loadedQwen3Tts.modelId === targetModelId)
-      ) {
-        const fallbackId = findCpuFallbackModelId();
-        if (fallbackId) {
-          kickOffQwen3Warmup(targetModelId);
-          const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
-          return enqueueCpuTts(async () => {
-            if (signal?.aborted) {
-              throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-            }
-            activeOps++;
-            const started = performance.now();
-            try {
-              return await synthesizeWithCpuTts(fallbackId, fallbackSid, started, true);
-            } finally {
-              activeOps = Math.max(0, activeOps - 1);
-              scheduleIdleUnload();
-            }
+      if (cacheKey) {
+        const cached = getCachedTts(cacheKey);
+        if (cached && manager.isInstalled(targetModelId)) {
+          scheduleIdleUnload();
+          return Promise.resolve({
+            samples: cached.samples,
+            sampleRate: cached.sampleRate,
+            durationMs: cached.durationMs,
+            inferenceMs: 0,
+            modelId: targetModelId,
           });
         }
       }
 
-      const enqueue = targetSpec?.engine === "qwen3-custom" ? enqueueGpuTts : enqueueCpuTts;
-
-      return enqueue(async () => {
+      return enqueueTts(async () => {
         if (signal?.aborted) {
           throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
         }
         activeOps++;
-        const started = performance.now();
         try {
-          if (targetSpec?.engine === "qwen3-custom") {
-            try {
-              const handle = await ensureQwen3TtsHandle(targetModelId);
-              if (signal?.aborted) {
-                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-              }
-              const speakerOption = targetSpec.speakers.find(item => item.id === targetSpeakerId)
-                ?? targetSpec.speakers[0];
-              const speakerKey = speakerOption?.voiceKey ?? "Serena";
-              const generated = await handle.synthesize({
-                text: cleaned,
-                speaker: speakerKey,
-                instruct: targetInstruct,
-                signal,
-              });
-              const durationMs = Math.round((generated.samples.length / generated.sampleRate) * 1000);
-              return {
-                samples: generated.samples,
-                sampleRate: generated.sampleRate,
-                durationMs,
-                inferenceMs: Math.round(performance.now() - started),
-                modelId: targetModelId,
-              };
-            } catch (error) {
-              const code = (error as { code?: string } | undefined)?.code
-                ?? (error instanceof Error ? error.message : "");
-              if (code === "VOICE_ABORTED" || signal?.aborted) throw error;
-              // Tear down failed/hung Qwen3 sidecar immediately so future calls never wedge behind it.
-              await unloadQwen3Tts();
-              options.onChanged();
-              if (allowFallback) {
-                const fallbackId = findCpuFallbackModelId();
-                if (fallbackId) {
-                  const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
-                  return await enqueueCpuTts(() =>
-                    synthesizeWithCpuTts(fallbackId, fallbackSid, started),
-                  );
-                }
-              }
-              throw error;
-            }
+          const tts = await ensureTtsInstance(targetModelId);
+          if (signal?.aborted) {
+            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
           }
-
-          return await synthesizeWithCpuTts(targetModelId, targetSpeakerId, started);
+          const synthStarted = performance.now();
+          const safeSid = tts.numSpeakers > 0
+            ? Math.min(Math.max(0, targetSpeakerId), tts.numSpeakers - 1)
+            : 0;
+          const generated = await tts.generateAsync({
+            text: onnxText,
+            sid: safeSid,
+            speed: targetSpeed,
+            onProgress: () => (signal?.aborted ? 0 : 1),
+          });
+          if (loadedTts?.instance === tts) {
+            loadedTts.warmed = true;
+          }
+          if (signal?.aborted) {
+            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+          }
+          const sampleRate = generated.sampleRate || tts.sampleRate || 24000;
+          const rawSamples = generated.samples instanceof Float32Array
+            ? generated.samples
+            : new Float32Array(generated.samples);
+          const samples = trimSpeechSilence(rawSamples, sampleRate);
+          const durationMs = Math.round((samples.length / sampleRate) * 1000);
+          if (cacheKey && samples.length > 0) {
+            putCachedTts(cacheKey, { samples, sampleRate, durationMs });
+          }
+          return {
+            samples,
+            sampleRate,
+            durationMs,
+            inferenceMs: Math.round(performance.now() - synthStarted),
+            modelId: targetModelId,
+          };
         } finally {
           activeOps = Math.max(0, activeOps - 1);
           scheduleIdleUnload();
@@ -767,157 +797,15 @@ export function createVoiceService(options: {
     },
 
     async *synthesizeStream(text, synthOptions = {}) {
-      const cleaned = synthOptions.raw ? text.trim() : sanitizeForSpeech(text);
-      if (!cleaned) return;
-
-      const targetModelId = synthOptions.modelId ?? settings.ttsModelId;
-      const targetSpeakerId = synthOptions.speakerId ?? settings.speakerId;
-      const targetSpeed = clampSpeed(synthOptions.speed ?? settings.speed);
-      const targetInstruct = synthOptions.instruct !== undefined ? synthOptions.instruct : settings.instruct;
-      const signal = synthOptions.signal;
-      const allowFallback = Boolean(synthOptions.allowFallback);
-      const targetSpec = findVoiceModelSpec(targetModelId);
-
-      // For CPU ONNX models (Matcha / Kokoro), synthesize is already single-shot fast; emit one chunk.
-      if (targetSpec?.engine !== "qwen3-custom") {
-        const res = await this.synthesize(cleaned, { ...synthOptions, raw: true });
-        if (res.samples.length > 0) {
-          yield { samples: res.samples, sampleRate: res.sampleRate, modelId: res.modelId };
-        }
-        return;
-      }
-
-      // Zero-wait instant fallback during Qwen3 GPU warmup: never block live voice turns
-      // for 15-30s waiting on GPU initialization when fast CPU TTS is installed.
-      if (allowFallback && !(loadedQwen3Tts && loadedQwen3Tts.modelId === targetModelId)) {
-        const fallbackId = findCpuFallbackModelId();
-        if (fallbackId) {
-          kickOffQwen3Warmup(targetModelId);
-          const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
-          const res = await enqueueCpuTts(async () => {
-            if (signal?.aborted) {
-              throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-            }
-            activeOps++;
-            const started = performance.now();
-            try {
-              const tts = await ensureTtsInstance(fallbackId, { keepQwen3: true });
-              if (signal?.aborted) {
-                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-              }
-              const safeSid = tts.numSpeakers > 0
-                ? Math.min(Math.max(0, fallbackSid), tts.numSpeakers - 1)
-                : 0;
-              const generated = await tts.generateAsync({
-                text: normalizeOnnxSpeechText(cleaned),
-                sid: safeSid,
-                speed: targetSpeed,
-                onProgress: () => (signal?.aborted ? 0 : 1),
-              });
-              const sampleRate = generated.sampleRate || tts.sampleRate || 16000;
-              const samples = generated.samples instanceof Float32Array
-                ? generated.samples
-                : new Float32Array(generated.samples);
-              return {
-                samples,
-                sampleRate,
-                durationMs: Math.round((samples.length / sampleRate) * 1000),
-                inferenceMs: Math.round(performance.now() - started),
-                modelId: fallbackId,
-              };
-            } finally {
-              activeOps = Math.max(0, activeOps - 1);
-              scheduleIdleUnload();
-            }
-          });
-          if (res.samples.length > 0) {
-            yield { samples: res.samples, sampleRate: res.sampleRate, modelId: res.modelId };
-          }
-          return;
-        }
-      }
-
-      // Serialize GPU streaming work on gpuTtsChain while yielding live chunks back to the HTTP stream.
-      const prevGpu = gpuTtsChain;
-      let releaseGpu!: () => void;
-      gpuTtsChain = new Promise<void>(resolve => {
-        releaseGpu = resolve;
-      });
-
-      await prevGpu;
-      if (signal?.aborted) {
-        releaseGpu();
-        throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-      }
-
-      activeOps++;
-      let yieldedAny = false;
-      try {
-        try {
-          const handle = await ensureQwen3TtsHandle(targetModelId);
-          if (signal?.aborted) {
-            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-          }
-          const speakerOption = targetSpec.speakers.find(item => item.id === targetSpeakerId)
-            ?? targetSpec.speakers[0];
-          const speakerKey = speakerOption?.voiceKey ?? "Serena";
-
-          if (handle.synthesizeStream) {
-            for await (const chunk of handle.synthesizeStream({
-              text: cleaned,
-              speaker: speakerKey,
-              instruct: targetInstruct,
-              signal,
-            })) {
-              if (signal?.aborted) {
-                throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
-              }
-              if (chunk.samples.length > 0) {
-                yieldedAny = true;
-                yield { samples: chunk.samples, sampleRate: chunk.sampleRate, modelId: targetModelId };
-              }
-            }
-          } else {
-            const generated = await handle.synthesize({
-              text: cleaned,
-              speaker: speakerKey,
-              instruct: targetInstruct,
-              signal,
-            });
-            if (generated.samples.length > 0) {
-              yieldedAny = true;
-              yield { samples: generated.samples, sampleRate: generated.sampleRate, modelId: targetModelId };
-            }
-          }
-        } catch (error) {
-          const code = (error as { code?: string } | undefined)?.code
-            ?? (error instanceof Error ? error.message : "");
-          if (code === "VOICE_ABORTED" || signal?.aborted) throw error;
-          await unloadQwen3Tts();
-          options.onChanged();
-          if (allowFallback && !yieldedAny) {
-            const fallbackId = findCpuFallbackModelId();
-            if (fallbackId) {
-              const fallbackSid = resolveFallbackSpeakerId(fallbackId, targetSpec, targetSpeakerId);
-              const fallback = await this.synthesize(cleaned, {
-                modelId: fallbackId,
-                speakerId: fallbackSid,
-                speed: targetSpeed,
-                raw: true,
-                signal,
-              });
-              if (fallback.samples.length > 0) {
-                yield { samples: fallback.samples, sampleRate: fallback.sampleRate, modelId: fallback.modelId };
-              }
-              return;
-            }
-          }
-          throw error;
-        }
-      } finally {
-        activeOps = Math.max(0, activeOps - 1);
-        scheduleIdleUnload();
-        releaseGpu();
+      const res = await this.synthesize(text, synthOptions);
+      if (res.samples.length > 0) {
+        yield {
+          samples: res.samples,
+          sampleRate: res.sampleRate,
+          modelId: res.modelId,
+          inferenceMs: res.inferenceMs,
+          durationMs: res.durationMs,
+        };
       }
     },
 
@@ -933,7 +821,7 @@ export function createVoiceService(options: {
         const started = performance.now();
         try {
           let samples: Float32Array;
-          let sampleRate = asrOptions.sampleRate ?? 16000;
+          let sampleRate = asrOptions.sampleRate ?? VAD_SAMPLE_RATE;
           const ct = (asrOptions.contentType ?? "").toLowerCase();
           const looksLikeWav = ct.includes("wav")
             || (audioBytes.byteLength >= 12
@@ -962,8 +850,8 @@ export function createVoiceService(options: {
             };
           }
 
-          const pcm16k = sampleRate === 16000 ? samples : resampleLinear(samples, sampleRate, 16000);
-          const durationMs = Math.round((pcm16k.length / 16000) * 1000);
+          const pcm16k = sampleRate === VAD_SAMPLE_RATE ? samples : resampleLinear(samples, sampleRate, VAD_SAMPLE_RATE);
+          const durationMs = Math.round((pcm16k.length / VAD_SAMPLE_RATE) * 1000);
           const rms = computeRms(pcm16k);
           // Skip ONNX decode completely on near-silence to save CPU and prevent CTC hallucinations.
           if (rms < MIN_ASR_RMS) {
@@ -981,7 +869,7 @@ export function createVoiceService(options: {
           }
 
           const stream = recognizer.createStream();
-          stream.acceptWaveform({ samples: pcm16k, sampleRate: 16000 });
+          stream.acceptWaveform({ samples: pcm16k, sampleRate: VAD_SAMPLE_RATE });
           const decoded = await recognizer.decodeAsync(stream);
           const text = filterSenseVoiceTranscript(decoded, { durationMs, rms });
           return {
@@ -998,10 +886,189 @@ export function createVoiceService(options: {
       });
     },
 
+    async createVadSession() {
+      if (closed) {
+        throw Object.assign(new Error("VOICE_CLOSED"), { status: 503, code: "VOICE_CLOSED" });
+      }
+      // Reclaim oldest session if caller leaked previous sessions.
+      while (vadSessions.size >= MAX_VAD_SESSIONS) {
+        const oldestKey = vadSessions.keys().next().value;
+        if (!oldestKey) break;
+        const old = vadSessions.get(oldestKey);
+        vadSessions.delete(oldestKey);
+        old?.endpointing.dispose();
+      }
+
+      let detector: VoiceActivityDetector | null = null;
+      const vadSpec = findVoiceModelSpec(settings.vadModelId);
+      if (vadSpec?.kind === "vad" && manager.isInstalled(vadSpec.id) && runtime.createVad) {
+        try {
+          detector = await runtime.createVad(vadSpec, manager.modelDir(vadSpec.id));
+        } catch {
+          detector = null;
+        }
+      }
+
+      const sessionId = randomUUID();
+      const endpointing = new VadEndpointing(detector);
+      vadSessions.set(sessionId, {
+        id: sessionId,
+        endpointing,
+        chunks: [],
+        bytes: 0,
+        voicedBytes: 0,
+        strictAtStart: false,
+        bargeInSent: false,
+        lastTouchedAt: Date.now(),
+      });
+      if (detector) {
+        options.onChanged();
+      }
+      return { sessionId, engine: endpointing.engine };
+    },
+
+    feedVadSession(sessionId, pcm16, strict) {
+      const session = vadSessions.get(sessionId);
+      if (!session) {
+        throw Object.assign(new Error("VAD_SESSION_NOT_FOUND"), { status: 404, code: "VAD_SESSION_NOT_FOUND" });
+      }
+      session.lastTouchedAt = Date.now();
+      session.endpointing.strict = strict;
+      const rawEvents = session.endpointing.feed(pcm16);
+      const outEvents: VadFeedEvent[] = [];
+
+      for (const ev of rawEvents) {
+        if (ev.kind === "start") {
+          session.chunks.length = 0;
+          session.bytes = 0;
+          session.voicedBytes = 0;
+          session.strictAtStart = strict;
+          session.bargeInSent = strict;
+          if (ev.pcm && ev.pcm.byteLength > 0) {
+            session.chunks.push(ev.pcm);
+            session.bytes += ev.pcm.byteLength;
+          }
+          session.voicedBytes += ev.voicedBytes ?? 0;
+          outEvents.push(strict ? { kind: "barge_in" } : { kind: "start" });
+        } else if (ev.kind === "audio") {
+          if (ev.pcm && ev.pcm.byteLength > 0 && session.bytes + ev.pcm.byteLength <= MAX_UTTERANCE_BYTES) {
+            session.chunks.push(ev.pcm);
+            session.bytes += ev.pcm.byteLength;
+          }
+          session.voicedBytes += ev.voicedBytes ?? 0;
+          // If playback started mid-utterance or sustained voice crosses 640ms, ensure barge-in fires.
+          if (strict && !session.bargeInSent && session.voicedBytes >= 640 * 32) {
+            session.bargeInSent = true;
+            outEvents.push({ kind: "barge_in" });
+          }
+        } else if (ev.kind === "end") {
+          const voicedMs = Math.round(session.voicedBytes / 32);
+          const merged = concatUint8Arrays(session.chunks);
+          session.chunks.length = 0;
+          session.bytes = 0;
+          session.voicedBytes = 0;
+          session.strictAtStart = false;
+          session.bargeInSent = false;
+
+          if (merged.byteLength >= 3200 && voicedMs >= 128) {
+            pruneStaleUtterances();
+            const utteranceId = randomUUID();
+            // Speculatively kick off SenseVoice ASR on the server the instant VAD closes the turn,
+            // overlapping ASR with the HTTP/React roundtrip back to `/api/voice/turn`.
+            let preDecode: Promise<VoiceTranscriptionResult | undefined> | undefined;
+            let abortController: AbortController | undefined;
+            if (!closed && manager.isInstalled(settings.asrModelId)) {
+              abortController = new AbortController();
+              preDecode = this.transcribe(merged, {
+                contentType: "audio/pcm",
+                sampleRate: VAD_SAMPLE_RATE,
+                signal: abortController.signal,
+              }).catch(() => undefined);
+            }
+            storedUtterances.set(utteranceId, {
+              pcm16: merged,
+              createdAt: Date.now(),
+              abortController,
+              preDecode,
+            });
+            outEvents.push({ kind: "end", utteranceId, voicedMs });
+          } else {
+            outEvents.push({ kind: "cancel", voicedMs });
+          }
+        }
+      }
+
+      return {
+        engine: session.endpointing.engine,
+        speaking: session.endpointing.speaking,
+        events: outEvents,
+      };
+    },
+
+    resetVadSession(sessionId) {
+      const session = vadSessions.get(sessionId);
+      if (!session) return false;
+      session.chunks.length = 0;
+      session.bytes = 0;
+      session.voicedBytes = 0;
+      session.strictAtStart = false;
+      session.bargeInSent = false;
+      session.endpointing.reset();
+      return true;
+    },
+
+    closeVadSession(sessionId) {
+      const session = vadSessions.get(sessionId);
+      if (!session) return false;
+      vadSessions.delete(sessionId);
+      session.endpointing.dispose();
+      options.onChanged();
+      scheduleIdleUnload();
+      return true;
+    },
+
+    consumeVadUtterance(utteranceId) {
+      pruneStaleUtterances();
+      const entry = storedUtterances.get(utteranceId);
+      if (!entry) return undefined;
+      storedUtterances.delete(utteranceId);
+      entry.abortController?.abort();
+      return entry.pcm16;
+    },
+
+    async transcribeVadUtterance(utteranceId, transcribeOptions = {}) {
+      pruneStaleUtterances();
+      const entry = storedUtterances.get(utteranceId);
+      if (!entry) return undefined;
+      storedUtterances.delete(utteranceId);
+      const signal = transcribeOptions.signal;
+      if (signal?.aborted) {
+        entry.abortController?.abort();
+        throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+      }
+      if (entry.preDecode) {
+        const onAbort = () => entry.abortController?.abort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          const decoded = await entry.preDecode;
+          if (signal?.aborted) {
+            throw Object.assign(new Error("VOICE_ABORTED"), { status: 499, code: "VOICE_ABORTED" });
+          }
+          if (decoded) return decoded;
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+        }
+      }
+      return this.transcribe(entry.pcm16, {
+        contentType: "audio/pcm",
+        sampleRate: VAD_SAMPLE_RATE,
+        signal,
+      });
+    },
+
     async warmup(warmupOptions = {}) {
       const wantTts = warmupOptions.tts !== false;
       const wantAsr = warmupOptions.asr !== false;
-      const backgroundGpu = Boolean(warmupOptions.backgroundGpu);
       const tasks: Promise<unknown>[] = [];
 
       if (wantAsr && manager.isInstalled(settings.asrModelId)) {
@@ -1009,7 +1076,14 @@ export function createVoiceService(options: {
         tasks.push(
           enqueueAsr(async () => {
             try {
-              await ensureAsrInstance(asrId);
+              const recognizer = await ensureAsrInstance(asrId);
+              if (loadedAsr?.instance === recognizer && !loadedAsr.warmed) {
+                // Prime ONNX Runtime memory arena & CPU caches once before the user speaks.
+                const stream = recognizer.createStream();
+                stream.acceptWaveform({ samples: new Float32Array(3200), sampleRate: VAD_SAMPLE_RATE });
+                await recognizer.decodeAsync(stream);
+                loadedAsr.warmed = true;
+              }
             } finally {
               scheduleIdleUnload();
             }
@@ -1019,46 +1093,40 @@ export function createVoiceService(options: {
 
       if (wantTts && manager.isInstalled(settings.ttsModelId)) {
         const ttsId = settings.ttsModelId;
-        const ttsSpec = findVoiceModelSpec(ttsId);
-        if (ttsSpec?.engine === "qwen3-custom") {
-          if (backgroundGpu) {
-            // Warm fast CPU fallback TTS in parallel with ASR (~0.4s) so the user can speak
-            // immediately with zero delay while Qwen3 GPU finishes loading in the background.
-            const fallbackId = findCpuFallbackModelId();
-            if (fallbackId) {
-              tasks.push(
-                enqueueCpuTts(async () => {
-                  try {
-                    await ensureTtsInstance(fallbackId, { keepQwen3: true });
-                  } finally {
-                    scheduleIdleUnload();
-                  }
-                }).catch(() => undefined),
-              );
-            }
-            kickOffQwen3Warmup(ttsId);
-          } else {
-            tasks.push(ensureQwen3TtsHandle(ttsId).catch(() => undefined));
-          }
-        } else {
-          tasks.push(
-            enqueueCpuTts(async () => {
-              try {
-                await ensureTtsInstance(ttsId);
-              } finally {
-                scheduleIdleUnload();
+        tasks.push(
+          enqueueTts(async () => {
+            try {
+              const tts = await ensureTtsInstance(ttsId);
+              if (loadedTts?.instance === tts && !loadedTts.warmed) {
+                const safeSid = tts.numSpeakers > 0
+                  ? Math.min(Math.max(0, settings.speakerId), tts.numSpeakers - 1)
+                  : 0;
+                await tts.generateAsync({ text: "好", sid: safeSid, speed: settings.speed });
+                loadedTts.warmed = true;
               }
-            }).catch(() => undefined),
-          );
-        }
+            } finally {
+              scheduleIdleUnload();
+            }
+          }).catch(() => undefined),
+        );
       }
 
       await Promise.allSettled(tasks);
       return stateView();
     },
 
+    unload() {
+      if (idleUnloadTimer) {
+        clearTimeout(idleUnloadTimer);
+        idleUnloadTimer = undefined;
+      }
+      if (activeOps === 0 && vadSessions.size === 0) {
+        unloadLoadedModels();
+      }
+    },
+
     hasActiveWork() {
-      return activeOps > 0 || manager.hasActiveDownloads();
+      return activeOps > 0 || vadSessions.size > 0 || manager.hasActiveDownloads();
     },
 
     async close() {
@@ -1067,13 +1135,17 @@ export function createVoiceService(options: {
         clearTimeout(idleUnloadTimer);
         idleUnloadTimer = undefined;
       }
+      for (const session of vadSessions.values()) {
+        session.endpointing.dispose();
+      }
+      vadSessions.clear();
+      for (const item of storedUtterances.values()) {
+        item.abortController?.abort();
+      }
+      storedUtterances.clear();
+      shortTtsCache.clear();
       manager.close();
-      await Promise.allSettled([
-        asrChain,
-        cpuTtsChain,
-        gpuTtsChain,
-      ]);
-      await unloadQwen3Tts();
+      await Promise.allSettled([asrChain, ttsChain]);
       loadedTts = undefined;
       loadedAsr = undefined;
     },

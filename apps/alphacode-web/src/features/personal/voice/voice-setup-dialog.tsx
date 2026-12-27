@@ -3,7 +3,6 @@ import { Check, CircleAlert, Download, LoaderCircle, Phone, Square, Trash2, Volu
 import { useTranslation } from "@/i18n/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -13,14 +12,6 @@ import type { AlfiCallController } from "./use-alfi-call";
 type SetupTab = "voice" | "models";
 
 const SPEED_OPTIONS = [0.9, 1.0, 1.05, 1.15, 1.25] as const;
-
-const STYLE_PRESET_KEYS = [
-  { labelKey: "workspace:alfiVoiceStyleCasual", promptKey: "workspace:alfiVoiceStyleCasualPrompt" },
-  { labelKey: "workspace:alfiVoiceStyleWarm", promptKey: "workspace:alfiVoiceStyleWarmPrompt" },
-  { labelKey: "workspace:alfiVoiceStyleCheerful", promptKey: "workspace:alfiVoiceStyleCheerfulPrompt" },
-  { labelKey: "workspace:alfiVoiceStyleCrisp", promptKey: "workspace:alfiVoiceStyleCrispPrompt" },
-  { labelKey: "workspace:alfiVoiceStyleWhisper", promptKey: "workspace:alfiVoiceStyleWhisperPrompt" },
-] as const;
 
 function formatMbNumber(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1);
@@ -161,16 +152,21 @@ function ModelRow({
 export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallController }) {
   const { t } = useTranslation();
   const state = call.voiceState;
-  const [instructDraft, setInstructDraft] = useState(state?.settings?.instruct ?? "");
 
   const ttsModels = state?.models?.filter(m => m.kind === "tts") ?? [];
   const asrModels = state?.models?.filter(m => m.kind === "asr") ?? [];
+  const vadModels = state?.models?.filter(m => m.kind === "vad") ?? [];
   const activeTts = state?.models?.find(m => m.id === state.settings?.ttsModelId);
   const activeAsr = state?.models?.find(m => m.id === state.settings?.asrModelId);
+  const activeVad = state?.models?.find(m => m.id === state.settings?.vadModelId);
   const ttsInstalled = activeTts?.status === "installed";
   const needsDefaultDownload = Boolean(
     state?.available
-    && (activeTts?.status !== "installed" || activeAsr?.status !== "installed"),
+    && (
+      activeTts?.status !== "installed"
+      || activeAsr?.status !== "installed"
+      || (activeVad && activeVad.status !== "installed")
+    ),
   );
   const anyDownloading = Boolean(
     state?.models?.some(m => m.status === "downloading" || m.status === "extracting"),
@@ -178,10 +174,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
 
   const [tab, setTab] = useState<SetupTab>(() => (ttsInstalled && !needsDefaultDownload ? "voice" : "models"));
   const wasOpenRef = useRef(false);
-
-  useEffect(() => {
-    setInstructDraft(state?.settings?.instruct ?? "");
-  }, [state?.settings?.instruct]);
 
   useEffect(() => {
     if (call.setupOpen && !wasOpenRef.current) {
@@ -193,7 +185,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
   return (
     <Dialog open={call.setupOpen} onOpenChange={call.setSetupOpen}>
       <DialogContent className="flex max-h-[82vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]">
-        {/* Fixed Header + Segmented Tab Bar */}
         <div className="shrink-0 px-6 pt-5 pb-4">
           <DialogHeader>
             <DialogTitle>{t("workspace:alfiVoiceSetupTitle")}</DialogTitle>
@@ -246,7 +237,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
           </div>
         </div>
 
-        {/* Scrollable Content Area */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5">
           {state && !state.available && (
             <div role="alert" className="mb-4 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs text-status-danger">
@@ -257,7 +247,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
 
           {tab === "voice" && state && ttsInstalled && activeTts ? (
             <div className="space-y-4">
-              {/* Uniform Voice Grid */}
               {(activeTts.speakers?.length ?? 0) > 1 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 px-0.5">
@@ -266,7 +255,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                     </span>
                     <span className="truncate text-[0.6875rem] text-muted-foreground">
                       {activeTts.name}
-                      {state.activeTtsDevice ? ` · ${state.activeTtsDevice}` : ""}
                     </span>
                   </div>
                   <div
@@ -322,90 +310,38 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                 </div>
               )}
 
-              {/* Playback Preferences Card */}
               <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/80 bg-card/50">
-                {activeTts.supportsInstruct ? (
-                  <div className="space-y-2.5 p-3.5">
-                    <label htmlFor="alfi-voice-instruct" className="block text-xs font-medium text-foreground">
-                      {t("workspace:alfiVoiceStyleLabel")}
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {STYLE_PRESET_KEYS.map(preset => {
-                        const prompt = t(preset.promptKey);
-                        const isSelected = instructDraft.trim() === prompt;
-                        return (
-                          <button
-                            key={preset.labelKey}
-                            type="button"
-                            aria-pressed={isSelected}
-                            onClick={() => {
-                              setInstructDraft(prompt);
-                              void call.saveVoiceSettings({ instruct: prompt });
-                            }}
-                            className={cn(
-                              "rounded-lg border px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                              isSelected
-                                ? "border-foreground/75 bg-accent font-medium text-foreground"
-                                : "border-border bg-background text-muted-foreground hover:border-input hover:text-foreground dark:bg-card",
-                            )}
-                          >
-                            {t(preset.labelKey)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <Input
-                      id="alfi-voice-instruct"
-                      value={instructDraft}
-                      onChange={event => setInstructDraft(event.target.value)}
-                      onBlur={() => {
-                        if (instructDraft.trim() !== (state.settings.instruct ?? "").trim()) {
-                          void call.saveVoiceSettings({ instruct: instructDraft.trim() });
-                        }
-                      }}
-                      onKeyDown={event => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void call.saveVoiceSettings({ instruct: instructDraft.trim() });
-                        }
-                      }}
-                      placeholder={t("workspace:alfiVoiceStylePlaceholder")}
-                      className="h-9 rounded-lg text-xs"
-                    />
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                  <span className="text-xs font-medium text-foreground">
+                    {t("workspace:alfiVoiceSpeedLabel")}
+                  </span>
+                  <div
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-muted/80 p-0.5 dark:bg-background/60"
+                    role="radiogroup"
+                    aria-label={t("workspace:alfiVoiceSpeedLabel")}
+                  >
+                    {SPEED_OPTIONS.map(speed => {
+                      const active = Math.abs(state.settings.speed - speed) < 0.01;
+                      return (
+                        <button
+                          key={speed}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => void call.saveVoiceSettings({ speed })}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-xs tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                            active
+                              ? "bg-background font-medium text-foreground shadow-xs dark:bg-accent"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {speed}×
+                        </button>
+                      );
+                    })}
                   </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
-                    <span className="text-xs font-medium text-foreground">
-                      {t("workspace:alfiVoiceSpeedLabel")}
-                    </span>
-                    <div
-                      className="inline-flex items-center gap-0.5 rounded-lg bg-muted/80 p-0.5 dark:bg-background/60"
-                      role="radiogroup"
-                      aria-label={t("workspace:alfiVoiceSpeedLabel")}
-                    >
-                      {SPEED_OPTIONS.map(speed => {
-                        const active = Math.abs(state.settings.speed - speed) < 0.01;
-                        return (
-                          <button
-                            key={speed}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => void call.saveVoiceSettings({ speed })}
-                            className={cn(
-                              "rounded-md px-2.5 py-1 text-xs tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                              active
-                                ? "bg-background font-medium text-foreground shadow-xs dark:bg-accent"
-                                : "text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {speed}×
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                </div>
 
                 <div className="flex items-center justify-between gap-3 px-3.5 py-3">
                   <div className="min-w-0 space-y-0.5">
@@ -457,7 +393,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                 </div>
               )}
 
-              {/* TTS Models */}
               <div className="space-y-1.5">
                 <div className="px-0.5 text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase">
                   {t("workspace:alfiVoiceTtsSection")}
@@ -477,7 +412,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                 </div>
               </div>
 
-              {/* ASR Models */}
               <div className="space-y-1.5">
                 <div className="px-0.5 text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase">
                   {t("workspace:alfiVoiceAsrSection")}
@@ -495,11 +429,30 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                   ))}
                 </div>
               </div>
+
+              {vadModels.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="px-0.5 text-[0.6875rem] font-medium tracking-[0.04em] text-muted-foreground uppercase">
+                    {t("workspace:alfiVoiceVadSection")}
+                  </div>
+                  <div className="divide-y divide-separator overflow-hidden rounded-xl border border-border/80 bg-card/50">
+                    {vadModels.map(model => (
+                      <ModelRow
+                        key={model.id}
+                        model={model}
+                        selected={state?.settings?.vadModelId === model.id}
+                        onDownload={() => void call.startModelDownload(model.id)}
+                        onCancel={() => void call.cancelModelDownload(model.id)}
+                        onDelete={() => void call.removeModel(model.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Fixed Action Footer */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-separator bg-popover px-6 py-3.5">
           {state && ttsInstalled ? (
             <Button
@@ -514,7 +467,6 @@ export function AlfiVoiceSetupDialog({ call }: { readonly call: AlfiCallControll
                     ttsModelId: state.settings.ttsModelId,
                     speakerId: state.settings.speakerId,
                     speed: state.settings.speed,
-                    instruct: state.settings.instruct,
                   });
                 }
               }}

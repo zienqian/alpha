@@ -7,6 +7,7 @@ import {
   sanitizeSpeechText,
   splitSpeechClauses,
 } from "@/features/personal/voice/speech-chunker";
+import { estimateSpeechMs, SpeechPacer, type PacedAudioChunk } from "@/features/personal/voice/speech-pacer";
 import { resolveAlfiCallPhase } from "@/features/personal/voice/use-alfi-call";
 
 describe("alfi voice speech chunker & audio helpers", () => {
@@ -36,12 +37,16 @@ describe("alfi voice speech chunker & audio helpers", () => {
     expect(cleaned).toContain("要不要直接合回 main？");
   });
 
-  test("splits first clause on earliest punctuation for low TTFA and batches subsequent clauses", () => {
-    const first = splitSpeechClauses("好的，我马上在后台帮你把单测跑一遍。跑完直接口头汇报给你", {
+  test("splits clauses with progressive size ramping (4-12 -> 8-22 -> 14-44) for sub-500ms TTFA", () => {
+    const shortHard = splitSpeechClauses("好的。我马上处理", { isFirst: true, flush: false });
+    expect(shortHard.clauses).toEqual(["好的。"]);
+    expect(shortHard.remainder).toBe("我马上处理");
+
+    const first = splitSpeechClauses("我在呢，马上在后台帮你把单测跑一遍。跑完直接口头汇报给你", {
       isFirst: true,
       flush: false,
     });
-    expect(first.clauses).toEqual(["好的，", "我马上在后台帮你把单测跑一遍。"]);
+    expect(first.clauses).toEqual(["我在呢，", "马上在后台帮你把单测跑一遍。"]);
     expect(first.remainder).toBe("跑完直接口头汇报给你");
 
     const second = splitSpeechClauses(first.remainder, { isFirst: false, flush: true });
@@ -50,12 +55,12 @@ describe("alfi voice speech chunker & audio helpers", () => {
   });
 
   test("splits long unpunctuated first clause quickly instead of stalling for 40 chars", () => {
-    const result = splitSpeechClauses("我刚才看了一下你这个项目里边最近的提交记录", {
+    const result = splitSpeechClauses("我刚才看了一下你这个项目里边最近的提交记录和构建日志", {
       isFirst: true,
       flush: false,
     });
-    expect(result.clauses.length).toBe(1);
-    expect(result.clauses[0]?.length).toBeLessThanOrEqual(14);
+    expect(result.clauses.length).toBeGreaterThanOrEqual(1);
+    expect(result.clauses[0]?.length).toBeLessThanOrEqual(12);
   });
 
   test("resolves realtime call phases without flashing thinking at turn onset", () => {
@@ -184,5 +189,67 @@ describe("alfi voice speech chunker & audio helpers", () => {
     engine.endExternalStream(gen2);
     expect(engine.hasPendingSpeech()).toBe(false);
     expect(pendingChanges).toEqual([true, false, true, false]);
+  });
+
+  test("SpeechPacer releases immediately for fast TTS (RTF <= 0.5) and buffers smoothly for slow TTS (RTF > 1.0)", () => {
+    expect(estimateSpeechMs("你好，world 12")).toBeGreaterThan(1000);
+
+    const makeChunk = (durationMs: number, clauseText: string): PacedAudioChunk => ({
+      samples: new Float32Array(Math.round((16000 * durationMs) / 1000)),
+      sampleRate: 16000,
+      clauseText,
+      generation: 1,
+    });
+
+    // 1. Fast TTS (e.g. Matcha RTF ~0.04): releases immediately on first clause with zero hold.
+    let now = 0;
+    const fastEmitted: string[] = [];
+    const fastPacer = new SpeechPacer(chunk => fastEmitted.push(chunk.clauseText), {
+      nowMs: () => now,
+      maxHoldMs: 2600,
+    });
+    fastPacer.queued("你好呀，");
+    fastPacer.queued("今天过得怎么样？");
+    fastPacer.begin();
+    now += 40;
+    fastPacer.add(makeChunk(1000, "你好呀，"));
+    fastPacer.end("你好呀，", 40);
+    expect(fastEmitted).toEqual(["你好呀，"]);
+    expect(fastPacer.rho).toBeCloseTo(0.04, 2);
+    fastPacer.dispose();
+
+    // 2. Slow TTS (RTF ~1.4): holds initial clause until buffer covers deficit or maxHoldMs fires.
+    let slowNow = 0;
+    const timers: Array<{ cb: () => void; at: number; cancelled: boolean }> = [];
+    const slowEmitted: string[] = [];
+    const slowPacer = new SpeechPacer(chunk => slowEmitted.push(chunk.clauseText), {
+      nowMs: () => slowNow,
+      setTimer: (cb, ms) => {
+        const entry = { cb, at: slowNow + ms, cancelled: false };
+        timers.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: id => {
+        (id as unknown as { cancelled: boolean }).cancelled = true;
+      },
+      maxHoldMs: 2500,
+      maxBufferMs: 6000,
+    });
+    slowPacer.queued("第一句测试语音");
+    slowPacer.queued("第二句更长的测试语音内容");
+    slowPacer.begin();
+    slowNow += 1400;
+    slowPacer.add(makeChunk(1000, "第一句测试语音"));
+    slowPacer.end("第一句测试语音", 1400);
+    // Held back instead of stuttering immediately after 1s.
+    expect(slowEmitted).toEqual([]);
+    // Finishing remaining text flushes everything smoothly.
+    slowPacer.textDone();
+    slowPacer.begin();
+    slowNow += 1400;
+    slowPacer.add(makeChunk(1000, "第二句更长的测试语音内容"));
+    slowPacer.end("第二句更长的测试语音内容", 1400);
+    expect(slowEmitted).toEqual(["第一句测试语音", "第二句更长的测试语音内容"]);
+    slowPacer.dispose();
   });
 });

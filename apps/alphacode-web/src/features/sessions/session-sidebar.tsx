@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ArrowDownUp, BadgeCheck, BarChart3, Bell, Calendar, CalendarClock, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, Hash, KanbanSquare, Keyboard, List, Lock, Minimize2, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { ArrowDownUp, BadgeCheck, BarChart3, Bell, Calendar, CalendarClock, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, Hash, KanbanSquare, Keyboard, List, Lock, Minimize2, Monitor, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import { AnimatedHammerIcon, AnimatedIconSwap, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
@@ -79,6 +79,8 @@ interface SessionSidebarProps {
   skillsActive?: boolean;
   onOpenSettings: () => void;
   settingsActive: boolean;
+  onToggleDesktopMode?: () => void;
+  desktopModeActive?: boolean;
   onOpenUsage?: () => void;
   usageOpen?: boolean;
   onAddToCanvas?: (id: string) => void;
@@ -111,7 +113,7 @@ interface SessionSidebarProps {
   themeMode?: ThemeMode;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onToggleDesktopMode, desktopModeActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
@@ -517,6 +519,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           {onOpenUsage && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:usage.title")} aria-haspopup="dialog" aria-expanded={Boolean(usageOpen)} data-active={Boolean(usageOpen)} onClick={onOpenUsage}><BarChart3 aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("workspace:usage.title")}</TooltipContent></Tooltip>}
+          {onToggleDesktopMode && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={desktopModeActive ? t("workspace:desktopModeDisable") : t("workspace:desktopModeEnable")} aria-pressed={Boolean(desktopModeActive)} data-active={Boolean(desktopModeActive)} onClick={onToggleDesktopMode}><Monitor aria-hidden="true" /></Button>
+          </TooltipTrigger><TooltipContent side="right">{desktopModeActive ? t("workspace:desktopModeDisable") : t("workspace:desktopModeTitle")}</TooltipContent></Tooltip>}
           <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("settings:title")} aria-current={settingsActive ? "page" : undefined} onClick={onOpenSettings}><Settings aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("settings:title")}</TooltipContent></Tooltip>
@@ -1229,6 +1234,18 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
               <Settings className="size-icon" aria-hidden="true" />
             </Button>
           </TooltipTrigger><TooltipContent side="top">{t("settings:title")}</TooltipContent></Tooltip>
+          {onToggleDesktopMode && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm"
+              className={cn(
+                "shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground",
+                desktopModeActive && "bg-(--sidebar-hover) text-sidebar-accent-foreground",
+              )}
+              aria-label={desktopModeActive ? t("workspace:desktopModeDisable") : t("workspace:desktopModeEnable")}
+              aria-pressed={Boolean(desktopModeActive)}
+              onClick={() => { onToggleDesktopMode(); setOpenMobile(false); }}>
+              <Monitor className="size-icon" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="top">{desktopModeActive ? t("workspace:desktopModeDisable") : t("workspace:desktopModeTitle")}</TooltipContent></Tooltip>}
           {onOpenUsage && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm"
               className={cn(

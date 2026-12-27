@@ -137,6 +137,68 @@ export function resampleLinear(samples: Float32Array, fromRate: number, toRate: 
   return out;
 }
 
+/**
+ * Trim excess leading and trailing digital silence synthesized by ONNX TTS engines
+ * (typically 60–170 ms lead + 110–145 ms trail per clause) down to tight natural
+ * margins with a 3 ms half-cosine fade so consecutive clauses flow seamlessly
+ * with zero clicks or robotic dead-air gaps.
+ */
+export function trimSpeechSilence(
+  samples: Float32Array,
+  sampleRate: number,
+  options: {
+    readonly threshold?: number;
+    readonly keepLeadMs?: number;
+    readonly keepTrailMs?: number;
+    readonly fadeMs?: number;
+  } = {},
+): Float32Array {
+  if (samples.length === 0 || sampleRate <= 0) return samples;
+  const threshold = options.threshold ?? 0.006;
+  const keepLeadSamples = Math.round((sampleRate * (options.keepLeadMs ?? 15)) / 1000);
+  const keepTrailSamples = Math.round((sampleRate * (options.keepTrailMs ?? 40)) / 1000);
+  const fadeSamples = Math.max(1, Math.round((sampleRate * (options.fadeMs ?? 3)) / 1000));
+
+  let firstActive = -1;
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.abs(samples[i] ?? 0) >= threshold) {
+      firstActive = i;
+      break;
+    }
+  }
+  if (firstActive < 0) return samples;
+
+  let lastActive = firstActive;
+  for (let i = samples.length - 1; i >= firstActive; i--) {
+    if (Math.abs(samples[i] ?? 0) >= threshold) {
+      lastActive = i;
+      break;
+    }
+  }
+
+  const start = Math.max(0, firstActive - keepLeadSamples);
+  const end = Math.min(samples.length, lastActive + 1 + keepTrailSamples);
+  if (start === 0 && end === samples.length) return samples;
+
+  const trimmed = samples.slice(start, end);
+  if (start > 0) {
+    const n = Math.min(fadeSamples, trimmed.length);
+    for (let i = 0; i < n; i++) {
+      const gain = 0.5 * (1 - Math.cos((Math.PI * i) / n));
+      trimmed[i] = (trimmed[i] ?? 0) * gain;
+    }
+  }
+  if (end < samples.length) {
+    const n = Math.min(fadeSamples, trimmed.length);
+    const base = trimmed.length - n;
+    for (let i = 0; i < n; i++) {
+      const gain = 0.5 * (1 + Math.cos((Math.PI * i) / n));
+      trimmed[base + i] = (trimmed[base + i] ?? 0) * gain;
+    }
+  }
+  return trimmed;
+}
+
 function writeAscii(view: DataView, offset: number, value: string) {
   for (let i = 0; i < value.length; i++) {
     view.setUint8(offset + i, value.charCodeAt(i));

@@ -209,10 +209,10 @@ test("legacy sessions always load skills and expose the compact 5-tool surface w
     database.query("UPDATE sessions SET body = ? WHERE id = ?").run(JSON.stringify({ ...saved, agentKey: "alphacode-v1:test-model" }), legacy.sessionId);
   } finally { database.close(); }
   const resumed = await workspace.open({ sessionId: legacy.sessionId });
-  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "browser-use", "intelligent-ui", "plan"]);
+  expect(resumed.skills?.map(skill => skill.name)).toEqual(["review", "browser-use", "intelligent-ui", "plan", "swarm"]);
   await resumed.send("hi");
   expect(workspace.requests[0]?.tools.map(t => t.function.name).sort()).toEqual([
-    "edit_file", "read_file", "run_command", "search", "ui",
+    "agent", "edit_file", "monitor", "read_file", "run_command", "search", "ui",
   ]);
   await resumed.send("/review");
   expect(workspace.requests[1]?.messages.at(-1)?.content).toContain(skillInputPrefix);

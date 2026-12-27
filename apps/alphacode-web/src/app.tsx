@@ -42,6 +42,7 @@ const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(m
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 const ProjectSettingsPage = lazy(() => import("@/features/settings/project-settings-page").then(module => ({ default: module.ProjectSettingsPage })));
 const UsageDialog = lazy(() => import("@/features/usage/usage-dialog").then(module => ({ default: module.UsageDialog })));
+const DesktopModeOrb = lazy(() => import("@/features/desktop/desktop-mode-orb").then(module => ({ default: module.DesktopModeOrb })));
 
 function SkillsPage() {
   const workspace = useOutletContext<SessionWorkspace>();
@@ -159,6 +160,7 @@ function WorkspaceLayout() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [desktopModeOpen, setDesktopModeOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const providerCatalogQuery = useQuery({
     queryKey: providerCatalogQueryKey,
@@ -409,6 +411,8 @@ function WorkspaceLayout() {
         onChannelsStateChange={setChannelsState}
         onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
         onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
+        onToggleDesktopMode={() => setDesktopModeOpen(prev => !prev)}
+        desktopModeActive={desktopModeOpen}
         onOpenUsage={() => { setSearchOpen(false); setShortcutsOpen(false); setUsageOpen(true); }}
         usageOpen={usageOpen}
         searchOpen={searchOpen}
@@ -440,6 +444,16 @@ function WorkspaceLayout() {
           <UsageDialog
             open={usageOpen}
             onOpenChange={setUsageOpen}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    )}
+    {desktopModeOpen && (
+      <ErrorBoundary variant="panel" scope="desktop-mode-orb" resetKeys={[desktopModeOpen]} onReset={() => setDesktopModeOpen(false)} className="fixed right-6 bottom-6 z-50 max-w-sm shadow-lg">
+        <Suspense fallback={null}>
+          <DesktopModeOrb
+            open={desktopModeOpen}
+            onClose={() => setDesktopModeOpen(false)}
           />
         </Suspense>
       </ErrorBoundary>

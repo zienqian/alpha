@@ -13,6 +13,7 @@ import { createBackgroundCommandManager } from "../../packages/coding-agent/src/
 import { createApprovals } from "../../apps/alphacode-app-server/src/chat/approval";
 import type { ApprovalRequest, InteractionMode, PermissionMode } from "../../apps/alphacode-app-server/src/chat/contracts";
 import { evaluatePermissionPolicy } from "../../apps/alphacode-app-server/src/runtime/permission-policy";
+import { evaluatePersonalWorkerPolicyGuard } from "../../apps/alphacode-app-server/src/personal/orchestrator";
 import type { PermissionRuleSource, ScopedPermissionRules } from "../../apps/alphacode-app-server/src/runtime/permission-rules";
 import {
   KERNEL_SINGLETON_SLOTS,
@@ -561,6 +562,19 @@ describe("PERM-1..5: Permission Policy Lattice Invariants", () => {
         expect(evalResult.decision).toBe("deny");
         expect(evalResult.source).toBe("plan");
       }
+      // Read-only read & search actions stay allowed in plan mode.
+      expect(evaluatePermissionPolicy(mode, makeAction("read", "read_file", { effect: "read" }), "plan").decision).toBe("allow");
+      expect(evaluatePermissionPolicy(mode, makeAction("search", "search", { effect: "read" }), "plan").decision).toBe("allow");
+    }
+
+    // Personal worker red-line guard escalates chained destructive commands to "ask"
+    // and never blocks non-red-line everyday commands.
+    for (const redLine of ["rm -rf /", "echo ok && rm -rf ./tmp", "sudo git push origin main", "Remove-Item -Recurse -Force C:\\temp"]) {
+      expect(evaluatePersonalWorkerPolicyGuard(makeAction("command", "run_command", { command: redLine }))).toBe("ask");
+      expect(evaluatePersonalWorkerPolicyGuard(makeAction("command", "monitor", { command: redLine }))).toBe("ask");
+    }
+    for (const safe of ['Get-Date -Format "yyyy-MM-dd"', 'rg "rm -rf" src/', "bun test", "git status"]) {
+      expect(evaluatePersonalWorkerPolicyGuard(makeAction("command", "run_command", { command: safe }))).toBeUndefined();
     }
   });
 

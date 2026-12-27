@@ -255,7 +255,7 @@ export function AlfiCallExpandedOverlay({
           </div>
 
           {/* Bottom labeled circular call controls */}
-          <div className="mx-auto flex w-full max-w-[420px] items-start justify-center gap-6 pb-2">
+          <div className="mx-auto flex w-full max-w-[460px] items-start justify-center gap-5 pb-2">
             <div className="flex flex-col items-center gap-2">
               <button
                 type="button"

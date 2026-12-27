@@ -2,11 +2,23 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_ASR_MODEL_ID, DEFAULT_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, QWEN3_CUSTOM_TTS_MODEL_ID } from "../src/voice/catalog";
+import {
+  DEFAULT_ASR_MODEL_ID,
+  DEFAULT_TTS_MODEL_ID,
+  DEFAULT_VAD_MODEL_ID,
+  KOKORO_TTS_MODEL_ID,
+  MATCHA_TTS_MODEL_ID,
+} from "../src/voice/catalog";
 import { createHandoffTagFilter } from "../src/personal/fast-brain";
-import { createVoiceService, filterSenseVoiceTranscript, type VoiceRuntimeAdapter } from "../src/voice/service";
-import { sanitizeForSpeech, splitSpeechClauses } from "../src/voice/speech-text";
-import { decodeWavToFloat32, encodeWavPcm16, resampleLinear } from "../src/voice/wav";
+import {
+  createVoiceService,
+  filterSenseVoiceTranscript,
+  isFillerUtterance,
+  type VoiceRuntimeAdapter,
+} from "../src/voice/service";
+import { normalizeOnnxSpeechText, sanitizeForSpeech, splitSpeechClauses } from "../src/voice/speech-text";
+import { VAD_WINDOW_SAMPLES, VadEndpointing, type VoiceActivityDetector } from "../src/voice/vad-endpointing";
+import { decodeWavToFloat32, encodeWavPcm16, resampleLinear, trimSpeechSilence } from "../src/voice/wav";
 import { startServer } from "../src/server/server";
 import { textResponse, waitFor, type RequestBody } from "./helpers";
 
@@ -25,7 +37,39 @@ async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-describe("voice audio utilities", () => {
+function makePcm16Windows(windowCount: number, amplitude: number): Uint8Array {
+  const sampleCount = windowCount * VAD_WINDOW_SAMPLES;
+  const out = new Uint8Array(sampleCount * 2);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < sampleCount; i++) {
+    const v = Math.sin((2 * Math.PI * 440 * i) / 16000) * amplitude;
+    view.setInt16(i * 2, Math.round(v * 32767), true);
+  }
+  return out;
+}
+
+async function seedDefaultModels(modelsDir: string) {
+  const kokoroDir = join(modelsDir, KOKORO_TTS_MODEL_ID);
+  await mkdir(kokoroDir, { recursive: true });
+  for (const file of ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt"]) {
+    await writeFile(join(kokoroDir, file), "stub");
+  }
+  const matchaDir = join(modelsDir, MATCHA_TTS_MODEL_ID);
+  await mkdir(matchaDir, { recursive: true });
+  for (const file of ["model-steps-3.onnx", "vocos-16khz-univ.onnx", "tokens.txt", "lexicon.txt", "lexicon-us-en.txt"]) {
+    await writeFile(join(matchaDir, file), "stub");
+  }
+  const asrDir = join(modelsDir, DEFAULT_ASR_MODEL_ID);
+  await mkdir(asrDir, { recursive: true });
+  for (const file of ["model.int8.onnx", "tokens.txt"]) {
+    await writeFile(join(asrDir, file), "stub");
+  }
+  const vadDir = join(modelsDir, DEFAULT_VAD_MODEL_ID);
+  await mkdir(vadDir, { recursive: true });
+  await writeFile(join(vadDir, "silero_vad.onnx"), "stub");
+}
+
+describe("voice audio utilities & endpointing", () => {
   test("encodes and decodes 16-bit PCM WAV round-trip and resamples cleanly", () => {
     const sampleRate = 24000;
     const samples = new Float32Array(2400);
@@ -45,9 +89,22 @@ describe("voice audio utilities", () => {
 
     const resampled = resampleLinear(decoded.samples, 24000, 16000);
     expect(resampled.length).toBe(1600);
+
+    // Silence edge trimming removes excess leading/trailing dead air while preserving onset margin & fade.
+    const padded = new Float32Array(24000); // 1.0s at 24kHz
+    for (let i = 4800; i < 12000; i++) {
+      padded[i] = 0.4 * Math.sin(i / 8);
+    }
+    const trimmed = trimSpeechSilence(padded, 24000, { keepLeadMs: 15, keepTrailMs: 40, fadeMs: 3 });
+    expect(trimmed.length).toBeLessThan(padded.length);
+    // 300ms active + 15ms lead + 40ms trail ≈ 355ms (~8520 samples)
+    expect(trimmed.length).toBeGreaterThan(8300);
+    expect(trimmed.length).toBeLessThan(8800);
+    expect(Math.abs(trimmed[0] ?? 1)).toBeLessThan(0.01);
+    expect(Math.abs(trimmed[trimmed.length - 1] ?? 1)).toBeLessThan(0.01);
   });
 
-  test("sanitizes Markdown and splits clauses for low-latency TTS", () => {
+  test("sanitizes Markdown, normalizes Kokoro camelCase/acronyms, and splits clauses cleanly", () => {
     const raw = [
       "### 进展汇报",
       "好的，我已经把 **登录接口** 放到后台处理了，详情看 [auth.ts](context://auth.ts)。",
@@ -64,6 +121,9 @@ describe("voice audio utilities", () => {
     expect(cleaned).toContain("登录接口");
     expect(cleaned).toContain("代码已经发在聊天里了");
 
+    expect(normalizeOnnxSpeechText("Alfi 已经连上 GitHub API，温度 26℃")).toBe("阿尔菲 已经连上 Git Hub A P I，温度 26度");
+    expect(normalizeOnnxSpeechText("Check iPhone MLX at 22℃")).toBe("Check i Phone M L X at 22 degrees");
+
     const firstPass = splitSpeechClauses("好的，我马上帮你查一下这个项目的构建问题。查完我直接给你汇报", {
       isFirst: true,
       flush: false,
@@ -76,60 +136,82 @@ describe("voice audio utilities", () => {
     expect(flushed.clauses).toEqual(["查完我直接给你汇报"]);
     expect(flushed.remainder).toBe("");
   });
+
+  test("VadEndpointing detects speech with pre-roll, silence hangover, and strict barge-in guard", () => {
+    const decisions: boolean[] = [];
+    const detector: VoiceActivityDetector = {
+      accept: () => decisions.shift() ?? false,
+      reset: () => undefined,
+      dispose: () => undefined,
+    };
+
+    const ep = new VadEndpointing(detector, { preRollMs: 96, silenceEndMs: 128, speechPadMs: 32, bargeInMs: 320 });
+    expect(ep.engine).toBe("silero-vad");
+
+    // 2 silent windows (pre-roll), 3 voiced windows, 4 silent windows (triggers end).
+    decisions.push(false, false, true, true, true, false, false, false, false);
+    const events = ep.feed(makePcm16Windows(9, 0.2));
+    expect(events.map(e => e.kind)).toEqual(["start", "audio", "audio", "audio", "end"]);
+    // Start chunk carries 2 pre-roll windows + 1 initial voiced window = 3 windows.
+    expect(events[0]?.pcm?.byteLength).toBe(3 * VAD_WINDOW_SAMPLES * 2);
+
+    // Strict mode (AI speaking): 2 voiced windows (64ms < 320-160=160ms) must NOT trigger barge-in.
+    ep.strict = true;
+    decisions.push(true, true, false);
+    expect(ep.feed(makePcm16Windows(3, 0.2))).toEqual([]);
+
+    // Sustained voiced windows (>= 160ms) trigger start/barge-in in strict mode.
+    decisions.push(true, true, true, true, true);
+    const bargeEvents = ep.feed(makePcm16Windows(5, 0.2));
+    expect(bargeEvents.some(e => e.kind === "start")).toBe(true);
+  });
+
+  test("filters interjection fillers while preserving real short replies", () => {
+    expect(isFillerUtterance("嗯")).toBe(true);
+    expect(isFillerUtterance("啊...")).toBe(true);
+    expect(isFillerUtterance("um")).toBe(true);
+    expect(isFillerUtterance("好")).toBe(false);
+    expect(isFillerUtterance("喂")).toBe(false);
+    expect(isFillerUtterance("OK")).toBe(false);
+  });
 });
 
 describe("voice service & HTTP routes", () => {
-  test("synthesizes WAV, transcribes audio, and persists settings over /api/voice/*", async () => {
+  test("migrates legacy qwen3 voice-settings.json cleanly and runs lazy Kokoro FP32 + SenseVoice + Silero VAD", async () => {
     const dir = await makeTempDir("alpha-voice-test-");
     const configDir = join(dir, "config");
     const modelsDir = join(configDir, "voice-models");
+    await mkdir(configDir, { recursive: true });
+    await seedDefaultModels(modelsDir);
 
-    // Pre-populate required marker files for Matcha TTS & SenseVoice ASR.
-    const matchaDir = join(modelsDir, DEFAULT_TTS_MODEL_ID);
-    await mkdir(matchaDir, { recursive: true });
-    for (const file of ["model-steps-3.onnx", "vocos-16khz-univ.onnx", "tokens.txt", "lexicon.txt", "lexicon-us-en.txt"]) {
-      await writeFile(join(matchaDir, file), "stub");
-    }
-    const asrDir = join(modelsDir, DEFAULT_ASR_MODEL_ID);
-    await mkdir(asrDir, { recursive: true });
-    for (const file of ["model.int8.onnx", "tokens.txt"]) {
-      await writeFile(join(asrDir, file), "stub");
-    }
-    const qwenDir = join(modelsDir, QWEN3_CUSTOM_TTS_MODEL_ID);
-    await mkdir(join(qwenDir, "speech_tokenizer"), { recursive: true });
-    for (const file of ["config.json", "model.safetensors", "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors"]) {
-      await writeFile(join(qwenDir, file), "stub");
-    }
+    // Simulate a legacy user config pointing at the removed Qwen3 model.
+    await writeFile(
+      join(configDir, "voice-settings.json"),
+      JSON.stringify({
+        ttsModelId: "qwen3-tts-0.6b-custom",
+        asrModelId: DEFAULT_ASR_MODEL_ID,
+        speakerId: 1,
+        speed: 1.25,
+        instruct: "old prompt",
+        autoSpeakNotices: true,
+      }),
+      "utf8",
+    );
 
     const spokenTexts: string[] = [];
-    const qwenCalls: Array<{ text: string; speaker: string; instruct?: string }> = [];
     let asrSampleCount = 0;
+    let vadDisposed = false;
     const mockRuntime: VoiceRuntimeAdapter = {
       available: true,
       async createTts() {
         return {
-          sampleRate: 16000,
-          numSpeakers: 1,
+          sampleRate: 24000,
+          numSpeakers: 103,
           async generateAsync(req) {
             spokenTexts.push(req.text);
-            const samples = new Float32Array(1600);
-            for (let i = 0; i < samples.length; i++) samples[i] = 0.25 * Math.sin(i / 10);
-            return { samples, sampleRate: 16000 };
-          },
-        };
-      },
-      async createQwen3Tts() {
-        return {
-          sampleRate: 24000,
-          device: "cuda:0 (Mock RTX 3050)",
-          async synthesize(req) {
-            qwenCalls.push({ text: req.text, speaker: req.speaker, instruct: req.instruct });
             const samples = new Float32Array(2400);
             for (let i = 0; i < samples.length; i++) samples[i] = 0.25 * Math.sin(i / 10);
             return { samples, sampleRate: 24000 };
-          },
-          async close() {
-            return undefined;
           },
         };
       },
@@ -143,7 +225,20 @@ describe("voice service & HTTP routes", () => {
             };
           },
           async decodeAsync() {
-            return { text: "帮我重构一下登录模块", lang: "zh" };
+            return { text: "帮我重构一下登录模块", lang: "<|zh|>", event: "<|Speech|>" };
+          },
+        };
+      },
+      async createVad() {
+        return {
+          accept(window) {
+            let sum = 0;
+            for (let i = 0; i < window.length; i++) sum += Math.abs(window[i] ?? 0);
+            return sum / window.length > 0.05;
+          },
+          reset: () => undefined,
+          dispose: () => {
+            vadDisposed = true;
           },
         };
       },
@@ -169,19 +264,27 @@ describe("voice service & HTTP routes", () => {
     };
 
     try {
-      // 1. State reports installed models and availability.
+      // 1. State migrates legacy settings to Kokoro INT8 and starts with ZERO loaded models (no eager warmup).
       const stateRes = await fetch(`${server.origin}/api/voice/state`, { headers: authHeaders });
       expect(stateRes.status).toBe(200);
       const state = await stateRes.json() as {
         available: boolean;
-        settings: { ttsModelId: string; speed: number };
-        models: Array<{ id: string; status: string }>;
+        activeTtsLoaded: string | null;
+        activeAsrLoaded: string | null;
+        activeVadLoaded: string | null;
+        settings: { ttsModelId: string; asrModelId: string; vadModelId: string; speakerId: number; speed: number };
+        models: Array<{ id: string; kind: string; status: string }>;
       };
       expect(state.available).toBe(true);
+      expect(state.activeTtsLoaded).toBeNull();
+      expect(state.activeAsrLoaded).toBeNull();
+      expect(state.activeVadLoaded).toBeNull();
       expect(state.settings.ttsModelId).toBe(DEFAULT_TTS_MODEL_ID);
-      expect(state.models.find(m => m.id === DEFAULT_TTS_MODEL_ID)?.status).toBe("installed");
+      expect(state.settings.vadModelId).toBe(DEFAULT_VAD_MODEL_ID);
+      expect(state.settings.speakerId).toBe(3);
+      expect(state.models.find(m => m.id === KOKORO_TTS_MODEL_ID)?.status).toBe("installed");
       expect(state.models.find(m => m.id === DEFAULT_ASR_MODEL_ID)?.status).toBe("installed");
-      expect(state.models.find(m => m.id === KOKORO_TTS_MODEL_ID)?.status).toBe("not_installed");
+      expect(state.models.find(m => m.id === DEFAULT_VAD_MODEL_ID)?.status).toBe("installed");
 
       // 2. Settings update persists speed and autoSpeakNotices.
       const settingsRes = await fetch(`${server.origin}/api/voice/settings`, {
@@ -194,19 +297,19 @@ describe("voice service & HTTP routes", () => {
       expect(updated.settings.speed).toBe(1.2);
       expect(updated.settings.autoSpeakNotices).toBe(false);
 
-      // 3. TTS endpoint synthesizes sanitized Markdown into WAV.
+      // 3. TTS endpoint synthesizes sanitized + Kokoro-normalized Markdown into WAV.
       const ttsRes = await fetch(`${server.origin}/api/voice/tts`, {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "好的，**马上安排**。" }),
+        body: JSON.stringify({ text: "好的，Alfi 已经连上 **GitHub API**。" }),
       });
       expect(ttsRes.status).toBe(200);
       expect(ttsRes.headers.get("content-type")).toBe("audio/wav");
       const wavBytes = new Uint8Array(await ttsRes.arrayBuffer());
       const decodedWav = decodeWavToFloat32(wavBytes);
-      expect(decodedWav.sampleRate).toBe(16000);
-      expect(decodedWav.samples.length).toBe(1600);
-      expect(spokenTexts).toEqual(["好的，马上安排。"]);
+      expect(decodedWav.sampleRate).toBe(24000);
+      expect(decodedWav.samples.length).toBe(2400);
+      expect(spokenTexts).toEqual(["好的，阿尔菲 已经连上 Git Hub A P I。"]);
 
       // 4. ASR endpoint accepts WAV audio and returns local transcription.
       const speechSamples = new Float32Array(3200);
@@ -222,7 +325,7 @@ describe("voice service & HTTP routes", () => {
       expect(asrRes.status).toBe(200);
       const asrJson = await asrRes.json() as { text: string; language?: string; modelId: string };
       expect(asrJson.text).toBe("帮我重构一下登录模块");
-      expect(asrJson.language).toBe("zh");
+      expect(asrJson.language).toBe("<|zh|>");
       expect(asrJson.modelId).toBe(DEFAULT_ASR_MODEL_ID);
       expect(asrSampleCount).toBe(3200);
 
@@ -238,55 +341,19 @@ describe("voice service & HTTP routes", () => {
       expect(silentJson.text).toBe("");
       expect(silentJson.inferenceMs).toBe(0);
 
-      // 6. SenseVoice silence/noise hallucination filter drops Korean/Japanese 1-char artifacts
-      //    and ambient English noise fillers while preserving real Chinese/English short utterances.
+      // 6. SenseVoice silence/noise/filler hallucination filter drops junk while preserving real short replies.
       expect(filterSenseVoiceTranscript({ text: "그.", lang: "<|ko|>", event: "<|Speech|>" })).toBe("");
       expect(filterSenseVoiceTranscript({ text: "ん。", lang: "<|ja|>", event: "<|Speech|>" })).toBe("");
       expect(filterSenseVoiceTranscript({ text: "随便", lang: "<|nospeech|>" })).toBe("");
+      expect(filterSenseVoiceTranscript({ text: "嗯。", lang: "<|zh|>", event: "<|Speech|>" })).toBe("");
       expect(filterSenseVoiceTranscript({ text: "The.", lang: "<|en|>", event: "<|Speech|>" })).toBe("");
       expect(filterSenseVoiceTranscript({ text: "Yeah.", lang: "<|en|>", event: "<|Speech|>" }, { durationMs: 800, rms: 0.015 })).toBe("");
       expect(filterSenseVoiceTranscript({ text: "Yeah.", lang: "<|en|>", event: "<|Speech|>" }, { durationMs: 800, rms: 0.08 })).toBe("Yeah.");
       expect(filterSenseVoiceTranscript({ text: "好", lang: "<|zh|>", event: "<|Speech|>" })).toBe("好");
+      expect(filterSenseVoiceTranscript({ text: "喂", lang: "<|zh|>", event: "<|Speech|>" })).toBe("喂");
       expect(filterSenseVoiceTranscript({ text: "OK", lang: "<|en|>", event: "<|Speech|>" })).toBe("OK");
 
-      // 7. Qwen3-TTS CustomVoice passes speaker voiceKey and style instruct through /api/voice/tts.
-      const qwenSettingsRes = await fetch(`${server.origin}/api/voice/settings`, {
-        method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ttsModelId: QWEN3_CUSTOM_TTS_MODEL_ID,
-          speakerId: 1,
-          instruct: "用轻松带笑意的口吻说",
-        }),
-      });
-      expect(qwenSettingsRes.status).toBe(200);
-      const qwenTtsRes = await fetch(`${server.origin}/api/voice/tts`, {
-        method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "嗨，我是 Alfi，刚才的任务已经搞定啦。" }),
-      });
-      expect(qwenTtsRes.status).toBe(200);
-      const qwenWav = decodeWavToFloat32(new Uint8Array(await qwenTtsRes.arrayBuffer()));
-      expect(qwenWav.sampleRate).toBe(24000);
-      expect(qwenCalls).toEqual([
-        {
-          text: "嗨，我是 Alfi，刚才的任务已经搞定啦。",
-          speaker: "Vivian",
-          instruct: "用轻松带笑意的口吻说",
-        },
-      ]);
-
-      // 8. Warmup endpoint preloads active GPU TTS and CPU ASR cleanly.
-      const warmupRes = await fetch(`${server.origin}/api/voice/warmup`, {
-        method: "POST",
-        headers: authHeaders,
-      });
-      expect(warmupRes.status).toBe(200);
-      const warmupState = await warmupRes.json() as { activeTtsLoaded: string | null; activeAsrLoaded: string | null };
-      expect(warmupState.activeTtsLoaded).toBe(QWEN3_CUSTOM_TTS_MODEL_ID);
-      expect(warmupState.activeAsrLoaded).toBe(DEFAULT_ASR_MODEL_ID);
-
-      // 9. Streaming endpoint /api/voice/tts/stream emits [u32 sampleRate][u32 len][pcm16] binary frames.
+      // 7. Streaming endpoint /api/voice/tts/stream emits [u32 sampleRate][u32 len][pcm16] binary frames.
       const streamRes = await fetch(`${server.origin}/api/voice/tts/stream`, {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
@@ -299,94 +366,55 @@ describe("voice service & HTTP routes", () => {
       const frameLen = streamView.getUint32(4, true);
       expect(frameLen).toBe(2400 * 2);
       expect(streamBytes.byteLength).toBe(8 + frameLen);
-    } finally {
-      await server.close();
-      await voiceService.close();
-    }
-  });
 
-  test("returns 503 QWEN3_INSUFFICIENT_VRAM on strict preview and falls back to CPU TTS when allowFallback is true", async () => {
-    const dir = await makeTempDir("alpha-voice-vram-fallback-");
-    const configDir = join(dir, "config");
-    const modelsDir = join(configDir, "voice-models");
-
-    const matchaDir = join(modelsDir, DEFAULT_TTS_MODEL_ID);
-    await mkdir(matchaDir, { recursive: true });
-    for (const file of ["model-steps-3.onnx", "vocos-16khz-univ.onnx", "tokens.txt", "lexicon.txt", "lexicon-us-en.txt"]) {
-      await writeFile(join(matchaDir, file), "stub");
-    }
-    const qwenDir = join(modelsDir, QWEN3_CUSTOM_TTS_MODEL_ID);
-    await mkdir(join(qwenDir, "speech_tokenizer"), { recursive: true });
-    for (const file of ["config.json", "model.safetensors", "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors"]) {
-      await writeFile(join(qwenDir, file), "stub");
-    }
-
-    let fallbackCalls = 0;
-    const mockRuntime: VoiceRuntimeAdapter = {
-      available: true,
-      async createTts() {
-        return {
-          sampleRate: 16000,
-          numSpeakers: 1,
-          async generateAsync() {
-            fallbackCalls += 1;
-            const samples = new Float32Array(1600).fill(0.15);
-            return { samples, sampleRate: 16000 };
-          },
-        };
-      },
-      async createQwen3Tts() {
-        throw Object.assign(new Error("QWEN3_INSUFFICIENT_VRAM"), { status: 503, code: "QWEN3_INSUFFICIENT_VRAM" });
-      },
-      async createAsr() {
-        return {
-          createStream: () => ({ acceptWaveform: () => undefined }),
-          decodeAsync: async () => ({ text: "" }),
-        };
-      },
-    };
-
-    const voiceService = createVoiceService({
-      configDirectory: configDir,
-      runtime: mockRuntime,
-      onChanged: () => undefined,
-    });
-    await voiceService.updateSettings({ ttsModelId: QWEN3_CUSTOM_TTS_MODEL_ID });
-
-    const server = await startServer({
-      databasePath: join(dir, "sessions.db"),
-      directory: join(dir, "daemon"),
-      configDirectory: configDir,
-      voiceService,
-      idleMs: 60_000,
-    });
-    const authHeaders = {
-      Authorization: `Bearer ${server.token}`,
-      Origin: server.origin,
-      "Content-Type": "application/json",
-    };
-
-    try {
-      // Strict preview surfaces actionable 503 error code without falling back silently.
-      const strictRes = await fetch(`${server.origin}/api/voice/tts`, {
+      // 8. Silero VAD session lifecycle: create -> feed speech + silence -> produces utteranceId -> delete disposes VAD.
+      const vadCreateRes = await fetch(`${server.origin}/api/voice/vad/session`, {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ text: "测试试听", allowFallback: false }),
       });
-      expect(strictRes.status).toBe(503);
-      const strictBody = await strictRes.json() as { code: string };
-      expect(strictBody.code).toBe("QWEN3_INSUFFICIENT_VRAM");
-      expect(fallbackCalls).toBe(0);
+      expect(vadCreateRes.status).toBe(201);
+      const vadSession = await vadCreateRes.json() as { sessionId: string; engine: string };
+      expect(vadSession.engine).toBe("silero-vad");
 
-      // Live call playback falls back transparently to installed CPU TTS so audio still plays.
-      const fallbackRes = await fetch(`${server.origin}/api/voice/tts`, {
+      const voicedBatch = makePcm16Windows(10, 0.3);
+      const startFeed = await fetch(`${server.origin}/api/voice/vad/session/${vadSession.sessionId}/feed?strict=0`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
+        body: Buffer.from(voicedBatch),
+      });
+      expect(startFeed.status).toBe(200);
+      const startJson = await startFeed.json() as { speaking: boolean; events: Array<{ kind: string }> };
+      expect(startJson.speaking).toBe(true);
+      expect(startJson.events.some(e => e.kind === "start")).toBe(true);
+
+      const silentBatch = makePcm16Windows(18, 0.001);
+      const endFeed = await fetch(`${server.origin}/api/voice/vad/session/${vadSession.sessionId}/feed?strict=0`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
+        body: Buffer.from(silentBatch),
+      });
+      expect(endFeed.status).toBe(200);
+      const endJson = await endFeed.json() as { speaking: boolean; events: Array<{ kind: string; utteranceId?: string }> };
+      expect(endJson.speaking).toBe(false);
+      const endEv = endJson.events.find(e => e.kind === "end");
+      expect(typeof endEv?.utteranceId).toBe("string");
+
+      const delVadRes = await fetch(`${server.origin}/api/voice/vad/session/${vadSession.sessionId}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      expect(delVadRes.status).toBe(200);
+      expect(vadDisposed).toBe(true);
+
+      // 9. Explicit unload releases ONNX models back to zero.
+      const unloadRes = await fetch(`${server.origin}/api/voice/unload`, {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ text: "通话自动兜底", allowFallback: true }),
       });
-      expect(fallbackRes.status).toBe(200);
-      expect(fallbackRes.headers.get("content-type")).toBe("audio/wav");
-      expect(fallbackCalls).toBe(1);
+      expect(unloadRes.status).toBe(200);
+      const unloaded = await unloadRes.json() as { activeTtsLoaded: string | null; activeAsrLoaded: string | null };
+      expect(unloaded.activeTtsLoaded).toBeNull();
+      expect(unloaded.activeAsrLoaded).toBeNull();
     } finally {
       await server.close();
       await voiceService.close();
@@ -411,35 +439,25 @@ describe("voice service & HTTP routes", () => {
     expect(plain).toBe("我在呢，今天有什么想聊的？");
   });
 
-  test("executes single-roundtrip /api/voice/turn with Fast Brain streaming TTS and async Slow Brain handoff", async () => {
+  test("executes single-roundtrip /api/voice/turn from Silero VAD utteranceId with zero audio re-upload", async () => {
     const dir = await makeTempDir("alpha-voice-dual-brain-");
     const workspaceRoot = join(dir, "workspace");
     const configDir = join(dir, "config");
     const modelsDir = join(configDir, "voice-models");
     await mkdir(workspaceRoot, { recursive: true });
-
-    const matchaDir = join(modelsDir, DEFAULT_TTS_MODEL_ID);
-    await mkdir(matchaDir, { recursive: true });
-    for (const file of ["model-steps-3.onnx", "vocos-16khz-univ.onnx", "tokens.txt", "lexicon.txt", "lexicon-us-en.txt"]) {
-      await writeFile(join(matchaDir, file), "stub");
-    }
-    const asrDir = join(modelsDir, DEFAULT_ASR_MODEL_ID);
-    await mkdir(asrDir, { recursive: true });
-    for (const file of ["model.int8.onnx", "tokens.txt"]) {
-      await writeFile(join(asrDir, file), "stub");
-    }
+    await seedDefaultModels(modelsDir);
 
     const spokenClauses: string[] = [];
     const mockRuntime: VoiceRuntimeAdapter = {
       available: true,
       async createTts() {
         return {
-          sampleRate: 16000,
-          numSpeakers: 1,
+          sampleRate: 24000,
+          numSpeakers: 103,
           async generateAsync(req) {
             spokenClauses.push(req.text);
             const samples = new Float32Array(1200).fill(0.2);
-            return { samples, sampleRate: 16000 };
+            return { samples, sampleRate: 24000 };
           },
         };
       },
@@ -447,6 +465,17 @@ describe("voice service & HTTP routes", () => {
         return {
           createStream: () => ({ acceptWaveform: () => undefined }),
           decodeAsync: async () => ({ text: "帮我检查一下登录模块的报错", lang: "<|zh|>", event: "<|Speech|>" }),
+        };
+      },
+      async createVad() {
+        return {
+          accept(window) {
+            let sum = 0;
+            for (let i = 0; i < window.length; i++) sum += Math.abs(window[i] ?? 0);
+            return sum / window.length > 0.05;
+          },
+          reset: () => undefined,
+          dispose: () => undefined,
         };
       },
     };
@@ -462,10 +491,8 @@ describe("voice service & HTTP routes", () => {
       const body = JSON.parse(String(init?.body)) as RequestBody;
       llmRequests.push(body);
       if (!body.tools || body.tools.length === 0) {
-        // System 1 (Fast Brain): zero tools, fast spoken reply + inline handoff tag.
         return textResponse("好嘞，我马上安排后台帮你排查登录报错。[[HANDOFF:排查登录模块报错并派后台任务]]");
       }
-      // System 2 (Slow Brain): drip `[[SILENT]]` token-by-token to verify zero partial-prefix leak.
       const encoder = new TextEncoder();
       const silentStream = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -504,7 +531,6 @@ describe("voice service & HTTP routes", () => {
     };
 
     try {
-      // Register a project so Alfi has an active model config.
       const connectRes = await fetch(`${server.origin}/api/connect`, {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
@@ -522,19 +548,31 @@ describe("voice service & HTTP routes", () => {
       });
       expect(connectRes.status).toBe(200);
 
-      // Stream a WAV utterance directly into /api/voice/turn.
-      const speech = new Float32Array(3200);
-      for (let i = 0; i < speech.length; i++) speech[i] = Math.sin((2 * Math.PI * 360 * i) / 16000) * 0.25;
-      const wav = encodeWavPcm16(speech, 16000);
-
-      const turnRes = await fetch(`${server.origin}/api/voice/turn?sampleRate=16000&requestId=turn-1`, {
+      // Drive Silero VAD session to capture utterance on server.
+      const vadRes = await fetch(`${server.origin}/api/voice/vad/session`, { method: "POST", headers: authHeaders });
+      const { sessionId } = await vadRes.json() as { sessionId: string };
+      await fetch(`${server.origin}/api/voice/vad/session/${sessionId}/feed?strict=0`, {
         method: "POST",
-        headers: { ...authHeaders, "Content-Type": "audio/wav" },
-        body: Buffer.from(wav),
+        headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
+        body: Buffer.from(makePcm16Windows(10, 0.25)),
       });
+      const endRes = await fetch(`${server.origin}/api/voice/vad/session/${sessionId}/feed?strict=0`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
+        body: Buffer.from(makePcm16Windows(18, 0.001)),
+      });
+      const endPayload = await endRes.json() as { events: Array<{ kind: string; utteranceId?: string }> };
+      const utteranceId = endPayload.events.find(e => e.kind === "end")?.utteranceId;
+      expect(typeof utteranceId).toBe("string");
+      if (!utteranceId) throw new Error("Expected utteranceId from VAD end event");
+
+      // Invoke /api/voice/turn with utteranceId and empty body (zero double audio upload).
+      const turnRes = await fetch(
+        `${server.origin}/api/voice/turn?utteranceId=${encodeURIComponent(utteranceId)}&requestId=turn-1`,
+        { method: "POST", headers: authHeaders },
+      );
       expect(turnRes.status).toBe(200);
 
-      // Decode framed binary stream: [u8 type][u32 len LE][payload]
       const raw = new Uint8Array(await turnRes.arrayBuffer());
       const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
       const events: Array<Record<string, unknown>> = [];
@@ -549,13 +587,16 @@ describe("voice service & HTTP routes", () => {
           events.push(JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>);
         } else if (type === 2) {
           const sr = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
-          expect(sr).toBe(16000);
+          expect(sr).toBe(24000);
           audioSamples += (payload.byteLength - 4) / 2;
         }
       }
 
       expect(events.find(e => e.type === "transcript")?.text).toBe("帮我检查一下登录模块的报错");
       expect(events.some(e => e.type === "text-delta")).toBe(true);
+      expect(events.some(e => e.type === "clause-queued")).toBe(true);
+      expect(events.some(e => e.type === "clause-done")).toBe(true);
+      expect(events.some(e => e.type === "text-done")).toBe(true);
       expect(events.find(e => e.type === "handoff")?.goal).toBe("排查登录模块报错并派后台任务");
       const doneEvent = events.find(e => e.type === "done");
       expect(doneEvent?.handedOff).toBe(true);
@@ -565,11 +606,8 @@ describe("voice service & HTTP routes", () => {
       expect(spokenClauses.join("")).toContain("好嘞");
       expect(spokenClauses.join("")).not.toContain("HANDOFF");
 
-      // Fast Brain call had zero tool definitions (minimal prefill latency).
       expect(llmRequests[0]?.tools).toBeUndefined();
 
-      // Wait for async Slow Brain handoff to run in the background (with tools attached)
-      // and verify [[SILENT]] does not duplicate an assistant bubble in the timeline.
       await waitFor(() => llmRequests.length >= 2, 5000);
       expect(Array.isArray(llmRequests[1]?.tools) && (llmRequests[1]?.tools?.length ?? 0) > 0).toBe(true);
 
@@ -586,101 +624,6 @@ describe("voice service & HTTP routes", () => {
       expect(assistantMsgs[0]?.text).toBe("好嘞，我马上安排后台帮你排查登录报错。");
     } finally {
       await server.close();
-      await voiceService.close();
-    }
-  });
-
-  test("serves first live TTS turn immediately via CPU fallback while Qwen3 GPU warms up in background, then auto-upgrades", async () => {
-    const dir = await makeTempDir("alpha-voice-zero-wait-warmup-");
-    const configDir = join(dir, "config");
-    const modelsDir = join(configDir, "voice-models");
-
-    const matchaDir = join(modelsDir, DEFAULT_TTS_MODEL_ID);
-    await mkdir(matchaDir, { recursive: true });
-    for (const file of ["model-steps-3.onnx", "vocos-16khz-univ.onnx", "tokens.txt", "lexicon.txt", "lexicon-us-en.txt"]) {
-      await writeFile(join(matchaDir, file), "stub");
-    }
-    const asrDir = join(modelsDir, DEFAULT_ASR_MODEL_ID);
-    await mkdir(asrDir, { recursive: true });
-    for (const file of ["model.int8.onnx", "tokens.txt"]) {
-      await writeFile(join(asrDir, file), "stub");
-    }
-    const qwenDir = join(modelsDir, QWEN3_CUSTOM_TTS_MODEL_ID);
-    await mkdir(join(qwenDir, "speech_tokenizer"), { recursive: true });
-    for (const file of ["config.json", "model.safetensors", "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors"]) {
-      await writeFile(join(qwenDir, file), "stub");
-    }
-
-    let releaseQwenInit!: () => void;
-    const qwenInitGate = new Promise<void>(resolve => { releaseQwenInit = resolve; });
-    const usedEngines: string[] = [];
-
-    const mockRuntime: VoiceRuntimeAdapter = {
-      available: true,
-      async createTts() {
-        return {
-          sampleRate: 16000,
-          numSpeakers: 1,
-          async generateAsync() {
-            usedEngines.push("cpu");
-            return { samples: new Float32Array(800).fill(0.1), sampleRate: 16000 };
-          },
-        };
-      },
-      async createQwen3Tts() {
-        await qwenInitGate;
-        return {
-          sampleRate: 24000,
-          device: "cuda:0 (Slow Cold GPU)",
-          async synthesize() {
-            usedEngines.push("qwen3");
-            return { samples: new Float32Array(1200).fill(0.2), sampleRate: 24000 };
-          },
-          async close() {
-            return undefined;
-          },
-        };
-      },
-      async createAsr() {
-        return {
-          createStream: () => ({ acceptWaveform: () => undefined }),
-          decodeAsync: async () => ({ text: "" }),
-        };
-      },
-    };
-
-    const voiceService = createVoiceService({
-      configDirectory: configDir,
-      runtime: mockRuntime,
-      onChanged: () => undefined,
-    });
-    await voiceService.updateSettings({ ttsModelId: QWEN3_CUSTOM_TTS_MODEL_ID });
-
-    try {
-      // Background warmup returns immediately once ASR + CPU fallback are ready without waiting for GPU gate.
-      const warmState = await voiceService.warmup({ asr: true, tts: true, backgroundGpu: true });
-      expect(warmState.activeAsrLoaded).toBe(DEFAULT_ASR_MODEL_ID);
-      expect(warmState.activeTtsLoaded).toBe(DEFAULT_TTS_MODEL_ID);
-
-      // Turn 1 while GPU is still blocked on qwenInitGate speaks immediately via CPU fallback!
-      const chunks1: string[] = [];
-      for await (const c of voiceService.synthesizeStream("马上回复你。", { allowFallback: true })) {
-        chunks1.push(c.modelId);
-      }
-      expect(chunks1).toEqual([DEFAULT_TTS_MODEL_ID]);
-
-      // Release GPU init -> Turn 2 seamlessly upgrades to Qwen3 GPU!
-      releaseQwenInit();
-      await waitFor(() => voiceService.getState().activeTtsLoaded === QWEN3_CUSTOM_TTS_MODEL_ID, 3000);
-
-      const chunks2: string[] = [];
-      for await (const c of voiceService.synthesizeStream("现在切到高清音色了。", { allowFallback: true })) {
-        chunks2.push(c.modelId);
-      }
-      expect(chunks2).toEqual([QWEN3_CUSTOM_TTS_MODEL_ID]);
-      expect(usedEngines).toEqual(["cpu", "qwen3"]);
-    } finally {
-      releaseQwenInit();
       await voiceService.close();
     }
   });

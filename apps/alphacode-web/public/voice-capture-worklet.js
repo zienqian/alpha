@@ -1,9 +1,9 @@
 // Dedicated real-time audio thread processor for Alfi voice calls.
-// Downsamples microphone input to 16 kHz in ~20 ms (320-sample) zero-copy frames
-// so React rendering and JSON parsing never jitter audio capture.
+// Downsamples microphone input to 16 kHz in exact 32 ms (512-sample) frames
+// matching Silero VAD's native window size.
 
 const TARGET_RATE = 16000;
-const FRAME_SAMPLES_16K = 320; // 20 ms at 16 kHz
+const FRAME_SAMPLES_16K = 512; // 32 ms at 16 kHz (exact Silero VAD window)
 
 class VoiceCaptureProcessor extends AudioWorkletProcessor {
   constructor() {

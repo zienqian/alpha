@@ -570,11 +570,10 @@ test("duplicate active dispatch coalesces follow-ups, skips identical duplicate 
     expect(dupExact.workerSessionId).toBe(t1.workerSessionId);
     expect(f.orchestrator.getPendingInputCount(t1.id)).toBe(0);
 
-    // 2. Same title with a new follow-up goal (Router forgot --task): auto-batches into the running worker.
+    // 2. Same title with a new follow-up goal (Router forgot --task, even without --kind): auto-batches into the running worker.
     const dupFollowUp = await f.orchestrator.dispatchTask({
       title: "排查登录接口 500",
       goal: "顺便检查 refresh token 过期处理",
-      kind: "research",
     });
     expect(dupFollowUp.id).toBe(t1.id);
     expect(dupFollowUp.workerSessionId).toBe(t1.workerSessionId);
@@ -641,7 +640,7 @@ test("alfi task CLI surfaces deduplicated flag on auto-batch and honors --force-
 
   try {
     const first = await executeAlfiTaskCli(
-      ["dispatch", "--title", "调研性能", "--goal", "统计首页耗时", "--kind", "research"],
+      ["dispatch", "--title", "调研性能", "--goal", "统计首页耗时"],
       makeCtx(),
     );
     expect(first.exitCode).toBe(0);
@@ -673,6 +672,86 @@ test("alfi task CLI surfaces deduplicated flag on auto-batch and honors --force-
     expect(forcedJson.deduplicated).toBeUndefined();
   } finally {
     blocker.release();
+    await f.close();
+  }
+});
+
+test("personal worker uses unified DSH-style workspace allocation, aligns runtime capabilities, and auto-cleans unmodified worktrees", async () => {
+  const worker = controlledRuntime();
+  const capturedPrompts: string[] = [];
+  worker.runtime.send = async input => {
+    capturedPrompts.push(input);
+    return { status: "completed" };
+  };
+  let capturedRuntimeOptions: Record<string, unknown> | undefined;
+  let capturedConfig: Record<string, unknown> | undefined;
+  const fakeUploads = { save: async () => { throw new Error("unused"); } } as unknown as NonNullable<Parameters<typeof createPersonalOrchestrator>[0]["uploads"]>;
+  const fakeBrowser: NonNullable<Parameters<typeof createPersonalOrchestrator>[0]["browser"]> = {
+    ensureSessionEnv: async () => ({ ALPHACODE_BROWSER: "1" }),
+    notifyCommand: () => undefined,
+  };
+  const fakeSchedules = {
+    scheduler: {} as never,
+    projectId: "project",
+    listProjects: () => [],
+    resolveProject: () => undefined,
+  };
+  const f = await fixture({
+    uploads: fakeUploads,
+    browser: fakeBrowser,
+    resolveSchedules: () => fakeSchedules,
+    createWorkerRuntime: async (config, opts) => {
+      capturedConfig = config as unknown as Record<string, unknown>;
+      capturedRuntimeOptions = opts as unknown as Record<string, unknown>;
+      return worker.runtime;
+    },
+  }, true);
+  try {
+    // Even without kind (or with legacy kind: "research"), a git repo gets an isolated git_worktree,
+    // preserves parent projectRoot for trust alignment, and auto-cleans when no files were changed.
+    const task = await f.orchestrator.dispatchTask({ title: "公开资料核验", goal: "拉取公开接口验证", kind: "research" });
+    worker.release();
+    await waitFor(() => !f.orchestrator.hasActiveWork());
+    expect(task.isolationMode).toBe("git_worktree");
+    expect(capturedRuntimeOptions?.uploads).toBe(fakeUploads);
+    expect(capturedRuntimeOptions?.browser).toBe(fakeBrowser);
+    expect(capturedRuntimeOptions?.schedules).toBe(fakeSchedules);
+    expect(capturedConfig?.workspaceRoot).toBe(task.worktreePath);
+    expect(capturedConfig?.projectRoot).toBe(task.workspaceRoot);
+    expect(capturedPrompts[0]).toContain("后台独立 Worker");
+    expect(capturedPrompts[0]).not.toContain("不要修改任何文件或执行写命令");
+    const settled = f.store.getTask(task.id);
+    expect(settled?.status).toBe("completed");
+    expect(settled?.worktreePath).toBeUndefined();
+
+    // Non-git workspace runs directly in personal_workspace without needing --kind.
+    const plainWorker = controlledRuntime();
+    const plainPrompts: string[] = [];
+    plainWorker.runtime.send = async input => {
+      plainPrompts.push(input);
+      return { status: "completed" };
+    };
+    capturedConfig = undefined;
+    const f2 = await fixture({
+      createWorkerRuntime: async config => {
+        capturedConfig = config as unknown as Record<string, unknown>;
+        return plainWorker.runtime;
+      },
+    }, false);
+    try {
+      const plainTask = await f2.orchestrator.dispatchTask({ title: "通用整理", goal: "整理今天的会议要点" });
+      plainWorker.release();
+      await waitFor(() => !f2.orchestrator.hasActiveWork());
+      expect(plainTask.isolationMode).toBe("personal_workspace");
+      expect(capturedConfig?.workspaceRoot).toBe(plainTask.workspaceRoot);
+      expect(capturedConfig?.projectRoot).toBe(plainTask.workspaceRoot);
+      expect(plainPrompts[0]).toContain("后台独立 Worker");
+    } finally {
+      plainWorker.release();
+      await f2.close();
+    }
+  } finally {
+    worker.release();
     await f.close();
   }
 });

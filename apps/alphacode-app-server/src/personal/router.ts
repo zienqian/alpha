@@ -37,6 +37,7 @@ import type {
   PersonalTaskSessionView,
 } from "./contracts";
 import { createConnectorManager, isExternalWriteConnectorOp, type ConnectorManager } from "./connectors";
+import { createPersonalDesktopSession, type PersonalDesktopSession } from "./desktop-session";
 import { streamFastBrainTurn } from "./fast-brain";
 import { createPersonalOrchestrator, type PersonalOrchestrator, type WorkerEventNotice, type WorkerTaskSessionSnapshot } from "./orchestrator";
 import { createPersonalScheduler, type PersonalScheduler } from "./scheduler";
@@ -306,6 +307,7 @@ export interface PersonalService {
   readonly store: PersonalStore;
   readonly connectors: ConnectorManager;
   readonly scheduler: PersonalScheduler;
+  readonly desktop: PersonalDesktopSession;
   listProjects(): readonly { readonly id: string; readonly name: string }[];
   getState(): Promise<AlfiStateView>;
   peekState(): AlfiStateView;
@@ -314,6 +316,7 @@ export interface PersonalService {
     input: string,
     opts?: { readonly requestId?: string; readonly signal?: AbortSignal },
   ): AsyncIterable<FastVoiceTurnEvent>;
+  warmupFastBrain?(): Promise<void>;
   confirm(taskId: string, confirmId: string, choice: string): Promise<AlfiStateView>;
   reconcileMerge(taskId: string): Promise<{ outcome: "completed" | "retry" | "unresolved" | "unchanged"; state: AlfiStateView }>;
   getTaskSession(taskId: string): Promise<PersonalTaskSessionView | undefined>;
@@ -817,6 +820,42 @@ export function createPersonalService(options: {
     onChanged: bump,
   });
   schedulerRef.current = scheduler;
+
+  const desktopSession: PersonalDesktopSession = createPersonalDesktopSession({
+    async resolveModel() {
+      const resolved = await resolveBaseConfig(undefined, "router");
+      const configDir = options.configDirectory ?? resolved.config.configDirectory ?? globalConfigDirectory();
+      const built = await buildModel(
+        resolved.config,
+        resolved.credential,
+        configDir,
+        options.providerOverride?.(resolved.config, resolved.credential),
+      );
+      return { model: built.model, adapter: built.adapter, fingerprint: built.fingerprint };
+    },
+    async resolveCwd() {
+      if (personalWorkspaceRoot) return personalWorkspaceRoot;
+      const resolved = await resolveBaseConfig(undefined, "router");
+      return resolved.config.workspaceRoot;
+    },
+    onUsage(usage) {
+      options.usage?.record({
+        id: `desktop:${randomUUID()}`,
+        timestampMs: Date.now(),
+        source: "personal",
+        projectId: USAGE_SCOPE_PERSONAL,
+        providerId: usage.providerId,
+        modelId: usage.modelId,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheWriteTokens: usage.cacheWriteTokens,
+      });
+    },
+    onStateChange() {
+      // Desktop mode maintains its own independent state outside Alfi's chat timeline.
+    },
+  });
 
   function buildTools(): readonly Tool<undefined>[] {
     const allowedSkills = [
@@ -1595,6 +1634,7 @@ export function createPersonalService(options: {
     store,
     connectors,
     scheduler,
+    desktop: desktopSession,
 
     listProjects() {
       return [...options.registry.configs.entries()].map(([id, config]) => ({
@@ -1645,6 +1685,11 @@ export function createPersonalService(options: {
       // typed chat keeps a brief 90ms burst window to coalesce rapid consecutive bubbles.
       scheduleDrain(activeRun || voiceMode ? 0 : 90);
       return { requestId: id, status: "accepted" };
+    },
+
+    async warmupFastBrain() {
+      if (closed) return;
+      await ensureFastBrainModel().catch(() => undefined);
     },
 
     async *streamFastVoiceTurn(input, turnOpts = {}) {
@@ -1856,11 +1901,12 @@ export function createPersonalService(options: {
       modelDirty = true;
       fastModelDirty = true;
       fastBrainCache = undefined;
+      desktopSession.invalidateModel();
       bump();
     },
 
     hasActiveWork() {
-      return busy || fastVoiceRuns > 0 || Boolean(drainTimer) || Boolean(workerNoticeTimer) || pendingWorkerNotices.length > 0 || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
+      return busy || desktopSession.isBusy() || fastVoiceRuns > 0 || Boolean(drainTimer) || Boolean(workerNoticeTimer) || pendingWorkerNotices.length > 0 || inboundQueue.length > 0 || confirmations.size > 0 || reconciliations.size > 0 || scheduler.hasRunningSchedules() || orchestrator.hasActiveWork();
     },
 
     resolveWorkspaceRoots() {
@@ -1902,6 +1948,7 @@ export function createPersonalService(options: {
       runAbort?.abort();
       closing = (async () => {
         await scheduler.close();
+        await desktopSession.close();
         await activeRun?.catch(() => undefined);
         await orchestrator.close();
         // Include the HTTP confirmation's timeline writes and snapshot, not
