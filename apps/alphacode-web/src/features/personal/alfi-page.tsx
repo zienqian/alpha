@@ -36,6 +36,7 @@ import { AlfiOverviewCard } from "./alfi-overview-card";
 import { AlfiConnectorsDialog } from "./connectors-dialog";
 import { AlfiSchedulesDialog } from "./schedules-dialog";
 import { AlfiMergeRecovery } from "./merge-recovery";
+import { AlfiToolConfirmBar } from "./tool-confirm-bar";
 import { AlfiTaskSessionSheet } from "./task-session-sheet";
 import { AlfiCallDockedBar, AlfiCallExpandedOverlay } from "./voice/alfi-call-panel";
 import { useAlfiCall } from "./voice/use-alfi-call";
@@ -790,6 +791,10 @@ export function AlfiPage() {
       {/* Bottom centered full-pill composer */}
       <div className="relative shrink-0 bg-background px-3.5 pt-1.5 pb-4 sm:px-7 sm:pb-5">
         <AlfiCallDockedBar call={call} />
+        <AlfiToolConfirmBar
+          items={view?.pendingConfirms ?? []}
+          onState={next => setView(previous => previous && previous.instanceId === next.instanceId && previous.sequence > next.sequence ? previous : next)}
+        />
 
         {/* Floating jump-to-bottom button anchored dynamically above composer */}
         <AnimatePresence initial={false}>

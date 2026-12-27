@@ -110,6 +110,8 @@
   "alfiRetry": "Retry",
   "alfiWorking": "Working in background · {{title}}",
   "alfiActionFailed": "Couldn't send that just now. Try again.",
+  "alfiConfirmBarLabel": "Background command confirmation",
+  "alfiConfirmActionFailed": "Couldn't submit that confirmation. Try again.",
   "alfiConnectors": "Connectors",
   "alfiConnectorsSubtitle": "Connect external services so Alfi can check notifications, search docs, or call MCP tools on your behalf.",
   "alfiConnectorConnected": "Connected",

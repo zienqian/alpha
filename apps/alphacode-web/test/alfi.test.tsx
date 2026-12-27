@@ -688,4 +688,66 @@ describe("AlfiPage", () => {
       expect.anything(),
     );
   });
+
+  it("surfaces tool_confirm approvals above the composer and resolves them via /api/personal/alfi/confirm", async () => {
+    const waitingState = makeState({
+      sequence: 1,
+      pendingConfirms: [
+        {
+          id: "conf-tool-1",
+          taskId: "task-clean",
+          kind: "tool_confirm",
+          prompt: "后台处理「清理缓存」时准备执行 `rm -rf ./dist`，确认要继续吗？",
+          options: [
+            { id: "allow", label: "继续执行", style: "primary" },
+            { id: "deny", label: "先别执行", style: "neutral" },
+          ],
+          createdAt: "2026-12-27T02:50:00.000Z",
+        },
+      ],
+    });
+    const resolvedState = makeState({
+      sequence: 2,
+      pendingConfirms: [],
+      messages: [
+        { id: "m-confirm-1", role: "assistant", text: "好，已经放行继续执行了。" },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/personal/alfi") {
+        return new Response(JSON.stringify(waitingState), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/personal/alfi/events") {
+        return new Response(new ReadableStream(), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url === "/api/personal/alfi/confirm" && init?.method === "POST") {
+        return new Response(JSON.stringify(resolvedState), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderAlfi();
+
+    const confirmRegion = await screen.findByRole("region", { name: "后台命令确认" });
+    expect(within(confirmRegion).getByText(/rm -rf \.\/dist/)).toBeTruthy();
+
+    fireEvent.click(within(confirmRegion).getByRole("button", { name: "继续执行" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/personal/alfi/confirm",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ taskId: "task-clean", confirmId: "conf-tool-1", choice: "allow" }),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "后台命令确认" })).toBeNull();
+    });
+    expect(await screen.findByText("好，已经放行继续执行了。")).toBeTruthy();
+  });
 });

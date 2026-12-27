@@ -109,6 +109,8 @@
   "alfiRetry": "重试",
   "alfiWorking": "后台处理中 · {{title}}",
   "alfiActionFailed": "刚才没发出去，再试一次看看。",
+  "alfiConfirmBarLabel": "后台命令确认",
+  "alfiConfirmActionFailed": "确认提交失败，请重试。",
   "alfiConnectors": "连接器",
   "alfiConnectorsSubtitle": "接入外部工具后，Alfi 可以直接帮你查通知、搜文档，或调用自定义 MCP 工具。",
   "alfiConnectorConnected": "已连接",

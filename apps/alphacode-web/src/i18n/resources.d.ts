@@ -1649,6 +1649,8 @@ export default interface Resources {
     "alfiAvatarAriaLabel": "Open Alfi status and configuration",
     "alfiConfig": "Alfi configuration",
     "alfiConfigTitle": "Configure Alfi",
+    "alfiConfirmActionFailed": "Couldn't submit that confirmation. Try again.",
+    "alfiConfirmBarLabel": "Background command confirmation",
     "alfiConnectorAddMcp": "Add MCP Server",
     "alfiConnectorBaseUrlLabel": "API Base URL (optional, for GitHub Enterprise)",
     "alfiConnectorCancel": "Cancel",
