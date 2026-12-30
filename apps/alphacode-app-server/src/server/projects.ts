@@ -9,30 +9,47 @@ import { fail, jsonBody, requiredString } from "./security";
 
 // Public project records never expose provider configuration or credentials.
 function projectInfo(projectId: string, config: AppConfig, defaultProjectId?: string) {
+  const modelId = config.modelId.trim();
   return { projectId, workspaceRoot: config.workspaceRoot,
     ...(projectId === defaultProjectId ? { isDefaultWorkspace: true } : {}),
     name: config.projectName || basename(config.workspaceRoot) || config.workspaceRoot,
-    defaultContext: modelContext(config.modelId, config.contextWindow) };
+    ...(modelId ? { defaultContext: modelContext(modelId, config.contextWindow) } : {}) };
 }
 
-async function defaultConfig(workspaceRoot: string, databasePath: string, configDirectory?: string): Promise<AppConfig> {
+function latestConfiguredProjectId(registry: Awaited<ReturnType<typeof createRegistry>>): string | undefined {
+  const entries = [...registry.configs.entries()];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry && entry[1].modelId.trim()) return entry[0];
+  }
+  return undefined;
+}
+
+async function defaultConfig(
+  workspaceRoot: string,
+  databasePath: string,
+  configDirectory?: string,
+  options?: { readonly allowMissingModel?: boolean },
+): Promise<AppConfig> {
   const directory = configDirectory ?? globalConfigDirectory();
   const { defaults, instructions, instructionsPath } = await readGlobalConfig(directory);
-  const modelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
-  if (!modelId) return fail(409, "MODEL_REQUIRED");
+  const modelId = process.env.ADK_MODEL?.trim() || defaults.modelId?.trim() || "";
+  if (!modelId && !options?.allowMissingModel) return fail(409, "MODEL_REQUIRED");
   const auth = process.env.ADK_AUTH;
   if (auth && auth !== "none" && auth !== "api_key") return fail(400, "INVALID_AUTH");
   const customProvider = !process.env.ADK_BASE_URL && defaults.defaultProviderId
     ? defaults.providers?.[defaults.defaultProviderId]
     : undefined;
-  const matchedModel = customProvider
-    ? customProvider.models.find(item => item.id === modelId)
-    : defaults.models?.find(item => item.id === modelId);
+  const matchedModel = modelId
+    ? (customProvider
+      ? customProvider.models.find(item => item.id === modelId)
+      : defaults.models?.find(item => item.id === modelId))
+    : undefined;
   return { workspaceRoot, databasePath, configDirectory: directory, modelId,
     ...(customProvider ? { providerId: customProvider.id, adapter: customProvider.adapter } : {}),
     ...(defaults.reasoningEffort && defaults.reasoningEffort !== "off" ? { reasoningEffort: defaults.reasoningEffort } : {}),
-    contextWindow: matchedModel?.contextWindow ?? (modelId === defaults.modelId ? defaults.contextWindow : undefined),
-    maxOutputTokens: matchedModel?.maxOutputTokens ?? (modelId === defaults.modelId ? defaults.maxOutputTokens : undefined),
+    contextWindow: modelId ? (matchedModel?.contextWindow ?? (modelId === defaults.modelId ? defaults.contextWindow : undefined)) : undefined,
+    maxOutputTokens: modelId ? (matchedModel?.maxOutputTokens ?? (modelId === defaults.modelId ? defaults.maxOutputTokens : undefined)) : undefined,
     autoCompact: defaults.autoCompact,
     baseURL: customProvider?.baseURL ?? process.env.ADK_BASE_URL ?? defaults.baseURL ?? "https://api.openai.com/v1",
     apiKeyEnv: customProvider?.apiKeyEnv ?? process.env.ADK_API_KEY_ENV ?? defaults.apiKeyEnv ?? "OPENAI_API_KEY",
@@ -47,18 +64,25 @@ export async function ensureDefaultProject(
   registry: Awaited<ReturnType<typeof createRegistry>>,
   databasePath: string,
   configDirectory?: string,
+  options?: { readonly allowMissingModel?: boolean },
 ) {
   const directory = configDirectory ?? globalConfigDirectory();
   const { defaults } = await readGlobalConfig(directory);
   const path = defaultWorkspacePath(directory, defaults);
+  const existingRoot = await realpath(path).catch(() => undefined);
+  if (existingRoot) {
+    const existingId = sessionNamespace(existingRoot);
+    if (registry.configs.has(existingId)) return existingId;
+  }
+  const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId?.trim());
+  const sourceId = hasGlobalModel ? undefined : latestConfiguredProjectId(registry);
+  const source = sourceId ? registry.configs.get(sourceId) : undefined;
+  if (!source && !hasGlobalModel && !options?.allowMissingModel) return fail(409, "MODEL_REQUIRED");
   await mkdir(path, { recursive: true }).catch(() => fail(400, "DIRECTORY_UNAVAILABLE"));
   const workspaceRoot = await realpath(path).catch(() => fail(400, "DIRECTORY_UNAVAILABLE"));
   const id = sessionNamespace(workspaceRoot);
   if (registry.configs.has(id)) return id;
-  const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId);
-  const sourceId = hasGlobalModel ? undefined : [...registry.configs.keys()].at(-1);
-  const source = sourceId ? registry.configs.get(sourceId) : undefined;
-  const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
+  const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory, options);
   return registry.register({
     ...config,
     workspaceRoot,
@@ -94,10 +118,13 @@ export function createProjectRoutes(
     const defaults = await readGlobalDefaults(directory);
     const explicitSourceId = body.sourceProjectId === undefined ? undefined : requiredString(body, "sourceProjectId", 100);
     if (explicitSourceId && !registry.configs.has(explicitSourceId)) return fail(404, "PROJECT_NOT_FOUND");
-    const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId);
-    const sourceId = explicitSourceId ?? (hasGlobalModel ? undefined : [...registry.configs.keys()].at(-1));
+    const hasGlobalModel = Boolean(process.env.ADK_MODEL?.trim() || defaults.modelId?.trim());
+    const explicitSource = explicitSourceId ? registry.configs.get(explicitSourceId) : undefined;
+    const sourceId = explicitSource?.modelId.trim()
+      ? explicitSourceId
+      : (hasGlobalModel ? undefined : latestConfiguredProjectId(registry));
     const source = sourceId ? registry.configs.get(sourceId) : undefined;
-    const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory);
+    const config = source ?? await defaultConfig(workspaceRoot, databasePath, directory, { allowMissingModel: true });
     const registered: AppConfig = {
       ...config,
       workspaceRoot,

@@ -362,6 +362,62 @@ test("the first project uses global model settings without requiring a CLI sessi
   }
 });
 
+test("allows creating projects without a global model and blocks only when starting a session", async () => {
+  const previous = { ALPHACODE_HOME: process.env.ALPHACODE_HOME, ADK_MODEL: process.env.ADK_MODEL, ADK_AUTH: process.env.ADK_AUTH };
+  const configDir = await mkdtemp(join(tmpdir(), "alphacode-empty-config-"));
+  process.env.ALPHACODE_HOME = configDir;
+  delete process.env.ADK_MODEL;
+  process.env.ADK_AUTH = "none";
+  const fixture = await serverFixture();
+  try {
+    // Creating a project must succeed even when no global model is configured.
+    const created = await fixture.browser().request<{ project: { projectId: string; name: string; defaultContext?: unknown } }>(
+      "/api/projects",
+      { name: "NoModelYet", workspaceRoot: fixture.config.workspaceRoot },
+    );
+    expect(created.project.name).toBe("NoModelYet");
+    expect(created.project.defaultContext).toBeUndefined();
+    expect(fixture.creations).toBe(0);
+
+    // Starting a chat on the project without a configured or selected model blocks with MODEL_REQUIRED
+    // and leaves no pending creation receipt behind.
+    await expect(fixture.browser().request("/api/sessions", {
+      projectId: created.project.projectId,
+      requestId: "req-no-model",
+    })).rejects.toMatchObject({ status: 409, code: "MODEL_REQUIRED" });
+    const pending = await fixture.browser().request<{ creations: unknown[] }>("/api/session-creations");
+    expect(pending.creations).toHaveLength(0);
+
+    // Default workspace chat without a model also blocks with MODEL_REQUIRED without creating the folder.
+    await expect(fixture.browser().request("/api/sessions", {})).rejects.toMatchObject({ status: 409, code: "MODEL_REQUIRED" });
+    await expect(stat(join(configDir, "workspace"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    // Sibling Alfi endpoint still reports 409 MODEL_REQUIRED instead of 500 when only model-less projects exist.
+    await expect(fixture.browser().request("/api/personal/alfi")).rejects.toMatchObject({ status: 409, code: "MODEL_REQUIRED" });
+
+    // Retrying with an explicit model selected in the composer succeeds using the same requestId.
+    const explicitView = await fixture.browser().request<SessionView>("/api/sessions", {
+      projectId: created.project.projectId,
+      requestId: "req-no-model",
+      modelId: "draft-model",
+    });
+    expect(explicitView.modelId).toBe("draft-model");
+
+    // Once a global default model is configured, starting a session without an override succeeds too.
+    await writeFile(join(configDir, "config.yaml"), "model:\n  id: global-model\n");
+    const syncedView = await fixture.browser().request<SessionView>("/api/sessions", {
+      projectId: created.project.projectId,
+    });
+    expect(syncedView.modelId).toBe("global-model");
+    const projectsRes = await fixture.browser().request<{ projects: Array<{ projectId: string; defaultContext?: { modelId: string } }> }>("/api/projects");
+    expect(projectsRes.projects.find(item => item.projectId === created.project.projectId)?.defaultContext?.modelId).toBe("global-model");
+  } finally {
+    for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await fixture.dispose();
+    await rm(configDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test("unselected chats lazily create one default workspace, persist there and recover after restart", async () => {
   const fixture = await serverFixture();
   const previous = process.env.ALPHACODE_HOME;

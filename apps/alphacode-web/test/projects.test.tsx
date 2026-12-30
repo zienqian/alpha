@@ -369,3 +369,30 @@ it("builds breadcrumb path segments for POSIX, Windows drive, and Windows UNC pa
     { label: "repo", path: "\\\\server\\share\\repo" },
   ]);
 });
+
+it("shows a model-required alert with a settings shortcut when starting a chat before configuring a model", async () => {
+  const api = mockSessionApi();
+  api.overrides.set("/api/settings/providers", () => Response.json({
+    defaultReasoningEffort: "off",
+    defaultPermissionMode: "ask",
+    presetModels: [],
+    providers: [],
+    hasConfiguredProvider: false,
+    onboardingDismissed: true,
+    needsOnboarding: false,
+  }));
+  api.overrides.set("/api/sessions", init => init.method === "POST"
+    ? Response.json({ code: "MODEL_REQUIRED" }, { status: 409 })
+    : Response.json({ sessions: api.infos }));
+  window.history.replaceState(null, "", "/");
+  render(<AppProviders><App /></AppProviders>);
+  await screen.findByRole("button", { name: "文件夹 alphacode-web" });
+  replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "开始聊天测试");
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("请先在全局配置中设置模型。");
+  expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("开始聊天测试");
+  const openSettings = within(alert).getByRole("button", { name: "打开设置" });
+  fireEvent.click(openSettings);
+  await waitFor(() => expect(window.location.pathname).toBe("/settings"));
+});

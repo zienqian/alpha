@@ -6,7 +6,7 @@ import type { MarkdownEditorApi, MarkdownEditorCursorContext } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { sessionErrorMessage, worktreeErrorMessage } from "./api";
+import { SessionApiError, sessionErrorMessage, worktreeErrorMessage } from "./api";
 
 import { SessionInlineAlert } from "./session-inline-alert";
 import { SessionQueue } from "./session-queue";
@@ -46,10 +46,12 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const { t } = useTranslation();
   const { selectedFolder, selectedSession, selectedSessionId, draft } = workspace;
   const [worktreeSlashError, setWorktreeSlashError] = useState<string>();
+  const [worktreeSlashErrorCode, setWorktreeSlashErrorCode] = useState<string>();
   const editorApiRef = useRef<MarkdownEditorApi | null>(null);
   const [cursorContext, setCursorContext] = useState<MarkdownEditorCursorContext>({ textBeforeCursor: "", inCode: false });
   useEffect(() => {
     setWorktreeSlashError(undefined);
+    setWorktreeSlashErrorCode(undefined);
     setCursorContext({ textBeforeCursor: "", inCode: false });
   }, [selectedSessionId]);
   const isWelcome = workspace.isWelcome;
@@ -121,6 +123,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         void workspace.newWorktreeSession(selectedFolder?.id).catch(error => {
           workspace.updateDraft({ text: "" });
           setWorktreeSlashError(worktreeErrorMessage(t, error));
+          setWorktreeSlashErrorCode(error instanceof SessionApiError ? error.code : undefined);
         });
         break;
       case "fork":
@@ -209,6 +212,11 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const welcomeProjectReady = Boolean(selectedFolder || (!workspace.projects.isPending && !workspace.index.isPending));
   const selectedProjectName = selectedFolder?.name ?? t("workspace:defaultWorkspace");
   const [welcomeBefore = "", welcomeAfter = ""] = t("workspace:welcome", { project: WELCOME_PROJECT_SLOT }).split(WELCOME_PROJECT_SLOT);
+  const activeActionErrorCode = workspace.actionError
+    ? workspace.actionErrorCode
+    : worktreeSlashError
+      ? worktreeSlashErrorCode
+      : undefined;
   const composer = <>
     {(workspace.actionError || worktreeSlashError) && (
       <SessionInlineAlert
@@ -222,6 +230,14 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
             onClick={workspace.actions.retry}
           >
             {t("sessions:retrySend")}
+          </Button>
+        ) : activeActionErrorCode === "MODEL_REQUIRED" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void navigate("/settings")}
+          >
+            {t("sessions:paletteOpenSettings")}
           </Button>
         ) : undefined}
       />

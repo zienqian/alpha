@@ -369,11 +369,11 @@ export function createChannelsService(options: {
         const chosen = pickModelForProvider(fallbackProvider, [fallback?.modelId, defaults.modelId]);
         if (chosen) base = buildFromProvider(fallbackProvider, chosen);
       }
-      if (!base && fallback) {
+      if (!base && fallback && (defaults.modelId?.trim() || fallback.modelId.trim())) {
         base = {
           ...fallback,
           workspaceRoot,
-          modelId: defaults.modelId ?? fallback.modelId,
+          modelId: defaults.modelId?.trim() || fallback.modelId.trim(),
           providerId: defaults.defaultProviderId ?? fallback.providerId,
           ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
         };

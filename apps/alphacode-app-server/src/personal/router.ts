@@ -649,16 +649,58 @@ export function createPersonalService(options: {
         || config.baseURL !== hydrated.baseURL
         || config.apiKeyEnv !== hydrated.apiKeyEnv
         || config.noAuth !== hydrated.noAuth;
-      return {
+      const result = {
         projectId: resolved.projectId,
         config,
         credential: endpointChanged ? undefined : resolved.credential,
       };
+      if (!result.config.modelId.trim()) {
+        throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
+      }
+      return result;
+    };
+
+    const roleModelId = role === "router"
+      ? (process.env.ALPHACODE_ALFI_ROUTER_MODEL?.trim() || defaults.personal?.routerModel?.modelId?.trim())
+      : role === "worker"
+        ? (process.env.ALPHACODE_ALFI_WORKER_MODEL?.trim() || defaults.personal?.workerModel?.modelId?.trim())
+        : undefined;
+    const latestConfiguredEntry = () => {
+      const entries = [...options.registry.configs.entries()];
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index];
+        if (entry && entry[1].modelId.trim()) return entry;
+      }
+      return undefined;
     };
 
     if (projectId) {
       const matched = findRegisteredProject(projectId);
-      if (matched) return finalize(matched);
+      if (matched) {
+        if (matched.config.modelId.trim() || roleModelId) return finalize(matched);
+        const envModelId = process.env.ADK_MODEL?.trim() || defaults.modelId?.trim();
+        if (envModelId) {
+          const customProvider = defaults.defaultProviderId ? defaults.providers?.[defaults.defaultProviderId] : undefined;
+          return finalize({
+            ...matched,
+            config: {
+              ...matched.config,
+              modelId: envModelId,
+              ...(customProvider ? { providerId: customProvider.id, adapter: customProvider.adapter, baseURL: customProvider.baseURL, noAuth: customProvider.authKind === "none" } : {}),
+            },
+          });
+        }
+        const fallbackEntry = latestConfiguredEntry();
+        if (fallbackEntry) {
+          const [sourceId, sourceConfig] = fallbackEntry;
+          return finalize({
+            projectId: matched.projectId,
+            config: { ...sourceConfig, workspaceRoot: matched.config.workspaceRoot, projectName: matched.config.projectName },
+            credential: options.registry.credentials.get(sourceId),
+          });
+        }
+        throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
+      }
     }
 
     const rawWorkspace = defaultWorkspacePath(configDir, defaults);
@@ -668,7 +710,7 @@ export function createPersonalService(options: {
     const defaultId = sessionNamespace(workspaceRoot);
 
     const existingDefault = options.registry.configs.get(defaultId);
-    if (existingDefault) {
+    if (existingDefault && (existingDefault.modelId.trim() || roleModelId)) {
       return finalize({ projectId: defaultId, config: existingDefault, credential: options.registry.credentials.get(defaultId) });
     }
 
@@ -708,12 +750,12 @@ export function createPersonalService(options: {
 
     // Inherit model & credentials from global defaults first, or from an existing registered
     // project without polluting the sidebar's project registry with an empty Default workspace.
-    const envModelId = process.env.ADK_MODEL?.trim() || defaults.modelId;
+    const envModelId = process.env.ADK_MODEL?.trim() || defaults.modelId?.trim();
     if (envModelId) {
       return finalize({ projectId: defaultId, config: buildFromGlobalDefaults(envModelId) });
     }
 
-    const fallbackEntry = [...options.registry.configs.entries()].at(-1);
+    const fallbackEntry = latestConfiguredEntry();
     if (fallbackEntry) {
       const [sourceId, sourceConfig] = fallbackEntry;
       return finalize({
@@ -723,11 +765,6 @@ export function createPersonalService(options: {
       });
     }
 
-    const roleModelId = role === "router"
-      ? (process.env.ALPHACODE_ALFI_ROUTER_MODEL?.trim() || defaults.personal?.routerModel?.modelId)
-      : role === "worker"
-        ? (process.env.ALPHACODE_ALFI_WORKER_MODEL?.trim() || defaults.personal?.workerModel?.modelId)
-        : undefined;
     if (roleModelId) {
       return finalize({ projectId: defaultId, config: buildFromGlobalDefaults(roleModelId) });
     }
