@@ -3,6 +3,8 @@ import { Cloud, KeyRound, Laptop, LogOut, Plus, RefreshCw, Trash2 } from "lucide
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useTranslation } from "@/i18n/react";
+import { cn } from "@/lib/utils";
 import { isCloudMode, setCloudToken } from "./cloud-auth";
 
 interface CloudWorkspace {
@@ -39,6 +41,7 @@ interface CloudUsage {
 }
 
 export function CloudSettingsSection() {
+  const { t } = useTranslation();
   const [nodes, setNodes] = useState<CloudNode[]>([]);
   const [apiKeys, setApiKeys] = useState<CloudAPIKey[]>([]);
   const [usage, setUsage] = useState<CloudUsage | null>(null);
@@ -84,11 +87,11 @@ export function CloudSettingsSection() {
     });
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      setMessage(json?.error?.message || "Pairing failed");
+      setMessage(json?.error?.message || t("settings:cloud.pairingFailed"));
       return;
     }
     setPairCode("");
-    setMessage("Device paired successfully!");
+    setMessage(t("settings:cloud.pairedSuccess"));
     void loadAll();
   };
 
@@ -133,7 +136,7 @@ export function CloudSettingsSection() {
           id="settings-cloud"
           className="text-[0.9375rem] leading-6 font-semibold tracking-[-0.01em] text-foreground"
         >
-          Cloud Control Plane &amp; Nodes
+          {t("settings:cloud.sectionTitle")}
         </h2>
         <div className="flex items-center gap-1.5">
           <Button
@@ -144,8 +147,8 @@ export function CloudSettingsSection() {
             onClick={() => void loadAll()}
             disabled={loading}
           >
-            <RefreshCw className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} aria-hidden="true" />
-            Refresh
+            <RefreshCw className={cn("size-3.5", loading && "motion-safe:animate-spin")} aria-hidden="true" />
+            {t("settings:cloud.refresh")}
           </Button>
           <Button
             type="button"
@@ -155,7 +158,7 @@ export function CloudSettingsSection() {
             onClick={() => setCloudToken(null)}
           >
             <LogOut className="size-3.5" aria-hidden="true" />
-            Sign Out
+            {t("settings:cloud.signOut")}
           </Button>
         </div>
       </div>
@@ -171,13 +174,15 @@ export function CloudSettingsSection() {
             </span>
             <div className="min-w-0 space-y-0.5">
               <p className="text-[0.8125rem] leading-[1.4] font-medium text-foreground">
-                {userEmail || "Authenticated"}
+                {userEmail || t("settings:cloud.authenticatedFallback")}
               </p>
               {usage && (
                 <p className="text-xs leading-[1.5] text-muted-foreground tabular-nums">
-                  Today ({usage.date_utc}):{" "}
-                  <span className="font-medium text-foreground">{usage.total_tokens.toLocaleString()} tokens</span>
-                  {usage.daily_token_budget > 0 && ` / ${usage.daily_token_budget.toLocaleString()}`}
+                  {t("settings:cloud.todayUsage", { date: usage.date_utc })}{" "}
+                  <span className="font-medium text-foreground">
+                    {t("settings:cloud.tokensCount", { total: usage.total_tokens.toLocaleString() })}
+                  </span>
+                  {usage.daily_token_budget > 0 && t("settings:cloud.tokensBudgetSuffix", { budget: usage.daily_token_budget.toLocaleString() })}
                 </p>
               )}
             </div>
@@ -187,14 +192,14 @@ export function CloudSettingsSection() {
         {/* Pair handsd node */}
         <div className="space-y-2.5 p-4 sm:p-5">
           <label htmlFor="cloud-pair-code" className="block text-xs font-medium text-foreground">
-            Pair Local or Sandbox Execution Node (<code className="font-mono">handsd</code>)
+            {t("settings:cloud.pairNodeLabel", { tool: "handsd" })}
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="cloud-pair-code"
               value={pairCode}
               onChange={e => setPairCode(e.target.value)}
-              placeholder="Enter 8-char code (e.g. K7M2-9PXQ)"
+              placeholder={t("settings:cloud.pairCodePlaceholder")}
               className="h-9 rounded-lg font-mono text-xs"
             />
             <Button
@@ -203,7 +208,7 @@ export function CloudSettingsSection() {
               className="h-9 shrink-0 rounded-full px-4 text-xs"
               onClick={() => void approvePairing()}
             >
-              Approve Pairing
+              {t("settings:cloud.approvePairing")}
             </Button>
           </div>
           {message && (
@@ -216,12 +221,11 @@ export function CloudSettingsSection() {
         {/* Paired Nodes List */}
         <div className="space-y-2.5 p-4 sm:p-5">
           <div className="text-xs font-medium text-foreground">
-            Connected Nodes &amp; Workspaces ({nodes.length})
+            {t("settings:cloud.connectedNodesHeading", { count: nodes.length })}
           </div>
           {nodes.length === 0 ? (
             <p className="text-xs leading-[1.5] text-muted-foreground">
-              No nodes paired yet. Run <code className="font-mono text-foreground/85">handsd init</code> &amp;{" "}
-              <code className="font-mono text-foreground/85">handsd pair</code> to connect a workspace.
+              {t("settings:cloud.noNodesHint", { initCmd: "handsd init", pairCmd: "handsd pair" })}
             </p>
           ) : (
             <div className="space-y-2">
@@ -235,11 +239,12 @@ export function CloudSettingsSection() {
                         {node.os}/{node.arch}
                       </span>
                       <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium ${
+                        className={cn(
+                          "inline-flex items-center rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium",
                           node.status === "online"
                             ? "border-status-success-border bg-status-success-bg text-status-success"
-                            : "border-border bg-muted text-muted-foreground"
-                        }`}
+                            : "border-border bg-muted text-muted-foreground",
+                        )}
                       >
                         {node.status}
                       </span>
@@ -248,7 +253,7 @@ export function CloudSettingsSection() {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Revoke node ${node.name}`}
+                      aria-label={t("settings:cloud.revokeNodeAria", { name: node.name })}
                       className="rounded-full text-muted-foreground hover:text-status-danger"
                       onClick={() => void revokeNode(node.id)}
                     >
@@ -266,9 +271,9 @@ export function CloudSettingsSection() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="ask">ask</SelectItem>
-                          <SelectItem value="auto">auto</SelectItem>
-                          <SelectItem value="full">full</SelectItem>
+                          <SelectItem value="ask">{t("settings:permissions.ask.short")}</SelectItem>
+                          <SelectItem value="auto">{t("settings:permissions.auto.short")}</SelectItem>
+                          <SelectItem value="full">{t("settings:permissions.full.short")}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -283,14 +288,14 @@ export function CloudSettingsSection() {
         <div className="space-y-2.5 p-4 sm:p-5">
           <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
             <KeyRound className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <label htmlFor="cloud-api-key-name">Cloud API Keys ({apiKeys.length})</label>
+            <label htmlFor="cloud-api-key-name">{t("settings:cloud.apiKeysHeading", { count: apiKeys.length })}</label>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="cloud-api-key-name"
               value={keyName}
               onChange={e => setKeyName(e.target.value)}
-              placeholder="Key name (e.g. CLI / CI)"
+              placeholder={t("settings:cloud.apiKeyNamePlaceholder")}
               className="h-9 rounded-lg text-xs"
             />
             <Button
@@ -301,7 +306,7 @@ export function CloudSettingsSection() {
               onClick={() => void createKey()}
             >
               <Plus className="size-3.5" aria-hidden="true" />
-              Create
+              {t("settings:cloud.createKey")}
             </Button>
           </div>
           {newlyCreatedKey && (
@@ -309,7 +314,7 @@ export function CloudSettingsSection() {
               role="status"
               className="rounded-xl border border-status-warning-border bg-status-warning-bg px-3 py-2 font-mono text-xs break-all text-status-warning"
             >
-              Save this key now (shown once): {newlyCreatedKey}
+              {t("settings:cloud.saveKeyOnce", { key: newlyCreatedKey })}
             </div>
           )}
           {apiKeys.length > 0 && (
@@ -321,13 +326,15 @@ export function CloudSettingsSection() {
                 >
                   <span className="min-w-0 truncate">
                     <span className="font-medium text-foreground">{k.name}</span>{" "}
-                    <span className="font-mono text-muted-foreground">({k.prefix}...)</span>
+                    <span className="font-mono text-muted-foreground">
+                      {t("settings:cloud.keyPrefixMasked", { prefix: k.prefix })}
+                    </span>
                   </span>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Revoke API key ${k.name}`}
+                    aria-label={t("settings:cloud.revokeKeyAria", { name: k.name })}
                     className="rounded-full text-muted-foreground hover:text-status-danger"
                     onClick={() => void revokeKey(k.id)}
                   >

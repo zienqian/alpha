@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { useTranslation } from "@/i18n/react";
 import type { UsageProviderBreakdown, UsageTimeBucket } from "./api";
 import { formatBucketShortDate, formatCompactTokens, formatUsageUsd } from "./api";
 
@@ -129,6 +130,7 @@ export function UsageAreaChart({
   ariaLabel: string;
   totalLabel: string;
 }) {
+  const { t } = useTranslation();
   const uid = useId().replace(/:/g, "");
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
@@ -386,7 +388,9 @@ export function UsageAreaChart({
               );
             })}
             {hoveredBucket.totalTokens === 0 && (
-              <div className="text-[11px] text-muted-foreground">{totalLabel}: 0</div>
+              <div className="text-[11px] text-muted-foreground">
+                {t("workspace:usage.zeroTotal", { label: totalLabel })}
+              </div>
             )}
           </div>
         </div>

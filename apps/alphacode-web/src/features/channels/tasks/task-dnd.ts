@@ -15,6 +15,7 @@ import {
   type DropAnimationFunction,
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
+import { cn } from "@/lib/utils";
 import type { ChannelTaskRecord } from "../api";
 
 /**
@@ -51,8 +52,9 @@ export function makeKanbanCollision(groupIds: ReadonlySet<string>): CollisionDet
 export const ISSUE_DROP_DURATION_MS = 170;
 export const UI_EASE_OUT_CSS = "cubic-bezier(0.23, 1, 0.32, 1)";
 
-export const ISSUE_DRAG_OVERLAY_CLASS =
-  "rotate-1 scale-[1.01] cursor-grabbing opacity-95 shadow-(--shadow-overlay) motion-reduce:rotate-0 motion-reduce:scale-100";
+export const ISSUE_DRAG_OVERLAY_CLASS = cn(
+  "rotate-1 scale-[1.01] cursor-grabbing opacity-95 shadow-(--shadow-overlay) motion-reduce:rotate-0 motion-reduce:scale-100",
+);
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;

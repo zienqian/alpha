@@ -284,7 +284,7 @@ export function HooksSettingsSection({ projectId }: { projectId?: string } = {})
                     id={matcherId}
                     value={matcher}
                     onChange={event => setMatcher(event.target.value)}
-                    placeholder="edit_file|create_file"
+                    placeholder={t("settings:hooks.fieldMatcherPlaceholder")}
                     className="h-8 rounded-lg font-mono text-xs"
                   />
                 </div>
@@ -298,7 +298,7 @@ export function HooksSettingsSection({ projectId }: { projectId?: string } = {})
                   id={commandId}
                   value={command}
                   onChange={event => { setCommand(event.target.value); setFormError(null); }}
-                  placeholder="bun run lint"
+                  placeholder={t("settings:hooks.fieldCommandPlaceholder")}
                   className="h-8 rounded-lg font-mono text-xs"
                 />
               </div>

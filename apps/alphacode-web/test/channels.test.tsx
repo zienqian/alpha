@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { MotionProvider } from "@/components/motion-provider";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { LanguageProvider } from "@/i18n/provider";
 import { SessionSidebar } from "@/features/sessions/session-sidebar";
+import { ChannelsActivityPage } from "@/features/channels/activity-page";
 import { TasksKanbanPage } from "@/features/channels/tasks-kanban-page";
 import { ChannelWorkspacePage } from "@/features/channels/channel-workspace-page";
 import type {
@@ -768,5 +770,110 @@ describe("Raft Channels + Cindy Action Cards + Multica Kanban Frontend", () => {
 
     fireEvent.click(screen.getByText("上线排查"));
     expect(onOpenRaftChannel).toHaveBeenCalledWith("ch:launch");
+  });
+
+  it("renders Channels sidebar, Activity, Kanban board, and Room workspace in English when language is en", async () => {
+    const state = makeChannelsState();
+    const publicRoom = makeRoomView("public");
+    const thread = makeThreadView();
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/channels/events")) {
+        return new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.endsWith("/api/channels/state")) return Response.json(state);
+      if (url.endsWith("/api/channels/runtimes")) return Response.json({ runtimes: MOCK_RUNTIMES });
+      if (url.endsWith("/api/channels/rooms/all")) return Response.json(publicRoom);
+      if (url.includes("/api/channels/rooms/all/threads/msg-root-1")) return Response.json(thread);
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+
+    const sidebarView = renderReact(
+      <LanguageProvider initialPreference="en">
+        <MotionProvider>
+          <TooltipProvider>
+            <SidebarProvider defaultOpen>
+              <SessionSidebar
+                folders={[]}
+                selectedSessionId={undefined}
+                onCreateProject={vi.fn()}
+                onDeleteProject={vi.fn(async () => undefined)}
+                onSelectSession={vi.fn()}
+                onNewSession={vi.fn()}
+                onRenameSession={vi.fn(async () => undefined)}
+                onDeleteSession={vi.fn(async () => undefined)}
+                creatingIds={{}}
+                loading={false}
+                refreshing={false}
+                error={null}
+                onRefresh={vi.fn()}
+                onOpenSettings={vi.fn()}
+                settingsActive={false}
+                channelsState={state}
+                onOpenRaftChannel={vi.fn()}
+                onOpenChannelsTasks={vi.fn()}
+                onOpenChannelsActivity={vi.fn()}
+              />
+            </SidebarProvider>
+          </TooltipProvider>
+        </MotionProvider>
+      </LanguageProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Channels/ }));
+    expect(screen.getByText("Activity")).toBeTruthy();
+    expect(screen.getByText("Task board")).toBeTruthy();
+    expect(screen.getByText("Direct messages")).toBeTruthy();
+    expect(screen.getByText("Onboarding partner")).toBeTruthy();
+    sidebarView.unmount();
+
+    const activityView = renderReact(
+      <LanguageProvider initialPreference="en">
+        <MemoryRouter initialEntries={["/channels/activity"]}>
+          <Routes>
+            <Route path="/channels/activity" element={<ChannelsActivityPage />} />
+          </Routes>
+        </MemoryRouter>
+      </LanguageProvider>,
+    );
+    expect(await screen.findByText("No activity yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Messages" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Threads" })).toBeTruthy();
+    activityView.unmount();
+
+    const kanbanView = renderReact(
+      <LanguageProvider initialPreference="en">
+        <TooltipProvider>
+          <MemoryRouter initialEntries={["/channels/tasks"]}>
+            <Routes>
+              <Route path="/channels/tasks" element={<TasksKanbanPage />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </LanguageProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "New task" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Filter tasks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Display settings" })).toBeTruthy();
+    kanbanView.unmount();
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const roomView = renderReact(
+      <LanguageProvider initialPreference="en">
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/channels/rooms/all"]}>
+            <Routes>
+              <Route path="/channels/rooms/:channelId" element={<ChannelWorkspacePage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </LanguageProvider>,
+    );
+    expect(await screen.findByText("Announcement")).toBeTruthy();
+    expect(screen.getByText("As task")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /1 reply/ }));
+    expect(await screen.findByText("Thread")).toBeTruthy();
+    roomView.unmount();
   });
 });

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelSummaryView,
@@ -26,8 +27,8 @@ import type {
   ChannelThreadView,
 } from "../api";
 import {
-  TASK_PRIORITY_LABEL,
-  TASK_STATUS_LABEL,
+  TASK_PRIORITY_LABEL_KEY,
+  TASK_STATUS_LABEL_KEY,
   formatChannelLabel,
   formatRelativeTime,
 } from "./task-config";
@@ -106,6 +107,7 @@ export function TaskPeekPanel({
   readonly onSyncPr: () => void;
   readonly onSendReply: (content: string) => Promise<void>;
 }) {
+  const { t, i18n } = useTranslation();
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [descDraft, setDescDraft] = useState(task.description ?? "");
   const [replyText, setReplyText] = useState("");
@@ -169,7 +171,7 @@ export function TaskPeekPanel({
   return (
     <aside
       data-task-peek=""
-      aria-label="任务详情"
+      aria-label={t("channels:tasks.peek.ariaLabel")}
       className="absolute inset-y-2 right-2 z-30 flex w-[min(460px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-border/80 bg-background shadow-(--shadow-overlay) animate-in fade-in-0 slide-in-from-right-3 duration-180"
     >
       {/* Top Bar */}
@@ -180,8 +182,8 @@ export function TaskPeekPanel({
             size="icon-xs"
             disabled={!canPrev}
             onClick={onPrev}
-            aria-label="上一条任务"
-            title="上一条 (K)"
+            aria-label={t("channels:tasks.peek.prevTaskAria")}
+            title={t("channels:tasks.peek.prevTaskTitle")}
             className="text-muted-foreground"
           >
             <ChevronUp className="size-3.5" aria-hidden="true" />
@@ -191,8 +193,8 @@ export function TaskPeekPanel({
             size="icon-xs"
             disabled={!canNext}
             onClick={onNext}
-            aria-label="下一条任务"
-            title="下一条 (J)"
+            aria-label={t("channels:tasks.peek.nextTaskAria")}
+            title={t("channels:tasks.peek.nextTaskTitle")}
             className="text-muted-foreground"
           >
             <ChevronDown className="size-3.5" aria-hidden="true" />
@@ -200,7 +202,7 @@ export function TaskPeekPanel({
           <button
             type="button"
             onClick={handleCopy}
-            title="点击复制任务编号"
+            title={t("channels:tasks.peek.copyKeyTitle")}
             className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <span>{task.key}</span>
@@ -217,8 +219,8 @@ export function TaskPeekPanel({
             variant="ghost"
             size="icon-xs"
             onClick={onOpenChannel}
-            aria-label="打开所属频道"
-            title="前往所属频道线程"
+            aria-label={t("channels:tasks.peek.openChannelAria")}
+            title={t("channels:tasks.peek.openChannelTitle")}
             className="text-muted-foreground hover:text-foreground"
           >
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -227,8 +229,8 @@ export function TaskPeekPanel({
             variant="ghost"
             size="icon-xs"
             onClick={onRequestDelete}
-            aria-label="删除任务"
-            title="删除任务"
+            aria-label={t("channels:tasks.contextMenu.deleteTask")}
+            title={t("channels:tasks.contextMenu.deleteTask")}
             className="text-muted-foreground hover:text-status-danger"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
@@ -237,8 +239,8 @@ export function TaskPeekPanel({
             variant="ghost"
             size="icon-xs"
             onClick={onClose}
-            aria-label="关闭任务详情"
-            title="关闭 (Esc)"
+            aria-label={t("channels:tasks.peek.closeAria")}
+            title={t("channels:tasks.createDialog.closeTitle")}
             className="text-muted-foreground hover:text-foreground"
           >
             <X className="size-3.5" aria-hidden="true" />
@@ -258,7 +260,7 @@ export function TaskPeekPanel({
               e.currentTarget.blur();
             }
           }}
-          aria-label="编辑任务标题"
+          aria-label={t("channels:tasks.peek.editTitleAria")}
           className="w-full bg-transparent text-base leading-snug font-semibold tracking-[-0.01em] text-foreground outline-none"
         />
 
@@ -267,8 +269,8 @@ export function TaskPeekPanel({
           <TaskDescriptionEditor
             key={`peek-desc-${task.id}`}
             value={descDraft}
-            placeholder="添加描述…"
-            ariaLabel="编辑任务描述"
+            placeholder={t("channels:tasks.peek.descPlaceholder")}
+            ariaLabel={t("channels:tasks.peek.editDescAria")}
             minHeightClass="min-h-[56px]"
             onChange={setDescDraft}
             onBlur={commitDescription}
@@ -277,43 +279,43 @@ export function TaskPeekPanel({
 
         {/* Properties Grid (Multica PropRow subgrid) */}
         <div className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-0.5 border-t border-separator pt-3">
-          <PropRow label="状态">
+          <PropRow label={t("channels:tasks.contextMenu.status")}>
             <StatusPicker
               value={task.status}
               onChange={status => onUpdateTask({ status })}
               trigger={
                 <button
                   type="button"
-                  aria-label="修改状态"
+                  aria-label={t("channels:tasks.peek.changeStatusAria")}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-foreground"
                 >
                   <StatusIcon status={task.status} className="size-3.5" />
-                  <span>{TASK_STATUS_LABEL[task.status]}</span>
+                  <span>{t(TASK_STATUS_LABEL_KEY[task.status])}</span>
                 </button>
               }
             />
           </PropRow>
 
-          <PropRow label="优先级">
+          <PropRow label={t("channels:tasks.priorityLabel")}>
             <PriorityPicker
               value={task.priority}
               onChange={priority => onUpdateTask({ priority })}
               trigger={
                 <button
                   type="button"
-                  aria-label="修改优先级"
+                  aria-label={t("channels:tasks.peek.changePriorityAria")}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-foreground"
                 >
                   <PriorityIcon priority={task.priority} className="size-3.5" />
                   <span className={cn(task.priority === "none" && "font-normal text-muted-foreground")}>
-                    {TASK_PRIORITY_LABEL[task.priority]}
+                    {t(TASK_PRIORITY_LABEL_KEY[task.priority])}
                   </span>
                 </button>
               }
             />
           </PropRow>
 
-          <PropRow label="负责人">
+          <PropRow label={t("channels:tasks.assignee")}>
             <AssigneePicker
               value={task.assigneeAgentId ?? null}
               agents={agents}
@@ -321,7 +323,7 @@ export function TaskPeekPanel({
               trigger={
                 <button
                   type="button"
-                  aria-label="修改负责人"
+                  aria-label={t("channels:tasks.peek.changeAssigneeAria")}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 text-left text-xs text-foreground"
                 >
                   {assignee ? (
@@ -332,7 +334,7 @@ export function TaskPeekPanel({
                   ) : (
                     <>
                       <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      <span className="text-muted-foreground">未指派</span>
+                      <span className="text-muted-foreground">{t("channels:tasks.unassigned")}</span>
                     </>
                   )}
                 </button>
@@ -340,7 +342,7 @@ export function TaskPeekPanel({
             />
           </PropRow>
 
-          <PropRow label="频道">
+          <PropRow label={t("channels:tasks.channel")}>
             <button
               type="button"
               onClick={onOpenChannel}
@@ -357,7 +359,7 @@ export function TaskPeekPanel({
             </button>
           </PropRow>
 
-          <PropRow label="代码" interactive={false}>
+          <PropRow label={t("channels:tasks.peek.codeLabel")} interactive={false}>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 py-1">
               {!task.worktreeBranch ? (
                 <Button
@@ -368,7 +370,7 @@ export function TaskPeekPanel({
                   className="-ml-1.5 h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <GitBranch className="size-3" aria-hidden="true" />
-                  <span>初始化 Worktree</span>
+                  <span>{t("channels:tasks.peek.initWorktree")}</span>
                 </Button>
               ) : (
                 <>
@@ -388,7 +390,7 @@ export function TaskPeekPanel({
                       className="h-6 px-2 text-[11px]"
                     >
                       <GitPullRequest className="size-3" aria-hidden="true" />
-                      <span>提交 PR</span>
+                      <span>{t("channels:tasks.peek.createPr")}</span>
                     </Button>
                   ) : (
                     <>
@@ -413,8 +415,8 @@ export function TaskPeekPanel({
                         size="icon-xs"
                         disabled={gitBusy}
                         onClick={onSyncPr}
-                        aria-label="同步 PR 状态"
-                        title="同步 PR 状态"
+                        aria-label={t("channels:tasks.peek.syncPrAria")}
+                        title={t("channels:tasks.peek.syncPrAria")}
                       >
                         <RefreshCw className="size-3" aria-hidden="true" />
                       </Button>
@@ -433,7 +435,7 @@ export function TaskPeekPanel({
         {/* Unified Activity / Comments Timeline */}
         <div className="mt-5 border-t border-separator pt-4">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-foreground">动态</h3>
+            <h3 className="text-xs font-semibold text-foreground">{t("channels:tasks.peek.activityHeading")}</h3>
             <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[11px]">
               <button
                 type="button"
@@ -445,7 +447,7 @@ export function TaskPeekPanel({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                全部
+                {t("channels:tasks.all")}
               </button>
               <button
                 type="button"
@@ -457,7 +459,7 @@ export function TaskPeekPanel({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                仅评论
+                {t("channels:tasks.peek.commentsOnly")}
               </button>
             </div>
           </div>
@@ -469,7 +471,7 @@ export function TaskPeekPanel({
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{rep.authorName}</span>
                     <span className="text-[11px] tabular-nums text-muted-foreground">
-                      {formatRelativeTime(rep.createdAt)}
+                      {formatRelativeTime(rep.createdAt, t, i18n.language)}
                     </span>
                   </div>
                   <p className="whitespace-pre-wrap leading-relaxed text-foreground/90">{rep.content}</p>
@@ -477,7 +479,7 @@ export function TaskPeekPanel({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground/75">暂无讨论记录</p>
+            <p className="text-xs text-muted-foreground/75">{t("channels:tasks.peek.emptyDiscussion")}</p>
           )}
         </div>
       </div>
@@ -495,14 +497,14 @@ export function TaskPeekPanel({
                   void handleSendReply();
                 }
               }}
-              placeholder="回复或 @agent…"
+              placeholder={t("channels:tasks.peek.replyPlaceholder")}
               className="h-6 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
             />
             <Button
               size="icon-xs"
               disabled={replyBusy || !replyText.trim()}
               onClick={() => void handleSendReply()}
-              aria-label="发送任务线程回复"
+              aria-label={t("channels:tasks.peek.sendReplyAria")}
             >
               <Send className="size-3" aria-hidden="true" />
             </Button>

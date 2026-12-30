@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelSummaryView,
@@ -114,7 +115,7 @@ function saveDraft(draft: PersistedDraft): void {
 }
 
 /** Derive a concise task title from a natural-language prompt in Agent mode. */
-function deriveTitleFromPrompt(prompt: string): { title: string; description?: string } {
+function deriveTitleFromPrompt(prompt: string, fallbackTitle: string): { title: string; description?: string } {
   const cleaned = prompt.trim();
   const lines = cleaned.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const firstLine = (lines[0] ?? cleaned).replace(/^[#*\-\s]+/, "").trim();
@@ -122,7 +123,7 @@ function deriveTitleFromPrompt(prompt: string): { title: string; description?: s
   let title = sentenceEnd > 4 && sentenceEnd <= 72 ? firstLine.slice(0, sentenceEnd) : firstLine;
   if (title.length > 72) title = `${title.slice(0, 72).trimEnd()}…`;
   const description = lines.length > 1 || cleaned.length > title.length ? cleaned : undefined;
-  return { title: title || "新任务", description };
+  return { title: title || fallbackTitle, description };
 }
 
 function CreateRunHint({
@@ -134,6 +135,7 @@ function CreateRunHint({
   readonly status: ChannelTaskStatus;
   readonly onSwitchToTodo: () => void;
 }) {
+  const { t } = useTranslation();
   const visible = Boolean(agent);
   const parked = isParkedStatus(status);
   const terminal = isTerminalStatus(status);
@@ -164,10 +166,10 @@ function CreateRunHint({
               )}
               <span className="truncate">
                 {parked
-                  ? `处于 Backlog 暂存状态，@${agent.handle} 创建后暂不自动开始`
+                  ? t("channels:tasks.createDialog.hintParked", { handle: agent.handle })
                   : terminal
-                    ? `终态任务不会自动唤醒 @${agent.handle}`
-                    : `创建后将自动唤醒 @${agent.handle} 开始处理`}
+                    ? t("channels:tasks.createDialog.hintTerminal", { handle: agent.handle })
+                    : t("channels:tasks.createDialog.hintAutoWake", { handle: agent.handle })}
               </span>
             </div>
             {parked && (
@@ -176,7 +178,7 @@ function CreateRunHint({
                 onClick={onSwitchToTodo}
                 className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs font-medium text-foreground underline-offset-2 hover:bg-background/60 hover:underline"
               >
-                移至 Todo
+                {t("channels:tasks.createDialog.moveToTodo")}
               </button>
             )}
           </div>
@@ -201,6 +203,7 @@ export function CreateTaskDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly onSubmit: (payload: CreateTaskPayload) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const defaultChannelId = useMemo(
     () => channels.find(c => c.id === "general")?.id ?? channels[0]?.id ?? "all",
     [channels],
@@ -310,7 +313,7 @@ export function CreateTaskDialog({
       }
       // Switching to manual: seed manual fields only if empty
       const seed = !prev.manual.title && !prev.manual.description && prev.agent.prompt.trim()
-        ? deriveTitleFromPrompt(prev.agent.prompt)
+        ? deriveTitleFromPrompt(prev.agent.prompt, t("channels:tasks.createDialog.defaultDerivedTitle"))
         : null;
       return {
         ...prev,
@@ -326,7 +329,7 @@ export function CreateTaskDialog({
       if (next === "agent") agentPromptRef.current?.focus();
       else titleRef.current?.focus();
     }, 25);
-  }, [agents]);
+  }, [agents, t]);
 
   const manualAssignee = useMemo(
     () => (draft.manual.assigneeAgentId ? agents.find(a => a.id === draft.manual.assigneeAgentId) : undefined),
@@ -370,7 +373,7 @@ export function CreateTaskDialog({
           ...(draft.manual.assigneeAgentId ? { assigneeAgentId: draft.manual.assigneeAgentId } : {}),
         };
       } else {
-        const derived = deriveTitleFromPrompt(draft.agent.prompt);
+        const derived = deriveTitleFromPrompt(draft.agent.prompt, t("channels:tasks.createDialog.defaultDerivedTitle"));
         usedAgentId = draft.agent.agentId;
         payload = {
           channelId: draft.shared.channelId || defaultChannelId,
@@ -419,11 +422,11 @@ export function CreateTaskDialog({
         onOpenChange(false);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建失败，请重试");
+      setError(err instanceof Error ? err.message : t("channels:tasks.createDialog.createFailed"));
     } finally {
       setSubmitting(false);
     }
-  }, [submitting, isManual, draft, defaultChannelId, onSubmit, keepOpen, onOpenChange]);
+  }, [submitting, isManual, draft, defaultChannelId, onSubmit, keepOpen, onOpenChange, t]);
 
   function handleDialogKeyDown(e: React.KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -443,9 +446,15 @@ export function CreateTaskDialog({
         !isReady && "cursor-not-allowed opacity-50 active:scale-100",
       )}
     >
-      <span>{submitting ? "创建中…" : isManual ? "创建任务" : "派发创建"}</span>
-      <kbd className="hidden rounded bg-primary-foreground/15 px-1 py-px font-mono text-[10px] sm:inline">
-        ⌘↵
+      <span>
+        {submitting
+          ? t("channels:dialogs.creating")
+          : isManual
+            ? t("channels:tasks.createDialog.submitManual")
+            : t("channels:tasks.createDialog.submitAgent")}
+      </span>
+      <kbd aria-hidden="true" className="hidden rounded bg-primary-foreground/15 px-1 py-px font-mono text-[10px] sm:inline">
+        {t("channels:tasks.createDialog.submitShortcut")}
       </kbd>
     </Button>
   );
@@ -465,27 +474,31 @@ export function CreateTaskDialog({
               : "h-[330px] sm:max-w-xl",
         )}
       >
-        <DialogTitle className="sr-only">{isManual ? "新建任务" : "通过智能体创建任务"}</DialogTitle>
+        <DialogTitle className="sr-only">
+          {isManual ? t("channels:tasks.createDialog.srTitleManual") : t("channels:tasks.createDialog.srTitleAgent")}
+        </DialogTitle>
         <DialogDescription className="sr-only">
-          填写任务标题、描述与属性，或切换至智能体模式用自然语言派发任务
+          {t("channels:tasks.createDialog.srDescription")}
         </DialogDescription>
 
         {/* Top Breadcrumb Bar */}
         <div className="flex shrink-0 items-center justify-between px-5 pt-3.5 pb-2">
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-muted-foreground">任务</span>
+            <span className="text-muted-foreground">{t("channels:tasks.pageTitle")}</span>
             <ChevronRight className="size-3 text-muted-foreground/60" aria-hidden="true" />
             <span className="inline-flex items-center gap-1 font-medium text-foreground">
               {!isManual && <Sparkles className="size-3 text-amber-500" aria-hidden="true" />}
-              <span>{isManual ? "新建任务" : "智能体创建"}</span>
+              <span>
+                {isManual ? t("channels:tasks.newTask") : t("channels:tasks.createDialog.breadcrumbAgent")}
+              </span>
             </span>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setDraft(prev => ({ ...prev, expanded: !prev.expanded }))}
-              aria-label={draft.expanded ? "还原窗口大小" : "展开窗口"}
-              title={draft.expanded ? "还原窗口大小" : "展开窗口"}
+              aria-label={draft.expanded ? t("channels:tasks.createDialog.restoreSize") : t("channels:tasks.createDialog.expandSize")}
+              title={draft.expanded ? t("channels:tasks.createDialog.restoreSize") : t("channels:tasks.createDialog.expandSize")}
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               {draft.expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
@@ -493,8 +506,8 @@ export function CreateTaskDialog({
             <button
               type="button"
               onClick={() => onOpenChange(false)}
-              aria-label="关闭弹窗"
-              title="关闭 (Esc)"
+              aria-label={t("channels:tasks.createDialog.closeDialogAria")}
+              title={t("channels:tasks.createDialog.closeTitle")}
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <X className="size-4" />
@@ -521,8 +534,8 @@ export function CreateTaskDialog({
                     descEditorRef.current?.focus();
                   }
                 }}
-                placeholder="任务标题"
-                aria-label="任务标题"
+                placeholder={t("channels:tasks.createDialog.titlePlaceholder")}
+                aria-label={t("channels:tasks.createDialog.titlePlaceholder")}
                 maxLength={200}
                 className="w-full bg-transparent text-base font-semibold tracking-[-0.01em] text-foreground outline-none placeholder:text-muted-foreground/55"
               />
@@ -533,8 +546,8 @@ export function CreateTaskDialog({
                 key={`create-desc-${editorResetKey}`}
                 ref={descEditorRef}
                 value={draft.manual.description}
-                placeholder="添加描述…（支持 Markdown 语法）"
-                ariaLabel="任务描述"
+                placeholder={t("channels:tasks.editor.placeholder")}
+                ariaLabel={t("channels:tasks.editor.ariaLabel")}
                 minHeightClass="min-h-[110px]"
                 onChange={md =>
                   setDraft(prev => ({
@@ -601,8 +614,8 @@ export function CreateTaskDialog({
                     agent: { ...prev.agent, prompt: e.target.value },
                   }))
                 }
-                placeholder="描述你想让智能体完成的事情…"
-                aria-label="智能体需求描述"
+                placeholder={t("channels:tasks.createDialog.agentPromptPlaceholder")}
+                aria-label={t("channels:tasks.createDialog.agentPromptAria")}
                 maxLength={10000}
                 className="min-h-0 w-full flex-1 resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/55"
               />
@@ -633,8 +646,8 @@ export function CreateTaskDialog({
                   >
                     <AgentAvatar agent={ag} size="xs" showPresence={false} />
                     <span className="font-mono">@{ag.handle}</span>
-                    <kbd className="hidden rounded bg-muted px-1 font-mono text-[9.5px] text-muted-foreground sm:inline">
-                      Alt+{idx + 1}
+                    <kbd aria-hidden="true" className="hidden rounded bg-muted px-1 font-mono text-[9.5px] text-muted-foreground sm:inline">
+                      {`Alt+${idx + 1}`}
                     </kbd>
                   </button>
                 );
@@ -676,7 +689,11 @@ export function CreateTaskDialog({
                 className="size-3.5 transition-transform duration-300 group-hover:rotate-180"
                 aria-hidden="true"
               />
-              <span>{isManual ? "切换智能体创建" : "切换手动表单"}</span>
+              <span>
+                {isManual
+                  ? t("channels:tasks.createDialog.switchToAgent")
+                  : t("channels:tasks.createDialog.switchToManual")}
+              </span>
             </button>
           ) : (
             <span />
@@ -685,14 +702,16 @@ export function CreateTaskDialog({
           <div className="ml-auto flex items-center gap-3">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none">
               <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
-              <span>连续创建</span>
+              <span>{t("channels:tasks.createDialog.keepOpen")}</span>
             </label>
             {!isReady ? (
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>{submitButton}</TooltipTrigger>
                   <TooltipContent side="top">
-                    {isManual ? "请先填写任务标题" : "请填写需求描述并选择智能体"}
+                    {isManual
+                      ? t("channels:tasks.createDialog.tooltipTitleRequired")
+                      : t("channels:tasks.createDialog.tooltipAgentRequired")}
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>

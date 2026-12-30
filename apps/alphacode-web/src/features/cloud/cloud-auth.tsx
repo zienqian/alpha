@@ -3,6 +3,7 @@ import { Cloud, Lock, Mail, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { dismissBootSplash } from "@/components/boot-splash";
+import { useTranslation } from "@/i18n/react";
 
 const TOKEN_STORAGE_KEY = "alpha_cloud_token";
 const AUTH_EVENT = "alpha-cloud-auth-change";
@@ -72,11 +73,12 @@ export function installCloudFetchInterceptor(): void {
 }
 
 export function CloudAuthGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   const [token, setTokenState] = useState<string | null>(() => (isCloudMode() ? getCloudToken() : "local"));
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("dev@alpha.local");
   const [password, setPassword] = useState("alphacode123");
-  const [displayName, setDisplayName] = useState("Alpha Developer");
+  const [displayName, setDisplayName] = useState<string>(() => t("settings:cloud.auth.defaultDisplayName"));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,12 +114,12 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
         error?: { message?: string };
       };
       if (!resp.ok || !json.data?.access_token) {
-        setError(json.error?.message || `Authentication failed (${resp.status})`);
+        setError(json.error?.message || t("settings:cloud.auth.authFailed", { status: resp.status }));
         return;
       }
       setCloudToken(json.data.access_token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error");
+      setError(err instanceof Error ? err.message : t("settings:cloud.auth.networkError"));
     } finally {
       setSubmitting(false);
     }
@@ -135,9 +137,9 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
           </span>
           <div>
             <h1 className="text-[1rem] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground">
-              AlphaCode Cloud
+              {t("settings:cloud.auth.title")}
             </h1>
-            <p className="text-xs text-muted-foreground">PostgreSQL + Cloud Brain + Remote Hands</p>
+            <p className="text-xs text-muted-foreground">{t("settings:cloud.auth.subtitle")}</p>
           </div>
         </div>
 
@@ -146,13 +148,13 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
             <div className="space-y-1.5">
               <label htmlFor="cloud-display-name" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                Display Name
+                {t("settings:cloud.auth.displayNameLabel")}
               </label>
               <Input
                 id="cloud-display-name"
                 value={displayName}
                 onChange={e => setDisplayName(e.target.value)}
-                placeholder="Your Name"
+                placeholder={t("settings:cloud.auth.displayNamePlaceholder")}
                 className="h-9 rounded-lg text-xs"
                 required
               />
@@ -162,7 +164,7 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
           <div className="space-y-1.5">
             <label htmlFor="cloud-email" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <Mail className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              Email
+              {t("settings:cloud.auth.emailLabel")}
             </label>
             <Input
               id="cloud-email"
@@ -170,7 +172,7 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
               autoComplete="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              placeholder="dev@alpha.local"
+              placeholder={t("settings:cloud.auth.emailPlaceholder")}
               className="h-9 rounded-lg text-xs"
               required
             />
@@ -179,7 +181,7 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
           <div className="space-y-1.5">
             <label htmlFor="cloud-password" className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <Lock className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              Password
+              {t("settings:cloud.auth.passwordLabel")}
             </label>
             <Input
               id="cloud-password"
@@ -187,7 +189,7 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               value={password}
               onChange={e => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder={t("settings:cloud.auth.passwordPlaceholder")}
               className="h-9 rounded-lg text-xs"
               required
             />
@@ -203,7 +205,11 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
           )}
 
           <Button type="submit" className="h-9 w-full rounded-full text-xs" disabled={submitting}>
-            {submitting ? "Connecting..." : mode === "login" ? "Sign In to Cloud" : "Create Cloud Account"}
+            {submitting
+              ? t("settings:cloud.auth.connecting")
+              : mode === "login"
+                ? t("settings:cloud.auth.signInSubmit")
+                : t("settings:cloud.auth.registerSubmit")}
           </Button>
         </form>
 
@@ -216,13 +222,13 @@ export function CloudAuthGate({ children }: { children: ReactNode }) {
               setError(null);
             }}
           >
-            {mode === "login" ? "Need an account? Register" : "Have an account? Sign In"}
+            {mode === "login" ? t("settings:cloud.auth.switchToRegister") : t("settings:cloud.auth.switchToLogin")}
           </button>
           <a
             href="/console"
             className="underline decoration-foreground/35 underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground"
           >
-            Admin Console
+            {t("settings:cloud.auth.adminConsole")}
           </a>
         </div>
       </div>
