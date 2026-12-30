@@ -613,8 +613,14 @@ export async function startServer(options: ServerOptions) {
       entry.updatedAt = new Date().toISOString();
       changed(`session:${entry.chat.sessionId}`);
       if (entry.pendingSettings && !entry.draining && !entry.admission && !entry.applyingPendingSettings
-        && !chat.state.busy && chat.state.canSend && !chat.state.closing && !chat.state.settingsSaving && !chat.state.approval) {
-        void flushPendingSettings(entry);
+        && !chat.state.busy && !chat.state.closing && !chat.state.settingsSaving && !chat.state.approval) {
+        if (chat.state.canSend) {
+          void flushPendingSettings(entry);
+        } else {
+          entry.pendingSettings = undefined;
+          entry.pendingPermissionModeSource = undefined;
+          changed(`session:${entry.chat.sessionId}`);
+        }
       }
     });
     entries.set(chat.sessionId, entry);
@@ -689,11 +695,20 @@ export async function startServer(options: ServerOptions) {
       && !state.busy && !state.settingsSaving && !state.closing && state.canSend;
   }
 
+  async function settleIdleDrain(entry: Entry) {
+    while (!entry.chat.state.busy && !entry.queue.length && entry.draining) {
+      await entry.draining;
+    }
+  }
+
   function canStageSettings(entry: Entry) {
     const state = entry.chat.state;
-    const activeTurnOrQueue = Boolean(entry.admission || entry.queue.length || entry.draining || entry.activeRun || entry.applyingPendingSettings || state.busy);
+    const activeTurnOrQueue = Boolean(
+      entry.admission || entry.queue.length || entry.draining || entry.activeRun
+      || entry.applyingPendingSettings || state.busy || state.settingsSaving,
+    );
     return activeTurnOrQueue && !stopping && !removingProjects.has(entry.projectId) && !managing.has(entry.chat.sessionId)
-      && !state.closing && (state.busy || state.canSend || Boolean(entry.applyingPendingSettings));
+      && !state.closing && (state.busy || state.canSend || Boolean(entry.applyingPendingSettings) || state.settingsSaving);
   }
 
   function stagePendingSettings(
@@ -747,7 +762,13 @@ export async function startServer(options: ServerOptions) {
 
   function flushPendingSettings(entry: Entry): Promise<void> {
     if (entry.applyingPendingSettings) return entry.applyingPendingSettings;
-    if (!entry.pendingSettings || stopping || entry.chat.state.busy || entry.chat.state.closing || !entry.chat.state.canSend || entry.chat.state.settingsSaving || entry.chat.state.approval) {
+    if (!entry.pendingSettings || stopping || entry.chat.state.busy || entry.chat.state.closing || entry.chat.state.settingsSaving || entry.chat.state.approval) {
+      return Promise.resolve();
+    }
+    if (!entry.chat.state.canSend) {
+      entry.pendingSettings = undefined;
+      entry.pendingPermissionModeSource = undefined;
+      changed(`session:${entry.chat.sessionId}`);
       return Promise.resolve();
     }
     const work = (async () => {
@@ -1538,6 +1559,8 @@ export async function startServer(options: ServerOptions) {
         if (action === "permission") {
           const resetToGlobal = body.mode === "global";
           if (!resetToGlobal && !isPermissionMode(body.mode)) return fail(400, "INVALID_PERMISSION");
+          await settleIdleDrain(entry);
+          if (removingProjects.has(entry.projectId) || entries.get(id) !== entry) return fail(409, "PROJECT_BUSY");
           if (entry.chat.state.approval) return fail(409, "SESSION_BUSY");
           const targetMode: PermissionMode = resetToGlobal
             ? (registry.configs.get(entry.projectId)?.permissionMode ?? "ask")
@@ -1554,6 +1577,8 @@ export async function startServer(options: ServerOptions) {
         if (action === "interaction-mode") {
           if (!isInteractionMode(body.mode)) return fail(400, "INVALID_CONFIG");
           if (!entry.chat.setInteractionMode) return fail(409, "SESSION_BUSY");
+          await settleIdleDrain(entry);
+          if (removingProjects.has(entry.projectId) || entries.get(id) !== entry) return fail(409, "PROJECT_BUSY");
           if (canMutateSettingsNow(entry)) {
             if (!await entry.chat.setInteractionMode(body.mode)) return fail(409, "SESSION_BUSY");
             return Response.json(snapshot(entry));
@@ -1565,6 +1590,8 @@ export async function startServer(options: ServerOptions) {
         if (action === "reasoning") {
           if (!isReasoningEffort(body.effort)) return fail(400, "INVALID_CONFIG");
           if (!entry.chat.setReasoningEffort) return fail(409, "SESSION_BUSY");
+          await settleIdleDrain(entry);
+          if (removingProjects.has(entry.projectId) || entries.get(id) !== entry) return fail(409, "PROJECT_BUSY");
           if (canMutateSettingsNow(entry)) {
             if (!await entry.chat.setReasoningEffort(body.effort)) return fail(409, "SESSION_BUSY");
             return Response.json(snapshot(entry));
@@ -1586,6 +1613,8 @@ export async function startServer(options: ServerOptions) {
             providerId = trimmedProvider;
           }
           if (!entry.chat.setModelId) return fail(409, "SESSION_BUSY");
+          await settleIdleDrain(entry);
+          if (removingProjects.has(entry.projectId) || entries.get(id) !== entry) return fail(409, "PROJECT_BUSY");
           if (canMutateSettingsNow(entry)) {
             if (!await entry.chat.setModelId(modelId, providerId)) return fail(409, "SESSION_BUSY");
             return Response.json(snapshot(entry));

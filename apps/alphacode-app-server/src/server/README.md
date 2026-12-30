@@ -53,7 +53,7 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | POST | `/api/sessions/:id/queue` | `{requestId, action:"edit", input, expectedInput}` / `{requestId, action:"move", beforeRequestId:string\|null}` / `{requestId, action:"steer"}`；返回 SessionView |
 | POST | `/api/sessions/:id/cancel` | `{requestId, queuedOnly?}`；取消指定的当前请求或排队消息；`queuedOnly:true` 只移除尚未开始的消息，已开始返回 409 |
 | POST | `/api/sessions/:id/approval` | `{requestId, approvalId, allow}`；一次性决策，过时/重复决策 409 |
-| POST | `/api/sessions/:id/permission` | `{mode:"ask"\|"auto"\|"full"}`；运行中禁止修改 |
+| POST | `/api/sessions/:id/permission` | `{mode:"ask"\|"auto"\|"full"}`；空闲时立即保存，运行或保存设置期间暂存于 `pendingSettings` 并在结束后自动应用；待审批或不可继续状态返回 409 |
 | POST | `/api/web` | 原生专用：`{sessionId}` → `{url:"http://127.0.0.1:<port>/?session=<sessionId>"}`，懒加载静态资源 |
 
 失败响应为 `{code}`，不暴露上游原始错误或凭证。协议类型位于 `protocol.ts`，HTTP/SSE 通信实现位于 `transport.ts`，原生直连封装位于 `http.ts`；聊天契约位于 `../chat/contracts.ts`。

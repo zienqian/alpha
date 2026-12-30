@@ -246,3 +246,185 @@ test("failed staged model switch clears pendingSettings and preserves the error 
     await app.dispose();
   }
 });
+
+test("switching permission via /permission or POST /permission after cancelling a turn succeeds cleanly", async () => {
+  const turn1 = controlledStream();
+  const turn2 = controlledStream();
+  const app = await fixture((_body, count) => count === 1 ? turn1.response : turn2.response);
+  try {
+    const initial = await app.connect();
+    const base = `/api/sessions/${initial.session.id}`;
+
+    await app.client().request(`${base}/requests`, { input: "long streaming turn", requestId: "req-stop-1" });
+    await waitFor(() => app.calls.length === 1);
+    turn1.text("partial reply");
+
+    // Cancel the running turn and wait for it to settle cleanly.
+    await app.client().request(`${base}/cancel`, { requestId: "req-stop-1" });
+    turn1.end();
+    await waitFor(async () => {
+      const current = await app.client().request<SessionView>(base);
+      return !current.state.busy && !current.requestId && current.state.canSend;
+    });
+
+    // Switch permission via slash command after stopping the turn.
+    await app.client().request(`${base}/requests`, { input: "/permission full", requestId: "req-perm-slash" });
+    await waitFor(async () => {
+      const current = await app.client().request<SessionView>(base);
+      return !current.state.busy && !current.requestId && current.state.permissionMode === "full";
+    });
+    const afterSlash = await app.client().request<SessionView>(base);
+    expect(afterSlash.state.permissionMode).toBe("full");
+    expect(afterSlash.state.error).toBeUndefined();
+    expect(afterSlash.state.messages.at(-1)?.text).toContain("Permission mode switched from `ask` to `full`.");
+
+    // Start a second turn, cancel it, and stage POST /permission while stopping.
+    await app.client().request(`${base}/requests`, { input: "second streaming turn", requestId: "req-stop-2" });
+    await waitFor(() => app.calls.length === 2);
+    await app.client().request(`${base}/cancel`, { requestId: "req-stop-2" });
+    const stagedWhileStopping = await app.client().request<SessionView>(`${base}/permission`, { mode: "auto" });
+    expect(stagedWhileStopping.state.pendingSettings?.permissionMode === "auto" || stagedWhileStopping.state.permissionMode === "auto").toBe(true);
+    turn2.end();
+
+    await waitFor(async () => {
+      const current = await app.client().request<SessionView>(base);
+      return !current.state.busy && !current.requestId && !current.state.pendingSettings && current.state.permissionMode === "auto";
+    });
+    const settled = await app.client().request<SessionView>(base);
+    expect(settled.state.permissionMode).toBe("auto");
+    expect(settled.state.pendingSettings).toBeUndefined();
+  } finally {
+    turn1.end();
+    turn2.end();
+    await app.dispose();
+  }
+});
+
+test("cancelling a turn during a side-effecting tool clears staged pendingSettings when the session becomes blocked", async () => {
+  const command = process.platform === "win32"
+    ? "powershell -NoProfile -Command \"Start-Sleep -Seconds 5\""
+    : "sleep 5";
+  const app = await fixture((_body, count) => count === 1
+    ? toolResponse("run_command", { command })
+    : textResponse("unused"));
+  try {
+    const initial = await app.connect();
+    const base = `/api/sessions/${initial.session.id}`;
+    await app.client().request<SessionView>(`${base}/permission`, { mode: "full" });
+
+    await app.client().request(`${base}/requests`, { input: "run slow command", requestId: "req-slow-cmd" });
+    await waitFor(async () => {
+      const current = await app.client().request<SessionView>(base);
+      return current.state.busy && current.state.messages.some(message => message.tool?.status === "running");
+    });
+
+    // Stage a permission change while the tool is running, then cancel the turn.
+    const staged = await app.client().request<SessionView>(`${base}/permission`, { mode: "ask" });
+    expect(staged.state.pendingSettings?.permissionMode).toBe("ask");
+
+    await app.client().request(`${base}/cancel`, { requestId: "req-slow-cmd" });
+    await waitFor(async () => {
+      const current = await app.client().request<SessionView>(base);
+      return !current.state.busy && !current.requestId;
+    }, 10_000);
+
+    const settled = await app.client().request<SessionView>(base);
+    expect(settled.state.canSend).toBe(false);
+    expect(settled.state.pendingSettings).toBeUndefined();
+  } finally {
+    await app.dispose();
+  }
+});
+
+test("concurrent POST /permission while settingsSaving is active stages and applies instead of returning 409", async () => {
+  const root = await mkdtemp(join(tmpdir(), "alphacode-concurrent-perm-"));
+  const workspaceRoot = join(root, "workspace");
+  await mkdir(workspaceRoot);
+  const paths = await serverPaths(join(root, "sessions.db"));
+  const config: AppConfig = {
+    workspaceRoot,
+    databasePath: paths.database,
+    configDirectory: join(root, "config"),
+    modelId: "offline-model",
+    baseURL: "https://offline.invalid/v1",
+    apiKeyEnv: "UNUSED",
+    noAuth: true,
+    skills: { sharedDirectories: false, claudeDirectories: false, trustedProjects: [], disabledNames: [] },
+  };
+  let releaseFirstSave!: () => void;
+  let firstSaveEntered!: () => void;
+  const firstSaveGate = new Promise<void>(resolve => { releaseFirstSave = resolve; });
+  const firstSaveStarted = new Promise<void>(resolve => { firstSaveEntered = resolve; });
+  let slowOnce = true;
+  let holdingSaving = false;
+
+  const server = await startServer({
+    databasePath: paths.database,
+    directory: paths.directory,
+    idleMs: 60_000,
+    createChat: async input => {
+      const chat = await createApplication(input, {
+        provider: { fetch: async () => textResponse("ok") },
+      });
+      const originalSetPermissionMode = chat.setPermissionMode.bind(chat);
+      const listeners = new Set<(state: typeof chat.state) => void>();
+      const currentState = () => holdingSaving
+        ? { ...chat.state, settingsSaving: true, canSend: false }
+        : chat.state;
+      return {
+        ...chat,
+        get state() { return currentState(); },
+        get modelId() { return chat.modelId; },
+        get canSteer() { return chat.canSteer; },
+        subscribe(listener) {
+          listeners.add(listener);
+          const unsub = chat.subscribe(() => listener(currentState()));
+          return () => {
+            listeners.delete(listener);
+            unsub();
+          };
+        },
+        async setPermissionMode(mode) {
+          if (slowOnce) {
+            slowOnce = false;
+            holdingSaving = true;
+            for (const listener of listeners) listener(currentState());
+            firstSaveEntered();
+            await firstSaveGate;
+            holdingSaving = false;
+            return originalSetPermissionMode(mode);
+          }
+          return originalSetPermissionMode(mode);
+        },
+      };
+    },
+  });
+  const client = () => createClient(server);
+  try {
+    const initial = await client().request<SessionView>("/api/connect", { config });
+    const base = `/api/sessions/${initial.session.id}`;
+
+    // Wait for slow first permission save to hold settingsSaving=true, then fire second permission switch.
+    const firstReq = client().request<SessionView>(`${base}/permission`, { mode: "auto" });
+    await firstSaveStarted;
+
+    const secondView = await client().request<SessionView>(`${base}/permission`, { mode: "full" });
+    expect(secondView.state.settingsSaving).toBe(true);
+    expect(secondView.state.pendingSettings?.permissionMode).toBe("full");
+
+    releaseFirstSave();
+    await firstReq;
+
+    await waitFor(async () => {
+      const current = await client().request<SessionView>(base);
+      return !current.state.settingsSaving && !current.state.pendingSettings && current.state.permissionMode === "full";
+    });
+    const settled = await client().request<SessionView>(base);
+    expect(settled.state.permissionMode).toBe("full");
+    expect(settled.state.pendingSettings).toBeUndefined();
+  } finally {
+    releaseFirstSave();
+    await server.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+});

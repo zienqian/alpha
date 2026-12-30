@@ -21,7 +21,8 @@ import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import { codingTools, connectMcpServers, createCodingAgent, inspectProjectInstructions, readFileTool, searchTool, type BackgroundCommandManager, type BackgroundCommandSummary, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, PermissionModeSource, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, PermissionMode, PermissionModeSource, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
+import { errorCode } from "../errors";
 import { getProviderApiKey } from "../auth-store";
 import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
@@ -838,6 +839,14 @@ export async function createRuntime(config: AppConfig, options: {
         ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
       };
       initialModel = await buildModel(settings.modelId, settings.providerId);
+      if (session) {
+        const latest = await session.getSnapshot();
+        if (!latest.data.pending) {
+          await manager.updateSession(session.id, {
+            metadata: { ...latest.data.metadata, alphacode: { ...settings } },
+          }, { expectedRevision: latest.revision });
+        }
+      }
     }
     activeModel = initialModel;
     const withEffort = <T extends { thinkingLevel?: ThinkingLevel }>(input: T): T => {
@@ -1255,6 +1264,73 @@ export async function createRuntime(config: AppConfig, options: {
     return titleSaving;
   }
 
+  async function waitForTitleSaving(): Promise<void> {
+    while (titleSaving) await titleSaving;
+  }
+
+  async function applyPermissionMode(mode: PermissionMode, nextSource: PermissionModeSource = "local"): Promise<void> {
+    if (!isPermissionMode(mode)) throw settingsError("SESSION_SETTINGS_INVALID");
+    await waitForTitleSaving();
+    if (!session) {
+      settings = { ...settings, permissionMode: mode };
+      permissionModeSource = nextSource;
+      return;
+    }
+    const snapshot = await session.getSnapshot();
+    if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
+    const next: SessionSettings = { ...settings, permissionMode: mode };
+    if (sameSettings(next, settings) && nextSource === permissionModeSource) return;
+    const restMetadata: Record<string, unknown> = { ...snapshot.data.metadata };
+    delete restMetadata.alphacodePermissionOverride;
+    const nextMetadata = {
+      ...restMetadata,
+      alphacode: { ...next },
+      ...(nextSource === "local" ? { alphacodePermissionOverride: true } : {}),
+    } as SessionData["metadata"];
+    try {
+      await activeManager.updateSession(session.id, {
+        metadata: nextMetadata,
+      }, { expectedRevision: snapshot.revision });
+    } catch (error) {
+      // A lost acknowledgement must not leave persisted and active permissions different.
+      const found = await session.getSnapshot();
+      const foundSource: PermissionModeSource = hasLocalPermissionOverride(found.data) ? "local" : "global";
+      if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next) || foundSource !== nextSource) throw error;
+    }
+    settings = next;
+    permissionModeSource = nextSource;
+  }
+
+  function parsePermissionModeCommand(
+    name: string,
+    rawArgs: string,
+  ): { readonly mode?: PermissionMode; readonly invalidMode?: boolean } | undefined {
+    const trimmed = rawArgs.trim();
+    if (!trimmed) return undefined;
+    const parts = trimmed.split(/\s+/);
+    const first = (parts[0] ?? "").toLowerCase();
+    if (name === "permission") {
+      if (first === "mode") {
+        const second = (parts[1] ?? "").toLowerCase();
+        if (parts.length === 2 && isPermissionMode(second)) return { mode: second };
+        return { invalidMode: true };
+      }
+      if (parts.length === 1 && isPermissionMode(first)) return { mode: first };
+      return { invalidMode: true };
+    }
+    if (name === "permissions") {
+      if (first === "mode") {
+        const second = (parts[1] ?? "").toLowerCase();
+        if (parts.length === 2 && isPermissionMode(second)) return { mode: second };
+        return { invalidMode: true };
+      }
+      // Only treat bare `/permissions ask|auto|full` (single token, no rule argument) as a mode switch.
+      // `/permissions ask <rule>` continues to add an `ask` rule.
+      if (parts.length === 1 && isPermissionMode(first)) return { mode: first };
+    }
+    return undefined;
+  }
+
   return {
     get contextUsage() { return contextUsage; },
     get sessionUsage() { return sessionUsage; },
@@ -1368,36 +1444,7 @@ export async function createRuntime(config: AppConfig, options: {
       if (!isPermissionMode(mode)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
       const nextSource: PermissionModeSource = setOptions?.source ?? "local";
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
-      const work = (async () => {
-        await titleSaving;
-        if (!session) {
-          settings = { ...settings, permissionMode: mode };
-          permissionModeSource = nextSource;
-          return;
-        }
-        const snapshot = await session.getSnapshot();
-        if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
-        const next: SessionSettings = { ...settings, permissionMode: mode };
-        if (sameSettings(next, settings) && nextSource === permissionModeSource) return;
-        const { alphacodePermissionOverride: _previousOverride, ...restMetadata } = snapshot.data.metadata;
-        const nextMetadata: SessionData["metadata"] = {
-          ...restMetadata,
-          alphacode: { ...next },
-          ...(nextSource === "local" ? { alphacodePermissionOverride: true } : {}),
-        };
-        try {
-          await activeManager.updateSession(session.id, {
-            metadata: nextMetadata,
-          }, { expectedRevision: snapshot.revision });
-        } catch (error) {
-          // A lost acknowledgement must not leave persisted and active permissions different.
-          const found = await session.getSnapshot();
-          const foundSource: PermissionModeSource = hasLocalPermissionOverride(found.data) ? "local" : "global";
-          if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next) || foundSource !== nextSource) throw error;
-        }
-        settings = next;
-        permissionModeSource = nextSource;
-      })();
+      const work = applyPermissionMode(mode, nextSource);
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
     },
@@ -1405,7 +1452,7 @@ export async function createRuntime(config: AppConfig, options: {
       if (!isInteractionMode(mode)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
       const work = (async () => {
-        await titleSaving;
+        await waitForTitleSaving();
         const next: SessionSettings = {
           version: 1,
           modelId: settings.modelId,
@@ -1436,7 +1483,7 @@ export async function createRuntime(config: AppConfig, options: {
       if (!isReasoningEffort(effort)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
       const work = (async () => {
-        await titleSaving;
+        await waitForTitleSaving();
         const next: SessionSettings = {
           version: 1,
           modelId: settings.modelId,
@@ -1483,7 +1530,7 @@ export async function createRuntime(config: AppConfig, options: {
       }
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
       const work = (async () => {
-        await titleSaving;
+        await waitForTitleSaving();
         const next: SessionSettings = {
           version: 1,
           modelId: cleaned,
@@ -1570,7 +1617,7 @@ export async function createRuntime(config: AppConfig, options: {
       let finishRun!: () => void;
       draining = new Promise<void>(resolve => { finishRun = resolve; });
       try {
-        await titleSaving;
+        await waitForTitleSaving();
         const hasAttachments = Boolean(attachments?.length);
         const command = parseInput(input);
         if (!hasAttachments && command.kind === "command" && command.name === "compact") {
@@ -1690,8 +1737,44 @@ export async function createRuntime(config: AppConfig, options: {
             }),
           };
         }
-        if (!hasAttachments && command.kind === "command" && command.name === "permissions") {
+        if (!hasAttachments && command.kind === "command" && (command.name === "permissions" || command.name === "permission")) {
           const rawArgs = command.arguments.trim();
+          const modeCommand = parsePermissionModeCommand(command.name, rawArgs);
+          if (modeCommand?.invalidMode) {
+            return {
+              status: "completed",
+              localText: `Invalid permission mode. Usage: \`/${command.name} <ask|auto|full>\``,
+            };
+          }
+          if (modeCommand?.mode) {
+            if (session?.state.persistence?.status === "pending") {
+              return {
+                status: "failed",
+                error: "Could not save permissions: SESSION_BUSY. Previous permissions remain active.",
+                notice: { code: "PERMISSION_SAVE_FAILED", params: { cause: "SESSION_BUSY" } },
+              };
+            }
+            const previousMode = settings.permissionMode;
+            try {
+              await applyPermissionMode(modeCommand.mode);
+            } catch (error) {
+              const cause = errorCode(error);
+              return {
+                status: "failed",
+                error: `Could not save permissions: ${cause}. Previous permissions remain active.`,
+                notice: { code: "PERMISSION_SAVE_FAILED", params: { cause } },
+              };
+            }
+            return {
+              status: "completed",
+              localText: previousMode === modeCommand.mode
+                ? `Permission mode is already \`${modeCommand.mode}\`.`
+                : `Permission mode switched from \`${previousMode}\` to \`${modeCommand.mode}\`.`,
+            };
+          }
+          if (command.name === "permission") {
+            return { status: "completed", localText: "Use the /permission picker to change session permissions.", localResult: { kind: "permission" } };
+          }
           if (!rawArgs) {
             return {
               status: "completed",
@@ -1729,7 +1812,7 @@ export async function createRuntime(config: AppConfig, options: {
             if (!parsed) {
               return {
                 status: "completed",
-                localText: `Invalid permission rule. Usage: /permissions ${sub} <rule> [--global] (e.g. run_command(bun test *), write(.env*))`,
+                localText: `Invalid permission rule. Usage: \`/permissions ${sub} <rule> [--global]\` (e.g. \`run_command(bun test *)\`, \`write(.env*)\`)`,
               };
             }
             const bucket: PermissionRuleBucket = sub;
@@ -1759,7 +1842,7 @@ export async function createRuntime(config: AppConfig, options: {
             if (!parsed) {
               return {
                 status: "completed",
-                localText: "Usage: /permissions remove <rule> [--global]",
+                localText: "Usage: `/permissions remove <rule> [--global]`",
               };
             }
             let removedSession = 0;
@@ -1804,7 +1887,7 @@ export async function createRuntime(config: AppConfig, options: {
             if (!normalizedTool || normalizedTool === "*") {
               return {
                 status: "completed",
-                localText: "Usage: /permissions test <tool> [command-or-path] (e.g. /permissions test run_command bun test, /permissions test edit_file .env)",
+                localText: "Usage: `/permissions test <tool> [command-or-path]` (e.g. `/permissions test run_command bun test`, `/permissions test edit_file .env`)",
               };
             }
             const toolName = normalizedTool === "write" ? "edit_file" : normalizedTool;
@@ -1856,11 +1939,8 @@ export async function createRuntime(config: AppConfig, options: {
 
           return {
             status: "completed",
-            localText: "Usage: /permissions [allow|ask|deny <rule> [--global] | remove <rule> [--global] | clear | test <tool> [arg]]",
+            localText: "Usage: `/permissions [mode <ask|auto|full> | ask|auto|full | allow|ask|deny <rule> [--global] | remove <rule> [--global] | clear | test <tool> [arg]]`",
           };
-        }
-        if (!hasAttachments && command.kind === "command" && command.name === "permission") {
-          return { status: "completed", localText: "Use the /permission picker to change session permissions.", localResult: { kind: "permission" } };
         }
         if (!hasAttachments && command.kind === "command" && command.name === "cost") {
           const { localResult, localText } = buildCostLocalResult(settings.modelId, sessionUsage, {

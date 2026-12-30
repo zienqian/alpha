@@ -753,8 +753,9 @@ export function formatPermissionsStatus(options: {
       : "";
   const lines: string[] = [
     "Permissions & rules",
-    `Mode: ${permissionMode}${modeScopeSuffix} · Interaction: ${interactionMode}`,
-    "Precedence: deny > plan mode > ask > allow > permission mode",
+    "",
+    `- Mode: ${permissionMode}${modeScopeSuffix} · Interaction: ${interactionMode}`,
+    "- Precedence: `deny > plan mode > ask > allow > permission mode`",
   ];
 
   const appendSection = (title: string, rules: PermissionsSettings) => {
@@ -762,20 +763,20 @@ export function formatPermissionsStatus(options: {
     lines.push("");
     lines.push(`${title} (${total}):`);
     if (total === 0) {
-      lines.push("  (none)");
+      lines.push("- (none)");
       return;
     }
     for (const bucket of ["deny", "ask", "allow"] as const) {
       if (rules[bucket].length === 0) continue;
-      lines.push(`  ${bucket}:`);
+      lines.push(`- ${bucket}:`);
       for (const rule of rules[bucket]) {
-        lines.push(`    - ${displayText(rule, 160)}`);
+        lines.push(`  - \`${displayText(rule, 160)}\``);
       }
     }
   };
 
   appendSection("Session rules", session);
-  appendSection("User rules (~/.alphacode/config.yaml)", loaded.user);
+  appendSection("User rules (`~/.alphacode/config.yaml`)", loaded.user);
 
   if (loaded.projectPath) {
     const projectStatus = !loaded.projectExists
@@ -784,13 +785,13 @@ export function formatPermissionsStatus(options: {
         ? "skipped (untrusted project)"
         : `${loaded.project.deny.length + loaded.project.ask.length + loaded.project.allow.length} loaded`;
     lines.push("");
-    lines.push(`Project rules (${displayText(loaded.projectPath, 240)}): ${projectStatus}`);
+    lines.push(`Project rules (\`${displayText(loaded.projectPath, 240)}\`): ${projectStatus}`);
     if (loaded.projectExists && loaded.projectTrusted) {
       for (const bucket of ["deny", "ask", "allow"] as const) {
         if (loaded.project[bucket].length === 0) continue;
-        lines.push(`  ${bucket}:`);
+        lines.push(`- ${bucket}:`);
         for (const rule of loaded.project[bucket]) {
-          lines.push(`    - ${displayText(rule, 160)}`);
+          lines.push(`  - \`${displayText(rule, 160)}\``);
         }
       }
     }
@@ -803,8 +804,8 @@ export function formatPermissionsStatus(options: {
     );
     for (const entry of stats.recent.slice(-5)) {
       const originPart = entry.origin ? `/${entry.origin}` : "";
-      const rulePart = entry.rule ? ` via ${displayText(entry.rule, 96)}` : "";
-      lines.push(`  • [${entry.decision}${originPart}] ${entry.tool} ${entry.target}${rulePart}`);
+      const rulePart = entry.rule ? ` via \`${displayText(entry.rule, 96)}\`` : "";
+      lines.push(`- [${entry.decision}${originPart}] \`${entry.tool}\` ${entry.target}${rulePart}`);
     }
   }
 
@@ -812,12 +813,16 @@ export function formatPermissionsStatus(options: {
     lines.push("");
     lines.push("Diagnostics:");
     for (const diag of loaded.diagnostics) {
-      lines.push(`  - ${diag.severity}: ${diag.code} — ${displayText(diag.path, 240)}${diag.detail ? ` (${displayText(diag.detail, 200)})` : ""}`);
+      lines.push(`- ${diag.severity}: \`${diag.code}\` — \`${displayText(diag.path, 240)}\`${diag.detail ? ` (${displayText(diag.detail, 200)})` : ""}`);
     }
   }
 
   lines.push("");
-  lines.push("Commands: /permissions allow|ask|deny <rule> [--global] | /permissions remove <rule> [--global] | /permissions clear | /permissions test <tool> [arg]");
-  lines.push("Examples: run_command(bun test *), run_command(rm -rf *), write(.env*), edit_file(src/**)");
+  lines.push("Commands:");
+  lines.push("- `/permission <ask|auto|full>` or `/permissions mode <ask|auto|full>`");
+  lines.push("- `/permissions allow|ask|deny <rule> [--global]`");
+  lines.push("- `/permissions remove <rule> [--global]` · `/permissions clear` · `/permissions test <tool> [arg]`");
+  lines.push("");
+  lines.push("Examples: `run_command(bun test *)`, `run_command(rm -rf *)`, `write(.env*)`, `edit_file(src/**)`");
   return lines.join("\n");
 }
