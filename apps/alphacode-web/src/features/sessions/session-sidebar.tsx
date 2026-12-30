@@ -491,8 +491,8 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <kbd className="rounded bg-background/15 px-1.5 py-0.5 font-sans text-[0.6875rem] leading-none font-medium text-background/90">{searchShortcut}</kbd>
           </TooltipContent></Tooltip>
           {onOpenSkills && <Tooltip><TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("skills:market.title")} aria-current={skillsActive ? "page" : undefined} onClick={onOpenSkills}><Blocks aria-hidden="true" /></Button>
-          </TooltipTrigger><TooltipContent side="right">{t("skills:market.title")}</TooltipContent></Tooltip>}
+            <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("skills:plugins.navTitle")} aria-current={skillsActive ? "page" : undefined} onClick={onOpenSkills}><Blocks aria-hidden="true" /></Button>
+          </TooltipTrigger><TooltipContent side="right">{t("skills:plugins.navTitle")}</TooltipContent></Tooltip>}
         </SidebarHeader>
         <SidebarContent className="items-center gap-1.5 px-1.5 py-2.5 group-data-[collapsible=icon]:overflow-y-auto" style={{ scrollbarWidth: "none" }}>
           <div className="rail-divider" />
@@ -567,7 +567,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           {onOpenSkills && <Button variant="ghost" size="sm"
             className="sidebar-nav-link h-8.5 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-normal text-sidebar-foreground hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"
             aria-current={skillsActive ? "page" : undefined} onClick={() => { onOpenSkills(); setOpenMobile(false); }}>
-            <Blocks className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span>{t("skills:market.title")}</span>
+            <Blocks className="size-icon text-(--sidebar-muted)" aria-hidden="true" /><span>{t("skills:plugins.navTitle")}</span>
           </Button>}
         </div>
       </SidebarHeader>

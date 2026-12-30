@@ -219,16 +219,19 @@ describe("Skills marketplace", () => {
     render(<AppProviders><App /></AppProviders>);
     await screen.findByRole("heading", { name: "项目说明与约定", level: 1 });
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "保留我的草稿");
-    fireEvent.click(screen.getByRole("button", { name: "技能市场" }));
-    await screen.findByRole("heading", { name: "技能市场", level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
+    await screen.findByRole("heading", { name: "插件", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "技能" }));
     await screen.findByText("code-review");
     expect(skillsLoads).toBe(1);
-    expect(window.location.pathname).toBe("/skills");
+    expect(window.location.pathname).toBe("/plugins");
     expect(screen.queryByRole("button", { name: "返回会话" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "后退" }));
     await waitFor(() => expect(window.location.pathname).toBe("/"));
     expect((screen.getByRole("textbox", { name: "消息草稿" })).textContent).toBe("保留我的草稿");
-    fireEvent.click(screen.getByRole("button", { name: "技能市场" }));
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
+    await screen.findByRole("heading", { name: "插件", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "技能" }));
     await waitFor(() => expect(skillsLoads).toBe(2));
   });
 

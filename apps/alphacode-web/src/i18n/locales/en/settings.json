@@ -396,7 +396,14 @@
     "announcedCopied": "Copied MCP config path.",
     "announcedConnected_one": "{{server}} connected with {{count}} tool.",
     "announcedConnected_other": "{{server}} connected with {{count}} tools.",
-    "announcedFailed": "Connection test failed for {{server}}."
+    "announcedFailed": "Connection test failed for {{server}}.",
+    "fieldHeaders": "Headers (optional, one Key: Value per line)",
+    "fieldEnv": "Environment variables (optional, one KEY=VALUE per line)",
+    "oauthConnect": "Sign in (OAuth)",
+    "oauthDisconnect": "Sign out",
+    "oauthConnectedBadge": "OAuth connected",
+    "authRequiredBadge": "Sign in required",
+    "oauthFailed": "Could not start OAuth login for this MCP server."
   },
   "projectPage": {
     "title": "Project configuration",

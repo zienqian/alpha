@@ -433,6 +433,16 @@ export function mockSessionApi() {
         return Response.json(buildGitSnapshot());
       }
     }
+    if (pathname === "/api/plugins/marketplace" && (init.method ?? "GET") === "GET") {
+      return Response.json({
+        items: [],
+        builtins: [],
+        slotOwners: {},
+        diagnostics: [],
+        installedCount: 0,
+        connectedCount: 0,
+      });
+    }
     if (pathname === "/api/skills" && (init.method ?? "GET") === "GET") {
       return Response.json({
         projects: projects.map(project => ({ id: project.projectId, name: project.name, path: project.workspaceRoot, trusted: true })),

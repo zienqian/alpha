@@ -29,13 +29,18 @@ export type {
 export {
   sanitizeMcpSegment, formatMcpQualifiedToolName, parseMcpQualifiedToolName,
   parseMcpConfig, loadMcpConfig, formatMcpCallResult, connectMcpServer, connectMcpServers, testMcpServer,
+  McpAuthRequiredError, isMcpAuthRequiredError, parseWwwAuthenticateHeader, createPkcePair, createOAuthState,
+  isMcpOAuthTokenExpired, discoverMcpOAuthMetadata, registerMcpOAuthClient, buildMcpOAuthAuthorizationUrl,
+  exchangeMcpOAuthCode, refreshMcpOAuthToken,
 } from './mcp/index';
 export type {
   McpTransport, McpServerScope, McpServerStatusState, McpServerBaseConfig,
   McpStdioServerConfig, McpHttpServerConfig, McpServerConfig, McpDiagnostic,
-  McpSourceStatus, McpConfigLoadResult, LoadMcpConfigOptions, McpToolAnnotations,
+  McpSourceStatus, McpConfigLoadResult, McpPluginConfigPath, LoadMcpConfigOptions, McpToolAnnotations,
   McpToolDefinition, McpServerRuntimeStatus, McpToolImage, StoredMcpToolImage, McpToolCallResult, McpConnectOptions,
   McpClientHandle, McpSessionManager, ParseMcpConfigOptions, ParseMcpConfigResult,
+  McpOAuthProtectedResourceMetadata, McpOAuthServerMetadata, McpOAuthTokens, McpOAuthAuthProvider,
+  WwwAuthenticateChallenge, DiscoveredMcpOAuth,
 } from './mcp/index';
 export type { Shell } from './process/shell';
 export type {

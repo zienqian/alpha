@@ -193,7 +193,7 @@ describe("Session workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
     expect(screen.queryByRole("button", { name: "搭建前端工作区" })).toBeNull();
     expect(screen.getByRole("button", { name: "新会话" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "技能市场" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "插件" })).toBeTruthy();
     const search = screen.getByRole("button", { name: "搜索会话" });
     fireEvent.click(search);
     fireEvent.keyDown(screen.getByRole("combobox", { name: "搜索会话内容" }), { key: "Escape" });

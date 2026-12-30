@@ -48,6 +48,7 @@ import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
 import { formatInstructionsStatus, inspectGlobalInstructions } from "./instructions";
 import { formatMcpStatus, loadRuntimeMcpConfig } from "./mcp";
+import { createMcpOAuthProvider } from "./mcp-auth";
 import { parseInput, encodeAttachmentInput, orderAttachmentsByInlineRefs, stripInlineAttachmentRefsForTitle } from "../input";
 import { displayText } from "./tool-records";
 import { generateSessionTitle, titleTimeoutMs } from "./session-title";
@@ -807,7 +808,13 @@ export async function createRuntime(config: AppConfig, options: {
     });
     loadedHooks = await loadRuntimeHooks(config, cwd);
     loadedPermissions = await loadRuntimePermissionRules(config, cwd);
-    loadedMcpConfig = await loadRuntimeMcpConfig(config, cwd);
+    loadedMcpConfig = await loadRuntimeMcpConfig(config, cwd, undefined, {
+      pluginConfigPaths: pluginHost.mcpPaths.map(item => ({
+        pluginId: item.pluginId,
+        path: item.path,
+        trusted: true,
+      })),
+    });
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
@@ -887,6 +894,7 @@ export async function createRuntime(config: AppConfig, options: {
       if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
         mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
           cwd,
+          authProvider: createMcpOAuthProvider(config.configDirectory ?? globalConfigDirectory()),
           untrustedServers: loadedMcpConfig.untrustedServers,
           onImage: async (image, context) => {
             const bytes = Buffer.from(image.data, "base64");
@@ -1705,6 +1713,7 @@ export async function createRuntime(config: AppConfig, options: {
           if (!mcpSession && (loadedMcpConfig.servers.length > 0 || loadedMcpConfig.untrustedServers.length > 0)) {
             mcpSession = await connectMcpServers<undefined>(loadedMcpConfig.servers, {
               cwd,
+              authProvider: createMcpOAuthProvider(config.configDirectory ?? globalConfigDirectory()),
               untrustedServers: loadedMcpConfig.untrustedServers,
               signal: preparation.signal,
             });

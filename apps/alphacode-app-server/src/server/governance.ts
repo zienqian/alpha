@@ -23,6 +23,15 @@ import {
 } from "../global-config";
 import { loadRuntimeHooks } from "../runtime/hooks";
 import { loadRuntimeInstructionsInfo, type GlobalInstructionsInfo } from "../runtime/instructions";
+import {
+  createMcpOAuthProvider,
+  deleteMcpOAuthRecord,
+  deleteMcpServerSecrets,
+  getMcpOAuthRecord,
+  getMcpServerSecrets,
+  setMcpServerSecrets,
+  type McpOAuthFlowManager,
+} from "../runtime/mcp-auth";
 import { loadRuntimeMcpConfig, sanitizeMcpServerForView, userMcpConfigPath, type SanitizedMcpServerView } from "../runtime/mcp";
 import { evaluatePermissionPolicy } from "../runtime/permission-policy";
 import {
@@ -150,6 +159,9 @@ export interface GovernanceRouteOptions {
   readonly configDirectory?: string;
   readonly onChanged?: () => void;
   readonly onPermissionsChanged?: (permissions: PermissionsSettings) => Promise<void> | void;
+  readonly oauthFlows?: McpOAuthFlowManager;
+  readonly origin?: () => string;
+  readonly fetchImpl?: typeof fetch;
 }
 
 function isBucket(value: unknown): value is PermissionRuleBucket {
@@ -377,7 +389,15 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
       ctx.projectConfig?.workspaceRoot,
     );
     const servers: SanitizedMcpServerView[] = [
-      ...loaded.servers.map(server => sanitizeMcpServerForView(server, true)),
+      ...(await Promise.all(loaded.servers.map(async server => {
+        const oauthRec = server.transport === "http" ? await getMcpOAuthRecord(ctx.configDirectory, server.url) : undefined;
+        const secrets = await getMcpServerSecrets(ctx.configDirectory, server.name, server.pluginId);
+        const hasSecrets = Boolean(secrets && (Object.keys(secrets.headers ?? {}).length > 0 || Object.keys(secrets.env ?? {}).length > 0));
+        return sanitizeMcpServerForView(server, true, {
+          hasOAuthToken: Boolean(oauthRec),
+          hasStoredSecrets: hasSecrets,
+        });
+      }))),
       ...loaded.untrustedServers.map(server => sanitizeMcpServerForView(server, false)),
     ];
     return {
@@ -675,6 +695,17 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
               url: parsedUrl.toString(),
               ...(body.disabled === true ? { disabled: true } : {}),
             };
+            if (body.headers && typeof body.headers === "object" && !Array.isArray(body.headers)) {
+              const cleanHeaders: Record<string, string> = {};
+              for (const [k, v] of Object.entries(body.headers as Record<string, unknown>)) {
+                if (typeof v === "string" && k.trim() && v.trim() && !/[\0\r\n]/.test(k) && !/[\0\r\n]/.test(v)) {
+                  cleanHeaders[k.trim()] = v.trim();
+                }
+              }
+              if (Object.keys(cleanHeaders).length > 0) {
+                await setMcpServerSecrets(configDirectory, name, { headers: cleanHeaders });
+              }
+            }
           } else {
             const command = typeof body.command === "string" ? body.command.trim() : "";
             if (!command || /[\0\r\n]/.test(command)) fail(400, "INVALID_MCP_COMMAND");
@@ -687,6 +718,17 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
               ...(args.length > 0 ? { args } : {}),
               ...(body.disabled === true ? { disabled: true } : {}),
             };
+            if (body.env && typeof body.env === "object" && !Array.isArray(body.env)) {
+              const cleanEnv: Record<string, string> = {};
+              for (const [k, v] of Object.entries(body.env as Record<string, unknown>)) {
+                if (typeof v === "string" && k.trim() && !/[\0\r\n]/.test(k)) {
+                  cleanEnv[k.trim()] = v;
+                }
+              }
+              if (Object.keys(cleanEnv).length > 0) {
+                await setMcpServerSecrets(configDirectory, name, { env: cleanEnv });
+              }
+            }
           }
         } else if (request.method === "PATCH") {
           const current = existingServers[name];
@@ -698,7 +740,12 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
           else delete nextEntry.disabled;
           existingServers[name] = nextEntry;
         } else {
+          const removed = existingServers[name] as { url?: unknown } | undefined;
           delete existingServers[name];
+          await deleteMcpServerSecrets(configDirectory, name);
+          if (removed && typeof removed.url === "string") {
+            await deleteMcpOAuthRecord(configDirectory, removed.url);
+          }
         }
 
         root.mcpServers = existingServers;
@@ -733,11 +780,71 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
       if (!target) return fail(404, "MCP_SERVER_NOT_FOUND");
       const status = await testMcpServer(target, {
         cwd: ctx.projectConfig?.workspaceRoot,
+        authProvider: createMcpOAuthProvider(ctx.configDirectory, { fetchImpl: options.fetchImpl }),
+        fetchImpl: options.fetchImpl,
         timeoutMs: Math.min(target.timeoutMs ?? 15_000, 15_000),
         signal: request.signal,
       });
       const response: McpTestResponse = { status };
       return Response.json(response);
+    }
+
+    if (path === "/api/settings/mcp/oauth/start") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      if (!options.oauthFlows || !options.origin) return fail(501, "OAUTH_UNAVAILABLE");
+      const body = await jsonBody(request);
+      const serverName = typeof body.serverName === "string" ? body.serverName.trim() : "";
+      if (!serverName || serverName.length > 64) return fail(400, "INVALID_MCP_SERVER");
+      const globalOnly = queryGlobalOnly || body.scope === "global";
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+      const ctx = await resolveContext(bodyProjectId, globalOnly);
+      const loaded = await loadRuntimeMcpConfig(
+        { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
+        ctx.projectConfig?.workspaceRoot,
+      );
+      const target = loaded.servers.find(s => s.name === serverName);
+      if (!target) return fail(404, "MCP_SERVER_NOT_FOUND");
+      if (target.transport !== "http") return fail(400, "MCP_OAUTH_HTTP_ONLY");
+      try {
+        const started = await options.oauthFlows.startFlow({
+          configDirectory: ctx.configDirectory,
+          mcpUrl: target.url,
+          serverName: target.name,
+          redirectUri: `${options.origin()}/api/mcp/oauth/callback`,
+          fetchImpl: options.fetchImpl,
+          signal: request.signal,
+        });
+        return Response.json({ ok: true, ...started });
+      } catch (error) {
+        return Response.json(
+          { ok: false, code: "OAUTH_START_FAILED", message: error instanceof Error ? error.message : "Unable to start OAuth." },
+          { status: 502 },
+        );
+      }
+    }
+
+    if (path === "/api/settings/mcp/oauth/disconnect") {
+      if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED");
+      const body = await jsonBody(request);
+      const serverName = typeof body.serverName === "string" ? body.serverName.trim() : "";
+      if (!serverName || serverName.length > 64) return fail(400, "INVALID_MCP_SERVER");
+      const globalOnly = queryGlobalOnly || body.scope === "global";
+      const bodyProjectId = typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : requestedProjectId;
+      const ctx = await resolveContext(bodyProjectId, globalOnly);
+      const loaded = await loadRuntimeMcpConfig(
+        { configDirectory: ctx.configDirectory, skills: ctx.skillsSettings },
+        ctx.projectConfig?.workspaceRoot,
+      );
+      const target = loaded.servers.find(s => s.name === serverName);
+      if (target?.transport === "http") {
+        await deleteMcpOAuthRecord(ctx.configDirectory, target.url);
+      }
+      options.onChanged?.();
+      return Response.json(await buildMcpView(bodyProjectId, globalOnly));
     }
 
     return fail(404, "NOT_FOUND");

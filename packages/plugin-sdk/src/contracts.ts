@@ -102,12 +102,47 @@ export interface PluginContributes {
   };
 }
 
+export interface PluginInterfaceMetadata {
+  readonly displayName?: string;
+  readonly shortDescription?: string;
+  readonly longDescription?: string;
+  readonly developerName?: string;
+  readonly category?: string;
+  readonly brandColor?: string;
+  readonly websiteUrl?: string;
+  readonly privacyPolicyUrl?: string;
+  readonly termsOfServiceUrl?: string;
+  readonly defaultPrompts?: readonly string[];
+}
+
+export interface PluginCredentialField {
+  readonly key: string;
+  readonly label: string;
+  readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly secret?: boolean;
+  readonly target: "header" | "env";
+  readonly headerName?: string;
+  readonly headerPrefix?: string;
+  readonly envVar?: string;
+}
+
+export interface PluginAuthMetadata {
+  readonly kind: "none" | "oauth" | "credential";
+  readonly trigger?: "on_install" | "on_use";
+  readonly mcpServerName?: string;
+  readonly credentialFields?: readonly PluginCredentialField[];
+}
+
 export interface PluginManifest {
   readonly id: string;
   readonly version: string;
   readonly apiVersion: typeof PLUGIN_API_VERSION;
   readonly displayName?: string;
   readonly description?: string;
+  readonly format?: "alphacode" | "codex";
+  readonly interface?: PluginInterfaceMetadata;
+  readonly auth?: PluginAuthMetadata;
   readonly capabilities: readonly PluginCapability[];
   readonly slot?: KernelSingletonSlot;
   readonly provides: readonly string[];

@@ -136,7 +136,7 @@ describe("Workspace settings and navigation", () => {
     fireEvent.click(button("设置"));
     await screen.findByRole("heading", { name: "常规" });
     expect(button("项目说明与约定")).toBeTruthy();
-    expect(button("技能市场")).toBeTruthy();
+    expect(button("插件")).toBeTruthy();
     expect(button("搜索会话")).toBeTruthy();
     const historyLength = window.history.length;
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -157,18 +157,18 @@ describe("Workspace settings and navigation", () => {
     await screen.findByRole("heading", { name: "项目说明与约定" });
   });
 
-  it("uses /skills and /settings path routes with React Router history", async () => {
+  it("uses /plugins and /settings path routes with React Router history", async () => {
     renderApp();
     await screen.findByRole("button", { name: "更改此聊天的项目" });
-    fireEvent.click(button("技能市场"));
-    await screen.findByRole("heading", { name: "技能市场" });
-    expect(window.location.pathname).toBe("/skills");
+    fireEvent.click(button("插件"));
+    await screen.findByRole("heading", { name: "插件" });
+    expect(window.location.pathname).toBe("/plugins");
     fireEvent.click(button("设置"));
     await screen.findByRole("heading", { name: "常规" });
     expect(window.location.pathname).toBe("/settings");
     expect(window.location.search).toBe("");
     fireEvent.click(button("后退"));
-    await screen.findByRole("heading", { name: "技能市场" });
+    await screen.findByRole("heading", { name: "插件" });
     // POP renders the page before the history availability effect settles.
     await waitFor(() => expect(button("前进").disabled).toBe(false));
     fireEvent.click(button("前进"));

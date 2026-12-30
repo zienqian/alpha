@@ -386,7 +386,14 @@
     "announcedRefreshed": "已刷新 MCP 服务配置。",
     "announcedCopied": "已复制 MCP 配置文件路径。",
     "announcedConnected_other": "{{server}} 已连接，发现 {{count}} 个工具。",
-    "announcedFailed": "{{server}} 连接测试失败。"
+    "announcedFailed": "{{server}} 连接测试失败。",
+    "fieldHeaders": "请求头（可选，每行一个 Key: Value）",
+    "fieldEnv": "环境变量（可选，每行一个 KEY=VALUE）",
+    "oauthConnect": "OAuth 登录",
+    "oauthDisconnect": "退出授权",
+    "oauthConnectedBadge": "已通过 OAuth 授权",
+    "authRequiredBadge": "需要 OAuth 登录",
+    "oauthFailed": "无法为此 MCP 服务发起 OAuth 登录。"
   },
   "projectPage": {
     "title": "项目配置",

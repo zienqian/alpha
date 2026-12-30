@@ -4,12 +4,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   Globe,
+  KeyRound,
   LoaderCircle,
   Play,
   Plus,
   ShieldAlert,
   Terminal,
   Trash2,
+  Unplug,
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,17 +25,34 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/react";
 import {
+  disconnectMcpServerOAuth,
   getMcpSettings,
   mcpSettingsQueryKey,
   removeUserMcpServer,
   saveUserMcpServer,
+  startMcpServerOAuth,
   testMcpServerConnection,
   toggleUserMcpServer,
   type McpServerView,
   type McpTestStatusView,
 } from "./governance-api";
+
+function parseKeyValueLines(raw: string, separator: ":" | "="): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const idx = trimmed.indexOf(separator);
+    if (idx <= 0) continue;
+    const key = trimmed.slice(0, idx).trim();
+    const val = trimmed.slice(idx + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
 
 export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
   const { t } = useTranslation();
@@ -44,11 +63,15 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
   const urlId = useId();
   const commandId = useId();
   const argsId = useId();
+  const headersId = useId();
+  const envId = useId();
   const isProjectScope = Boolean(projectId);
   const targetScope = isProjectScope ? "project" : "user";
 
   const [testingServer, setTestingServer] = useState<string | null>(null);
   const [mutatingServer, setMutatingServer] = useState<string | null>(null);
+  const [oauthServer, setOauthServer] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, McpTestStatusView>>({});
   const [announcement, setAnnouncement] = useState("");
 
@@ -56,8 +79,10 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [url, setUrl] = useState("");
+  const [headersText, setHeadersText] = useState("");
   const [command, setCommand] = useState("");
   const [argsText, setArgsText] = useState("");
+  const [envText, setEnvText] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -78,8 +103,10 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
     setName("");
     setTransport("http");
     setUrl("");
+    setHeadersText("");
     setCommand("");
     setArgsText("");
+    setEnvText("");
     setFormError(null);
     setDialogOpen(true);
   }
@@ -117,10 +144,14 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
     setFormError(null);
     try {
       const args = argsText.trim() ? argsText.trim().split(/\s+/).filter(Boolean) : [];
+      const headers = transport === "http" ? parseKeyValueLines(headersText, ":") : {};
+      const env = transport === "stdio" ? parseKeyValueLines(envText, "=") : {};
       const updated = await saveUserMcpServer({
         name: trimmedName,
         transport,
-        ...(transport === "http" ? { url: url.trim() } : { command: command.trim(), args }),
+        ...(transport === "http"
+          ? { url: url.trim(), ...(Object.keys(headers).length > 0 ? { headers } : {}) }
+          : { command: command.trim(), args, ...(Object.keys(env).length > 0 ? { env } : {}) }),
       });
       client.setQueryData(mcpSettingsQueryKey(projectId), updated);
       setDialogOpen(false);
@@ -150,6 +181,40 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
       client.setQueryData(mcpSettingsQueryKey(projectId), updated);
     } finally {
       setMutatingServer(null);
+    }
+  }
+
+  async function handleOAuthConnect(server: McpServerView) {
+    if (oauthServer) return;
+    setOauthServer(server.name);
+    setOauthError(null);
+    try {
+      const started = await startMcpServerOAuth({
+        serverName: server.name,
+        ...(projectId ? { projectId } : { scope: "global" }),
+      });
+      if (started.authorizationUrl) {
+        window.open(started.authorizationUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      setOauthError(t("settings:mcp.oauthFailed"));
+    } finally {
+      setOauthServer(null);
+    }
+  }
+
+  async function handleOAuthDisconnect(server: McpServerView) {
+    if (oauthServer) return;
+    setOauthServer(server.name);
+    setOauthError(null);
+    try {
+      const updated = await disconnectMcpServerOAuth({
+        serverName: server.name,
+        ...(projectId ? { projectId } : { scope: "global" }),
+      });
+      client.setQueryData(mcpSettingsQueryKey(projectId), updated);
+    } finally {
+      setOauthServer(null);
     }
   }
 
@@ -270,6 +335,18 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                                 })}
                               </span>
                             )}
+                            {server.hasOAuthToken && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success">
+                                <KeyRound className="size-2.5" aria-hidden="true" />
+                                {t("settings:mcp.oauthConnectedBadge")}
+                              </span>
+                            )}
+                            {testResult?.status === "auth_required" && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-status-warning/35 bg-status-warning/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-warning">
+                                <KeyRound className="size-3" aria-hidden="true" />
+                                {t("settings:mcp.authRequiredBadge")}
+                              </span>
+                            )}
                             {testResult?.status === "error" && (
                               <span className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-danger">
                                 <AlertTriangle className="size-3" aria-hidden="true" />
@@ -292,6 +369,35 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
+                          {canTest && server.transport === "http" && (
+                            server.hasOAuthToken ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={Boolean(oauthServer)}
+                                onClick={() => void handleOAuthDisconnect(server)}
+                                className="h-7 rounded-lg px-2.5 text-xs"
+                              >
+                                <Unplug className="size-3" aria-hidden="true" />
+                                {t("settings:mcp.oauthDisconnect")}
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={Boolean(oauthServer)}
+                                onClick={() => void handleOAuthConnect(server)}
+                                className="h-7 rounded-lg px-2.5 text-xs"
+                              >
+                                {oauthServer === server.name
+                                  ? <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+                                  : <KeyRound className="size-3" aria-hidden="true" />}
+                                {t("settings:mcp.oauthConnect")}
+                              </Button>
+                            )
+                          )}
                           {canTest && (
                             <Button
                               type="button"
@@ -371,6 +477,14 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
               </ul>
             )}
 
+            {oauthError && (
+              <div className="px-4 py-3 sm:px-5">
+                <p role="alert" className="rounded-lg border border-status-danger/30 bg-status-danger/8 px-2.5 py-1.5 text-[0.6875rem] text-status-danger">
+                  {oauthError}
+                </p>
+              </div>
+            )}
+
             {scopedDiagnostics.length > 0 && (
               <div className="space-y-1.5 p-4 sm:p-5">
                 <ul className="space-y-1.5">
@@ -430,19 +544,34 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
               </div>
 
               {transport === "http" ? (
-                <div className="space-y-1">
-                  <label htmlFor={urlId} className="block text-xs font-medium text-foreground">
-                    {t("settings:mcp.fieldUrl")}
-                  </label>
-                  <Input
-                    id={urlId}
-                    type="url"
-                    value={url}
-                    onChange={event => { setUrl(event.target.value); setFormError(null); }}
-                    placeholder="https://mcp.example.com/mcp"
-                    className="h-8 rounded-lg font-mono text-xs"
-                  />
-                </div>
+                <>
+                  <div className="space-y-1">
+                    <label htmlFor={urlId} className="block text-xs font-medium text-foreground">
+                      {t("settings:mcp.fieldUrl")}
+                    </label>
+                    <Input
+                      id={urlId}
+                      type="url"
+                      value={url}
+                      onChange={event => { setUrl(event.target.value); setFormError(null); }}
+                      placeholder="https://mcp.example.com/mcp"
+                      className="h-8 rounded-lg font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor={headersId} className="block text-xs font-medium text-foreground">
+                      {t("settings:mcp.fieldHeaders")}
+                    </label>
+                    <Textarea
+                      id={headersId}
+                      rows={2}
+                      value={headersText}
+                      onChange={event => setHeadersText(event.target.value)}
+                      placeholder="Authorization: Bearer your-token"
+                      className="rounded-lg font-mono text-xs"
+                    />
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="space-y-1">
@@ -467,6 +596,19 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                       onChange={event => setArgsText(event.target.value)}
                       placeholder="-y @modelcontextprotocol/server-filesystem ."
                       className="h-8 rounded-lg font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor={envId} className="block text-xs font-medium text-foreground">
+                      {t("settings:mcp.fieldEnv")}
+                    </label>
+                    <Textarea
+                      id={envId}
+                      rows={2}
+                      value={envText}
+                      onChange={event => setEnvText(event.target.value)}
+                      placeholder="API_KEY=..."
+                      className="rounded-lg font-mono text-xs"
                     />
                   </div>
                 </>
