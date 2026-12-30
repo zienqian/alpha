@@ -71,7 +71,7 @@ export function useSessionWorkspace(paneId?: string) {
   const globalDefaultReasoningEffort: ReasoningEffort = loadedDefaultReasoningEffort ?? "off";
   const shared = useSharedWorkspace();
   const { localSessions, setLocalSessions, setSelectedSessionId, selection, creating, creatingIds, setCreatingIds,
-    creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
+    creationErrors, setCreationErrors, creationErrorCodes, setCreationErrorCodes, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects, openedProjects, setOpenedProjects,
     projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements, focusTarget, setFocusTarget } = shared;
   const selectedSessionId = paneId ?? shared.selectedSessionId;
@@ -269,6 +269,7 @@ export function useSessionWorkspace(paneId?: string) {
         return [{ ...moved, folderId }, ...previous.filter(session => session.id !== selectedSessionId)];
       });
       setCreationErrors(previous => ({ ...previous, [selectedSessionId]: undefined }));
+      setCreationErrorCodes(previous => ({ ...previous, [selectedSessionId]: undefined }));
       selectSession(selectedSessionId, true);
       requestFocus(selectedSessionId);
     } else newSession(folderId);
@@ -461,11 +462,37 @@ export function useSessionWorkspace(paneId?: string) {
   function togglePlanMode() {
     changeInteractionMode(interactionMode === "plan" ? "default" : "plan");
   }
+  const configuredDefaultModel = providerCatalog.data?.defaultModelId?.trim() || undefined;
+  const previousConfiguredDefaultModel = useRef<string | undefined>(configuredDefaultModel);
+  useEffect(() => {
+    const previous = previousConfiguredDefaultModel.current;
+    previousConfiguredDefaultModel.current = configuredDefaultModel;
+    if (!configuredDefaultModel || configuredDefaultModel === previous) return;
+    setCreationErrorCodes(currentCodes => {
+      const clearedIds = Object.entries(currentCodes)
+        .filter(([, code]) => code === "MODEL_REQUIRED")
+        .map(([sessionId]) => sessionId);
+      if (!clearedIds.length) return currentCodes;
+      setCreationErrors(previousErrors => {
+        const next = { ...previousErrors };
+        for (const id of clearedIds) next[id] = undefined;
+        return next;
+      });
+      const nextCodes = { ...currentCodes };
+      for (const id of clearedIds) nextCodes[id] = undefined;
+      return nextCodes;
+    });
+  }, [configuredDefaultModel, setCreationErrors, setCreationErrorCodes]);
+
   function changeModel(nextModelId: string, nextProviderId?: string, presetEffort?: ReasoningEffort) {
     if (!canChangeSettings) return;
     const cleaned = nextModelId.trim();
     if (!cleaned) return;
     if (usesDraftSettings) {
+      if (creationErrorCodes[selectedSessionId] === "MODEL_REQUIRED") {
+        setCreationErrors(previous => ({ ...previous, [selectedSessionId]: undefined }));
+        setCreationErrorCodes(previous => ({ ...previous, [selectedSessionId]: undefined }));
+      }
       updateDraft({
         modelId: cleaned,
         providerId: nextProviderId === undefined ? draft.providerId : (nextProviderId.trim() || undefined),
@@ -669,6 +696,7 @@ export function useSessionWorkspace(paneId?: string) {
       creating.current.add(id);
       setCreatingIds(previous => ({ ...previous, [id]: true }));
       setCreationErrors(previous => ({ ...previous, [id]: undefined }));
+      setCreationErrorCodes(previous => ({ ...previous, [id]: undefined }));
       setUploadErrors(previous => ({ ...previous, [id]: undefined }));
     };
     lock(selectedSessionId);
@@ -681,7 +709,10 @@ export function useSessionWorkspace(paneId?: string) {
         const targetFolderId = normalizeDraftFolderId(localSession?.folderId);
         const requestId = draft.creationRequestId ?? crypto.randomUUID();
         setDrafts(previous => ({ ...previous, [localId]: { ...(previous[localId] ?? draft), creationRequestId: requestId } }));
-        const created = await createSession(targetFolderId, { requestId });
+        const created = await createSession(targetFolderId, {
+          requestId,
+          ...(draft.modelId ? { modelId: draft.modelId, ...(draft.providerId ? { providerId: draft.providerId } : {}) } : {}),
+        });
         createdView = created;
         id = created.session.id;
         lockedIds.push(id);
@@ -727,6 +758,7 @@ export function useSessionWorkspace(paneId?: string) {
       await actions.send(id, resolvedInput, uploadResult.attachmentIds.length ? uploadResult.attachmentIds : undefined);
     } catch (cause) {
       setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal && !(cause instanceof SessionApiError) ? t("errors:create") : actionErrorMessage(t, cause) }));
+      setCreationErrorCodes(previous => ({ ...previous, [id]: cause instanceof SessionApiError ? cause.code : undefined }));
       void client.invalidateQueries({ queryKey: sessionKeys.list });
     } finally {
       for (const lockedId of lockedIds) creating.current.delete(lockedId);
@@ -757,7 +789,8 @@ export function useSessionWorkspace(paneId?: string) {
     forkSession, loadSessionCheckpoints, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
     submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",
-    actionError: uploadErrors[selectedSessionId] ?? actions.error ?? creationErrors[selectedSessionId] };
+    actionError: uploadErrors[selectedSessionId] ?? actions.error ?? creationErrors[selectedSessionId],
+    actionErrorCode: !uploadErrors[selectedSessionId] && !actions.error ? creationErrorCodes[selectedSessionId] : undefined };
 }
 
 export type SessionWorkspace = ReturnType<typeof useSessionWorkspace>;

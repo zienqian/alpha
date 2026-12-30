@@ -423,11 +423,21 @@ export type QueueAction = { requestId: string } & (
 );
 export const updateQueue = (id: string, action: QueueAction) =>
   requestJson<SessionView>(`${sessionPath(id)}/queue`, AbortSignal.timeout(15_000), action);
-export const createSession = (projectId?: string, options?: { readonly worktree?: boolean | { readonly name?: string }; readonly requestId?: string }) =>
+export const createSession = (
+  projectId?: string,
+  options?: {
+    readonly worktree?: boolean | { readonly name?: string };
+    readonly requestId?: string;
+    readonly modelId?: string;
+    readonly providerId?: string;
+  },
+) =>
   requestJson<SessionView>("/api/sessions", AbortSignal.timeout(30_000), {
     projectId,
     ...(options?.requestId ? { requestId: options.requestId } : {}),
     ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
+    ...(options?.modelId ? { modelId: options.modelId } : {}),
+    ...(options?.providerId ? { providerId: options.providerId } : {}),
   });
 export interface SessionCreationReceipt {
   requestId: string;
@@ -688,6 +698,7 @@ export function worktreeErrorMessage(t: Translate, error: unknown): string {
 
 export function actionErrorMessage(t: Translate, error: unknown) {
   if (error instanceof SessionApiError) {
+    if (error.code === "MODEL_REQUIRED") return t("workspace:modelRequired");
     if (error.code === "SESSION_CREATE_CONFLICT") return t("errors:createConflict");
     if (error.code === "SESSION_CREATE_DELETED") return t("errors:createDeleted");
     if (error.code === "SESSION_CREATE_INTERRUPTED") return t("errors:createInterrupted");

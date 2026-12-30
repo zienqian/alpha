@@ -258,7 +258,7 @@ export async function createRegistry(databasePath: string, directory: string) {
               id: item.id,
               projectId,
               workspaceRoot: worktree && !worktree.cleanedUpAt ? worktree.path : config.workspaceRoot,
-              defaultContext: modelContext(config.modelId, config.contextWindow),
+              defaultContext: config.modelId.trim() ? modelContext(config.modelId, config.contextWindow) : undefined,
               title: item.title,
               createdAt: item.createdAt,
               updatedAt: item.updatedAt,

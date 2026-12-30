@@ -561,11 +561,45 @@ export async function startServer(options: ServerOptions) {
     stream(request) { return stream(() => ({ instanceId, revision: sequence, health: traces.health }), request.signal, undefined, "traces"); },
   });
 
+  interface SessionRuntimeOverrides {
+    readonly maxModelCalls?: number;
+    readonly maxBudgetUsd?: number;
+    readonly worktree?: SessionWorktree;
+    readonly modelId?: string;
+    readonly providerId?: string;
+  }
+
+  function resolveEffectiveModel(
+    config: AppConfig,
+    override?: Pick<SessionRuntimeOverrides, "modelId" | "providerId">,
+  ): { readonly modelId: string; readonly providerId?: string } {
+    if (override?.modelId) {
+      return {
+        modelId: override.modelId,
+        ...(override.providerId !== undefined
+          ? (override.providerId ? { providerId: override.providerId } : {})
+          : (config.providerId ? { providerId: config.providerId } : {})),
+      };
+    }
+    const existingModel = config.modelId.trim();
+    if (existingModel) {
+      return {
+        modelId: existingModel,
+        ...(config.providerId ? { providerId: config.providerId } : {}),
+      };
+    }
+    const envModel = process.env.ADK_MODEL?.trim() ?? "";
+    return {
+      modelId: envModel,
+      ...(config.providerId ? { providerId: config.providerId } : {}),
+    };
+  }
+
   async function createEntry(
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number; readonly worktree?: SessionWorktree },
+    runtimeOverrides?: SessionRuntimeOverrides,
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     creatingProjects.set(projectId, (creatingProjects.get(projectId) ?? 0) + 1);
@@ -581,12 +615,14 @@ export async function startServer(options: ServerOptions) {
     projectId: string,
     sessionId?: string,
     restore?: SessionHandoff,
-    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number; readonly worktree?: SessionWorktree },
+    runtimeOverrides?: SessionRuntimeOverrides,
   ): Promise<Entry> {
     if (!sessionId) await syncGlobalConfig();
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
+    const resolvedModel = resolveEffectiveModel(config, runtimeOverrides);
+    if (!saved && !resolvedModel.modelId) return fail(409, "MODEL_REQUIRED");
     const savedWorktree = runtimeOverrides?.worktree
       ?? (sessionId ? registry.getWorktree(sessionId) : undefined)
       ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
@@ -596,6 +632,8 @@ export async function startServer(options: ServerOptions) {
     const useWorktreeCwd = Boolean(savedWorktree && !savedWorktree.cleanedUpAt && existsSync(savedWorktree.path));
     const effectiveWorkspaceRoot = useWorktreeCwd && savedWorktree ? savedWorktree.path : config.workspaceRoot;
     const chat = await factory({ ...config, sessionId,
+      modelId: resolvedModel.modelId,
+      providerId: resolvedModel.providerId,
       workspaceRoot: effectiveWorkspaceRoot,
       ...(savedWorktree ? { projectRoot: config.workspaceRoot, sessionNamespace: projectId, worktree: savedWorktree } : {}),
       ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
@@ -658,7 +696,7 @@ export async function startServer(options: ServerOptions) {
     return {
       instanceId, sequence, modelId: chat.modelId, skills: chat.skills ?? [],
       session: { id: chat.sessionId, projectId: entry.projectId, workspaceRoot: chat.workspaceRoot,
-        defaultContext: config ? modelContext(config.modelId, config.contextWindow) : undefined,
+        defaultContext: config?.modelId.trim() ? modelContext(config.modelId, config.contextWindow) : undefined,
         title: state.sessionTitle, titleStatus: state.titleStatus, status: state.busy ? "running" : state.canSend ? "ready" : "blocked", createdAt: entry.createdAt, updatedAt: entry.updatedAt,
         ...(awaitingWakeup ? { awaitingWakeup: true } : {}),
         ...(hasRunningDaemon ? { hasRunningDaemon: true } : {}),
@@ -1418,16 +1456,18 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/sessions" && request.method === "POST") {
         await syncGlobalConfig();
         const body = await jsonBody(request);
+        const modelOverride = parseSessionModelOverride(body);
         if (body.requestId !== undefined) {
-          const entry = await createRequestedSession(body);
+          const entry = await createRequestedSession(body, modelOverride);
           return Response.json(snapshot(entry), { status: 201 });
         }
-        const projectId = body.projectId === undefined ? await ensureDefaultProject(registry, options.databasePath, options.configDirectory)
+        const projectId = body.projectId === undefined
+          ? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(modelOverride.modelId) })
           : requiredString(body, "projectId", 100);
         const worktreeReq = parseWorktreeRequest(body.worktree);
         const entry = worktreeReq.enabled
-          ? await createWorktreeSessionEntry(projectId, worktreeReq.name)
-          : await createEntry(projectId);
+          ? await createWorktreeSessionEntry(projectId, worktreeReq.name, modelOverride)
+          : await createEntry(projectId, undefined, undefined, modelOverride);
         return Response.json(snapshot(entry), { status: 201 });
       }
       const worktreeMatch = /^\/api\/sessions\/([^/]+)\/worktree(?:\/(merge|cleanup))?$/.exec(path);
@@ -1720,14 +1760,42 @@ export async function startServer(options: ServerOptions) {
     return fail(400, "INVALID_CONFIG");
   }
 
-  async function createRequestedSession(body: Record<string, unknown>): Promise<Entry> {
+  function parseSessionModelOverride(body: Record<string, unknown>): Pick<SessionRuntimeOverrides, "modelId" | "providerId"> {
+    let modelId: string | undefined;
+    if (body.modelId !== undefined) {
+      if (typeof body.modelId !== "string") return fail(400, "INVALID_CONFIG");
+      const trimmed = body.modelId.trim();
+      if (!trimmed || trimmed.length > 200 || trimmed.includes("\r") || trimmed.includes("\n") || trimmed.includes("\0")) {
+        return fail(400, "INVALID_CONFIG");
+      }
+      modelId = trimmed;
+    }
+    let providerId: string | undefined;
+    if (body.providerId !== undefined) {
+      if (typeof body.providerId !== "string") return fail(400, "INVALID_CONFIG");
+      const trimmed = body.providerId.trim();
+      if (trimmed && (trimmed.length > 64 || !/^[A-Za-z0-9._-]+$/.test(trimmed))) {
+        return fail(400, "INVALID_CONFIG");
+      }
+      providerId = trimmed === "default" ? "" : trimmed;
+    }
+    return {
+      ...(modelId !== undefined ? { modelId } : {}),
+      ...(providerId !== undefined ? { providerId } : {}),
+    };
+  }
+
+  async function createRequestedSession(
+    body: Record<string, unknown>,
+    modelOverride?: Pick<SessionRuntimeOverrides, "modelId" | "providerId">,
+  ): Promise<Entry> {
     const requestId = requiredString(body, "requestId", 128);
     if (!/^[a-zA-Z0-9_-]+$/.test(requestId)) return fail(400, "INVALID_REQUESTID");
     const requestedProject = body.projectId === undefined ? undefined : requiredString(body, "projectId", 100);
     const worktreeReq = parseWorktreeRequest(body.worktree);
     const hash = digest(JSON.stringify([requestedProject ?? null, worktreeReq.enabled, worktreeReq.name ?? null]));
     const existing = creations.get(requestId);
-    return initializeRequestedSession(requestId, hash, requestedProject, worktreeReq, existing);
+    return initializeRequestedSession(requestId, hash, requestedProject, worktreeReq, existing, modelOverride);
   }
 
   async function initializeRequestedSession(
@@ -1736,16 +1804,24 @@ export async function startServer(options: ServerOptions) {
     requestedProject: string | undefined,
     worktreeReq: { readonly enabled: boolean; readonly name?: string },
     existing: CreationReceipt | undefined,
+    modelOverride?: Pick<SessionRuntimeOverrides, "modelId" | "providerId">,
   ): Promise<Entry> {
     const pending = creatingRequests.get(requestId);
     if ((existing && existing.hash !== hash) || (pending && pending.hash !== hash)) return fail(409, "SESSION_CREATE_CONFLICT");
     if (existing?.status === "deleted") return fail(410, "SESSION_CREATE_DELETED");
     if (pending) return pending.work;
     const work = (async () => {
-      const projectId = existing?.projectId ?? requestedProject ?? await ensureDefaultProject(registry, options.databasePath, options.configDirectory);
+      const projectId = existing?.projectId
+        ?? requestedProject
+        ?? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(modelOverride?.modelId) });
       if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
       const config = registry.configs.get(projectId);
       if (!config) return fail(404, "PROJECT_NOT_FOUND");
+      const resolvedModel = resolveEffectiveModel(config, modelOverride);
+      if (!resolvedModel.modelId) {
+        const savedExisting = existing ? await registry.store.read({ namespace: projectId, id: existing.sessionId }) : undefined;
+        if (!savedExisting) return fail(409, "MODEL_REQUIRED");
+      }
       const receipt = existing ?? creations.reserve(requestId, hash, projectId);
       if (managing.has(receipt.sessionId)) return fail(409, "SESSION_BUSY");
       const live = entries.get(receipt.sessionId);
@@ -1774,7 +1850,7 @@ export async function startServer(options: ServerOptions) {
           // ambiguous external side effect after a crash or an I/O failure.
           if (existing) return fail(409, "SESSION_CREATE_INTERRUPTED");
           try {
-            entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, undefined, receipt.sessionId,
+            entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, modelOverride, receipt.sessionId,
               prepared => creations.prepareWorktree(requestId, prepared));
           }
           catch (error) {
@@ -1789,7 +1865,10 @@ export async function startServer(options: ServerOptions) {
           entry = await createEntry(projectId, saved ? receipt.sessionId : undefined, saved ? undefined : {
             projectId, sessionId: receipt.sessionId, persisted: false, updatedAt: receipt.createdAt,
             state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
-          }, worktree ? { worktree } : undefined);
+          }, {
+            ...(modelOverride ?? {}),
+            ...(worktree ? { worktree } : {}),
+          });
         }
         creations.complete(requestId);
         return entry;
@@ -1810,13 +1889,14 @@ export async function startServer(options: ServerOptions) {
   async function createWorktreeSessionEntry(
     projectId: string,
     name?: string,
-    runtimeOverrides?: { readonly maxModelCalls?: number; readonly maxBudgetUsd?: number },
+    runtimeOverrides?: SessionRuntimeOverrides,
     draftSessionId?: string,
     onPrepared?: (worktree: SessionWorktree) => void,
   ): Promise<Entry> {
     if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
+    if (!resolveEffectiveModel(config, runtimeOverrides).modelId) return fail(409, "MODEL_REQUIRED");
     const worktree = await createSessionWorktree({
       workspaceRoot: config.workspaceRoot,
       worktreeBaseDir: join(options.directory, "worktrees"),
@@ -2342,7 +2422,7 @@ export async function startServer(options: ServerOptions) {
       const config = registry.configs.get(found.projectId);
       if (!config) return fail(404, "PROJECT_NOT_FOUND");
       return Response.json({ session: { id, projectId: found.projectId, workspaceRoot: config.workspaceRoot, title, titleStatus: "ready", createdAt: saved.data.createdAt, updatedAt,
-        status: saved.data.turns.at(-1)?.historyStatus === "blocked" ? "blocked" : "ready", defaultContext: modelContext(config.modelId, config.contextWindow) } });
+        status: saved.data.turns.at(-1)?.historyStatus === "blocked" ? "blocked" : "ready", defaultContext: config.modelId.trim() ? modelContext(config.modelId, config.contextWindow) : undefined } });
     } finally { managing.delete(id); }
   }
 

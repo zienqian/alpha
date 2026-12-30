@@ -141,6 +141,7 @@ function useWorkspaceState() {
   const worktreeCreations = useRef(new Map<string, string>());
   const [creatingIds, setCreatingIds] = useState<Record<string, boolean>>({});
   const [creationErrors, setCreationErrors] = useState<Record<string, string | undefined>>({});
+  const [creationErrorCodes, setCreationErrorCodes] = useState<Record<string, string | undefined>>({});
   const uploading = useRef(new Set<string>());
   const [uploadingIds, setUploadingIds] = useState<Record<string, boolean>>({});
   const [uploadErrors, setUploadErrors] = useState<Record<string, string | undefined>>({});
@@ -181,7 +182,7 @@ function useWorkspaceState() {
     };
   })), [client, gateway, draftStore]);
   return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating, worktreeCreations,
-    creatingIds, setCreatingIds, creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
+    creatingIds, setCreatingIds, creationErrors, setCreationErrors, creationErrorCodes, setCreationErrorCodes, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
     openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements,
     focusTarget, setFocusTarget, draftStore, commands };

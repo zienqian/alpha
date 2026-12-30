@@ -611,23 +611,32 @@ export function createTeamsService(options: {
     opts?: { readonly preferRegisteredProject?: boolean },
   ): Promise<{ projectId?: string; projectName?: string; config: AppConfig; credential?: string }> {
     const matched = projectId ? options.registry.configs.get(projectId) : undefined;
-    const firstEntry = options.registry.configs.entries().next().value as [string, AppConfig] | undefined;
+    const allEntries = [...options.registry.configs.entries()];
+    const firstConfigured = allEntries.find(([, cfg]) => Boolean(cfg.modelId.trim()));
+    const firstEntry = firstConfigured ?? allEntries[0];
     const fallback = matched ?? firstEntry?.[1];
     if (fallback) {
       const defaults = await readGlobalDefaults(configDir).catch(() => ({} as Awaited<ReturnType<typeof readGlobalDefaults>>));
       const useRegisteredWorkspace = Boolean(matched) || Boolean(opts?.preferRegisteredProject && firstEntry);
       const effectiveProjectId = matched ? projectId : opts?.preferRegisteredProject ? firstEntry?.[0] : undefined;
+      const modelSource = fallback.modelId.trim() ? fallback : firstConfigured?.[1];
+      const modelId = defaults.modelId?.trim() || process.env.ADK_MODEL?.trim() || modelSource?.modelId.trim() || "";
+      if (!modelId) {
+        throw Object.assign(new Error("MODEL_REQUIRED"), { status: 409, code: "MODEL_REQUIRED" });
+      }
       const base: AppConfig = useRegisteredWorkspace
         ? {
-          ...fallback,
-          modelId: defaults.modelId ?? fallback.modelId,
-          providerId: defaults.defaultProviderId ?? fallback.providerId,
+          ...(modelSource ?? fallback),
+          workspaceRoot: fallback.workspaceRoot,
+          projectName: fallback.projectName,
+          modelId,
+          providerId: defaults.defaultProviderId ?? modelSource?.providerId,
         }
         : {
-          ...fallback,
+          ...(modelSource ?? fallback),
           workspaceRoot: defaultWorkspacePath(configDir, defaults),
-          modelId: defaults.modelId ?? fallback.modelId,
-          providerId: defaults.defaultProviderId ?? fallback.providerId,
+          modelId,
+          providerId: defaults.defaultProviderId ?? modelSource?.providerId,
         };
       const credential = base.providerId ? await getProviderApiKey(configDir, base.providerId).catch(() => undefined) : undefined;
       return {

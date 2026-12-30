@@ -34,7 +34,7 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | POST | `/api/skills/install?projectId=...&directoryId=...` | `application/zip` 二进制或 JSON `{url}`；默认目录 `user-local`，返回 201 `{installed, directory, requiresNewSession: true}` |
 | POST | `/api/connect` | 原生专用：`{config, credential?}`；登记项目并新建/恢复 config.sessionId，返回 SessionView |
 | GET | `/api/projects` | `{projects: [{projectId, workspaceRoot, name, defaultContext, isDefaultWorkspace?}]}`；默认工作区以真实路径匹配配置并标记，客户端使用本地化名称。包含没有会话的项目，不返回模型端点或凭据 |
-| POST | `/api/projects` | `{name, workspaceRoot, sourceProjectId?}`；登记已存在的绝对目录，名称最多 100 字符，返回 `{project}`。相同真实目录复用原项目；不创建会话。沿用指定或最近登记项目的模型配置，没有项目时使用全局配置；新项目权限默认 ask |
+| POST | `/api/projects` | `{name, workspaceRoot, sourceProjectId?}`；登记已存在的绝对目录，名称最多 100 字符，返回 `{project}`。相同真实目录复用原项目；不创建会话，也不要求先配置全局模型。沿用指定或最近含模型配置的已登记项目，没有时使用全局配置（未配置模型时留空，待创建会话开始聊天时再校验）；新项目权限默认 ask |
 | DELETE | `/api/projects/:projectId` | 返回 `{ok: true}`；关闭空闲会话并持久移除项目登记，保留本地文件、会话归档与 trace，重新添加同一目录可恢复历史。运行、排队、保存或创建中的会话返回 `409 PROJECT_BUSY`；重复删除可安全重试 |
 | GET | `/api/filesystem/directories?path=...&showHidden=1` | 只读浏览本机目录结构，供浏览器端 GUI 文件夹选择器使用；省略 `path` 时从用户主目录开始，支持 `~` 展开，返回 `{path, parent, home, separator, roots, entries, truncated}`，仅列出目录名（默认隐藏点目录与 Windows 系统目录，最多返回 500 项，附带 `isGitRepo` 标记），返回 `Cache-Control: no-store` |
 | GET | `/api/sessions` | `{sessions: SessionInfo[]}`，覆盖所有已登记项目 |
@@ -44,7 +44,7 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | PATCH | `/api/sessions/:id` | `{title}`，1–200 个字符的单行标题，返回 `{session: SessionInfo}`。标题属于元数据，会话运行或保存期间也可随时修改：手动标题中止并替代自动生成，立即通过 SSE 同步并在存储空闲时以 revision CAS 持久化；未打开的历史直接以 revision CAS 更新，无需启动 runtime |
 | DELETE | `/api/sessions/:id` | 关闭空闲 runtime，以 revision CAS tombstone 删除档案（包括无活跃 runtime 的孤儿 pending 档案），关闭该会话的 SSE 并通知列表；重复删除返回 `{ok:true}`。会话正在运行、排队或保存时返回 `SESSION_BUSY` |
 | GET | `/api/sessions/search?q=...` | `{results: SessionSearchResult[]}`；跨项目搜索标题、路径、消息正文和工具记录，忽略大小写、按字面匹配；关键词最多 500 字符，空值返回空结果。读取历史不启动 runtime；每个会话返回匹配消息总数及最多三条上下文片段 |
-| POST | `/api/sessions` | `{projectId?}`；指定项目时在该项目中新建内存草稿，省略时自动创建并复用全局 `defaultWorkspace`（默认 `~/.alphacode/workspace`）项目，返回 SessionView；首条有效消息才落盘。显式无效 ID 不回退 |
+| POST | `/api/sessions` | `{projectId?, modelId?, providerId?}`；指定项目时在该项目中新建内存草稿，省略时自动创建并复用全局 `defaultWorkspace`（默认 `~/.alphacode/workspace`）项目，返回 SessionView；首条有效消息才落盘。显式无效 ID 不回退；项目、全局配置与请求体均未提供模型时返回 `409 MODEL_REQUIRED` 且不写入创建收据或创建 worktree |
 | GET | `/api/events` | 全局 SSE：`{instanceId, sequence}`；提示重新读取列表 |
 | GET | `/api/sessions/:id` | SessionView 全量快照 |
 | GET | `/api/sessions/:id/files?path=...&mode=info` | 解析所属项目内的绝对路径、file URL 或相对路径；返回 `{path,name,size,mediaType}`，历史会话无需启动 runtime。`mode=open` 在浏览器打开 HTML、文本或图片，不支持的类型作为附件下载；HTML 禁止嵌入应用，保留脚本隔离与网络访问限制。`mode=download` 返回原始文件附件。拒绝目录、网络路径、项目外路径与指向项目外的符号链接；不移动或复制源文件 |
