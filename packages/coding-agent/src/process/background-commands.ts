@@ -133,6 +133,7 @@ interface ManagedTask {
   ttlTimer?: ReturnType<typeof setTimeout>;
   notificationTimer?: ReturnType<typeof setTimeout>;
   stopPromise?: Promise<void>;
+  terminationReason?: 'killed' | 'timed_out' | 'quota_reached';
   readonly waiters: Set<() => void>;
 }
 
@@ -431,6 +432,7 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
     terminatedBy?: 'killed' | 'timed_out' | 'quota_reached',
   ): void {
     if (task.status !== 'running') return;
+    const effectiveReason = terminatedBy ?? task.terminationReason;
     if (task.ttlTimer) {
       clearTimeout(task.ttlTimer);
       task.ttlTimer = undefined;
@@ -446,16 +448,16 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
       task.kind === 'monitor'
       && !disposed
       && !task.stoppedExplicitly
-      && terminatedBy !== 'killed'
-      && terminatedBy !== 'quota_reached'
+      && effectiveReason !== 'killed'
+      && effectiveReason !== 'quota_reached'
     ) {
       flushMonitorBatch(task, true);
     }
 
     task.exitCode = exitCode;
     task.endedAt = Date.now();
-    if (terminatedBy === 'killed' || terminatedBy === 'quota_reached') task.status = 'killed';
-    else if (terminatedBy === 'timed_out') task.status = 'timed_out';
+    if (effectiveReason === 'killed' || effectiveReason === 'quota_reached') task.status = 'killed';
+    else if (effectiveReason === 'timed_out') task.status = 'timed_out';
     else if (exitCode === 0) task.status = 'completed';
     else task.status = 'failed';
     closeLog(task);
@@ -467,8 +469,8 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
       const tail = summarizeTail(task.stdout, task.stderr);
       const eventSeq = ++task.eventSeq;
 
-      if (task.kind === 'monitor' && task.monitor && (terminatedBy === 'timed_out' || terminatedBy === 'quota_reached')) {
-        const reason = terminatedBy === 'timed_out' ? 'timeout' : 'quota_reached';
+      if (task.kind === 'monitor' && task.monitor && (effectiveReason === 'timed_out' || effectiveReason === 'quota_reached')) {
+        const reason = effectiveReason === 'timed_out' ? 'timeout' : 'quota_reached';
         const event: BackgroundCommandEvent = {
           type: 'monitor_expired',
           seq: eventSeq,
@@ -539,6 +541,7 @@ export function createBackgroundCommandManager(options?: BackgroundCommandOption
 
   async function terminateTask(task: ManagedTask, reason: 'killed' | 'timed_out' | 'quota_reached'): Promise<void> {
     if (task.status !== 'running') return;
+    task.terminationReason ??= reason;
     clearMonitorDebounce(task);
     if (!task.stopPromise) {
       task.stopPromise = (async () => {

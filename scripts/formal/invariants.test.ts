@@ -1217,7 +1217,8 @@ describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Pa
     });
     try {
       const fakeChild = { pid: undefined, kill: () => true } as unknown as Parameters<typeof manager.adopt>[0]["child"];
-      const adopted = manager.adopt({
+      let adopted: ReturnType<typeof manager.adopt>;
+      adopted = manager.adopt({
         child: fakeChild,
         command: "watch-cmd",
         cwd: "/repo",
@@ -1225,7 +1226,7 @@ describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Pa
         initialStdout: "",
         initialStderr: "",
         initialTruncated: false,
-        killProcess: async () => { /* no-op */ },
+        killProcess: async () => { adopted?.markExited(null); },
         monitor: {
           description: "formal monitor",
           timeoutMs: 999_999,
