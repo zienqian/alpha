@@ -85,7 +85,7 @@ export function createDesktopRoutes(options: {
       const body = await jsonBody(request);
       const input = requiredString(body, "input", 65536).trim();
       if (!input) return fail(400, "INVALID_INPUT");
-      const steered = options.desktop.steer(input);
+      const steered = await options.desktop.steer(input);
       return Response.json({ steered });
     }
 

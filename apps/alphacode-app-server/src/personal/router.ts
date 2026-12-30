@@ -851,6 +851,7 @@ export function createPersonalService(options: {
   schedulerRef.current = scheduler;
 
   const desktopSession: PersonalDesktopSession = createPersonalDesktopSession({
+    warmup: true,
     async resolveModel() {
       const resolved = await resolveBaseConfig(undefined, "router");
       const configDir = options.configDirectory ?? resolved.config.configDirectory ?? globalConfigDirectory();

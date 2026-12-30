@@ -9,26 +9,16 @@ user-invocable: true
 
 Operate native desktop applications across **Windows (UI Automation)**, **macOS (Accessibility / AXUIElement)**, and **Linux (AT-SPI2)** via Vercel Labs' `agent-desktop` CLI using compact accessibility-tree references (`@<snapshot_id>:eN`) — **without taking screenshots by default** to keep latency and token usage minimal.
 
-## 1. Check & Auto-Install First
+## 1. Check & Auto-Install Only When Needed
 
-Before running desktop commands for the first time in a session, verify `agent-desktop` is available:
-
-```bash
-agent-desktop --version
-```
-
-If `agent-desktop` is not installed, install it directly via `run_command` (AlphaCode's approval prompt handles confirmation automatically — do not stop to ask the user to run it manually unless they deny the tool call or Plan mode is active):
+Do **not** waste turns running `agent-desktop --version` or `agent-desktop status` on every task — go straight to the first real command (e.g. `list-windows` or `snapshot`). Only if the command fails with `command not found` / `ENOENT`, install it directly via `run_command` (AlphaCode's approval prompt handles confirmation automatically — do not stop to ask the user to run it manually unless they deny the tool call or Plan mode is active):
 
 ```bash
 npm install -g agent-desktop
 ```
 (Fallback: `bun add -g agent-desktop`, or `brew install agent-desktop` on macOS/Linux. If `agent-desktop` warns that it fell back to the Node launcher, run `npm rebuild -g agent-desktop` to link the native binary.)
 
-Then verify platform permissions and supported surfaces once:
-
-```bash
-agent-desktop status
-```
+Only run `agent-desktop status` when diagnosing a permission or accessibility error:
 
 - On **macOS**, Accessibility permission is required for the launching app. Ask the user before opening system permission prompts or running `agent-desktop permissions --guide`.
 - On **Windows**, `agent-desktop` runs against the interactive desktop session (`WinSta0\Default`) and cannot drive apps running at a higher integrity (Administrator) level.
@@ -41,9 +31,13 @@ agent-desktop skills get desktop
 agent-desktop skills get platform
 ```
 
-## 2. Core Zero-Screenshot Ref Loop
+## 2. Core Zero-Screenshot Ref Loop (Batch Known Steps!)
 
-Always prefer one clean `agent-desktop ...` command per `run_command` call (avoid shell chaining like `&&` or `;` so read-only observations stay auto-approved and errors surface clearly).
+When you already know multiple sequential steps (for example: fill a field, press Return, wait for an element, and take a snapshot), **pack them into a single `agent-desktop batch --stop-on-error '<json>'` call** instead of burning separate turns! Avoid shell chaining (`&&` or `;`) so read-only observations stay auto-approved and errors surface clearly.
+
+```bash
+agent-desktop batch --stop-on-error '[{"command":"set-value","args":{"ref_id":"@s8f3k2p9:e4","value":"React"}},{"command":"press","args":{"combo":"return"}},{"command":"wait","args":{"ms":400}}]'
+```
 
 **Do NOT use `agent-desktop screenshot` or `--screenshot` by default.** Rely on the text-only accessibility tree (`list-windows`, `snapshot -i --compact`, `find`, `get`, `is`) unless the user explicitly asks for a screenshot or the target exposes no accessibility nodes.
 
