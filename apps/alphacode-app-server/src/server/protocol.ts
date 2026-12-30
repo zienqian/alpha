@@ -1,5 +1,6 @@
 import type { ChatSkill, ChatState, ContextUsage, SessionWorktree } from "../chat/contracts";
 export type { CreationRecoveryState, SessionCreationDiagnostic, SessionCreationPage } from "./session-creation-recovery";
+export type { DirectoryEntry, DirectoryListing, DirectoryQuickRoot, DirectoryQuickRootKind } from "./filesystem";
 
 export const protocolVersion = 2;
 

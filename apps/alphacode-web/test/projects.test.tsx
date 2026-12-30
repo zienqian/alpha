@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { App } from "@/app";
 import { AppProviders } from "@/components/providers";
 import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
+import { buildPathSegments } from "@/features/sessions/directory-browser";
 import { SessionApiError } from "@/features/sessions/api";
 import { mockSessionApi } from "./fixtures/session-api";
 import { replaceDraft } from "./fixtures/draft-editor";
@@ -274,4 +275,97 @@ it("opens project creation from the mobile drawer and returns focus to navigatio
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "切换侧栏" }));
   } finally { Object.defineProperty(window, "innerWidth", { configurable: true, value: previousWidth }); }
+});
+
+it("browses and selects a project folder via the built-in GUI folder browser in web mode", async () => {
+  vi.stubGlobal("alphacodeDesktop", undefined);
+  const api = mockSessionApi();
+  window.history.replaceState(null, "", "/");
+  render(<AppProviders><App /></AppProviders>);
+  await screen.findByRole("button", { name: "文件夹 alphacode-web" });
+
+  fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+  const dialog = await screen.findByRole("dialog", { name: "创建项目" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "选择文件夹" }));
+
+  const browser = await within(dialog).findByRole("region", { name: "文件夹浏览器" });
+  await within(browser).findByRole("button", { name: "work" });
+  expect(within(browser).queryByRole("button", { name: ".config" })).toBeNull();
+
+  // Toggling hidden folders reveals dotfiles in the current directory.
+  fireEvent.click(within(browser).getByRole("button", { name: "显示隐藏文件夹" }));
+  expect(await within(browser).findByRole("button", { name: ".config" })).toBeTruthy();
+
+  // Drill into work/, filter, and select forgev3_fe directly.
+  fireEvent.click(within(browser).getByRole("button", { name: "work" }));
+  await within(browser).findByRole("button", { name: /^forgev3_fe/ });
+  fireEvent.change(within(browser).getByRole("textbox", { name: "筛选文件夹" }), { target: { value: "forge" } });
+  expect(within(browser).queryByRole("button", { name: "notes" })).toBeNull();
+  fireEvent.click(within(browser).getByRole("button", { name: "选择 forgev3_fe" }));
+
+  await waitFor(() => expect(within(dialog).queryByRole("region", { name: "文件夹浏览器" })).toBeNull());
+  expect((within(dialog).getByRole("textbox", { name: "源文件夹" }) as HTMLInputElement).value).toBe("/Users/dev/work/forgev3_fe");
+  expect((within(dialog).getByRole("textbox", { name: "项目名称" }) as HTMLInputElement).value).toBe("forgev3_fe");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建项目" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "文件夹 forgev3_fe" })).toBeTruthy();
+  expect(api.projects.some(project => project.workspaceRoot === "/Users/dev/work/forgev3_fe" && project.name === "forgev3_fe")).toBe(true);
+});
+
+it("supports selecting the current folder, breadcrumb navigation, and fallback from invalid initial path", async () => {
+  vi.stubGlobal("alphacodeDesktop", undefined);
+  mockSessionApi();
+  const create = vi.fn().mockResolvedValue(undefined);
+  render(<LanguageProvider initialPreference="zh-CN"><CreateProjectDialog open onOpenChange={vi.fn()} onCreate={create} /></LanguageProvider>);
+
+  fireEvent.change(screen.getByRole("textbox", { name: "项目名称" }), { target: { value: "自定义名称" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "源文件夹" }), { target: { value: "/does/not/exist" } });
+  fireEvent.click(screen.getByRole("button", { name: "选择文件夹" }));
+
+  const browser = await screen.findByRole("region", { name: "文件夹浏览器" });
+  // Falls back to Home directory when the typed path does not exist.
+  fireEvent.click(await within(browser).findByRole("button", { name: "work" }));
+  fireEvent.click(await within(browser).findByRole("button", { name: /^forgev3_fe/ }));
+  await within(browser).findByRole("button", { name: "src" });
+
+  // Navigate back up via parent button and pick /Users/dev/work using "选择当前文件夹".
+  fireEvent.click(within(browser).getByRole("button", { name: "返回上级文件夹" }));
+  await within(browser).findByRole("button", { name: /^alpha/ });
+  fireEvent.click(within(browser).getByRole("button", { name: "选择当前文件夹" }));
+
+  await waitFor(() => expect(screen.queryByRole("region", { name: "文件夹浏览器" })).toBeNull());
+  expect((screen.getByRole("textbox", { name: "源文件夹" }) as HTMLInputElement).value).toBe("/Users/dev/work");
+  // Manually entered project name must not be overwritten.
+  expect((screen.getByRole("textbox", { name: "项目名称" }) as HTMLInputElement).value).toBe("自定义名称");
+});
+
+it("falls back to the in-app GUI folder browser when the desktop native picker throws", async () => {
+  const selectDirectory = vi.fn().mockRejectedValueOnce(new Error("IPC_FAILED"));
+  vi.stubGlobal("alphacodeDesktop", { platform: "win32", setAppearance: vi.fn(), selectDirectory });
+  mockSessionApi();
+  render(<LanguageProvider initialPreference="zh-CN"><CreateProjectDialog open onOpenChange={vi.fn()} onCreate={vi.fn()} /></LanguageProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "选择文件夹" }));
+  const browser = await screen.findByRole("region", { name: "文件夹浏览器" });
+  expect(await within(browser).findByRole("button", { name: "work" })).toBeTruthy();
+});
+
+it("builds breadcrumb path segments for POSIX, Windows drive, and Windows UNC paths", () => {
+  expect(buildPathSegments("/Users/dev/work", "/")).toEqual([
+    { label: "/", path: "/" },
+    { label: "Users", path: "/Users" },
+    { label: "dev", path: "/Users/dev" },
+    { label: "work", path: "/Users/dev/work" },
+  ]);
+  expect(buildPathSegments("C:\\Users\\dev\\work", "\\")).toEqual([
+    { label: "C:\\", path: "C:\\" },
+    { label: "Users", path: "C:\\Users" },
+    { label: "dev", path: "C:\\Users\\dev" },
+    { label: "work", path: "C:\\Users\\dev\\work" },
+  ]);
+  expect(buildPathSegments("\\\\server\\share\\repo", "\\")).toEqual([
+    { label: "\\\\server\\share", path: "\\\\server\\share" },
+    { label: "repo", path: "\\\\server\\share\\repo" },
+  ]);
 });

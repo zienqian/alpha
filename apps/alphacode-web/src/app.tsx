@@ -466,7 +466,12 @@ function WorkspaceLayout() {
         loading={workspace.index.isPending && workspace.projects.isPending} error={workspace.index.error ?? workspace.projects.error} refreshing={workspace.index.isFetching || workspace.projects.isFetching}
         onRefresh={() => { void workspace.index.refetch(); void workspace.projects.refetch(); }} />
     </ErrorBoundary>
-    <CreateProjectDialog open={workspace.projectDialogOpen} onOpenChange={workspace.setProjectDialogOpen} onCreate={workspace.addProject} />
+    <CreateProjectDialog
+      open={workspace.projectDialogOpen}
+      onOpenChange={workspace.setProjectDialogOpen}
+      onCreate={workspace.addProject}
+      existingPaths={workspace.projects.data?.map(project => project.workspaceRoot)}
+    />
     <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     <AppUpdateBanner />
     <AppUpdateDialog />

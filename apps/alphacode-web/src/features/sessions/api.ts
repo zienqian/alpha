@@ -196,6 +196,30 @@ export interface ProjectInfo {
   defaultContext?: ContextUsage;
 }
 
+export interface DirectoryEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly isGitRepo?: boolean;
+}
+
+export type DirectoryQuickRootKind = "home" | "desktop" | "documents" | "downloads" | "drive" | "root";
+
+export interface DirectoryQuickRoot {
+  readonly kind: DirectoryQuickRootKind;
+  readonly label: string;
+  readonly path: string;
+}
+
+export interface DirectoryListing {
+  readonly path: string;
+  readonly parent: string | null;
+  readonly home: string;
+  readonly separator: "/" | "\\";
+  readonly roots: readonly DirectoryQuickRoot[];
+  readonly entries: readonly DirectoryEntry[];
+  readonly truncated: boolean;
+}
+
 export type ToolEditMatchStrategy = "exact" | "crlf" | "line-trimmed" | "indent-flexible" | "mixed";
 
 export interface ToolDiffLine {
@@ -359,6 +383,17 @@ export async function createProject(name: string, workspaceRoot: string, sourceP
 
 export const deleteProject = (id: string) =>
   requestJson<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}`, AbortSignal.timeout(15_000), undefined, "DELETE");
+
+export function listDirectories(
+  options: { readonly path?: string; readonly showHidden?: boolean } = {},
+  signal: AbortSignal = AbortSignal.timeout(15_000),
+) {
+  const params = new URLSearchParams();
+  if (options.path) params.set("path", options.path);
+  if (options.showHidden) params.set("showHidden", "1");
+  const query = params.toString();
+  return requestJson<DirectoryListing>(`/api/filesystem/directories${query ? `?${query}` : ""}`, signal);
+}
 
 export function getSession(id: string, signal: AbortSignal) {
   return requestJson<SessionView>(sessionPath(id), signal);
