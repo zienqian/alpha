@@ -1,4 +1,8 @@
-import type { ApprovalRequest, ChatEvent, ChatMessage, ChatRunStatus, ChatState, ToolRecord } from "./contracts";
+import type { ApprovalRequest, ChatEvent, ChatMessage, ChatRunStatus, ChatState, SessionPlan, ToolRecord } from "./contracts";
+
+export function hasOpenPlanSteps(plan: Pick<SessionPlan, "items"> | undefined): boolean {
+  return Boolean(plan?.items.some(item => item.status === "pending" || item.status === "in_progress"));
+}
 
 export const statusLabels: Record<ChatRunStatus, string> = {
   completed: "Ready", refused: "Request refused by the model", incomplete: "Response incomplete",

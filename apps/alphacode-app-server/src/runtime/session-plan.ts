@@ -13,6 +13,10 @@ export function isPlanItemStatus(value: unknown): value is PlanItemStatus {
   return value === "pending" || value === "in_progress" || value === "completed" || value === "cancelled";
 }
 
+export function hasOpenPlanSteps(plan: Pick<SessionPlan, "items"> | undefined): boolean {
+  return Boolean(plan?.items.some(item => item.status === "pending" || item.status === "in_progress"));
+}
+
 export function restoreSessionPlan(raw: unknown): SessionPlan | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return undefined;
   const seen = new Set<string>();
@@ -53,11 +57,11 @@ export function serializeSessionPlan(plan: SessionPlan | undefined): JsonObject 
   };
 }
 
-/**
- * Reconstructs the latest session plan from committed turn history (newest-first).
- * Returns undefined if no update_plan call succeeded or if the latest call cleared the plan.
- */
-export function extractPlanFromTurns(turns: readonly SessionTurn[]): SessionPlan | undefined {
+type LatestTurnPlan =
+  | { readonly found: false }
+  | { readonly found: true; readonly plan: SessionPlan | undefined; readonly turnIndex: number };
+
+function inspectLatestPlanInTurns(turns: readonly SessionTurn[]): LatestTurnPlan {
   for (let t = turns.length - 1; t >= 0; t--) {
     const turn = turns[t];
     if (!turn) continue;
@@ -89,17 +93,53 @@ export function extractPlanFromTurns(turns: readonly SessionTurn[]): SessionPlan
           ? (typeof parsed.data.stdout === "string" ? (JSON.parse(parsed.data.stdout) as unknown) : undefined)
           : parsed.data;
         if (!isRecord(payload)) continue;
-        if (payload.cleared === true) return undefined;
+        if (payload.cleared === true) return { found: true, plan: undefined, turnIndex: t };
         const restored = restoreSessionPlan({
           explanation: payload.explanation,
           items: payload.items,
           updatedAt: turn.committedAt,
         });
-        if (restored) return restored;
+        if (restored) return { found: true, plan: restored, turnIndex: t };
       } catch {
         continue;
       }
     }
   }
-  return undefined;
+  return { found: false };
+}
+
+function selectActivePlanFromInspection(latest: LatestTurnPlan, turnCount: number): SessionPlan | undefined {
+  if (!latest.found || !latest.plan) return undefined;
+  // A finished plan (all steps completed/cancelled) belongs to the turn that
+  // completed it; once a later turn runs without setting a new plan, do not
+  // carry the old completed plan forward under subsequent turns.
+  if (latest.turnIndex < turnCount - 1 && !hasOpenPlanSteps(latest.plan)) return undefined;
+  return latest.plan;
+}
+
+/**
+ * Reconstructs the latest active session plan from committed turn history (newest-first).
+ * Returns undefined if no plan call succeeded, if the latest call cleared the plan,
+ * or if a finished plan belonged to an earlier turn before subsequent turns ran.
+ */
+export function extractPlanFromTurns(turns: readonly SessionTurn[]): SessionPlan | undefined {
+  return selectActivePlanFromInspection(inspectLatestPlanInTurns(turns), turns.length);
+}
+
+/**
+ * Resolves the persisted session plan when reopening a saved session.
+ * Drops a stale finished plan in metadata if committed turn history shows a newer
+ * turn already ran after the turn that finished the plan without creating a new one.
+ */
+export function resolveRestoredSessionPlan(
+  rawMetadataPlan: unknown,
+  turns?: readonly SessionTurn[],
+): SessionPlan | undefined {
+  const fromMetadata = restoreSessionPlan(rawMetadataPlan);
+  if (!turns || turns.length === 0) return fromMetadata;
+  const latest = inspectLatestPlanInTurns(turns);
+  const fromTurns = selectActivePlanFromInspection(latest, turns.length);
+  if (!fromMetadata) return fromTurns;
+  if (!hasOpenPlanSteps(fromMetadata) && latest.found && !fromTurns) return undefined;
+  return fromMetadata;
 }

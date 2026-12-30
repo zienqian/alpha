@@ -55,7 +55,7 @@ import { wrapModelWithAttachments } from "./attachments";
 import { createUploadStore, defaultUploadsDirectory, detectImageMagic, sessionUploadScope, sessionUploadUrl, type UploadStore } from "../uploads";
 import { checkpointDatabasePath, createSqliteFileCheckpointStore, type FileCheckpointStore } from "./file-checkpoints";
 import { buildCostLocalResult, createBudgetGuardPlugin, enrichSessionUsageWithCost, extractCustomPricingMap, type BudgetExceededInfo } from "./cost";
-import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "./session-plan";
+import { hasOpenPlanSteps, resolveRestoredSessionPlan, serializeSessionPlan } from "./session-plan";
 import {
   createSessionWorktree,
   mergeSessionWorktree,
@@ -461,8 +461,10 @@ export async function createRuntime(config: AppConfig, options: {
     const initialLimits = await resolveModelLimits(settings.modelId, settings.providerId);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
       modelContext(settings.modelId, initialLimits.contextWindow));
-    sessionPlan = restoreSessionPlan(saved?.data.metadata.alphacodePlan)
-      ?? (saved ? extractPlanFromTurns(saved.data.turns) : undefined);
+    sessionPlan = resolveRestoredSessionPlan(saved?.data.metadata.alphacodePlan, saved?.data.turns);
+    if (saved?.data.metadata.alphacodePlan !== undefined && !sessionPlan) {
+      planDirty = true;
+    }
     const effectiveMaxOutputTokens = deriveEffectiveMaxOutputTokens(initialLimits.maxOutputTokens, contextUsage.contextWindow);
     if (effectiveMaxOutputTokens !== undefined && contextUsage.maxOutputTokens === undefined) {
       contextUsage = { ...contextUsage, maxOutputTokens: effectiveMaxOutputTokens };
@@ -2034,6 +2036,13 @@ export async function createRuntime(config: AppConfig, options: {
           : input.trim() ? await prepareSkillInput(input, loadedSkills.skills, preparation.signal) : "";
         if (!preparedText.trim() && !hasAttachments) throw settingsError("SESSION_INPUT_INVALID");
         if (cancelled || closing) return { status: "cancelled" };
+        // A finished task plan belongs to the previous turn; clear it when the
+        // next model turn begins so it does not attach beneath the new turn.
+        if (sessionPlan && !hasOpenPlanSteps(sessionPlan)) {
+          sessionPlan = undefined;
+          planDirty = true;
+          for (const listener of subscriptions.keys()) listener({ type: "plan.updated", plan: undefined });
+        }
         const orderedAttachments = hasAttachments && attachments ? orderAttachmentsByInlineRefs(attachments, preparedText) : attachments;
         const promptInput = hasAttachments && orderedAttachments ? encodeAttachmentInput(preparedText, orderedAttachments) : preparedText;
         const cleanedTitleText = stripInlineAttachmentRefsForTitle(input);
