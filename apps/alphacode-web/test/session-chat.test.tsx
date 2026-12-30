@@ -415,4 +415,90 @@ describe("live conversation", () => {
       expect(sentPills.map(el => el.getAttribute("data-attachment-ref"))).toEqual([firstId, secondId]);
     });
   });
+
+  it("renders the user message and thinking state optimistically before /requests resolves, and rolls back on rejection", async () => {
+    await open();
+    let finish!: (response: Response) => void;
+    api.overrides.set(`${path}/requests`, () => new Promise<Response>(resolve => { finish = resolve; }));
+
+    replaceDraft(input(), "立刻乐观显示");
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+
+    // Immediately cleared and rendered optimistically while POST /requests is still in flight.
+    await waitFor(() => expect(input().textContent).toBe(""));
+    expect(await screen.findByText("立刻乐观显示")).toBeTruthy();
+    expect(screen.getByText("正在思考")).toBeTruthy();
+    expect(screen.queryByText("正在提交…")).toBeNull();
+    expect(sends()).toHaveLength(1);
+
+    // Definite rejection removes the optimistic bubble and restores the unsent draft.
+    await act(async () => finish(Response.json({ code: "INVALID_INPUT" }, { status: 400 })));
+    await waitFor(() => expect(input().textContent).toBe("立刻乐观显示"));
+    expect(screen.queryByText("正在思考")).toBeNull();
+  });
+
+  it("renders a queued follow-up optimistically while busy without hanging the composer", async () => {
+    Object.assign(api.view(id), { requestId: "active-req" });
+    Object.assign(api.view(id).state, { busy: true, canSend: false, canQueue: true, phase: "thinking" });
+    await open();
+    let finish!: (response: Response) => void;
+    api.overrides.set(`${path}/requests`, () => new Promise<Response>(resolve => { finish = resolve; }));
+
+    replaceDraft(input(), "乐观排队消息");
+    fireEvent.click(screen.getByRole("button", { name: "加入队列" }));
+
+    await waitFor(() => expect(input().textContent).toBe(""));
+    expect(await screen.findByText("乐观排队消息")).toBeTruthy();
+    expect(screen.queryByText("正在提交…")).toBeNull();
+
+    const sentBody = JSON.parse(String(sends()[0]?.[1].body)) as { requestId: string; input: string };
+    const updated = {
+      ...api.view(id),
+      sequence: api.view(id).sequence + 1,
+      state: { ...api.view(id).state, queuedRequests: [{ requestId: sentBody.requestId, input: sentBody.input }] },
+    };
+    await act(async () => finish(Response.json({ requestId: sentBody.requestId, status: "accepted", view: updated }, { status: 202 })));
+    expect(screen.getByText("乐观排队消息")).toBeTruthy();
+  });
+
+  it("sends initial draft settings in POST /api/sessions and skips follow-up setup requests when applied", async () => {
+    window.history.replaceState(null, "", "/");
+    const baseFetch = api.fetch.getMockImplementation();
+    if (!baseFetch) throw new Error("Missing fetch fixture");
+    api.fetch.mockImplementation(async (url, init) => {
+      if (url === "/api/sessions" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as {
+          permissionMode?: "ask" | "auto" | "full";
+          interactionMode?: "default" | "plan";
+          reasoningEffort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+          title?: string;
+        };
+        const response = await baseFetch(url, init);
+        const created = await response.json() as ReturnType<typeof api.view>;
+        if (body.permissionMode) {
+          created.state.permissionMode = body.permissionMode;
+          created.state.permissionModeSource = "local";
+        }
+        if (body.interactionMode) created.state.interactionMode = body.interactionMode;
+        if (body.reasoningEffort) created.state.reasoningEffort = body.reasoningEffort;
+        if (body.title) created.session.title = body.title;
+        api.views.set(created.session.id, created);
+        return Response.json(created, { status: 201 });
+      }
+      return baseFetch(url, init);
+    });
+
+    render(<AppProviders><App /></AppProviders>);
+    await screen.findByRole("button", { name: "更改此聊天的项目" });
+    fireEvent.click(screen.getByRole("button", { name: /^切换模型：/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换审批模式：请求审批" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "完全访问" }));
+    replaceDraft(input(), "单次初始化消息");
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/permission"))).toHaveLength(0);
+    expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/interaction-mode"))).toHaveLength(0);
+    expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/reasoning"))).toHaveLength(0);
+  });
 });

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings, PermissionMode, PermissionModeSource } from "../chat/contracts";
+import type { Chat, ApprovalRequest, ChatMessageTrigger, InteractionMode, PendingSessionSettings, PermissionMode, PermissionModeSource, ReasoningEffort } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
 import { createApplication } from "../application";
 import type { AppConfig } from "../config";
@@ -573,6 +573,11 @@ export async function startServer(options: ServerOptions) {
     readonly worktree?: SessionWorktree;
     readonly modelId?: string;
     readonly providerId?: string;
+    readonly permissionMode?: PermissionMode;
+    readonly interactionMode?: InteractionMode;
+    readonly reasoningEffort?: ReasoningEffort;
+    readonly title?: string;
+    readonly skipGlobalSync?: boolean;
   }
 
   function resolveEffectiveModel(
@@ -623,7 +628,7 @@ export async function startServer(options: ServerOptions) {
     restore?: SessionHandoff,
     runtimeOverrides?: SessionRuntimeOverrides,
   ): Promise<Entry> {
-    if (!sessionId) await syncGlobalConfig();
+    if (!sessionId && !runtimeOverrides?.skipGlobalSync) await syncGlobalConfig();
     const config = registry.configs.get(projectId);
     if (!config) return fail(404, "PROJECT_NOT_FOUND");
     const saved = sessionId ? await registry.store.read({ namespace: projectId, id: sessionId }) : undefined;
@@ -645,7 +650,17 @@ export async function startServer(options: ServerOptions) {
       ...(options.configDirectory && !config.configDirectory ? { configDirectory: options.configDirectory } : {}),
       ...(runtimeOverrides?.maxModelCalls !== undefined ? { maxModelCalls: runtimeOverrides.maxModelCalls } : {}),
       ...(runtimeOverrides?.maxBudgetUsd !== undefined ? { maxBudgetUsd: runtimeOverrides.maxBudgetUsd } : {}),
-      permissionMode: restore?.state.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
+      ...(runtimeOverrides?.interactionMode !== undefined ? { interactionMode: runtimeOverrides.interactionMode } : {}),
+      ...(runtimeOverrides?.reasoningEffort !== undefined ? { reasoningEffort: runtimeOverrides.reasoningEffort } : {}),
+      permissionMode: restore?.state.permissionMode ?? runtimeOverrides?.permissionMode ?? config.permissionMode }, registry.credentials.get(projectId), restore);
+    if (!saved) {
+      if (!restore && runtimeOverrides?.permissionMode !== undefined) {
+        await chat.setPermissionMode(runtimeOverrides.permissionMode, { source: "local" }).catch(() => undefined);
+      }
+      if (runtimeOverrides?.title) {
+        await chat.setTitle?.(runtimeOverrides.title);
+      }
+    }
     // Reading history or restoring a worker is not new conversation activity.
     const nowIso = new Date().toISOString();
     const entry: Entry = { chat, projectId, queue: [],
@@ -900,9 +915,9 @@ export async function startServer(options: ServerOptions) {
     return work;
   }
 
-  function drain(entry: Entry) {
+  function drain(entry: Entry, drainOptions?: { readonly immediate?: boolean }) {
     if (entry.draining || entry.applyingPendingSettings || stopping || !entry.queue.length || entry.queue[0]?.steering || !entry.chat.state.canSend || entry.chat.state.closing) return;
-    const work = Promise.resolve().then(async () => {
+    const run = async () => {
       while (!stopping && entry.queue.length && !entry.queue[0]?.steering && entry.chat.state.canSend && !entry.chat.state.closing) {
         if (entry.pendingSettings) {
           await flushPendingSettings(entry);
@@ -911,11 +926,12 @@ export async function startServer(options: ServerOptions) {
         const next = entry.queue.shift();
         if (!next) break;
         entry.requestId = next.journal.requestId;
-        changed(`session:${entry.chat.sessionId}`);
+        const seqBefore = sequence;
         try {
           // send resolves only after the runtime has finished saving this turn.
           const visibleAttachments = next.attachments?.map(item => toChatAttachment(item, sessionUploadUrl(entry.chat.sessionId, item.id)));
           entry.activeRun = entry.chat.send(next.input, next.journal.requestId, visibleAttachments, next.trigger ? { trigger: next.trigger } : undefined);
+          if (sequence === seqBefore) changed(`session:${entry.chat.sessionId}`);
           await entry.activeRun;
           if (next.file) await writeJson(next.file, { ...next.journal, status: "settled" });
         } finally {
@@ -930,13 +946,16 @@ export async function startServer(options: ServerOptions) {
           await flushPendingSettings(entry);
         }
       }
-    }).catch(() => { console.error("REQUEST_FINALIZATION_FAILED"); }).finally(() => {
-      entry.draining = undefined;
-      running.delete(work);
-      changed(`session:${entry.chat.sessionId}`);
-      if (entry.pendingSettings && !entry.queue.length) void flushPendingSettings(entry);
-      else drain(entry);
-    });
+    };
+    const work = (drainOptions?.immediate ? run() : Promise.resolve().then(run))
+      .catch(() => { console.error("REQUEST_FINALIZATION_FAILED"); })
+      .finally(() => {
+        entry.draining = undefined;
+        running.delete(work);
+        changed(`session:${entry.chat.sessionId}`);
+        if (entry.pendingSettings && !entry.queue.length) void flushPendingSettings(entry);
+        else drain(entry);
+      });
     entry.draining = work;
     running.add(work);
   }
@@ -1027,20 +1046,25 @@ export async function startServer(options: ServerOptions) {
       if (previous) {
         if (previous.hash !== hash) fail(409, "REQUEST_ID_CONFLICT");
         const status = previous.status === "accepted" && previous.instanceId !== instanceId ? "interrupted" : previous.status;
-        return Response.json({ requestId, status });
+        return Response.json({
+          requestId,
+          status,
+          ...(status !== "interrupted" ? { view: snapshot(entry) } : {}),
+        });
       }
       if (!canAccept(entry)) fail(409, "SESSION_BUSY");
       const journal: Journal = { requestId, hash, status: "accepted", instanceId };
       await writeJson(file, journal);
       sessionWakeups.onUserInteraction(entry.chat.sessionId);
       // User messages preempt low-priority automated wakeups while preserving user FIFO order.
+      const seqBefore = sequence;
       const lowIndex = entry.queue.findIndex(item => item.priority === "low");
       const userReq: QueuedRequest = { input, ...(attachments?.length ? { attachments } : {}), journal, file, priority: "normal" };
       if (lowIndex >= 0) entry.queue.splice(lowIndex, 0, userReq);
       else entry.queue.push(userReq);
-      drain(entry);
-      changed(`session:${entry.chat.sessionId}`);
-      return Response.json({ requestId, status: "accepted" }, { status: 202 });
+      drain(entry, { immediate: true });
+      if (sequence === seqBefore) changed(`session:${entry.chat.sessionId}`);
+      return Response.json({ requestId, status: "accepted", view: snapshot(entry) }, { status: 202 });
     } finally {
       release();
       if (entry.admission === admission) entry.admission = undefined;
@@ -1489,18 +1513,18 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/sessions" && request.method === "POST") {
         await syncGlobalConfig();
         const body = await jsonBody(request);
-        const modelOverride = parseSessionModelOverride(body);
+        const createOverrides = { ...parseSessionCreateOverrides(body), skipGlobalSync: true };
         if (body.requestId !== undefined) {
-          const entry = await createRequestedSession(body, modelOverride);
+          const entry = await createRequestedSession(body, createOverrides);
           return Response.json(snapshot(entry), { status: 201 });
         }
         const projectId = body.projectId === undefined
-          ? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(modelOverride.modelId) })
+          ? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(createOverrides.modelId) })
           : requiredString(body, "projectId", 100);
         const worktreeReq = parseWorktreeRequest(body.worktree);
         const entry = worktreeReq.enabled
-          ? await createWorktreeSessionEntry(projectId, worktreeReq.name, modelOverride)
-          : await createEntry(projectId, undefined, undefined, modelOverride);
+          ? await createWorktreeSessionEntry(projectId, worktreeReq.name, createOverrides)
+          : await createEntry(projectId, undefined, undefined, createOverrides);
         return Response.json(snapshot(entry), { status: 201 });
       }
       const worktreeMatch = /^\/api\/sessions\/([^/]+)\/worktree(?:\/(merge|cleanup))?$/.exec(path);
@@ -1793,7 +1817,12 @@ export async function startServer(options: ServerOptions) {
     return fail(400, "INVALID_CONFIG");
   }
 
-  function parseSessionModelOverride(body: Record<string, unknown>): Pick<SessionRuntimeOverrides, "modelId" | "providerId"> {
+  type SessionCreateOverrides = Pick<
+    SessionRuntimeOverrides,
+    "modelId" | "providerId" | "permissionMode" | "interactionMode" | "reasoningEffort" | "title" | "skipGlobalSync"
+  >;
+
+  function parseSessionCreateOverrides(body: Record<string, unknown>): SessionCreateOverrides {
     let modelId: string | undefined;
     if (body.modelId !== undefined) {
       if (typeof body.modelId !== "string") return fail(400, "INVALID_CONFIG");
@@ -1812,15 +1841,41 @@ export async function startServer(options: ServerOptions) {
       }
       providerId = trimmed === "default" ? "" : trimmed;
     }
+    let permissionMode: PermissionMode | undefined;
+    if (body.permissionMode !== undefined) {
+      if (!isPermissionMode(body.permissionMode)) return fail(400, "INVALID_PERMISSION");
+      permissionMode = body.permissionMode;
+    }
+    let interactionMode: InteractionMode | undefined;
+    if (body.interactionMode !== undefined) {
+      if (!isInteractionMode(body.interactionMode)) return fail(400, "INVALID_CONFIG");
+      interactionMode = body.interactionMode;
+    }
+    let reasoningEffort: ReasoningEffort | undefined;
+    if (body.reasoningEffort !== undefined) {
+      if (!isReasoningEffort(body.reasoningEffort)) return fail(400, "INVALID_CONFIG");
+      reasoningEffort = body.reasoningEffort;
+    }
+    let title: string | undefined;
+    if (body.title !== undefined) {
+      if (typeof body.title !== "string") return fail(400, "INVALID_TITLE");
+      const trimmed = body.title.trim();
+      if (!trimmed || trimmed.length > 200 || displayText(trimmed, 200) !== trimmed) return fail(400, "INVALID_TITLE");
+      title = trimmed;
+    }
     return {
       ...(modelId !== undefined ? { modelId } : {}),
       ...(providerId !== undefined ? { providerId } : {}),
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
+      ...(interactionMode !== undefined ? { interactionMode } : {}),
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(title !== undefined ? { title } : {}),
     };
   }
 
   async function createRequestedSession(
     body: Record<string, unknown>,
-    modelOverride?: Pick<SessionRuntimeOverrides, "modelId" | "providerId">,
+    createOverrides?: SessionCreateOverrides,
   ): Promise<Entry> {
     const requestId = requiredString(body, "requestId", 128);
     if (!/^[a-zA-Z0-9_-]+$/.test(requestId)) return fail(400, "INVALID_REQUESTID");
@@ -1828,7 +1883,7 @@ export async function startServer(options: ServerOptions) {
     const worktreeReq = parseWorktreeRequest(body.worktree);
     const hash = digest(JSON.stringify([requestedProject ?? null, worktreeReq.enabled, worktreeReq.name ?? null]));
     const existing = creations.get(requestId);
-    return initializeRequestedSession(requestId, hash, requestedProject, worktreeReq, existing, modelOverride);
+    return initializeRequestedSession(requestId, hash, requestedProject, worktreeReq, existing, createOverrides);
   }
 
   async function initializeRequestedSession(
@@ -1837,7 +1892,7 @@ export async function startServer(options: ServerOptions) {
     requestedProject: string | undefined,
     worktreeReq: { readonly enabled: boolean; readonly name?: string },
     existing: CreationReceipt | undefined,
-    modelOverride?: Pick<SessionRuntimeOverrides, "modelId" | "providerId">,
+    createOverrides?: SessionCreateOverrides,
   ): Promise<Entry> {
     const pending = creatingRequests.get(requestId);
     if ((existing && existing.hash !== hash) || (pending && pending.hash !== hash)) return fail(409, "SESSION_CREATE_CONFLICT");
@@ -1846,11 +1901,11 @@ export async function startServer(options: ServerOptions) {
     const work = (async () => {
       const projectId = existing?.projectId
         ?? requestedProject
-        ?? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(modelOverride?.modelId) });
+        ?? await ensureDefaultProject(registry, options.databasePath, options.configDirectory, { allowMissingModel: Boolean(createOverrides?.modelId) });
       if (removingProjects.has(projectId)) return fail(409, "PROJECT_BUSY");
       const config = registry.configs.get(projectId);
       if (!config) return fail(404, "PROJECT_NOT_FOUND");
-      const resolvedModel = resolveEffectiveModel(config, modelOverride);
+      const resolvedModel = resolveEffectiveModel(config, createOverrides);
       if (!resolvedModel.modelId) {
         const savedExisting = existing ? await registry.store.read({ namespace: projectId, id: existing.sessionId }) : undefined;
         if (!savedExisting) return fail(409, "MODEL_REQUIRED");
@@ -1883,7 +1938,7 @@ export async function startServer(options: ServerOptions) {
           // ambiguous external side effect after a crash or an I/O failure.
           if (existing) return fail(409, "SESSION_CREATE_INTERRUPTED");
           try {
-            entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, modelOverride, receipt.sessionId,
+            entry = await createWorktreeSessionEntry(projectId, worktreeReq.name, createOverrides, receipt.sessionId,
               prepared => creations.prepareWorktree(requestId, prepared));
           }
           catch (error) {
@@ -1897,9 +1952,13 @@ export async function startServer(options: ServerOptions) {
           const saved = await registry.store.read({ namespace: projectId, id: receipt.sessionId });
           entry = await createEntry(projectId, saved ? receipt.sessionId : undefined, saved ? undefined : {
             projectId, sessionId: receipt.sessionId, persisted: false, updatedAt: receipt.createdAt,
-            state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
+            state: {
+              messages: [],
+              permissionMode: createOverrides?.permissionMode ?? config.permissionMode ?? "ask",
+              ...(createOverrides?.permissionMode !== undefined ? { permissionModeSource: "local" as const } : {}),
+            },
           }, {
-            ...(modelOverride ?? {}),
+            ...(createOverrides ?? {}),
             ...(worktree ? { worktree } : {}),
           });
         }
@@ -1942,7 +2001,11 @@ export async function startServer(options: ServerOptions) {
       if (draftSessionId) await registry.setWorktree(draftSessionId, worktree);
       const entry = await createEntry(projectId, undefined, draftSessionId ? {
         projectId, sessionId: draftSessionId, persisted: false,
-        state: { messages: [], permissionMode: config.permissionMode ?? "ask" },
+        state: {
+          messages: [],
+          permissionMode: runtimeOverrides?.permissionMode ?? config.permissionMode ?? "ask",
+          ...(runtimeOverrides?.permissionMode !== undefined ? { permissionModeSource: "local" as const } : {}),
+        },
       } : undefined, { ...runtimeOverrides, worktree });
       await registry.setWorktree(entry.chat.sessionId, worktree);
       changed(`session:${entry.chat.sessionId}`);

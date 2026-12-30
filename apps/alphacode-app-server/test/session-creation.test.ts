@@ -418,3 +418,29 @@ test("replaying a creation returns current settings and restores saved conversat
     expect((await f.request("/api/sessions", body)).status).toBe(410);
   } finally { await f.close(); }
 });
+
+test("POST /api/sessions applies initial settings and title in a single request", async () => {
+  const f = await fixture();
+  try {
+    expect((await f.request("/api/sessions", { projectId: f.projectId, permissionMode: "invalid" })).status).toBe(400);
+    expect((await f.request("/api/sessions", { projectId: f.projectId, interactionMode: "invalid" })).status).toBe(400);
+    expect((await f.request("/api/sessions", { projectId: f.projectId, reasoningEffort: "invalid" })).status).toBe(400);
+    expect((await f.request("/api/sessions", { projectId: f.projectId, title: "   " })).status).toBe(400);
+
+    const response = await f.request("/api/sessions", {
+      projectId: f.projectId,
+      requestId: "single-rtt-settings",
+      permissionMode: "full",
+      interactionMode: "plan",
+      reasoningEffort: "high",
+      title: "Initial custom title",
+    });
+    expect(response.status).toBe(201);
+    const created = await response.json() as SessionView;
+    expect(created.session.title).toBe("Initial custom title");
+    expect(created.state.permissionMode).toBe("full");
+    expect(created.state.permissionModeSource).toBe("local");
+    expect(created.state.interactionMode).toBe("plan");
+    expect(created.state.reasoningEffort).toBe("high");
+  } finally { await f.close(); }
+});

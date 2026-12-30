@@ -1,9 +1,11 @@
-import type { SessionView } from "@/features/sessions/api";
+import type { ChatAttachment, SessionView } from "@/features/sessions/api";
 
 export interface PendingRequest {
   requestId: string;
   input: string;
   attachmentIds?: readonly string[];
+  attachments?: readonly ChatAttachment[];
+  queued?: boolean;
   sequence: number;
   instanceId?: string;
   status: "sending" | "uncertain" | "accepted";

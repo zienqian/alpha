@@ -801,20 +801,22 @@ export async function createRuntime(config: AppConfig, options: {
       ...(options.team?.extraSkillRoots ?? []),
       ...pluginExtraSkillRoots,
     ];
-    loadedSkills = await loadRuntimeSkills(config, cwd, {
-      ...(combinedExtraSkillRoots.length > 0 ? { extraRoots: combinedExtraSkillRoots } : {}),
-      ...(options.team?.allowedSkillNames ? { allowedNames: options.team.allowedSkillNames } : {}),
-      ...(builtinSkillNames.length > 0 ? { builtinNames: builtinSkillNames } : {}),
-    });
-    loadedHooks = await loadRuntimeHooks(config, cwd);
-    loadedPermissions = await loadRuntimePermissionRules(config, cwd);
-    loadedMcpConfig = await loadRuntimeMcpConfig(config, cwd, undefined, {
-      pluginConfigPaths: pluginHost.mcpPaths.map(item => ({
-        pluginId: item.pluginId,
-        path: item.path,
-        trusted: true,
-      })),
-    });
+    [loadedSkills, loadedHooks, loadedPermissions, loadedMcpConfig] = await Promise.all([
+      loadRuntimeSkills(config, cwd, {
+        ...(combinedExtraSkillRoots.length > 0 ? { extraRoots: combinedExtraSkillRoots } : {}),
+        ...(options.team?.allowedSkillNames ? { allowedNames: options.team.allowedSkillNames } : {}),
+        ...(builtinSkillNames.length > 0 ? { builtinNames: builtinSkillNames } : {}),
+      }),
+      loadRuntimeHooks(config, cwd),
+      loadRuntimePermissionRules(config, cwd),
+      loadRuntimeMcpConfig(config, cwd, undefined, {
+        pluginConfigPaths: pluginHost.mcpPaths.map(item => ({
+          pluginId: item.pluginId,
+          path: item.path,
+          trusted: true,
+        })),
+      }),
+    ]);
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);

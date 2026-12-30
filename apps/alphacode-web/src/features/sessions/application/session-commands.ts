@@ -1,4 +1,4 @@
-import type { ApprovalAnswerOptions, InteractionMode, PermissionModeTarget, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, ChatAttachment, InteractionMode, PermissionModeTarget, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { isUncertainSubmission, type SessionActionError } from "@/features/sessions/domain/errors";
 import { hasAdvanced, type PendingRequest } from "@/features/sessions/domain/request";
 import type { SessionGateway } from "./session-gateway";
@@ -60,14 +60,21 @@ export class SessionCommands {
     this.observe(this.cache.get(id));
   }
 
-  async send(id: string, input: string, attachmentIds?: readonly string[]) {
-    if (this.sending.has(id) || this.controlling.has(id)) return;
+  async send(
+    id: string,
+    input: string,
+    attachmentIds?: readonly string[],
+    optimisticAttachments?: readonly ChatAttachment[],
+  ): Promise<boolean> {
+    if (this.sending.has(id) || this.controlling.has(id)) return false;
     const previous = this.getState(id).pending;
-    if (previous && previous.status !== "uncertain") return;
+    if (previous && previous.status !== "uncertain") return false;
     const current = this.cache.get(id);
     const request: PendingRequest = previous ?? {
       requestId: crypto.randomUUID(), input,
       ...(attachmentIds?.length ? { attachmentIds: [...attachmentIds] } : {}),
+      ...(optimisticAttachments?.length ? { attachments: [...optimisticAttachments] } : {}),
+      queued: Boolean(current?.state.busy),
       sequence: current?.sequence ?? -1,
       instanceId: current?.instanceId, status: "sending",
     };
@@ -79,14 +86,22 @@ export class SessionCommands {
         : await this.gateway.send(id, request.requestId, request.input);
       if (receipt.status === "interrupted") {
         this.update(id, { pending: undefined, error: { kind: "interrupted" } });
-      } else {
-        if (request.attachmentIds?.length) this.onAccepted(id, request.input, request.attachmentIds);
-        else this.onAccepted(id, request.input);
-        this.update(id, { pending: hasAdvanced(this.cache.get(id), request)
-          ? undefined : { ...request, status: "accepted" } });
+        void this.refresh(id).catch(() => undefined);
+        this.cache.invalidateList();
+        return false;
       }
-      void this.refresh(id).catch(() => undefined);
+      if (receipt.view) {
+        this.cache.write(receipt.view);
+      }
+      if (request.attachmentIds?.length) this.onAccepted(id, request.input, request.attachmentIds);
+      else this.onAccepted(id, request.input);
+      const advanced = hasAdvanced(this.cache.get(id), request);
+      this.update(id, { pending: advanced ? undefined : { ...request, status: "accepted" } });
+      if (!advanced) {
+        void this.refresh(id).catch(() => undefined);
+      }
       this.cache.invalidateList();
+      return true;
     } catch (cause) {
       const uncertain = isUncertainSubmission(cause);
       this.update(id, {
@@ -94,6 +109,7 @@ export class SessionCommands {
         error: { cause, kind: uncertain ? "uncertain" : undefined },
       });
       void this.refresh(id).catch(() => undefined);
+      return false;
     } finally {
       this.sending.delete(id);
     }
@@ -101,7 +117,7 @@ export class SessionCommands {
 
   retry(id: string) {
     const request = this.getState(id).pending;
-    if (request?.status === "uncertain") return this.send(id, request.input, request.attachmentIds);
+    if (request?.status === "uncertain") return this.send(id, request.input, request.attachmentIds, request.attachments);
   }
 
   async cancelQueued(id: string, requestId: string) {

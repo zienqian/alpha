@@ -431,7 +431,7 @@ export const renameSession = (id: string, title: string) =>
   requestJson<{ session: SessionInfo }>(sessionPath(id), AbortSignal.timeout(15_000), { title }, "PATCH");
 export const deleteSession = (id: string) =>
   requestJson<{ ok: true }>(sessionPath(id), AbortSignal.timeout(15_000), undefined, "DELETE");
-export interface RequestReceipt { requestId: string; status: "accepted" | "settled" | "interrupted" }
+export interface RequestReceipt { requestId: string; status: "accepted" | "settled" | "interrupted"; view?: SessionView }
 export type QueueAction = { requestId: string } & (
   | { action: "edit"; input: string; expectedInput: string }
   | { action: "move"; beforeRequestId: string | null }
@@ -446,6 +446,10 @@ export const createSession = (
     readonly requestId?: string;
     readonly modelId?: string;
     readonly providerId?: string;
+    readonly permissionMode?: PermissionMode;
+    readonly interactionMode?: InteractionMode;
+    readonly reasoningEffort?: ReasoningEffort;
+    readonly title?: string;
   },
 ) =>
   requestJson<SessionView>("/api/sessions", AbortSignal.timeout(30_000), {
@@ -454,6 +458,10 @@ export const createSession = (
     ...(options?.worktree !== undefined ? { worktree: options.worktree } : {}),
     ...(options?.modelId ? { modelId: options.modelId } : {}),
     ...(options?.providerId ? { providerId: options.providerId } : {}),
+    ...(options?.permissionMode ? { permissionMode: options.permissionMode } : {}),
+    ...(options?.interactionMode ? { interactionMode: options.interactionMode } : {}),
+    ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
+    ...(options?.title ? { title: options.title } : {}),
   });
 export interface SessionCreationReceipt {
   requestId: string;

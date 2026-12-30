@@ -1292,3 +1292,37 @@ test("/api/connect validates and applies per-session maxModelCalls without persi
     expect(fixture.calls.length).toBeGreaterThanOrEqual(2);
   } finally { await fixture.dispose(); }
 });
+
+test("POST /api/sessions/:id/requests returns an advanced SessionView with the admitted message immediately", async () => {
+  const model = controlledStream();
+  const fixture = await serverFixture(() => model.response);
+  try {
+    const initial = await fixture.connect();
+    const path = `/api/sessions/${initial.session.id}`;
+    const first = await fixture.client().request<RequestReceipt>(`${path}/requests`, {
+      requestId: "immediate-turn",
+      input: "instant user message",
+    });
+    expect(first.status).toBe("accepted");
+    const firstView = first.view;
+    if (!firstView) throw new Error("Expected view in 202 receipt");
+    expect(firstView.sequence).toBeGreaterThan(initial.sequence);
+    expect(firstView.requestId).toBe("immediate-turn");
+    expect(firstView.state.busy).toBe(true);
+    expect(firstView.state.messages.some(m => m.role === "user" && m.text === "instant user message")).toBe(true);
+
+    const second = await fixture.client().request<RequestReceipt>(`${path}/requests`, {
+      requestId: "queued-turn",
+      input: "instant queued message",
+    });
+    expect(second.status).toBe("accepted");
+    const secondView = second.view;
+    if (!secondView) throw new Error("Expected view in queued 202 receipt");
+    expect(secondView.sequence).toBeGreaterThan(firstView.sequence);
+    expect(secondView.state.queuedRequests?.map(q => q.requestId)).toEqual(["queued-turn"]);
+
+    model.text("done");
+    model.end();
+    await waitFor(async () => !(await fixture.client().request<SessionView>(path)).state.busy);
+  } finally { model.end(); await fixture.dispose(); }
+});

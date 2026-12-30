@@ -39,4 +39,5 @@ export interface SessionSearchResult {
 export interface RequestReceipt {
   requestId: string;
   status: "accepted" | "settled" | "interrupted";
+  view?: SessionView;
 }

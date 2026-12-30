@@ -11,6 +11,7 @@ import { localSessionIdForScope } from "./draft-storage";
 import { createLocalSession, emptyDraft, useSharedWorkspace, useWorkspaceDrafts } from "./workspace-state";
 import { useSessionGateway } from "./application/session-gateway-provider";
 import { sessionKeys } from "./application/session-cache";
+import { hasAdvanced } from "./domain/request";
 import {
   formatAttachmentRefsForDisplay,
   orderAttachmentsByText,
@@ -85,19 +86,26 @@ export function useSessionWorkspace(paneId?: string) {
   useEffect(() => {
     if (projectId && workspaceRoot && !removedProjects[projectId]) setOpenedProjects(previous => previous.some(project => project.projectId === projectId && project.workspaceRoot === workspaceRoot && project.defaultContext === defaultContext)
       ? previous : [...previous.filter(project => project.projectId !== projectId), { projectId, workspaceRoot, defaultContext }]);
-  }, [projectId, workspaceRoot, defaultContext, removedProjects]);
+  }, [projectId, workspaceRoot, defaultContext, removedProjects, setOpenedProjects]);
   // A direct /web link can load its history even if the index request fails.
   // Keep its project usable without inventing a session row before the first send.
   const infos = (index.data ?? []).filter(info => !deletedIds.has(info.id));
   const views = history.data && !deletedIds.has(history.data.session.id) ? [history.data] : [];
   const emptyRemoteIds = new Set(views.filter(view => !view.state.messages.length && !infos.some(info => info.id === view.session.id))
     .map(view => view.session.id));
-  const isWelcome = isLocal || (emptyRemoteIds.has(selectedSessionId) && !history.isError && history.connection !== "error");
   const sourceFolders = groupSessions([
     ...infos.filter(info => !views.some(view => view.session.id === info.id)),
     ...views.map(view => view.session),
   ], [...openedProjects, ...(projects.data ?? [])]).filter(folder => !removedProjects[folder.id]);
   const actions = useSessionActions(history.data, selectedSessionId);
+  const optimisticPending = !isLocal && actions.pending
+    && (actions.pending.status === "sending" || actions.pending.status === "accepted")
+    && !hasAdvanced(history.data, actions.pending)
+    ? actions.pending
+    : undefined;
+  const optimisticTurn = optimisticPending && !optimisticPending.queued ? optimisticPending : undefined;
+  const optimisticQueued = optimisticPending?.queued ? optimisticPending : undefined;
+  const isWelcome = isLocal || (emptyRemoteIds.has(selectedSessionId) && !optimisticTurn && !history.isError && history.connection !== "error");
   const focusRequest = focusTarget.sessionId === selectedSessionId ? focusTarget.count : 0;
   function requestFocus(id: string | undefined) {
     if (!id) return;
@@ -119,9 +127,39 @@ export function useSessionWorkspace(paneId?: string) {
   const selectedFolderId = isLocal ? normalizeDraftFolderId(localSession?.folderId) ?? defaultFolderId : history.data?.session.projectId;
   const selectedFolder = folders.find(folder => folder.id === selectedFolderId)
     ?? folders.find(folder => folder.sessions.some(session => session.id === selectedSessionId));
-  const loadedSession = useMemo(() => history.data ? sessionFromView(history.data) : undefined, [history.data]);
+  const loadedSession = useMemo(() => {
+    if (!history.data) return undefined;
+    const base = sessionFromView(history.data);
+    if (!optimisticTurn) return base;
+    return {
+      ...base,
+      messages: [
+        ...base.messages,
+        {
+          id: `optimistic:${optimisticTurn.requestId}`,
+          role: "user" as const,
+          content: optimisticTurn.input,
+          ...(optimisticTurn.attachments?.length ? { attachments: optimisticTurn.attachments } : {}),
+        },
+      ],
+    };
+  }, [history.data, optimisticTurn]);
   const selectedSession = isWelcome ? displaySession(localSession ?? createLocalSession(selectedSessionId, selectedFolder?.id))
     : loadedSession ?? selectedFolder?.sessions.find((session) => session.id === selectedSessionId);
+  const queuedRequests = useMemo(() => {
+    const base = history.data?.state.queuedRequests ?? [];
+    if (!optimisticQueued || base.some(item => item.requestId === optimisticQueued.requestId)) {
+      return history.data?.state.queuedRequests;
+    }
+    return [
+      ...base,
+      {
+        requestId: optimisticQueued.requestId,
+        input: optimisticQueued.input,
+        ...(optimisticQueued.attachments?.length ? { attachments: optimisticQueued.attachments } : {}),
+      },
+    ];
+  }, [history.data?.state.queuedRequests, optimisticQueued]);
   const draft = drafts[selectedSessionId] ?? emptyDraft;
 
   const previousLocation = useRef(location);
@@ -410,7 +448,7 @@ export function useSessionWorkspace(paneId?: string) {
   }
 
   const connected = history.connection === "connected";
-  const busy = Boolean(history.data?.state.busy);
+  const busy = Boolean(history.data?.state.busy) || Boolean(optimisticTurn);
   const pendingAutoPermissionRef = useRef<string | null>(null);
   const usesDraftSettings = isLocal || Boolean(draft.initialSetup);
   const pendingSettings = history.data?.state.pendingSettings;
@@ -599,18 +637,20 @@ export function useSessionWorkspace(paneId?: string) {
   async function uploadDraftAttachments(
     sessionId: string,
     attachments: readonly DraftAttachment[],
-  ): Promise<{ attachmentIds: string[]; idMap: Map<string, string> } | undefined> {
-    if (attachments.length === 0) return { attachmentIds: [], idMap: new Map() };
+  ): Promise<{ attachmentIds: string[]; attachments: ChatAttachment[]; idMap: Map<string, string> } | undefined> {
+    if (attachments.length === 0) return { attachmentIds: [], attachments: [], idMap: new Map() };
     const buildResult = (uploadedByDraftId?: ReadonlyMap<string, ChatAttachment>) => {
       const idMap = new Map<string, string>();
       const attachmentIds: string[] = [];
+      const uploadedAttachments: ChatAttachment[] = [];
       for (const item of attachments) {
         const saved = item.uploaded ?? uploadedByDraftId?.get(item.id);
         if (!saved) continue;
         attachmentIds.push(saved.id);
+        uploadedAttachments.push(saved);
         if (saved.id !== item.id) idMap.set(item.id, saved.id);
       }
-      return { attachmentIds, idMap };
+      return { attachmentIds, attachments: uploadedAttachments, idMap };
     };
     const pending = attachments.filter(item => !item.uploaded);
     if (pending.length === 0) {
@@ -689,17 +729,32 @@ export function useSessionWorkspace(paneId?: string) {
           && !history.data?.state.closing && !history.data?.state.settingsSaving)
       : canSend;
     if (!canSubmit || creating.current.has(selectedSessionId) || uploading.current.has(selectedSessionId)) return;
-    // Hold both identities throughout creation, preparation, upload and admission.
-    // This lock is shared by all panes and outlives a view switching/unmounting.
-    const lockedIds = [selectedSessionId];
-    const lock = (id: string) => {
-      creating.current.add(id);
-      setCreatingIds(previous => ({ ...previous, [id]: true }));
-      setCreationErrors(previous => ({ ...previous, [id]: undefined }));
-      setCreationErrorCodes(previous => ({ ...previous, [id]: undefined }));
-      setUploadErrors(previous => ({ ...previous, [id]: undefined }));
+    // Hold preparation locks across session creation, initial settings, and file uploads,
+    // then release before optimistic admission so normal sends do not spin the button.
+    const needsPrepLock = isLocal || Boolean(draft.initialSetup) || attachments.length > 0;
+    const lockedIds: string[] = [];
+    const lock = (targetId: string) => {
+      if (creating.current.has(targetId)) return;
+      lockedIds.push(targetId);
+      creating.current.add(targetId);
+      setCreatingIds(previous => ({ ...previous, [targetId]: true }));
+      setCreationErrors(previous => ({ ...previous, [targetId]: undefined }));
+      setCreationErrorCodes(previous => ({ ...previous, [targetId]: undefined }));
+      setUploadErrors(previous => ({ ...previous, [targetId]: undefined }));
     };
-    lock(selectedSessionId);
+    const unlockAll = () => {
+      if (!lockedIds.length) return;
+      const releasing = lockedIds.splice(0, lockedIds.length);
+      for (const lockedId of releasing) creating.current.delete(lockedId);
+      setCreatingIds(previous => ({ ...previous, ...Object.fromEntries(releasing.map(lockedId => [lockedId, false])) }));
+    };
+    if (needsPrepLock) {
+      lock(selectedSessionId);
+    } else {
+      setCreationErrors(previous => previous[selectedSessionId] ? { ...previous, [selectedSessionId]: undefined } : previous);
+      setCreationErrorCodes(previous => previous[selectedSessionId] ? { ...previous, [selectedSessionId]: undefined } : previous);
+      setUploadErrors(previous => previous[selectedSessionId] ? { ...previous, [selectedSessionId]: undefined } : previous);
+    }
     let id = selectedSessionId;
     let preparedDraft = draft;
     let createdView: SessionView | undefined;
@@ -708,14 +763,20 @@ export function useSessionWorkspace(paneId?: string) {
         const localId = id;
         const targetFolderId = normalizeDraftFolderId(localSession?.folderId);
         const requestId = draft.creationRequestId ?? crypto.randomUUID();
+        const targetTitle = localSession?.title?.trim() || undefined;
+        const targetInteractionMode = draft.interactionMode ?? "default";
+        const targetReasoningEffort = draft.reasoningEffort ?? loadedDefaultReasoningEffort;
         setDrafts(previous => ({ ...previous, [localId]: { ...(previous[localId] ?? draft), creationRequestId: requestId } }));
         const created = await createSession(targetFolderId, {
           requestId,
           ...(draft.modelId ? { modelId: draft.modelId, ...(draft.providerId ? { providerId: draft.providerId } : {}) } : {}),
+          ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
+          ...(targetInteractionMode ? { interactionMode: targetInteractionMode } : {}),
+          ...(targetReasoningEffort ? { reasoningEffort: targetReasoningEffort } : {}),
+          ...(targetTitle ? { title: targetTitle } : {}),
         });
         createdView = created;
         id = created.session.id;
-        lockedIds.push(id);
         lock(id);
         restoreProject(created.session.projectId);
         client.setQueryData(sessionKeys.detail(id), created);
@@ -732,7 +793,11 @@ export function useSessionWorkspace(paneId?: string) {
         if (selection.current === localId) selectSession(id, false, false);
       }
       if (preparedDraft.initialSetup) {
-        if (preparedDraft.initialSetup.title) await saveSessionTitle(id, preparedDraft.initialSetup.title);
+        const expectedTitle = preparedDraft.initialSetup.title?.trim();
+        const currentTitle = createdView?.session.title ?? history.data?.session.title;
+        if (preparedDraft.initialSetup.title && currentTitle !== expectedTitle) {
+          await saveSessionTitle(id, preparedDraft.initialSetup.title);
+        }
         // Retry preparation on this same remote session. A partial failure must
         // never turn the next click into a send with server defaults.
         const currentRemotePermissionMode = createdView?.state.permissionMode ?? history.data?.state.permissionMode;
@@ -755,14 +820,62 @@ export function useSessionWorkspace(paneId?: string) {
       const resolvedInput = uploadResult.idMap.size > 0
         ? rewriteAttachmentRefIds(input, uploadResult.idMap)
         : input;
-      await actions.send(id, resolvedInput, uploadResult.attachmentIds.length ? uploadResult.attachmentIds : undefined);
+      unlockAll();
+
+      const shouldClearDraftOptimistically = overrideInput === undefined;
+      const storedDraft = shared.draftStore.get()[id];
+      const rollbackDraft = shouldClearDraftOptimistically && storedDraft
+        ? { text: storedDraft.text, attachments: storedDraft.attachments }
+        : undefined;
+      if (shouldClearDraftOptimistically) {
+        const sentIdSet = uploadResult.attachmentIds.length ? new Set(uploadResult.attachmentIds) : undefined;
+        const sentDraftIdSet = attachments.length ? new Set(attachments.map(item => item.id)) : undefined;
+        setDrafts(previous => {
+          const current = previous[id];
+          if (!current) return previous;
+          const remainingAttachments = sentIdSet || sentDraftIdSet
+            ? current.attachments.filter(item => !(
+              (sentDraftIdSet && sentDraftIdSet.has(item.id))
+              || (sentIdSet && item.uploaded && sentIdSet.has(item.uploaded.id))
+            ))
+            : current.attachments;
+          if (!current.text && remainingAttachments.length === current.attachments.length) return previous;
+          return {
+            ...previous,
+            [id]: {
+              ...current,
+              text: "",
+              attachments: remainingAttachments,
+            },
+          };
+        });
+      }
+      const accepted = await actions.send(
+        id,
+        resolvedInput,
+        uploadResult.attachmentIds.length ? uploadResult.attachmentIds : undefined,
+        uploadResult.attachments.length ? uploadResult.attachments : undefined,
+      );
+      if (!accepted && rollbackDraft) {
+        setDrafts(previous => {
+          const current = previous[id] ?? emptyDraft;
+          if (current.text.trim() || current.attachments.length > 0) return previous;
+          return {
+            ...previous,
+            [id]: {
+              ...current,
+              text: rollbackDraft.text,
+              attachments: rollbackDraft.attachments,
+            },
+          };
+        });
+      }
     } catch (cause) {
       setCreationErrors(previous => ({ ...previous, [id]: id === selectedSessionId && isLocal && !(cause instanceof SessionApiError) ? t("errors:create") : actionErrorMessage(t, cause) }));
       setCreationErrorCodes(previous => ({ ...previous, [id]: cause instanceof SessionApiError ? cause.code : undefined }));
       void client.invalidateQueries({ queryKey: sessionKeys.list });
     } finally {
-      for (const lockedId of lockedIds) creating.current.delete(lockedId);
-      setCreatingIds(previous => ({ ...previous, ...Object.fromEntries(lockedIds.map(lockedId => [lockedId, false])) }));
+      unlockAll();
     }
   }
 
@@ -781,14 +894,14 @@ export function useSessionWorkspace(paneId?: string) {
 
   return { folders, selectedFolder, selectedSession, selectedSessionId, selectSession, draft, updateDraft, addFiles, replacements, deletedIds,
     projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, backgroundTasksSheetOpen, setBackgroundTasksSheetOpen, selectedBackgroundTaskId, setSelectedBackgroundTaskId, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId,
-    newSession, newWorktreeSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
+    newSession, newWorktreeSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions, queuedRequests, optimisticQueued: Boolean(optimisticQueued),
     permissionMode, permissionModeSource, globalDefaultPermissionMode, canChangeSettings, canChangePermission, canMutateHistory, changePermission, resetPermissionToGlobal,
     interactionMode, changeInteractionMode, togglePlanMode,
     modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,
     modelPending, permissionPending, interactionModePending,
     forkSession, loadSessionCheckpoints, rewindSession, approveWithAuto,
     uploading: Boolean(uploadingIds[selectedSessionId]),
-    submitting: creatingIds[selectedSessionId] || uploadingIds[selectedSessionId] || actions.pending?.status === "sending" || actions.pending?.status === "accepted",
+    submitting: Boolean(creatingIds[selectedSessionId] || uploadingIds[selectedSessionId]),
     actionError: uploadErrors[selectedSessionId] ?? actions.error ?? creationErrors[selectedSessionId],
     actionErrorCode: !uploadErrors[selectedSessionId] && !actions.error ? creationErrorCodes[selectedSessionId] : undefined };
 }

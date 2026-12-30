@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "@/i18n/react";
-import type { ApprovalAnswerOptions, InteractionMode, PermissionModeTarget, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, ChatAttachment, InteractionMode, PermissionModeTarget, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { useSharedWorkspace } from "./workspace-state";
 import { presentActionError } from "@/features/sessions/presentation/errors";
 
@@ -14,7 +14,8 @@ export function useSessionActions(view: SessionView | undefined, selectedId: str
 
   return {
     canRefresh,
-    send: (id: string, input: string, attachmentIds?: readonly string[]) => commands.send(id, input, attachmentIds),
+    send: (id: string, input: string, attachmentIds?: readonly string[], optimisticAttachments?: readonly ChatAttachment[]) =>
+      commands.send(id, input, attachmentIds, optimisticAttachments),
     error: presentActionError(t, state.error),
     pending: state.pending,
     controlling: state.controlling,

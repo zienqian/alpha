@@ -270,4 +270,28 @@ describe("session commands", () => {
     expect(await commands.setPermissionMode("one", "auto")).toBe(false);
     expect(await commands.setModel("one", "another-model", "")).toBe(true);
   });
+
+  it("applies the snapshot returned in a 202 receipt immediately without a redundant session GET", async () => {
+    const { commands, gateway, snapshots, accepted } = setup();
+    const advanced: SessionView = {
+      ...view("one", 2),
+      requestId: "req-inline",
+      state: {
+        ...view("one", 2).state,
+        busy: true,
+        canSend: false,
+        canQueue: true,
+        phase: "thinking",
+        messages: [{ id: "m1", role: "user", text: "fast message" }],
+      },
+    };
+    gateway.send.mockResolvedValueOnce({ requestId: "req-inline", status: "accepted", view: advanced });
+    const ok = await commands.send("one", "fast message");
+    expect(ok).toBe(true);
+    expect(accepted).toHaveBeenCalledWith("one", "fast message");
+    expect(commands.getState("one").pending).toBeUndefined();
+    expect(snapshots.get("one")?.sequence).toBe(2);
+    expect(snapshots.get("one")?.state.messages).toHaveLength(1);
+    expect(gateway.get).not.toHaveBeenCalled();
+  });
 });

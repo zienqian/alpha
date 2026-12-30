@@ -24,7 +24,17 @@ import { cn } from "@/lib/utils";
 import { Folder } from "lucide-react";
 import { ProjectPicker } from "./project-picker";
 const WELCOME_PROJECT_SLOT = "__ALPHACODE_WELCOME_PROJECT__";
-const SessionContent = lazy(() => import("./session-content").then(module => ({ default: module.SessionContent })));
+const loadSessionContent = () => import("./session-content").then(module => ({ default: module.SessionContent }));
+const SessionContent = lazy(loadSessionContent);
+let sessionContentPreloaded = false;
+function preloadSessionContent() {
+  if (sessionContentPreloaded) return;
+  sessionContentPreloaded = true;
+  void loadSessionContent().catch(() => {
+    // Allow a retry if an eager chunk preload fails transiently.
+    sessionContentPreloaded = false;
+  });
+}
 
 function HistoryColumn({ className, ...props }: ComponentProps<"div">) {
   return <div className="shrink-0 overflow-y-hidden">
@@ -217,6 +227,23 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
     : worktreeSlashError
       ? worktreeSlashErrorCode
       : undefined;
+  const composerKey = useMemo(() => {
+    for (const [localId, remoteId] of Object.entries(workspace.replacements)) {
+      if (remoteId === selectedSessionId) return `composer-${localId}`;
+    }
+    return `composer-${selectedSessionId}`;
+  }, [workspace.replacements, selectedSessionId]);
+  const handleDraftChange = useCallback((patch: Parameters<typeof workspace.updateDraft>[0]) => {
+    if (isWelcome && (patch.text?.trim() || patch.attachments?.length)) {
+      preloadSessionContent();
+    }
+    workspace.updateDraft(patch);
+  }, [isWelcome, workspace]);
+  const handleComposerSend = useCallback(() => {
+    if (isWelcome) preloadSessionContent();
+    void workspace.send();
+  }, [isWelcome, workspace]);
+  const effectivePhase = view?.state.phase === "idle" && workspace.busy ? "thinking" : view?.state.phase;
   const composer = <>
     {(workspace.actionError || worktreeSlashError) && (
       <SessionInlineAlert
@@ -242,10 +269,10 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         ) : undefined}
       />
     )}
-    <SessionQueue key={selectedSessionId} requests={view?.state.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling}
+    <SessionQueue key={selectedSessionId} requests={workspace.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling || workspace.optimisticQueued}
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
-    <PromptInput key={`composer-${selectedSessionId}`} draft={draft} onChange={workspace.updateDraft} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
+    <PromptInput key={composerKey} draft={draft} onChange={handleDraftChange} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
       onEditorKeyDown={handleEditorKeyDown}
       onCursorContextChange={setCursorContext}
       editorApiRef={editorApiRef}
@@ -284,7 +311,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       modelId={workspace.modelId} providerId={workspace.providerId} reasoningEffort={workspace.reasoningEffort} modelPending={workspace.modelPending}
       onModelChange={workspace.changeModel} onReasoningEffortChange={workspace.changeReasoningEffort}
       modelSaving={workspace.actions.modelSaving || (Boolean(view?.state.settingsSaving) && !workspace.actions.permissionSaving)}
-      onSend={() => void workspace.send()} canSend={workspace.canSend} busy={workspace.busy} submitting={workspace.submitting} uploading={workspace.uploading}
+      onSend={handleComposerSend} canSend={workspace.canSend} busy={workspace.busy} submitting={workspace.submitting} uploading={workspace.uploading}
       onCancel={workspace.actions.cancel} canCancel={workspace.connected && !workspace.actions.controlling && Boolean(view?.requestId) && view?.state.phase !== "stopping"}
       status={isWelcome ? "" : !workspace.connected ? connectionLabel : workspace.busy && view?.state.phase === "stopping" ? t("sessions:stopping") : ""} />
   </>;
@@ -349,7 +376,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
 
         {workspace.history.isPending ? <HistoryLoading /> : selectedSession?.historyLoaded && (
           <ErrorBoundary variant="page" scope="session-content" resetKeys={[selectedSessionId]}>
-            <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={view?.state.phase} connected={workspace.connected} modelActivity={view?.state.modelActivity} runStartedAt={view?.state.activeRunStartedAt}
+            <Suspense fallback={<HistoryLoading />}><SessionContent session={selectedSession} busy={workspace.busy} phase={effectivePhase} connected={workspace.connected} modelActivity={view?.state.modelActivity} runStartedAt={view?.state.activeRunStartedAt}
               error={view?.state.error} notice={view?.state.notice}
               plan={view?.state.plan}
               approval={view?.state.approval}

@@ -44,13 +44,13 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | PATCH | `/api/sessions/:id` | `{title}`，1–200 个字符的单行标题，返回 `{session: SessionInfo}`。标题属于元数据，会话运行或保存期间也可随时修改：手动标题中止并替代自动生成，立即通过 SSE 同步并在存储空闲时以 revision CAS 持久化；未打开的历史直接以 revision CAS 更新，无需启动 runtime |
 | DELETE | `/api/sessions/:id` | 关闭空闲 runtime，以 revision CAS tombstone 删除档案（包括无活跃 runtime 的孤儿 pending 档案），关闭该会话的 SSE 并通知列表；重复删除返回 `{ok:true}`。会话正在运行、排队或保存时返回 `SESSION_BUSY` |
 | GET | `/api/sessions/search?q=...` | `{results: SessionSearchResult[]}`；跨项目搜索标题、路径、消息正文和工具记录，忽略大小写、按字面匹配；关键词最多 500 字符，空值返回空结果。读取历史不启动 runtime；每个会话返回匹配消息总数及最多三条上下文片段 |
-| POST | `/api/sessions` | `{projectId?, modelId?, providerId?}`；指定项目时在该项目中新建内存草稿，省略时自动创建并复用全局 `defaultWorkspace`（默认 `~/.alphacode/workspace`）项目，返回 SessionView；首条有效消息才落盘。显式无效 ID 不回退；项目、全局配置与请求体均未提供模型时返回 `409 MODEL_REQUIRED` 且不写入创建收据或创建 worktree |
+| POST | `/api/sessions` | `{projectId?, modelId?, providerId?, permissionMode?, interactionMode?, reasoningEffort?, title?}`；指定项目时在该项目中新建内存草稿，省略时自动创建并复用全局 `defaultWorkspace`（默认 `~/.alphacode/workspace`）项目，返回 SessionView；可选初始设置与标题在创建阶段一并应用，首条有效消息才落盘。显式无效 ID 不回退；项目、全局配置与请求体均未提供模型时返回 `409 MODEL_REQUIRED` 且不写入创建收据或创建 worktree |
 | GET | `/api/events` | 全局 SSE：`{instanceId, sequence}`；提示重新读取列表 |
 | GET | `/api/sessions/:id` | SessionView 全量快照 |
 | GET | `/api/sessions/:id/files?path=...&mode=info` | 解析所属项目内的绝对路径、file URL 或相对路径；返回 `{path,name,size,mediaType}`，历史会话无需启动 runtime。`mode=open` 在浏览器打开 HTML、文本或图片，不支持的类型作为附件下载；HTML 禁止嵌入应用，保留脚本隔离与网络访问限制。`mode=download` 返回原始文件附件。拒绝目录、网络路径、项目外路径与指向项目外的符号链接；不移动或复制源文件 |
 | GET | `/api/sessions/:id/artifacts?reference=...&mode=info` | 在会话范围内校验 `context://` 引用与内容哈希，返回文档元数据及 `reference,createdAt`；`mode=open/download` 在浏览器读取或下载不可变快照，沿用文件的类型及隔离规则。缺失或损坏的显式引用报错，不回退到当前文件 |
 | GET | `/api/sessions/:id/events` | SSE SessionView，全量替换客户端投影 |
-| POST | `/api/sessions/:id/requests` | `{requestId, input}`；202 `{requestId, status:"accepted"}`，不代表执行成功或已保存 |
+| POST | `/api/sessions/:id/requests` | `{requestId, input}`；202 `{requestId, status:"accepted", view?}`（空闲会话立即推进当前轮并附带最新 SessionView），不代表执行成功或已保存 |
 | POST | `/api/sessions/:id/queue` | `{requestId, action:"edit", input, expectedInput}` / `{requestId, action:"move", beforeRequestId:string\|null}` / `{requestId, action:"steer"}`；返回 SessionView |
 | POST | `/api/sessions/:id/cancel` | `{requestId, queuedOnly?}`；取消指定的当前请求或排队消息；`queuedOnly:true` 只移除尚未开始的消息，已开始返回 409 |
 | POST | `/api/sessions/:id/approval` | `{requestId, approvalId, allow}`；一次性决策，过时/重复决策 409 |

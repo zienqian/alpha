@@ -449,12 +449,16 @@ export async function loadRuntimePluginHost(options: {
   readonly cacheBust?: string;
 }): Promise<{ readonly host: RuntimePluginHost; readonly discoveryDiagnostics: readonly PluginDiagnostic[] }> {
   const configDir = options.config.configDirectory ?? globalConfigDirectory();
-  const pluginSettings = await resolvePluginsSettings(options.config);
   const skillsSettings = options.config.skills ?? defaultSkillsSettings;
   const trustTarget = options.config.projectRoot ?? options.cwd;
-  const canonicalProject = await realpath(trustTarget).catch(() => trustTarget);
-  const projectTrustedFlag = await isProjectTrusted(skillsSettings, canonicalProject);
-  const digestResult = await computeProjectPluginsDigest(canonicalProject);
+  const [pluginSettings, canonicalProject] = await Promise.all([
+    resolvePluginsSettings(options.config),
+    realpath(trustTarget).catch(() => trustTarget),
+  ]);
+  const [projectTrustedFlag, digestResult] = await Promise.all([
+    isProjectTrusted(skillsSettings, canonicalProject),
+    computeProjectPluginsDigest(canonicalProject),
+  ]);
   const expectedDigest = lookupTrustedDigest(pluginSettings.trustedProjectDigests, canonicalProject);
 
   const discoveryDiagnostics: PluginDiagnostic[] = [];
