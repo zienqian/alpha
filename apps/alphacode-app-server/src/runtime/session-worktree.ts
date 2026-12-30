@@ -255,6 +255,17 @@ export async function inspectSessionWorktree(worktree: SessionWorktree): Promise
   };
 }
 
+async function fallbackIdentArgs(cwd: string): Promise<string[]> {
+  const [name, email] = await Promise.all([
+    runGit(cwd, ["config", "--get", "user.name"]),
+    runGit(cwd, ["config", "--get", "user.email"]),
+  ]);
+  const args: string[] = [];
+  if (name.exitCode !== 0 || !name.stdout.trim()) args.push("-c", "user.name=AlphaCode");
+  if (email.exitCode !== 0 || !email.stdout.trim()) args.push("-c", "user.email=alphacode@local");
+  return args;
+}
+
 export async function mergeSessionWorktree(
   worktree: SessionWorktree,
   options: { readonly commitMessage?: string; readonly cleanup?: boolean } = {},
@@ -303,7 +314,8 @@ export async function mergeSessionWorktree(
   if (Number.isSafeInteger(unmergedCount) && unmergedCount === 0) {
     alreadyUpToDate = true;
   } else {
-    const merge = await runGit(repo.repoRoot, ["merge", "--no-ff", "--no-edit", activeBranch]);
+    const identArgs = await fallbackIdentArgs(repo.repoRoot);
+    const merge = await runGit(repo.repoRoot, [...identArgs, "merge", "--no-ff", "--no-edit", activeBranch]);
     if (merge.exitCode !== 0) {
       await runGit(repo.repoRoot, ["merge", "--abort"]).catch(() => undefined);
       throw new WorktreeError(409, "WORKTREE_MERGE_CONFLICT", merge.stderr.trim() || merge.stdout.trim());

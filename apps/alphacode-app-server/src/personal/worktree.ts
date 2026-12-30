@@ -156,6 +156,17 @@ export async function mergeTaskWorktree(input: MergeInput): Promise<{ ok: boolea
   }
 }
 
+async function fallbackIdentArgs(cwd: string): Promise<string[]> {
+  const [name, email] = await Promise.all([
+    runGit(cwd, ["config", "--get", "user.name"]),
+    runGit(cwd, ["config", "--get", "user.email"]),
+  ]);
+  const args: string[] = [];
+  if (name.exitCode !== 0 || !name.stdout.trim()) args.push("-c", "user.name=Alfi");
+  if (email.exitCode !== 0 || !email.stdout.trim()) args.push("-c", "user.email=alfi@alphacode.local");
+  return args;
+}
+
 async function mergeIntoWorkspace(repoRoot: string, input: MergeInput): Promise<{ ok: boolean; error?: string; cleanupError?: string }> {
   // Never abort somebody else's merge/rebase, or include their staged edits in
   // our merge commit. Recheck after acquiring the per-target lock.
@@ -195,7 +206,8 @@ async function mergeIntoWorkspace(repoRoot: string, input: MergeInput): Promise<
   const checkpoint: MergeCheckpoint = { phase: "prepared", repoRoot, targetRef: targetRef.stdout.trim(),
     targetHead: targetHead.stdout.trim(), sourceHead: sourceHead.stdout.trim() };
   input.checkpoint?.(checkpoint);
-  const merge = await runGit(repoRoot, ["merge", "--no-ff", "--no-edit", checkpoint.sourceHead]);
+  const identArgs = await fallbackIdentArgs(repoRoot);
+  const merge = await runGit(repoRoot, [...identArgs, "merge", "--no-ff", "--no-edit", checkpoint.sourceHead]);
   if (merge.exitCode !== 0) {
     const mergeHead = await runGit(repoRoot, ["rev-parse", "--verify", "MERGE_HEAD"]);
     if (mergeHead.exitCode === 0) {
