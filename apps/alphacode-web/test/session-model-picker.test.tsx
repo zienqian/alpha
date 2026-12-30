@@ -7,6 +7,7 @@ import {
   MODEL_PICKER_FAVORITES_STORAGE_KEY,
   buildPickerProviderGroups,
   filterPickerProviderGroups,
+  formatPickerModelDisplay,
   groupProviderModels,
 } from "@/features/sessions/model-picker-groups";
 import { ProviderIcon, getProviderMonogram, resolveProviderBrand } from "@/features/sessions/provider-icon";
@@ -198,6 +199,123 @@ describe("buildPickerProviderGroups & filterPickerProviderGroups", () => {
       },
     ]);
   });
+
+  it("formats picker model display cleanly without redundant prefixes, duplicate slugs, or repeated source tags", () => {
+    // Equivalent friendly name + redundant ChatGPT suffix under Codex
+    expect(formatPickerModelDisplay({
+      id: "codex/gpt-6.3-astra",
+      shortName: "gpt-6.3-astra",
+      label: "GPT-6.3 Astra · ChatGPT",
+      groupLabel: "Codex",
+      prefix: "codex",
+    })).toEqual({
+      primaryLabel: "GPT-6.3 Astra",
+    });
+
+    // Slug with trailing multiplier + redundant Ark suffix under Ark
+    expect(formatPickerModelDisplay({
+      id: "ark/gpt-6.2-astra",
+      shortName: "gpt-6.2-astra",
+      label: "gpt-6.2-astra 28.6x · Ark Bridge",
+      groupLabel: "Ark",
+      prefix: "ark",
+    })).toEqual({
+      primaryLabel: "gpt-6.2-astra 28.6x",
+    });
+
+    // Friendly name distinct from model slug preserves slug on secondary line
+    expect(formatPickerModelDisplay({
+      id: "cloudbase/hy4-flash",
+      shortName: "hy4-flash",
+      label: "Hunyuan 4 Flash · CloudBase Bridge",
+      groupLabel: "CloudBase",
+      prefix: "cloudbase",
+    })).toEqual({
+      primaryLabel: "Hunyuan 4 Flash",
+      secondaryLabel: "hy4-flash",
+    });
+
+    // Distinct hyphenated slug suffix is not mistakenly suppressed as covered
+    expect(formatPickerModelDisplay({
+      id: "gpt-5",
+      shortName: "gpt-5",
+      label: "gpt-5-mini",
+      groupLabel: "OpenAI",
+    })).toEqual({
+      primaryLabel: "gpt-5-mini",
+      secondaryLabel: "gpt-5",
+    });
+
+    // Non-redundant source tag is preserved on secondary line
+    expect(formatPickerModelDisplay({
+      id: "ark/gpt-6.2-sol",
+      shortName: "gpt-6.2-sol",
+      label: "GPT-6.2 Sol · Fast Lane",
+      groupLabel: "Ark",
+      prefix: "ark",
+    })).toEqual({
+      primaryLabel: "GPT-6.2 Sol",
+      secondaryLabel: "Fast Lane",
+    });
+  });
+
+  it("recognizes ark as a bridge upstream vendor and resolves underlying model icons", () => {
+    const groups = buildPickerProviderGroups({
+      catalog: {
+        defaultProviderId: "magpie",
+        defaultModelId: "codex/gpt-6.3-astra",
+        presetModels: [],
+        providers: [
+          {
+            id: "magpie",
+            name: "Magpie",
+            adapter: "openai-completions",
+            baseURL: "http://127.0.0.1:3425/v1",
+            authKind: "none",
+            authConfigured: true,
+            models: [
+              { id: "codex/gpt-6.3-astra", label: "GPT-6.3 Astra · ChatGPT" },
+              { id: "ark/gpt-6.2-astra", label: "gpt-6.2-astra 28.6x · Ark" },
+              { id: "ark/gpt-6.2-sol", label: "gpt-6.2-sol 7.5x · Ark Proxy" },
+            ],
+          },
+        ],
+      },
+      effectiveModelId: "codex/gpt-6.3-astra",
+      effectiveProviderId: "magpie",
+      defaultGroupLabel: "默认",
+    });
+
+    expect(groups.map(group => ({
+      key: group.key,
+      label: group.label,
+      iconHint: group.iconHint,
+      items: group.items.map(item => ({
+        shortName: item.shortName,
+        primaryLabel: item.primaryLabel,
+        secondaryLabel: item.secondaryLabel,
+        iconHint: item.iconHint,
+      })),
+    }))).toEqual([
+      {
+        key: "provider:magpie:codex",
+        label: "Codex",
+        iconHint: "codex",
+        items: [
+          { shortName: "gpt-6.3-astra", primaryLabel: "GPT-6.3 Astra", secondaryLabel: undefined, iconHint: "codex" },
+        ],
+      },
+      {
+        key: "provider:magpie:ark",
+        label: "Ark",
+        iconHint: "ark",
+        items: [
+          { shortName: "gpt-6.2-astra", primaryLabel: "gpt-6.2-astra 28.6x", secondaryLabel: undefined, iconHint: "openai" },
+          { shortName: "gpt-6.2-sol", primaryLabel: "gpt-6.2-sol 7.5x", secondaryLabel: undefined, iconHint: "openai" },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("SessionModelPicker provider grouping UI", () => {
@@ -380,6 +498,70 @@ describe("SessionModelPicker provider grouping UI", () => {
     await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "审批模式" })).toBeNull());
     // Outer model picker remains open after choosing permission
     expect(screen.getByRole("searchbox", { name: "搜索模型" })).toBeTruthy();
+  });
+
+  it("renders clean model titles without redundant upstream prefixes or duplicate labels while keeping full IDs accessible", async () => {
+    const onSelectModel = vi.fn();
+    const magpieCatalog: ProviderCatalog = {
+      defaultProviderId: "magpie",
+      defaultModelId: "codex/gpt-6.3-astra",
+      presetModels: [],
+      providers: [
+        {
+          id: "magpie",
+          name: "Magpie",
+          adapter: "openai-completions",
+          baseURL: "http://127.0.0.1:3425/v1",
+          authKind: "none",
+          authConfigured: true,
+          models: [
+            { id: "codex/gpt-6.3-astra", label: "GPT-6.3 Astra · ChatGPT" },
+            { id: "ark/gpt-6.2-astra", label: "gpt-6.2-astra 28.6x · Ark" },
+            { id: "ark/gpt-6.2-sol", label: "gpt-6.2-sol 7.5x · Ark Bridge" },
+            { id: "cloudbase/hy4-flash", label: "Hunyuan 4 Flash · CloudBase Bridge" },
+          ],
+        },
+      ],
+    };
+
+    renderPicker({
+      catalog: magpieCatalog,
+      modelId: "codex/gpt-6.3-astra",
+      providerId: "magpie",
+      reasoningEffort: "off",
+      onSelectModel,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /切换模型：codex\/gpt-6\.3-astra/ }));
+    const panel = await screen.findByRole("tabpanel");
+
+    // Codex row shows clean display name + default badge, without redundant "codex/" or "ChatGPT"
+    const codexBtn = await within(panel).findByRole("button", { name: /GPT-6\.3 Astra.*codex\/gpt-6\.3-astra/ });
+    expect(codexBtn.textContent).toContain("GPT-6.3 Astra");
+    expect(codexBtn.textContent).toContain("默认");
+    expect(codexBtn.textContent).not.toContain("codex/");
+    expect(codexBtn.textContent).not.toContain("ChatGPT");
+    expect(codexBtn.getAttribute("title")).toBe("GPT-6.3 Astra (codex/gpt-6.3-astra)");
+
+    // Ark row shows full cleaned label without repeating "ark/" or "· Ark"
+    const arkBtn = within(panel).getByRole("button", { name: /gpt-6\.2-astra 28\.6x.*ark\/gpt-6\.2-astra/ });
+    expect(arkBtn.textContent).toBe("gpt-6.2-astra 28.6x");
+    expect(arkBtn.textContent).not.toContain("ark/");
+
+    const arkSolBtn = within(panel).getByRole("button", { name: /gpt-6\.2-sol 7\.5x.*ark\/gpt-6\.2-sol/ });
+    expect(arkSolBtn.textContent).toBe("gpt-6.2-sol 7.5x");
+    expect(arkSolBtn.textContent).not.toContain("Ark Bridge");
+
+    // CloudBase row with distinct friendly name shows friendly name + short slug without "cloudbase/" or "CloudBase Bridge"
+    const hyBtn = within(panel).getByRole("button", { name: /Hunyuan 4 Flash.*cloudbase\/hy4-flash/ });
+    expect(hyBtn.textContent).toContain("Hunyuan 4 Flash");
+    expect(hyBtn.textContent).toContain("hy4-flash");
+    expect(hyBtn.textContent).not.toContain("cloudbase/");
+    expect(hyBtn.textContent).not.toContain("CloudBase Bridge");
+
+    // Selecting Ark row passes the exact full model ID and provider ID
+    fireEvent.click(arkBtn);
+    expect(onSelectModel).toHaveBeenCalledWith("ark/gpt-6.2-astra", "magpie", undefined);
   });
 });
 

@@ -227,10 +227,21 @@ export function SessionModelPicker({
   const activeProviderSummary = effectiveProviderId
     ? catalog?.providers.find(item => item.id === effectiveProviderId)
     : undefined;
+  const activeModelItem = useMemo(() => {
+    if (!effectiveModelId) return undefined;
+    for (const group of groups) {
+      const matched = group.items.find(
+        item => item.id === effectiveModelId && (item.providerId ?? "") === (effectiveProviderId ?? ""),
+      );
+      if (matched) return matched;
+    }
+    return undefined;
+  }, [effectiveModelId, effectiveProviderId, groups]);
   const triggerIconHint = effectiveModelId
     ? inferModelIconHint(effectiveModelId, activeProviderSummary)
     : undefined;
   const shortActiveModel = effectiveModelId ? formatShortModelName(effectiveModelId) : undefined;
+  const activeEffortModelLabel = activeModelItem?.primaryLabel ?? shortActiveModel;
   const displayLabel = effectiveModelId ?? t("sessions:modelPicker.placeholder");
   const triggerLabel = shortActiveModel ?? t("sessions:modelPicker.placeholder");
   const isSaving = saving || permissionSaving;
@@ -336,7 +347,7 @@ export function SessionModelPicker({
           searchInputRef.current?.focus();
         }}
         className={cn(
-          "w-[468px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl p-0",
+          "w-[560px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl p-0",
           variant === "field" && "z-[60]",
         )}
       >
@@ -348,7 +359,7 @@ export function SessionModelPicker({
               aria-orientation="vertical"
               aria-label={t("sessions:modelPicker.providerTabsLabel")}
               onKeyDown={handleRailKeyDown}
-              className="flex h-[280px] w-11 shrink-0 flex-col items-center border-e border-separator/80 py-1"
+              className="flex h-[328px] w-11 shrink-0 flex-col items-center border-e border-separator/80 py-1"
             >
               <div className="flex w-full shrink-0 flex-col items-center gap-0.5">
                 {railTabs.slice(0, 2).map((tab, index) => {
@@ -483,7 +494,7 @@ export function SessionModelPicker({
                 id={panelId}
                 role="tabpanel"
                 aria-labelledby={tabIdFor(effectiveDisplayTab)}
-                className="h-60 overflow-y-auto overscroll-contain p-1.5"
+                className="h-72 overflow-y-auto overscroll-contain p-1.5"
               >
                 {visibleGroups.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
@@ -544,6 +555,18 @@ export function SessionModelPicker({
                             const isFavorite = favoriteKeySet.has(item.key);
                             const isFirstModel = renderedModelIndex === 0;
                             renderedModelIndex++;
+                            const defaultBadgeText = t("sessions:modelPicker.defaultBadge");
+                            const rowTitle = item.primaryLabel !== item.id
+                              ? `${item.primaryLabel} (${item.id})`
+                              : item.id;
+                            const rowAriaLabel = item.primaryLabel !== item.id
+                              ? [
+                                item.primaryLabel,
+                                item.secondaryLabel,
+                                `(${item.id})`,
+                                item.isDefault ? defaultBadgeText : undefined,
+                              ].filter(Boolean).join(" ")
+                              : undefined;
 
                             return (
                               <div
@@ -557,32 +580,45 @@ export function SessionModelPicker({
                                   ref={isFirstModel ? firstModelButtonRef : undefined}
                                   type="button"
                                   disabled={disabled}
+                                  title={rowTitle}
+                                  aria-label={rowAriaLabel}
                                   onClick={() => {
                                     onSelectModel(item.id, item.providerId ?? "", item.reasoningEffort);
                                     setOpen(false);
                                   }}
                                   className={cn(
-                                    "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-start text-[13px] leading-[1.35] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                                    active ? "font-medium text-foreground" : "text-foreground/90",
+                                    "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                                    active ? "text-foreground" : "text-foreground/90",
                                   )}
                                 >
-                                  <span className="flex min-w-0 items-center gap-2">
+                                  <span className="flex min-w-0 flex-1 items-center gap-2">
                                     <ProviderIcon
                                       hint={item.iconHint}
                                       label={item.groupLabel}
-                                      className="size-4 text-muted-foreground"
+                                      className="size-4 shrink-0 text-muted-foreground"
                                     />
-                                    <span className="truncate">{item.id}</span>
-                                    {item.label && (
-                                      <span className="truncate text-xs font-normal text-muted-foreground">
-                                        {item.label}
+                                    <span className="flex min-w-0 flex-1 flex-col">
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <span
+                                          className={cn(
+                                            "truncate text-[13px] leading-[1.35]",
+                                            active ? "font-medium" : "font-normal",
+                                          )}
+                                        >
+                                          {item.primaryLabel}
+                                        </span>
+                                        {item.isDefault && (
+                                          <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[10px] leading-4 font-normal text-muted-foreground">
+                                            {defaultBadgeText}
+                                          </span>
+                                        )}
                                       </span>
-                                    )}
-                                    {item.isDefault && (
-                                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[10px] font-normal text-muted-foreground">
-                                        {t("sessions:modelPicker.defaultBadge")}
-                                      </span>
-                                    )}
+                                      {item.secondaryLabel && (
+                                        <span className="truncate font-mono text-[11px] leading-[1.35] text-muted-foreground/80">
+                                          {item.secondaryLabel}
+                                        </span>
+                                      )}
+                                    </span>
                                   </span>
                                   {active && <Check className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />}
                                 </button>
@@ -622,17 +658,17 @@ export function SessionModelPicker({
           </div>
 
           {/* Right column: Reasoning effort */}
-          <div className="flex shrink-0 flex-col border-t border-separator/80 sm:w-36 sm:border-t-0 sm:border-s">
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator/80 px-3">
-              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+          <div className="flex shrink-0 flex-col border-t border-separator/80 sm:w-40 sm:border-t-0 sm:border-s">
+            <div className="flex h-10 shrink-0 flex-col justify-center border-b border-separator/80 px-3">
+              <span className="text-[11px] leading-3.5 font-medium text-muted-foreground">
                 {t("sessions:modelPicker.effortTitle")}
               </span>
-              {shortActiveModel && (
+              {activeEffortModelLabel && (
                 <span
-                  className="min-w-0 truncate text-[11px] text-muted-foreground/75"
+                  className="truncate text-[11px] leading-3.5 text-foreground/80"
                   title={effectiveModelId}
                 >
-                  {shortActiveModel}
+                  {activeEffortModelLabel}
                 </span>
               )}
             </div>

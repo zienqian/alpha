@@ -24,6 +24,9 @@ export interface ProviderModelGroup {
 export interface PickerModelItem {
   readonly key: string;
   readonly id: string;
+  readonly shortName: string;
+  readonly primaryLabel: string;
+  readonly secondaryLabel?: string;
   readonly providerId?: string;
   readonly groupKey: string;
   readonly groupLabel: string;
@@ -76,6 +79,7 @@ const KNOWN_UPSTREAM_LABELS: Readonly<Record<string, string>> = {
   cloudbase: "CloudBase",
   doubao: "Doubao",
   volcengine: "Volcengine",
+  ark: "Ark",
   stepfun: "StepFun",
   cohere: "Cohere",
   groq: "Groq",
@@ -93,6 +97,7 @@ const KNOWN_UPSTREAM_LABELS: Readonly<Record<string, string>> = {
 };
 
 const BRIDGE_UPSTREAM_PREFIXES = new Set([
+  "ark",
   "cloudbase",
   "openrouter",
   "siliconcloud",
@@ -105,6 +110,7 @@ const BRIDGE_UPSTREAM_PREFIXES = new Set([
 ]);
 
 const REDUNDANT_SOURCE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  ark: ["ark", "volcengine", "doubao"],
   codex: ["codex", "chatgpt", "openai"],
   openai: ["openai", "chatgpt"],
   chatgpt: ["chatgpt", "openai"],
@@ -117,6 +123,7 @@ const REDUNDANT_SOURCE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   qwen: ["qwen", "alibaba", "dashscope"],
   kimi: ["kimi", "moonshot"],
   moonshot: ["moonshot", "kimi"],
+  volcengine: ["volcengine", "ark", "doubao"],
   zhipu: ["zhipu", "glm", "bigmodel"],
   zcode: ["zcode", "z.ai", "zai"],
   xai: ["xai", "grok"],
@@ -176,20 +183,96 @@ function shouldSplitProviderModels(provider: CustomProviderSummary): boolean {
   return prefixes.size >= 2;
 }
 
+function matchesSourceAlias(normalized: string, alias: string): boolean {
+  return normalized === alias
+    || normalized.startsWith(`${alias} `)
+    || normalized.startsWith(`${alias}(`)
+    || normalized.startsWith(`${alias}（`);
+}
+
 function isRedundantSourceTag(sourceTag: string, groupLabel: string, prefix?: string): boolean {
   const normalized = sourceTag.trim().toLowerCase();
   if (!normalized) return true;
   const groupLower = groupLabel.trim().toLowerCase();
-  if (normalized === groupLower || normalized.startsWith(`${groupLower} `)) return true;
+  if (matchesSourceAlias(normalized, groupLower)) return true;
   if (prefix) {
     const prefixLower = prefix.toLowerCase();
-    if (normalized === prefixLower || normalized.startsWith(`${prefixLower} `)) return true;
+    if (matchesSourceAlias(normalized, prefixLower)) return true;
     const aliases = REDUNDANT_SOURCE_ALIASES[prefixLower];
-    if (aliases?.some(alias => normalized === alias || normalized.startsWith(`${alias} `))) {
+    if (aliases?.some(alias => matchesSourceAlias(normalized, alias))) {
       return true;
     }
   }
   return false;
+}
+
+function normalizeModelToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function isShortNameCoveredByDisplayName(shortName: string, displayName: string): boolean {
+  const normalizedShort = normalizeModelToken(shortName);
+  const normalizedDisplay = normalizeModelToken(displayName);
+  if (!normalizedShort || !normalizedDisplay) return true;
+  if (normalizedDisplay === normalizedShort) return true;
+
+  // Strip trailing rate/multiplier (e.g. "28.6x") or parenthetical tag (e.g. "(Fast)")
+  // before checking equivalence so "GPT-6.2 Astra 28.6x" still covers "gpt-6.2-astra".
+  const baseDisplay = displayName
+    .trim()
+    .replace(/(?:\s+\d+(?:\.\d+)?x|\s*\([^)]+\)|\s*（[^）]+）)+$/i, "")
+    .trim();
+  if (baseDisplay && normalizeModelToken(baseDisplay) === normalizedShort) {
+    return true;
+  }
+
+  const lowerShort = shortName.trim().toLowerCase();
+  const lowerDisplay = displayName.trim().toLowerCase();
+  if (lowerDisplay.startsWith(lowerShort)) {
+    const nextChar = lowerDisplay.charAt(lowerShort.length);
+    if (!nextChar || /[\s([·（]/.test(nextChar)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function formatPickerModelDisplay({
+  id,
+  shortName,
+  label,
+  groupLabel,
+  prefix,
+}: {
+  readonly id: string;
+  readonly shortName: string;
+  readonly label?: string;
+  readonly groupLabel: string;
+  readonly prefix?: string;
+}): {
+  readonly primaryLabel: string;
+  readonly secondaryLabel?: string;
+} {
+  const parsed = parseProviderModelLabel(label, groupLabel, prefix);
+  const rawDisplayName = parsed.displayName;
+  const cleanDisplayName = rawDisplayName && rawDisplayName.toLowerCase() === id.toLowerCase()
+    ? shortName
+    : rawDisplayName;
+
+  const primaryLabel = cleanDisplayName || shortName;
+  const secondaryParts: string[] = [];
+
+  if (cleanDisplayName && !isShortNameCoveredByDisplayName(shortName, cleanDisplayName)) {
+    secondaryParts.push(shortName);
+  }
+  if (parsed.sourceTag) {
+    secondaryParts.push(parsed.sourceTag);
+  }
+
+  return {
+    primaryLabel,
+    ...(secondaryParts.length > 0 ? { secondaryLabel: secondaryParts.join(" · ") } : {}),
+  };
 }
 
 export function parseProviderModelLabel(
@@ -381,15 +464,25 @@ export function buildPickerProviderGroups({
     provider: CustomProviderSummary,
     modelId: string,
     splitByPrefix: boolean,
-  ): { groupKey: string; groupLabel: string; sourceLabel?: string; groupIconHint: string; itemIconHint: string } => {
+  ): {
+    groupKey: string;
+    groupLabel: string;
+    prefix?: string;
+    shortName: string;
+    sourceLabel?: string;
+    groupIconHint: string;
+    itemIconHint: string;
+  } => {
     const prefix = splitByPrefix ? extractModelPrefix(modelId) : undefined;
-    const shortName = formatShortModelName(modelId);
+    const shortName = prefix ? formatShortModelName(modelId) : modelId;
     const inferredFromSlug = shortName !== modelId ? inferModelIconHint(shortName) : "default";
     if (prefix) {
       const isBridgePrefix = BRIDGE_UPSTREAM_PREFIXES.has(prefix);
       return {
         groupKey: `provider:${provider.id}:${prefix}`,
         groupLabel: formatUpstreamLabel(prefix),
+        prefix,
+        shortName,
         sourceLabel: provider.name,
         groupIconHint: prefix,
         itemIconHint: isBridgePrefix && inferredFromSlug !== "default" ? inferredFromSlug : prefix,
@@ -399,6 +492,7 @@ export function buildPickerProviderGroups({
     return {
       groupKey: `provider:${provider.id}`,
       groupLabel: provider.name || provider.id,
+      shortName: modelId,
       groupIconHint: providerIconHint,
       itemIconHint: providerIconHint === "default" ? inferModelIconHint(modelId, provider) : providerIconHint,
     };
@@ -407,12 +501,22 @@ export function buildPickerProviderGroups({
   const groupIconHints = new Map<string, string>();
 
   for (const provider of catalog?.providers ?? []) {
-    const splitByPrefix = isAggregatorProvider(provider);
+    const splitByPrefix = shouldSplitProviderModels(provider);
     for (const model of provider.models) {
       const meta = resolveProviderGroupMeta(provider, model.id, splitByPrefix);
       if (!groupIconHints.has(meta.groupKey)) groupIconHints.set(meta.groupKey, meta.groupIconHint);
+      const display = formatPickerModelDisplay({
+        id: model.id,
+        shortName: meta.shortName,
+        label: model.label,
+        groupLabel: meta.groupLabel,
+        prefix: meta.prefix,
+      });
       push({
         id: model.id,
+        shortName: meta.shortName,
+        primaryLabel: display.primaryLabel,
+        ...(display.secondaryLabel ? { secondaryLabel: display.secondaryLabel } : {}),
         providerId: provider.id,
         groupKey: meta.groupKey,
         groupLabel: meta.groupLabel,
@@ -426,8 +530,17 @@ export function buildPickerProviderGroups({
   }
 
   for (const preset of catalog?.presetModels ?? []) {
+    const display = formatPickerModelDisplay({
+      id: preset.id,
+      shortName: preset.id,
+      label: preset.label,
+      groupLabel: defaultGroupLabel,
+    });
     push({
       id: preset.id,
+      shortName: preset.id,
+      primaryLabel: display.primaryLabel,
+      ...(display.secondaryLabel ? { secondaryLabel: display.secondaryLabel } : {}),
       providerId: undefined,
       groupKey: "default",
       groupLabel: defaultGroupLabel,
@@ -443,10 +556,12 @@ export function buildPickerProviderGroups({
       ? catalog?.providers.find(item => item.id === effectiveProviderId)
       : undefined;
     if (activeProvider) {
-      const meta = resolveProviderGroupMeta(activeProvider, effectiveModelId, isAggregatorProvider(activeProvider));
+      const meta = resolveProviderGroupMeta(activeProvider, effectiveModelId, shouldSplitProviderModels(activeProvider));
       if (!groupIconHints.has(meta.groupKey)) groupIconHints.set(meta.groupKey, meta.groupIconHint);
       push({
         id: effectiveModelId,
+        shortName: meta.shortName,
+        primaryLabel: meta.shortName,
         providerId: effectiveProviderId,
         groupKey: meta.groupKey,
         groupLabel: meta.groupLabel,
@@ -457,6 +572,8 @@ export function buildPickerProviderGroups({
     } else if (effectiveProviderId) {
       push({
         id: effectiveModelId,
+        shortName: effectiveModelId,
+        primaryLabel: effectiveModelId,
         providerId: effectiveProviderId,
         groupKey: `provider:${effectiveProviderId}`,
         groupLabel: formatUpstreamLabel(effectiveProviderId),
@@ -466,6 +583,8 @@ export function buildPickerProviderGroups({
     } else {
       push({
         id: effectiveModelId,
+        shortName: effectiveModelId,
+        primaryLabel: effectiveModelId,
         providerId: undefined,
         groupKey: "default",
         groupLabel: defaultGroupLabel,
@@ -522,6 +641,9 @@ export function filterPickerProviderGroups({
       const items = group.items.filter(item => {
         const haystack = [
           item.id,
+          item.shortName,
+          item.primaryLabel,
+          item.secondaryLabel ?? "",
           item.label ?? "",
           item.groupLabel,
           item.sourceLabel ?? "",
