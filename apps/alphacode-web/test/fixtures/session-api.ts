@@ -668,6 +668,71 @@ export function mockSessionApi() {
         },
       });
     }
+    if (pathname === "/api/filesystem/directories" && (init.method ?? "GET") === "GET") {
+      const requestedPath = parsedUrl.searchParams.get("path") ?? "/Users/dev";
+      const showHidden = parsedUrl.searchParams.get("showHidden") === "1";
+      const tree: Record<string, {
+        parent: string | null;
+        entries: Array<{ name: string; path: string; isGitRepo?: boolean; hidden?: boolean }>;
+      }> = {
+        "/": {
+          parent: null,
+          entries: [
+            { name: "Users", path: "/Users" },
+            { name: "projects", path: "/projects" },
+          ],
+        },
+        "/Users": {
+          parent: "/",
+          entries: [{ name: "dev", path: "/Users/dev" }],
+        },
+        "/Users/dev": {
+          parent: "/Users",
+          entries: [
+            { name: ".config", path: "/Users/dev/.config", hidden: true },
+            { name: "Desktop", path: "/Users/dev/Desktop" },
+            { name: "work", path: "/Users/dev/work" },
+          ],
+        },
+        "/Users/dev/Desktop": {
+          parent: "/Users/dev",
+          entries: [],
+        },
+        "/Users/dev/work": {
+          parent: "/Users/dev",
+          entries: [
+            { name: "alpha", path: "/Users/dev/work/alpha", isGitRepo: true },
+            { name: "forgev3_fe", path: "/Users/dev/work/forgev3_fe", isGitRepo: true },
+            { name: "notes", path: "/Users/dev/work/notes" },
+          ],
+        },
+        "/Users/dev/work/forgev3_fe": {
+          parent: "/Users/dev/work",
+          entries: [{ name: "src", path: "/Users/dev/work/forgev3_fe/src" }],
+        },
+        "/projects": {
+          parent: "/",
+          entries: [{ name: "empty", path: "/projects/empty" }],
+        },
+      };
+      const node = tree[requestedPath];
+      if (!node) return Response.json({ code: "DIRECTORY_NOT_FOUND" }, { status: 404 });
+      return Response.json({
+        path: requestedPath,
+        parent: node.parent,
+        home: "/Users/dev",
+        separator: "/",
+        roots: [
+          { kind: "home", label: "dev", path: "/Users/dev" },
+          { kind: "desktop", label: "Desktop", path: "/Users/dev/Desktop" },
+          { kind: "root", label: "/", path: "/" },
+        ],
+        entries: node.entries
+          .filter(entry => showHidden || !entry.hidden)
+          .map(entry => ({ name: entry.name, path: entry.path, ...(entry.isGitRepo ? { isGitRepo: true } : {}) })),
+        truncated: false,
+      });
+    }
     if (path === "/api/projects" && init.method === "POST") {
       const body = JSON.parse(String(init.body));
       const projectId = infos.find(info => info.workspaceRoot === body.workspaceRoot)?.projectId ?? crypto.randomUUID();

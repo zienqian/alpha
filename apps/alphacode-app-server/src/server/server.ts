@@ -32,6 +32,7 @@ import { createSecurity, fail, jsonBody, requiredString, secret } from "./securi
 import { createSkillRoutes } from "./skills";
 import { createPluginRoutes } from "./plugins";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
+import { createFilesystemRoutes } from "./filesystem";
 import { sessionFile } from "./files";
 import { applyWorkspaceGitFileAction, readWorkspaceGitSnapshot } from "./git";
 import { searchWorkspaceFiles } from "./workspace-files";
@@ -191,6 +192,7 @@ export async function startServer(options: ServerOptions) {
     onChanged: changed,
   });
   const projectRoutes = createProjectRoutes(registry, options.databasePath, changed, options.configDirectory);
+  const filesystemRoutes = createFilesystemRoutes();
   const security = createSecurity(token, () => origin);
   const memoryService = createMemoryService({
     instanceId,
@@ -992,6 +994,9 @@ export async function startServer(options: ServerOptions) {
       if (path === "/api/projects") {
         await syncGlobalConfig();
         return projectRoutes(request);
+      }
+      if (path === "/api/filesystem/directories") {
+        return filesystemRoutes(request);
       }
       const browserMatch = /^\/api\/sessions\/([^/]+)\/browser(?:\/(stream|input|action))?$/.exec(path);
       if (browserMatch?.[1]) {

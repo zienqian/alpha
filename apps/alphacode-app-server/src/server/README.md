@@ -36,6 +36,7 @@ Web 按单机使用、信任本机进程的前提设计，不使用浏览器登�
 | GET | `/api/projects` | `{projects: [{projectId, workspaceRoot, name, defaultContext, isDefaultWorkspace?}]}`；默认工作区以真实路径匹配配置并标记，客户端使用本地化名称。包含没有会话的项目，不返回模型端点或凭据 |
 | POST | `/api/projects` | `{name, workspaceRoot, sourceProjectId?}`；登记已存在的绝对目录，名称最多 100 字符，返回 `{project}`。相同真实目录复用原项目；不创建会话。沿用指定或最近登记项目的模型配置，没有项目时使用全局配置；新项目权限默认 ask |
 | DELETE | `/api/projects/:projectId` | 返回 `{ok: true}`；关闭空闲会话并持久移除项目登记，保留本地文件、会话归档与 trace，重新添加同一目录可恢复历史。运行、排队、保存或创建中的会话返回 `409 PROJECT_BUSY`；重复删除可安全重试 |
+| GET | `/api/filesystem/directories?path=...&showHidden=1` | 只读浏览本机目录结构，供浏览器端 GUI 文件夹选择器使用；省略 `path` 时从用户主目录开始，支持 `~` 展开，返回 `{path, parent, home, separator, roots, entries, truncated}`，仅列出目录名（默认隐藏点目录与 Windows 系统目录，最多返回 500 项，附带 `isGitRepo` 标记），返回 `Cache-Control: no-store` |
 | GET | `/api/sessions` | `{sessions: SessionInfo[]}`，覆盖所有已登记项目 |
 | GET | `/api/session-creations?limit=50&after=...` | pending 创建收据的游标分页，返回 `{creations,nextCursor}`，上限 100，不读取 Git |
 | GET | `/api/session-creations/:requestId` | 收据身份、原 worktree 计划与只读恢复诊断；不包含 hash/正文/凭据 |
