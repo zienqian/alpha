@@ -3,7 +3,7 @@ import { errorCode } from "../errors";
 import { orderAttachmentsByInlineRefs, publicAttachments } from "../input";
 import type { Approvals } from "./approval";
 import type { Chat, ChatMessage, ChatRunStatus, ChatRuntime, ChatState } from "./contracts";
-import { applyApproval, applyChatEvent, settlePendingTools, statusLabels } from "./messages";
+import { applyApproval, applyChatEvent, hasOpenPlanSteps, settlePendingTools, statusLabels } from "./messages";
 import type { RestoredChat } from "../server/handoff";
 
 export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?: RestoredChat): Chat {
@@ -52,8 +52,11 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       let outcome: ChatRunStatus = "failed";
       let completion: ChatMessage["completion"];
       let local = false;
+      const isSlashCommand = !visibleAttachments?.length && text.trimStart().startsWith("/");
+      const clearFinishedPlan = !isSlashCommand && Boolean(state.plan && !hasOpenPlanSteps(state.plan));
       update({
         busy: true, canSend: false, status: "Connecting…", phase: "thinking", error: undefined, notice: undefined, activeRunStartedAt: started, modelActivity: undefined,
+        ...(clearFinishedPlan ? { plan: undefined } : {}),
         // Tool results belong to the conversation, including earlier turns.
         // Clearing them here also removes them from every CLI/Web snapshot.
         messages: [...state.messages.map(message => message.completion ? { ...message, completion: undefined } : message),

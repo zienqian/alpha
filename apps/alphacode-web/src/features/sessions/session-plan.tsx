@@ -3,7 +3,50 @@ import { CheckCircle2, ChevronDown, Circle, CircleDot, CircleSlash, LoaderCircle
 import { AnimatedIconSwap, AnimatedToolIcon } from "@/components/ui/animated-tool-icon";
 import { cn } from "@/lib/utils";
 import type { PlanItem, SessionPlan } from "./api";
+import type { SessionMessage } from "./types";
 import { useTranslation } from "@/i18n/react";
+
+function isPlanMutationToolMessage(message: SessionMessage): boolean {
+  if (message.role !== "tool" || !message.tool) return false;
+  if (message.tool.name === "update_plan") return true;
+  if (message.tool.name === "run_command" && typeof message.tool.command === "string") {
+    return /^alphacode\s+plan\s+(set|update|clear)\b/.test(message.tool.command.trim());
+  }
+  return false;
+}
+
+/**
+ * Returns whether the session-level task plan should be displayed at the bottom
+ * of the current conversation flow.
+ * Active plans (with pending or in_progress steps) continue across turns; a
+ * finished plan from an earlier turn is hidden once a newer user turn exists
+ * without creating or updating a plan.
+ */
+export function shouldDisplaySessionPlan(
+  plan: SessionPlan | undefined,
+  messages: readonly SessionMessage[],
+): boolean {
+  if (!plan || plan.items.length === 0) return false;
+  const summary = summarizeSessionPlan(plan.items);
+  if (summary.hasActiveSteps) return true;
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  if (lastUserIndex <= 0) return true;
+  let hasPlanBeforeLastUser = false;
+  let hasPlanInLastTurn = false;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (!message || !isPlanMutationToolMessage(message)) continue;
+    if (i < lastUserIndex) hasPlanBeforeLastUser = true;
+    else if (i > lastUserIndex) hasPlanInLastTurn = true;
+  }
+  return !(hasPlanBeforeLastUser && !hasPlanInLastTurn);
+}
 
 export function summarizeSessionPlan(items: readonly PlanItem[]) {
   let completed = 0;

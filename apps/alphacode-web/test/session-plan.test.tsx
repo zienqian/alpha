@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AppProviders } from "@/components/providers";
-import { SessionPlanBar, summarizeSessionPlan } from "@/features/sessions/session-plan";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SessionContent } from "@/features/sessions/session-content";
+import { SessionPlanBar, shouldDisplaySessionPlan, summarizeSessionPlan } from "@/features/sessions/session-plan";
+import type { SessionMessage } from "@/features/sessions/types";
 
 describe("SessionPlanBar", () => {
   it("computes plan counts excluding cancelled items from active denominator", () => {
@@ -122,5 +125,90 @@ describe("SessionPlanBar", () => {
 
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("hides a finished plan from an earlier turn once a new user turn starts, while keeping active plans visible", () => {
+    const completedPlan = {
+      updatedAt: "2026-12-30T07:30:00.000Z",
+      items: [
+        { id: "s1", step: "Add button", status: "completed" as const },
+        { id: "s2", step: "Wire query", status: "completed" as const },
+        { id: "s3", step: "Run tests", status: "completed" as const },
+      ],
+    };
+    const activePlan = {
+      updatedAt: "2026-12-30T07:30:00.000Z",
+      items: [
+        { id: "s1", step: "Add button", status: "completed" as const },
+        { id: "s2", step: "Wire query", status: "in_progress" as const },
+        { id: "s3", step: "Run tests", status: "pending" as const },
+      ],
+    };
+    const turn1Messages: SessionMessage[] = [
+      { id: "u1", role: "user", content: "继续" },
+      {
+        id: "t1",
+        role: "tool",
+        content: "run_command",
+        tool: {
+          name: "run_command",
+          description: "Run command",
+          target: "alphacode plan set",
+          command: 'alphacode plan set --step "completed:Add button"',
+          status: "succeeded",
+        },
+      },
+      { id: "a1", role: "assistant", content: "已在 DiAlpha 添加查询按钮。" },
+    ];
+    const turn2Messages: SessionMessage[] = [
+      ...turn1Messages,
+      { id: "u2", role: "user", content: "icon 和文字的距离是4px哈" },
+    ];
+
+    expect(shouldDisplaySessionPlan(completedPlan, turn1Messages)).toBe(true);
+    expect(shouldDisplaySessionPlan(completedPlan, turn2Messages)).toBe(false);
+    expect(shouldDisplaySessionPlan(activePlan, turn2Messages)).toBe(true);
+
+    const { container, rerender } = render(
+      <AppProviders>
+        <TooltipProvider>
+          <SessionContent
+            session={{ id: "s-plan", title: "DiAlpha", description: "", messages: turn1Messages }}
+            plan={completedPlan}
+          />
+        </TooltipProvider>
+      </AppProviders>,
+    );
+    expect(container.querySelector('[data-slot="session-plan"]')).toBeTruthy();
+
+    // Once Turn 2 starts, Turn 1's finished plan must not attach underneath Turn 2.
+    rerender(
+      <AppProviders>
+        <TooltipProvider>
+          <SessionContent
+            session={{ id: "s-plan", title: "DiAlpha", description: "", messages: turn2Messages }}
+            busy
+            phase="thinking"
+            plan={completedPlan}
+          />
+        </TooltipProvider>
+      </AppProviders>,
+    );
+    expect(container.querySelector('[data-slot="session-plan"]')).toBeNull();
+
+    // An unfinished plan still attaches across Turn 2 so ongoing work remains tracked.
+    rerender(
+      <AppProviders>
+        <TooltipProvider>
+          <SessionContent
+            session={{ id: "s-plan", title: "DiAlpha", description: "", messages: turn2Messages }}
+            busy
+            phase="thinking"
+            plan={activePlan}
+          />
+        </TooltipProvider>
+      </AppProviders>,
+    );
+    expect(container.querySelector('[data-slot="session-plan"]')).toBeTruthy();
   });
 });

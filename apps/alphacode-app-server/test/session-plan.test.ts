@@ -7,7 +7,7 @@ import type { AppConfig } from "../src/config";
 import { createRuntime } from "../src/runtime/create-runtime";
 import { createChat } from "../src/chat/controller";
 import { createApprovals } from "../src/chat/approval";
-import { extractPlanFromTurns, restoreSessionPlan, serializeSessionPlan } from "../src/runtime/session-plan";
+import { extractPlanFromTurns, hasOpenPlanSteps, resolveRestoredSessionPlan, restoreSessionPlan, serializeSessionPlan } from "../src/runtime/session-plan";
 import { completeToolRecord, createToolRecord } from "../src/runtime/tool-records";
 import { textResponse, toolResponse, type RequestBody } from "./helpers";
 
@@ -224,4 +224,116 @@ test("session-plan helpers normalize, serialize, format tool records, and recons
 
   expect(extractPlanFromTurns([turn1])?.items[0]?.step).toBe("Step 1");
   expect(extractPlanFromTurns([turn1, turn2])).toBeUndefined();
+
+  const completedTurn = {
+    committedAt: "2026-12-10T05:03:00.000Z",
+    messages: [
+      { id: "a3", role: "assistant", text: "", toolCalls: [{ id: "c3", name: "update_plan", arguments: {} }] },
+      {
+        id: "r3",
+        role: "toolResult",
+        assistantId: "a3",
+        callId: "c3",
+        execution: "succeeded",
+        content: JSON.stringify({
+          ok: true,
+          data: {
+            items: [
+              { id: "s1", step: "Step 1", status: "completed" },
+              { id: "s2", step: "Step 2", status: "cancelled" },
+            ],
+          },
+        }),
+      },
+    ],
+  } as unknown as Parameters<typeof extractPlanFromTurns>[0][number];
+  const plainFollowupTurn = {
+    committedAt: "2026-12-10T05:04:00.000Z",
+    messages: [
+      { id: "u4", role: "user", content: "icon 和文字的距离是4px哈" },
+      { id: "a4", role: "assistant", text: "已调整为 4px。" },
+    ],
+  } as unknown as Parameters<typeof extractPlanFromTurns>[0][number];
+
+  // Finished plan remains visible when it belongs to the latest turn, but is not
+  // carried forward once a subsequent turn runs without setting a new plan.
+  expect(hasOpenPlanSteps(extractPlanFromTurns([completedTurn]))).toBe(false);
+  expect(extractPlanFromTurns([completedTurn])?.items).toHaveLength(2);
+  expect(extractPlanFromTurns([completedTurn, plainFollowupTurn])).toBeUndefined();
+  // Active (unfinished) plans still carry forward across subsequent turns.
+  expect(extractPlanFromTurns([turn1, plainFollowupTurn])?.items[0]?.step).toBe("Step 1");
+  // Reopening a legacy session with stale finished metadata drops the old plan.
+  const staleMeta = serializeSessionPlan(extractPlanFromTurns([completedTurn]));
+  expect(resolveRestoredSessionPlan(staleMeta, [completedTurn])?.items).toHaveLength(2);
+  expect(resolveRestoredSessionPlan(staleMeta, [completedTurn, plainFollowupTurn])).toBeUndefined();
+});
+
+test("finished plan clears when the next turn starts while unfinished plans carry across turns", async () => {
+  let activeTurnSnapshotPlan: unknown = "unset";
+  const ws = await planWorkspace((_body, index) => {
+    if (index === 1) {
+      return toolResponse("run_command", {
+        command: 'alphacode plan set --step "completed:Inspect widget" --step "in_progress:Add query button" --step "pending:Verify tests"',
+      });
+    }
+    if (index === 2) return textResponse("Paused mid-plan.");
+    if (index === 3) {
+      return toolResponse("run_command", {
+        command: 'alphacode plan set --step "completed:Inspect widget" --step "completed:Add query button" --step "completed:Verify tests"',
+      });
+    }
+    if (index === 4) return textResponse("All 3 steps finished.");
+    return textResponse("Adjusted icon spacing to 4px.");
+  });
+
+  try {
+    const runtime = await createRuntime(ws.config, { provider: ws.provider });
+    const chat = createChat(runtime, createApprovals());
+    const sessionId = chat.sessionId;
+    try {
+      // Turn 1: create an unfinished plan (1 completed, 1 in_progress, 1 pending).
+      await chat.send("Start feature");
+      expect(chat.state.plan?.items).toHaveLength(3);
+      expect(hasOpenPlanSteps(chat.state.plan)).toBe(true);
+
+      // Turn 2 ("继续"): unfinished plan MUST remain attached while Turn 2 starts and runs.
+      let sawActivePlanOnTurn2Start = false;
+      const unsubTurn2 = chat.subscribe(state => {
+        if (state.busy && state.messages.at(-1)?.text === "继续") {
+          sawActivePlanOnTurn2Start = Boolean(state.plan && hasOpenPlanSteps(state.plan));
+        }
+      });
+      await chat.send("继续");
+      unsubTurn2();
+      expect(sawActivePlanOnTurn2Start).toBe(true);
+      // Right after Turn 2 finishes, the completed 3/3 plan stays visible for Turn 2.
+      expect(chat.state.plan?.items).toHaveLength(3);
+      expect(hasOpenPlanSteps(chat.state.plan)).toBe(false);
+
+      // Turn 3 ("icon 和文字的距离是4px哈"): finished plan from Turn 2 MUST clear
+      // immediately as Turn 3 starts and must not hang beneath Turn 3.
+      const unsubTurn3 = chat.subscribe(state => {
+        if (state.busy && activeTurnSnapshotPlan === "unset" && state.messages.some(m => m.text === "icon 和文字的距离是4px哈")) {
+          activeTurnSnapshotPlan = state.plan;
+        }
+      });
+      await chat.send("icon 和文字的距离是4px哈");
+      unsubTurn3();
+      expect(activeTurnSnapshotPlan).toBeUndefined();
+      expect(chat.state.plan).toBeUndefined();
+    } finally {
+      await chat.close();
+    }
+
+    // Reopen session after Turn 3: Turn 2's finished plan must not resurrect.
+    const reopenedRuntime = await createRuntime({ ...ws.config, sessionId }, { provider: ws.provider });
+    const reopenedChat = createChat(reopenedRuntime, createApprovals());
+    try {
+      expect(reopenedChat.state.plan).toBeUndefined();
+    } finally {
+      await reopenedChat.close();
+    }
+  } finally {
+    await ws.dispose();
+  }
 });

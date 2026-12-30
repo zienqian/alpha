@@ -682,8 +682,13 @@ func (s *sessionService) StartRun(ctx context.Context, ownerID, sessionID string
 		}
 	}
 	var initialPlan json.RawMessage
-	if strings.TrimSpace(session.PlanJSON) != "" {
-		initialPlan = json.RawMessage(session.PlanJSON)
+	if trimmedPlan := strings.TrimSpace(session.PlanJSON); trimmedPlan != "" {
+		if planHasOpenSteps([]byte(trimmedPlan)) {
+			initialPlan = json.RawMessage(trimmedPlan)
+		} else {
+			session.PlanJSON = ""
+			_ = s.sessions.Update(ctx, session)
+		}
 	}
 	var prevUsage *brainclient.PreviousUsage
 	if strings.TrimSpace(session.SessionUsageJSON) != "" {
@@ -828,7 +833,11 @@ func (s *sessionService) executeRunBackground(
 		case "plan.updated":
 			if len(evt.Plan) > 0 {
 				if cur, gErr := s.sessions.GetByID(context.Background(), run.OwnerID, run.SessionID); gErr == nil {
-					cur.PlanJSON = string(evt.Plan)
+					if planHasItems(evt.Plan) {
+						cur.PlanJSON = string(evt.Plan)
+					} else {
+						cur.PlanJSON = ""
+					}
 					_ = s.sessions.Update(context.Background(), cur)
 				}
 			}
@@ -1127,4 +1136,31 @@ func isTerminalEventType(t string) bool {
 
 func isTerminalRunStatus(s model.RunStatus) bool {
 	return s == model.RunStatusCompleted || s == model.RunStatusCancelled || s == model.RunStatusFailed
+}
+
+type sessionPlanSnapshot struct {
+	Items []struct {
+		Status string `json:"status"`
+	} `json:"items"`
+}
+
+func planHasItems(raw []byte) bool {
+	var parsed sessionPlanSnapshot
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false
+	}
+	return len(parsed.Items) > 0
+}
+
+func planHasOpenSteps(raw []byte) bool {
+	var parsed sessionPlanSnapshot
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false
+	}
+	for _, item := range parsed.Items {
+		if item.Status == "pending" || item.Status == "in_progress" {
+			return true
+		}
+	}
+	return false
 }

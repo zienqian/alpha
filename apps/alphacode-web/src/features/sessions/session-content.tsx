@@ -42,7 +42,7 @@ import { InlineHtmlPreview } from "@/components/inline-html-preview";
 import { IntelligentUiHostProvider } from "@/components/intelligent-ui/intelligent-ui-context";
 import { SessionApproval } from "./session-approval";
 import { SessionInlineAlert } from "./session-inline-alert";
-import { SessionPlanBar } from "./session-plan";
+import { SessionPlanBar, shouldDisplaySessionPlan } from "./session-plan";
 import { SessionRetry } from "./session-retry";
 import { TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
 
@@ -493,7 +493,7 @@ export const SessionContent = memo(function SessionContent({
               <SessionInlineAlert title={mutateError} className="mt-3" />
             )}
             {/* In-Turn Convergence: active Turn status modules live inside the turn flow rather than stacking above the composer. */}
-            {plan && plan.items.length > 0 && (
+            {plan && shouldDisplaySessionPlan(plan, session.messages) && (
               <MessageScrollerItem key="in-turn-plan" messageId={`${session.id}-plan`} role="listitem" className="mt-3">
                 <SessionPlanBar key={`plan-${session.id}`} plan={plan} busy={busy} />
               </MessageScrollerItem>
