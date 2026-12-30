@@ -72,7 +72,8 @@ export function DirectoryBrowser({
   const [errorCode, setErrorCode] = useState<string>();
   const [showHidden, setShowHidden] = useState(false);
   const [filter, setFilter] = useState("");
-  const currentTarget = useRef<string | undefined>(initialPath?.trim() || undefined);
+  const initialTargetRef = useRef<string | undefined>(initialPath?.trim() || undefined);
+  const currentTarget = useRef<string | undefined>(initialTargetRef.current);
   const requestController = useRef<AbortController | null>(null);
 
   const existingSet = useMemo(
@@ -115,7 +116,7 @@ export function DirectoryBrowser({
   }, []);
 
   useEffect(() => {
-    void loadDirectory(initialPath?.trim() || undefined, false, true);
+    void loadDirectory(initialTargetRef.current, false, true);
     return () => {
       requestController.current?.abort();
     };

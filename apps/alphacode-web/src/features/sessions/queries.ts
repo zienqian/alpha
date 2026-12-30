@@ -48,17 +48,17 @@ export function useSessionQuery(id: string | undefined) {
   const gateway = useSessionGateway();
   const [stream, setStream] = useState<{ id?: string; status: ConnectionStatus }>({ status: "connecting" });
   const streams = getSessionStreams(client, gateway);
-  const connection = stream.id === id ? stream.status : "connecting";
   const query = useQuery({
     queryKey: sessionKeys.detail(id),
     queryFn: id ? ({ signal }) => gateway.get(id, signal) : skipToken,
-    retry: shouldRetryQuery, refetchInterval: connection === "connected" ? false : refreshInterval,
+    retry: shouldRetryQuery,
+    refetchInterval: id && stream.id === id && stream.status === "connected" ? false : refreshInterval,
     structuralSharing: shareSessionSnapshot,
     refetchOnMount: false,
   });
   const loaded = Boolean(query.data);
+  const connection: ConnectionStatus = id && loaded && stream.id === id ? stream.status : "connecting";
   useEffect(() => {
-    setStream({ id, status: "connecting" });
     if (!id || !loaded) return;
     return streams.subscribe(id, status => setStream(previous => previous.id === id && previous.status === status ? previous : { id, status }));
   }, [streams, id, loaded]);

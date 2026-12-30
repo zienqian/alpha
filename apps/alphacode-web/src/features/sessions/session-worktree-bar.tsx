@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -40,10 +40,17 @@ export function SessionWorktreeBar({
   const { t } = useTranslation();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  const [confirmState, setConfirmState] = useState<{ sessionId: string; action: ConfirmAction }>({
+    sessionId,
+    action: null,
+  });
+  const confirmAction = confirmState.sessionId === sessionId ? confirmState.action : null;
+  const setConfirmAction = (action: ConfirmAction) => setConfirmState({ sessionId, action });
   const [cleanupAfterMerge, setCleanupAfterMerge] = useState(true);
   const [working, setWorking] = useState<"merge" | "cleanup" | null>(null);
-  const [error, setError] = useState<string>();
+  const [errorState, setErrorState] = useState<{ sessionId: string; message?: string }>({ sessionId });
+  const error = errorState.sessionId === sessionId ? errorState.message : undefined;
+  const setError = (message: string | undefined) => setErrorState({ sessionId, message });
   const [announcement, setAnnouncement] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -54,14 +61,15 @@ export function SessionWorktreeBar({
     retry: false,
   });
 
-  useEffect(() => {
-    if (open) {
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (nextOpen) {
       void statusQuery.refetch();
     } else {
       setConfirmAction(null);
       setError(undefined);
     }
-  }, [open, sessionId]);
+  }
 
   const activeWorktree = statusQuery.data?.worktree ?? worktree;
   const status = statusQuery.data?.status;
@@ -148,7 +156,7 @@ export function SessionWorktreeBar({
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -350,7 +358,7 @@ export function SessionWorktreeBar({
                       size="sm"
                       className="h-7.5 flex-1 gap-1.5 text-xs"
                       onClick={() => {
-                        setOpen(false);
+                        handleOpenChange(false);
                         onOpenDiff();
                       }}
                     >

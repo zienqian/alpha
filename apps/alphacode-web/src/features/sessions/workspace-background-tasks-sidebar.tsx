@@ -436,59 +436,70 @@ export function WorkspaceBackgroundTasksSidebar({
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const [output, setOutput] = useState<BackgroundTaskOutputSnapshot | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [outputState, setOutputState] = useState<{
+    key: string;
+    output: BackgroundTaskOutputSnapshot | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
   const [stopping, setStopping] = useState(false);
 
   const orderedTasks = useMemo(() => sortBackgroundTasks(tasks), [tasks]);
   const activeTask = orderedTasks.find(item => item.taskId === selectedTaskId) ?? orderedTasks[0];
   const activeTaskId = activeTask?.taskId ?? null;
   const activeIsRunning = activeTask?.status === "running";
+  const requestKey = open && sessionId && activeTaskId ? `${sessionId}:${activeTaskId}` : null;
+  const output = requestKey && outputState?.key === requestKey ? outputState.output : null;
+  const loading = Boolean(requestKey && (outputState?.key !== requestKey || outputState.loading));
+  const error = requestKey && outputState?.key === requestKey ? outputState.error : null;
 
   useEffect(() => {
-    if (!open || !sessionId || !activeTaskId) {
-      setOutput(null);
-      setError(null);
-      return;
-    }
+    if (!open || !sessionId || !activeTaskId || !requestKey) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
     void getBackgroundTaskOutput(sessionId, activeTaskId, true, controller.signal)
       .then(snapshot => {
-        if (!controller.signal.aborted) setOutput(snapshot);
+        if (!controller.signal.aborted) {
+          setOutputState({ key: requestKey, output: snapshot, loading: false, error: null });
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError(t("sessions:wakeup.logLoadFailed"));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setOutputState({ key: requestKey, output: null, loading: false, error: t("sessions:wakeup.logLoadFailed") });
+        }
       });
     return () => controller.abort();
-  }, [open, sessionId, activeTaskId, t]);
+  }, [open, sessionId, activeTaskId, requestKey, t]);
 
   // Poll gently while the panel is open and viewing a running task.
   useEffect(() => {
-    if (!open || !sessionId || !activeTaskId || !activeIsRunning) return;
+    if (!open || !sessionId || !activeTaskId || !activeIsRunning || !requestKey) return;
     const timer = window.setInterval(() => {
       void getBackgroundTaskOutput(sessionId, activeTaskId, true)
-        .then(snapshot => setOutput(snapshot))
+        .then(snapshot => setOutputState({ key: requestKey, output: snapshot, loading: false, error: null }))
         .catch(() => undefined);
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [open, sessionId, activeTaskId, activeIsRunning]);
+  }, [open, sessionId, activeTaskId, activeIsRunning, requestKey]);
 
   async function refreshOutput() {
-    if (!sessionId || !activeTaskId) return;
-    setLoading(true);
-    setError(null);
+    if (!sessionId || !activeTaskId || !requestKey) return;
+    const currentKey = requestKey;
+    setOutputState(previous => ({
+      key: currentKey,
+      output: previous?.key === currentKey ? previous.output : null,
+      loading: true,
+      error: null,
+    }));
     try {
-      setOutput(await getBackgroundTaskOutput(sessionId, activeTaskId, true));
+      const snapshot = await getBackgroundTaskOutput(sessionId, activeTaskId, true);
+      setOutputState({ key: currentKey, output: snapshot, loading: false, error: null });
     } catch {
-      setError(t("sessions:wakeup.logLoadFailed"));
-    } finally {
-      setLoading(false);
+      setOutputState(previous => ({
+        key: currentKey,
+        output: previous?.key === currentKey ? previous.output : null,
+        loading: false,
+        error: t("sessions:wakeup.logLoadFailed"),
+      }));
     }
   }
 

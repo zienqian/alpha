@@ -103,42 +103,49 @@ export interface AlfiTaskSessionSheetProps {
   readonly onOpenChange: (open: boolean) => void;
 }
 
+interface TaskSessionLoadState {
+  readonly key: string;
+  readonly view: PersonalTaskSessionView | null;
+  readonly loading: boolean;
+  readonly errorCode: string | null;
+  readonly connection: ConnectionStatus;
+}
+
 export function AlfiTaskSessionSheet({ task, onOpenChange }: AlfiTaskSessionSheetProps) {
   const { t, i18n } = useTranslation();
-  const [view, setView] = useState<PersonalTaskSessionView | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [connection, setConnection] = useState<ConnectionStatus>("connected");
+  const [loadState, setLoadState] = useState<TaskSessionLoadState | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const taskId = task?.id ?? null;
+  const requestKey = taskId ? `${taskId}:${reloadToken}` : null;
+
+  const matched = requestKey && loadState?.key === requestKey ? loadState : null;
+  const view = matched?.view ?? null;
+  const loading = requestKey ? (matched ? matched.loading : true) : false;
+  const errorCode = matched?.errorCode ?? null;
+  const connection: ConnectionStatus = matched?.connection ?? "connected";
 
   useEffect(() => {
-    if (!taskId) {
-      setView(null);
-      setLoading(false);
-      setErrorCode(null);
-      setConnection("connected");
-      return;
-    }
+    if (!taskId || !requestKey) return;
 
     const controller = new AbortController();
     let streamController: AbortController | null = null;
     let active = true;
     stickToBottomRef.current = true;
-    setView(null);
-    setLoading(true);
-    setErrorCode(null);
-    setConnection("connected");
 
     void (async () => {
       try {
         const initial = await fetchAlfiTaskSession(taskId, controller.signal);
         if (!active || controller.signal.aborted) return;
-        setView(initial);
-        setLoading(false);
+        setLoadState({
+          key: requestKey,
+          view: initial,
+          loading: false,
+          errorCode: null,
+          connection: "connected",
+        });
 
         const shouldStream = initial.busy || isActivePersonalTaskStatus(initial.task.status);
         if (!shouldStream) return;
@@ -151,26 +158,44 @@ export function AlfiTaskSessionSheet({ task, onOpenChange }: AlfiTaskSessionShee
           taskId,
           next => {
             if (!active) return;
-            setView(prev => (
-              prev && prev.instanceId === next.instanceId && prev.sequence > next.sequence
-                ? prev
-                : next
-            ));
-            setErrorCode(null);
+            setLoadState(prev => {
+              const prevView = prev?.key === requestKey ? prev.view : null;
+              const nextView =
+                prevView && prevView.instanceId === next.instanceId && prevView.sequence > next.sequence
+                  ? prevView
+                  : next;
+              return {
+                key: requestKey,
+                view: nextView,
+                loading: false,
+                errorCode: null,
+                connection: prev?.key === requestKey ? prev.connection : "connected",
+              };
+            });
             if (!next.busy && !isActivePersonalTaskStatus(next.task.status)) {
               streamController?.abort();
             }
           },
           streamController.signal,
           status => {
-            if (active) setConnection(status);
+            if (!active) return;
+            setLoadState(prev => (
+              prev && prev.key === requestKey
+                ? { ...prev, connection: status }
+                : prev
+            ));
           },
         );
       } catch (error) {
         if (!active || controller.signal.aborted) return;
-        setLoading(false);
         const code = error instanceof SessionApiError ? error.code : "SERVER_UNAVAILABLE";
-        setErrorCode(code);
+        setLoadState({
+          key: requestKey,
+          view: null,
+          loading: false,
+          errorCode: code,
+          connection: "connected",
+        });
       }
     })();
 
@@ -179,7 +204,7 @@ export function AlfiTaskSessionSheet({ task, onOpenChange }: AlfiTaskSessionShee
       controller.abort();
       streamController?.abort();
     };
-  }, [taskId, reloadToken]);
+  }, [taskId, requestKey]);
 
   const sessionMessages: SessionMessage[] = useMemo(
     () => (view?.messages ?? []).map(({ text, ...message }) => ({ ...message, content: text ?? "" })),

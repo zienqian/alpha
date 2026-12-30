@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import * as m from "motion/react-m";
 import { Link, LoaderCircle, RefreshCw, ShieldAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,12 +34,31 @@ export function InstallSkillDialog({
   onInstall: (input: { projectId?: string; directoryId: string; file?: File; url?: string; overwrite?: boolean }) => Promise<SkillInstallation>;
 }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<"zip" | "link">("zip");
+  const activeInitialFile = open ? initialFile : undefined;
+  const [modeState, setModeState] = useState<{ initialFile: File | undefined; value: "zip" | "link" }>({
+    initialFile: activeInitialFile,
+    value: "zip",
+  });
   const [directoryId, setDirectoryId] = useState("user-local");
-  const [file, setFile] = useState<File>();
+  const [fileState, setFileState] = useState<{ initialFile: File | undefined; value: File | undefined }>({
+    initialFile: activeInitialFile,
+    value: activeInitialFile,
+  });
   const [url, setUrl] = useState("");
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  const mode: "zip" | "link" =
+    activeInitialFile && modeState.initialFile !== activeInitialFile
+      ? "zip"
+      : modeState.value;
+  const file: File | undefined =
+    activeInitialFile && fileState.initialFile !== activeInitialFile
+      ? activeInitialFile
+      : fileState.value;
+
+  const setMode = (next: "zip" | "link") => setModeState({ initialFile: activeInitialFile, value: next });
+  const setFile = (next: File | undefined) => setFileState({ initialFile: activeInitialFile, value: next });
 
   const enabledDirectories = directories.filter(item => item.enabled);
   const directory = enabledDirectories.find(item => item.id === directoryId)
@@ -48,18 +67,10 @@ export function InstallSkillDialog({
 
   const isConflict = error instanceof SkillApiError && error.code === "SKILL_NAME_CONFLICT";
 
-  useEffect(() => {
-    if (open && initialFile) {
-      setMode("zip");
-      setFile(initialFile);
-      onResetError();
-    }
-  }, [open, initialFile, onResetError]);
-
   const directoryLabel = (item: SkillDirectory) => `${t(`skills:market.scope.${item.source}`)} · ${t(`skills:market.kind.${item.kind}`)}`;
 
   function resetForm() {
-    setFile(undefined);
+    setFileState({ initialFile: activeInitialFile, value: undefined });
     setUrl("");
     setDragging(false);
     if (fileInput.current) fileInput.current.value = "";
@@ -88,7 +99,18 @@ export function InstallSkillDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={next => { if (!isPending) { if (!next) onResetError(); onOpenChange(next); } }}>
+    <Dialog
+      open={open}
+      onOpenChange={next => {
+        if (!isPending) {
+          if (!next) {
+            setModeState(prev => ({ initialFile: undefined, value: prev.value }));
+            onResetError();
+          }
+          onOpenChange(next);
+        }
+      }}
+    >
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}

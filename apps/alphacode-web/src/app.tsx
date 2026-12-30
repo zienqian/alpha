@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { useTranslation } from "@/i18n/react";
@@ -207,11 +207,13 @@ function WorkspaceLayout() {
     ? folders.find(item => item.id === activeProjectSettingsId)
     : undefined;
   const [teamsState, setTeamsState] = useState<TeamsStateView | null>(null);
-  const [teamsSubscribed, setTeamsSubscribed] = useState(false);
+  const [teamsRequested, setTeamsRequested] = useState(false);
   const [channelsState, setChannelsState] = useState<ChannelsStateView | null>(null);
-  const [channelsSubscribed, setChannelsSubscribed] = useState(false);
+  const [channelsRequested, setChannelsRequested] = useState(false);
   const [scheduleItems, setScheduleItems] = useState<PersonalScheduleView[]>([]);
-  const [schedulesSubscribed, setSchedulesSubscribed] = useState(false);
+  const schedulesSubRef = useRef<(() => void) | null>(null);
+  const channelsSubRef = useRef<(() => void) | null>(null);
+  const teamsSubRef = useRef<(() => void) | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
@@ -244,12 +246,9 @@ function WorkspaceLayout() {
     staleTime: 60_000,
   });
 
+  const schedulesNeeded = schedulesOpen || alfiOpen;
   useEffect(() => {
-    if (schedulesOpen || alfiOpen) setSchedulesSubscribed(true);
-  }, [schedulesOpen, alfiOpen]);
-
-  useEffect(() => {
-    if (!schedulesSubscribed) return;
+    if (!schedulesNeeded || schedulesSubRef.current) return;
     const controller = new AbortController();
     let active = true;
     void fetchAlfiSchedules()
@@ -261,44 +260,47 @@ function WorkspaceLayout() {
         }, controller.signal);
       })
       .catch(() => undefined);
-    return () => {
+    schedulesSubRef.current = () => {
       active = false;
       controller.abort();
     };
-  }, [schedulesSubscribed]);
+  }, [schedulesNeeded]);
 
   const activeScheduleCount = scheduleItems.filter(item => item.enabled).length;
   const runningScheduleCount = scheduleItems.filter(item => item.running).length;
 
+  const channelsNeeded = channelsRequested || channelsOpen;
   useEffect(() => {
-    if (channelsOpen) setChannelsSubscribed(true);
-  }, [channelsOpen]);
-
-  useEffect(() => {
-    if (!channelsSubscribed) return;
+    if (!channelsNeeded || channelsSubRef.current) return;
     let active = true;
     void fetchChannelsState().then(data => { if (active) setChannelsState(data); }).catch(() => undefined);
     const unsub = subscribeChannelsState(snapshot => { if (active) setChannelsState(snapshot); });
-    return () => {
+    channelsSubRef.current = () => {
       active = false;
       unsub();
     };
-  }, [channelsSubscribed]);
+  }, [channelsNeeded]);
 
+  const teamsNeeded = teamsRequested || Boolean(activeChannelId || activeEmployeeId);
   useEffect(() => {
-    if (activeChannelId || activeEmployeeId) setTeamsSubscribed(true);
-  }, [activeChannelId, activeEmployeeId]);
-
-  useEffect(() => {
-    if (!teamsSubscribed) return;
+    if (!teamsNeeded || teamsSubRef.current) return;
     let active = true;
     void fetchTeamsState().then(data => { if (active) setTeamsState(data); }).catch(() => undefined);
     const unsub = subscribeTeamsState(snapshot => { if (active) setTeamsState(snapshot); });
-    return () => {
+    teamsSubRef.current = () => {
       active = false;
       unsub();
     };
-  }, [teamsSubscribed]);
+  }, [teamsNeeded]);
+
+  useEffect(() => () => {
+    schedulesSubRef.current?.();
+    schedulesSubRef.current = null;
+    channelsSubRef.current?.();
+    channelsSubRef.current = null;
+    teamsSubRef.current?.();
+    teamsSubRef.current = null;
+  }, []);
 
   // Keep document.title synchronized with client-side route & session transitions (better-accessibility).
   useEffect(() => {
@@ -328,9 +330,10 @@ function WorkspaceLayout() {
     }
   }, [location.pathname, location.search, navigate, selectedSessionId, workspace.isLocal]);
   const returnToSession = useCallback(() => workspace.selectSession(selectedSessionId), [workspace, selectedSessionId]);
-  const gitScope: GitScope | undefined = !workspace.isLocal
-    ? { kind: "session", id: selectedSessionId }
-    : undefined;
+  const gitScope = useMemo<GitScope | undefined>(
+    () => (!workspace.isLocal ? { kind: "session", id: selectedSessionId } : undefined),
+    [workspace.isLocal, selectedSessionId],
+  );
 
   const toggleDiff = useCallback(() => {
     if (!gitScope) return;
@@ -463,7 +466,7 @@ function WorkspaceLayout() {
         teamsState={teamsState}
         activeChannelId={activeChannelId}
         activeEmployeeId={activeEmployeeId}
-        onActivateTeams={() => setTeamsSubscribed(true)}
+        onActivateTeams={() => setTeamsRequested(true)}
         onOpenChannel={roomId => void navigate(`/teams/channels/${encodeURIComponent(roomId)}`)}
         onDeleteChannel={async roomId => {
           await deleteTeamChannel(roomId);
@@ -477,7 +480,7 @@ function WorkspaceLayout() {
         channelsTasksActive={channelsTasksOpen}
         channelsActivityActive={channelsActivityOpen}
         onActivateChannels={() => {
-          setChannelsSubscribed(true);
+          setChannelsRequested(true);
           if (!channelsOpen) {
             const preferred = channelsState?.channels.find(c => c.id === "onboarding")
               ?? channelsState?.channels[0];

@@ -148,7 +148,7 @@ export function PluginDetailPage({
   const client = useQueryClient();
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [oauthPending, setOauthPending] = useState(false);
+  const [oauthStartedPluginId, setOauthStartedPluginId] = useState<string | null>(null);
   const [showCredentials, setShowCredentials] = useState(false);
   const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
   const [testStatuses, setTestStatuses] = useState<Record<string, McpTestStatusView>>({});
@@ -161,6 +161,14 @@ export function PluginDetailPage({
   });
 
   const plugin = detailQuery.data;
+  const oauthStarted = oauthStartedPluginId === pluginId;
+  const oauthCompleted = oauthStarted && plugin?.connectionState === "connected";
+  const oauthPending = oauthStarted && !oauthCompleted;
+  const displayFeedback = feedback ?? (
+    oauthCompleted
+      ? { tone: "success" as const, message: t("skills:plugins.status.connected") }
+      : null
+  );
 
   useEffect(() => {
     if (!oauthPending) return;
@@ -176,13 +184,6 @@ export function PluginDetailPage({
     };
   }, [oauthPending, detailQuery, client, projectId]);
 
-  useEffect(() => {
-    if (oauthPending && plugin?.connectionState === "connected") {
-      setOauthPending(false);
-      setFeedback({ tone: "success", message: t("skills:plugins.status.connected") });
-    }
-  }, [oauthPending, plugin?.connectionState, t]);
-
   async function refreshAll() {
     await Promise.all([
       client.invalidateQueries({ queryKey: pluginDetailQueryKey(pluginId, projectId) }),
@@ -196,7 +197,7 @@ export function PluginDetailPage({
     try {
       const started = await startPluginOAuth(targetId);
       if (started.authorizationUrl) {
-        setOauthPending(true);
+        setOauthStartedPluginId(pluginId);
         openExternalUrl(started.authorizationUrl);
       }
     } catch (error) {
@@ -212,6 +213,7 @@ export function PluginDetailPage({
   async function handleInstallAndConnect() {
     if (!plugin || busyAction) return;
     setBusyAction("install");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       const result = await installPlugin({ marketplaceId: plugin.id });
@@ -234,6 +236,7 @@ export function PluginDetailPage({
   async function handleToggle(enabled: boolean) {
     if (!plugin || busyAction) return;
     setBusyAction("toggle");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       await togglePluginEnabled(plugin.id, enabled);
@@ -246,10 +249,10 @@ export function PluginDetailPage({
   async function handleUninstall() {
     if (!plugin || busyAction) return;
     setBusyAction("uninstall");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       await uninstallPlugin(plugin.id);
-      setOauthPending(false);
       setTestStatuses({});
       await refreshAll();
       if (!plugin.curated) {
@@ -263,10 +266,10 @@ export function PluginDetailPage({
   async function handleDisconnectOAuth() {
     if (!plugin || busyAction) return;
     setBusyAction("disconnect");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       await disconnectPluginOAuth(plugin.id);
-      setOauthPending(false);
       setTestStatuses({});
       await refreshAll();
     } finally {
@@ -277,6 +280,7 @@ export function PluginDetailPage({
   async function handleTestMcp() {
     if (!plugin || busyAction) return;
     setBusyAction("test");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       const res = await testPluginMcp(plugin.id);
@@ -299,6 +303,7 @@ export function PluginDetailPage({
     event.preventDefault();
     if (!plugin || busyAction) return;
     setBusyAction("credentials");
+    setOauthStartedPluginId(null);
     setFeedback(null);
     try {
       await savePluginCredentials(plugin.id, credentialValues);
@@ -493,20 +498,20 @@ export function PluginDetailPage({
         )}
 
         {/* Transient Feedback Banner */}
-        {feedback && (
+        {displayFeedback && (
           <div
             role="status"
             className={cn(
               "flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs",
-              feedback.tone === "success"
+              displayFeedback.tone === "success"
                 ? "border-status-success/30 bg-status-success/8 text-status-success"
                 : "border-status-danger/30 bg-status-danger/8 text-status-danger",
             )}
           >
-            {feedback.tone === "success"
+            {displayFeedback.tone === "success"
               ? <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
               : <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />}
-            <span>{feedback.message}</span>
+            <span>{displayFeedback.message}</span>
           </div>
         )}
 

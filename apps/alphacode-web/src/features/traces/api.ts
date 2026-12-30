@@ -103,12 +103,17 @@ export async function copyTrace(
 }
 export function useTraceView(sessionId: string, traceId: string) {
   const client = useQueryClient();
-  const [connection, setConnection] = useState<ConnectionStatus>("connecting");
+  const streamKey = `${sessionId}\0${traceId}`;
+  const [connectionState, setConnectionState] = useState<{
+    key: string;
+    status: ConnectionStatus;
+  }>({ key: streamKey, status: "connecting" });
+  const connection: ConnectionStatus =
+    connectionState.key === streamKey ? connectionState.status : "connecting";
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined,
       last = "";
-    setConnection("connecting");
     void subscribeSnapshots<{ instanceId: string; revision: number }>(
       `${tracePath(sessionId)}/events`,
       (event) => {
@@ -121,13 +126,13 @@ export function useTraceView(sessionId: string, traceId: string) {
         }, 250);
       },
       abort.signal,
-      setConnection,
+      (status) => setConnectionState({ key: streamKey, status }),
     );
     return () => {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [client, sessionId, traceId]);
+  }, [client, sessionId, traceId, streamKey]);
   const query = useQuery({
     queryKey: ["traces", sessionId, traceId, "view"],
     queryFn: ({ signal }) =>

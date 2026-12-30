@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -68,23 +68,23 @@ export function UsageDialog({
   const data = usageQuery.data;
   const language = i18n.language || "zh-CN";
 
-  const scopeLabel = (id: string, fallbackName: string): string => {
+  const scopeLabel = useCallback((id: string, fallbackName: string): string => {
     if (id === USAGE_SCOPE_PERSONAL) return t("workspace:usage.scopePersonal");
     if (id === USAGE_SCOPE_TEAM) return t("workspace:usage.scopeTeam");
     if (id === USAGE_SCOPE_SYSTEM) return t("workspace:usage.scopeSystem");
     return fallbackName;
-  };
+  }, [t]);
 
   const selectedProjectLabel = useMemo(() => {
     if (!projectId) return t("workspace:usage.allProjects");
     const found = data?.availableProjects.find(item => item.id === projectId);
     return found ? scopeLabel(found.id, found.name) : projectId;
-  }, [projectId, data?.availableProjects, t]);
+  }, [projectId, data?.availableProjects, scopeLabel, t]);
 
-  const providerDisplayName = (id: string, name: string): string => {
+  const providerDisplayName = useCallback((id: string, name: string): string => {
     if (id === "other") return t("workspace:usage.otherProvider");
     return name;
-  };
+  }, [t]);
 
   const modelDisplayName = (modelId: string): string => {
     if (modelId === "unknown") return t("workspace:usage.unknownModel");
@@ -95,7 +95,7 @@ export function UsageDialog({
     if (!providerId) return t("workspace:usage.allProviders");
     const found = data?.availableProviders.find(item => item.id === providerId);
     return found ? providerDisplayName(found.id, found.name) : providerId;
-  }, [providerId, data?.availableProviders, t]);
+  }, [providerId, data?.availableProviders, providerDisplayName, t]);
 
   const providerColorMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getProviderSeriesColor>>();

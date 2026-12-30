@@ -274,20 +274,16 @@ function formatRelativeTime(iso: string | undefined, locale: string): string | u
 
 /** Ticks once a second while a browser command runs so the status bar shows live elapsed time. */
 function useAgentElapsedSeconds(command: string | undefined): number {
-  const [seconds, setSeconds] = useState(0);
+  const [elapsed, setElapsed] = useState<{ command?: string; seconds: number }>({ seconds: 0 });
   useEffect(() => {
-    if (!command) {
-      setSeconds(0);
-      return;
-    }
+    if (!command) return;
     const startedAt = Date.now();
-    setSeconds(0);
     const timer = setInterval(() => {
-      setSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+      setElapsed({ command, seconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)) });
     }, 1000);
     return () => clearInterval(timer);
   }, [command]);
-  return seconds;
+  return command && elapsed.command === command ? elapsed.seconds : 0;
 }
 
 /**
@@ -458,17 +454,7 @@ export function WorkspaceBrowserControl({ sessionId }: { sessionId?: string }) {
   );
 }
 
-export function WorkspaceBrowserSidebar({
-  open,
-  onClose,
-  sessionId,
-  messages,
-  busy = false,
-  onCancelRun,
-  canCancelRun = false,
-  onResumeAgent,
-  canResumeAgent = false,
-}: {
+interface WorkspaceBrowserSidebarProps {
   open: boolean;
   onClose: () => void;
   sessionId?: string;
@@ -478,6 +464,50 @@ export function WorkspaceBrowserSidebar({
   canCancelRun?: boolean;
   onResumeAgent?: (prompt: string) => void;
   canResumeAgent?: boolean;
+}
+
+export function WorkspaceBrowserSidebar(props: WorkspaceBrowserSidebarProps) {
+  const [preset, setPreset] = useState<ViewportPreset>("fit");
+  const [consoleFilter, setConsoleFilter] = useState<ConsoleFilter>("all");
+  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+
+  return (
+    <WorkspaceBrowserSidebarSession
+      key={props.sessionId ?? "__none__"}
+      {...props}
+      preset={preset}
+      setPreset={setPreset}
+      consoleFilter={consoleFilter}
+      setConsoleFilter={setConsoleFilter}
+      sidebarWidth={sidebarWidth}
+      setSidebarWidth={setSidebarWidth}
+    />
+  );
+}
+
+function WorkspaceBrowserSidebarSession({
+  open,
+  onClose,
+  sessionId,
+  messages,
+  busy = false,
+  onCancelRun,
+  canCancelRun = false,
+  onResumeAgent,
+  canResumeAgent = false,
+  preset,
+  setPreset,
+  consoleFilter,
+  setConsoleFilter,
+  sidebarWidth,
+  setSidebarWidth,
+}: WorkspaceBrowserSidebarProps & {
+  preset: ViewportPreset;
+  setPreset: (next: ViewportPreset) => void;
+  consoleFilter: ConsoleFilter;
+  setConsoleFilter: (next: ConsoleFilter) => void;
+  sidebarWidth: number;
+  setSidebarWidth: (next: number) => void;
 }) {
   const { t, i18n } = useTranslation();
   const shared = useSharedWorkspace();
@@ -485,19 +515,16 @@ export function WorkspaceBrowserSidebar({
   const [frame, setFrame] = useState<BrowserViewportFrame | undefined>(undefined);
   const [addressDraft, setAddressDraft] = useState("");
   const [editingAddress, setEditingAddress] = useState(false);
-  const [preset, setPreset] = useState<ViewportPreset>("fit");
   const [commentMode, setCommentMode] = useState(false);
   const [pins, setPins] = useState<BrowserCommentPin[]>([]);
   const [activePinId, setActivePinId] = useState<string | null>(null);
   const [screenshotJustCaptured, setScreenshotJustCaptured] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
-  const [consoleFilter, setConsoleFilter] = useState<ConsoleFilter>("all");
   const [consoleEntries, setConsoleEntries] = useState<readonly BrowserConsoleEntry[]>([]);
   const [consoleLoading, setConsoleLoading] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [localError, setLocalError] = useState<string | undefined>(undefined);
-  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
 
   const imageRef = useRef<HTMLImageElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -536,21 +563,6 @@ export function WorkspaceBrowserSidebar({
     [consoleFilter, consoleEntries, errorEntries],
   );
 
-  // Reset per-session view state when switching conversations.
-  useEffect(() => {
-    setStatus(undefined);
-    setFrame(undefined);
-    setAddressDraft("");
-    setEditingAddress(false);
-    setCommentMode(false);
-    setPins([]);
-    setActivePinId(null);
-    setConsoleEntries([]);
-    setConsoleOpen(false);
-    setLocalError(undefined);
-    lastRequestedSizeRef.current = null;
-  }, [sessionId]);
-
   useEffect(() => () => {
     if (screenshotTimerRef.current) clearTimeout(screenshotTimerRef.current);
   }, []);
@@ -564,6 +576,10 @@ export function WorkspaceBrowserSidebar({
       event => {
         if (controller.signal.aborted) return;
         setStatus(event.status);
+        if (event.status.state !== "live") {
+          setCommentMode(false);
+          setActivePinId(null);
+        }
         if (event.type === "frame") {
           setFrame(event.frame);
         } else if (!event.status.hasFrame && event.status.state === "closed") {
@@ -576,21 +592,6 @@ export function WorkspaceBrowserSidebar({
       controller.abort();
     };
   }, [open, sessionId]);
-
-  // Keep editable address bar synchronized with live URL when user is not typing.
-  useEffect(() => {
-    if (!editingAddress && status?.url) {
-      setAddressDraft(status.url);
-    }
-  }, [editingAddress, status?.url]);
-
-  // Exit comment mode if browser disconnects.
-  useEffect(() => {
-    if (!isLive) {
-      setCommentMode(false);
-      setActivePinId(null);
-    }
-  }, [isLive]);
 
   // Auto-focus inline comment textarea when a pin popover opens.
   useEffect(() => {
@@ -670,6 +671,10 @@ export function WorkspaceBrowserSidebar({
     try {
       const next = await runSessionBrowserAction(sessionId, payload);
       setStatus(next);
+      if (next.state !== "live") {
+        setCommentMode(false);
+        setActivePinId(null);
+      }
       if (payload.action === "close") {
         setFrame(undefined);
         setCommentMode(false);
@@ -715,10 +720,15 @@ export function WorkspaceBrowserSidebar({
   }, [sessionId, status?.active]);
 
   useEffect(() => {
-    if (consoleOpen && isLive) {
-      void refreshConsole();
-    }
-  }, [consoleOpen, isLive, refreshConsole]);
+    if (!consoleOpen || !isLive || !sessionId) return;
+    let cancelled = false;
+    void runSessionBrowserAction(sessionId, { action: "console" })
+      .then(res => {
+        if (!cancelled) setConsoleEntries(res.consoleEntries ?? []);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [consoleOpen, isLive, sessionId]);
 
   // Gently poll console entries while the live browser panel is open so error counts surface even when the console drawer is closed.
   useEffect(() => {
@@ -757,14 +767,14 @@ export function WorkspaceBrowserSidebar({
 
   const handleAddressSubmit = useCallback((event: React.FormEvent) => {
     event.preventDefault();
-    navigateTo(addressDraft);
-  }, [addressDraft, navigateTo]);
+    navigateTo(editingAddress ? addressDraft : (status?.url ?? addressDraft));
+  }, [editingAddress, addressDraft, status?.url, navigateTo]);
 
   const selectPreset = useCallback((next: ViewportPreset) => {
     setPreset(next);
     lastRequestedSizeRef.current = null;
     setMoreMenuOpen(false);
-  }, []);
+  }, [setPreset]);
 
   const deviceWidth = frame?.metadata.deviceWidth ?? status?.viewport?.width ?? 1280;
   const deviceHeight = frame?.metadata.deviceHeight ?? status?.viewport?.height ?? 720;
@@ -979,7 +989,7 @@ export function WorkspaceBrowserSidebar({
     };
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleEnd);
-  }, [sidebarWidth]);
+  }, [sidebarWidth, setSidebarWidth]);
 
   if (!open || !sessionId) return null;
 

@@ -131,7 +131,7 @@ function PropertyPickerPanel({
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [highlighted, setHighlighted] = useState<HTMLButtonElement | null>(null);
+  const highlightedRef = useRef<HTMLButtonElement | null>(null);
   const pendingSearchHighlight = useRef(false);
 
   const getItems = useCallback(() => {
@@ -139,42 +139,45 @@ function PropertyPickerPanel({
     return Array.from(listRef.current.querySelectorAll<HTMLButtonElement>(ITEM_SELECTOR));
   }, []);
 
-  useEffect(() => {
-    if (!open) {
-      onQueryChange("");
-      setHighlighted(null);
-      return;
-    }
-    if (searchable) {
-      const t = window.setTimeout(() => inputRef.current?.focus(), 10);
-      return () => window.clearTimeout(t);
-    }
-  }, [open, searchable, onQueryChange]);
-
-  useEffect(() => {
-    if (!pendingSearchHighlight.current) return;
-    pendingSearchHighlight.current = false;
-    const items = getItems();
-    const firstReal = items.find(el => !el.hasAttribute(EMPTY_ITEM_ATTR)) ?? null;
-    setHighlighted(firstReal);
-  }, [query, getItems]);
-
-  useEffect(() => {
+  const applyHighlight = useCallback((next: HTMLButtonElement | null) => {
+    highlightedRef.current = next;
     for (const item of getItems()) {
-      if (item === highlighted) {
+      if (item === next) {
         item.setAttribute("data-highlighted", "");
       } else {
         item.removeAttribute("data-highlighted");
       }
     }
-  }, [highlighted, getItems, children]);
+  }, [getItems]);
+
+  useEffect(() => {
+    if (!open) {
+      highlightedRef.current = null;
+      return;
+    }
+    if (searchable) {
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open, searchable]);
+
+  useEffect(() => {
+    if (pendingSearchHighlight.current) {
+      pendingSearchHighlight.current = false;
+      const items = getItems();
+      const firstReal = items.find(el => !el.hasAttribute(EMPTY_ITEM_ATTR)) ?? null;
+      applyHighlight(firstReal);
+      return;
+    }
+    applyHighlight(highlightedRef.current);
+  }, [query, children, getItems, applyHighlight]);
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.nativeEvent.isComposing) return;
     const items = getItems();
     if (items.length === 0) return;
 
-    const current = highlighted ? items.indexOf(highlighted) : -1;
+    const current = highlightedRef.current ? items.indexOf(highlightedRef.current) : -1;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const next =
@@ -186,7 +189,7 @@ function PropertyPickerPanel({
             ? current - 1
             : items.length - 1;
       items[next]?.scrollIntoView?.({ block: "nearest" });
-      setHighlighted(items[next] ?? null);
+      applyHighlight(items[next] ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (current >= 0) {
@@ -247,6 +250,10 @@ export function StatusPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  }, []);
   const q = query.trim().toLowerCase();
   const filtered = useMemo(
     () =>
@@ -259,7 +266,7 @@ export function StatusPicker({
   );
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         {trigger ?? (
           <PillButton aria-label={t("channels:tasks.pickers.selectStatusAria")}>
@@ -289,7 +296,7 @@ export function StatusPicker({
                 aria-selected={value === item.status}
                 onClick={() => {
                   onChange(item.status);
-                  setOpen(false);
+                  handleOpenChange(false);
                 }}
                 className={OPTION_ROW_CLASS}
               >
@@ -329,6 +336,10 @@ export function PriorityPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  }, []);
   const q = query.trim().toLowerCase();
   const filtered = useMemo(
     () =>
@@ -344,7 +355,7 @@ export function PriorityPicker({
   );
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         {trigger ?? (
           <PillButton aria-label={t("channels:tasks.pickers.selectPriorityAria")}>
@@ -377,7 +388,7 @@ export function PriorityPicker({
                 aria-selected={value === item.priority}
                 onClick={() => {
                   onChange(item.priority);
-                  setOpen(false);
+                  handleOpenChange(false);
                 }}
                 className={OPTION_ROW_CLASS}
               >
@@ -418,6 +429,10 @@ export function AssigneePicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  }, []);
   const current = value ? agents.find(a => a.id === value) : undefined;
   const q = query.trim().toLowerCase();
   const filteredAgents = useMemo(
@@ -451,7 +466,7 @@ export function AssigneePicker({
           aria-selected={!current}
           onClick={() => {
             onChange(null);
-            setOpen(false);
+            handleOpenChange(false);
           }}
           className={OPTION_ROW_CLASS}
         >
@@ -468,7 +483,7 @@ export function AssigneePicker({
             aria-selected={value === agent.id}
             onClick={() => {
               onChange(agent.id);
-              setOpen(false);
+              handleOpenChange(false);
             }}
             className={OPTION_ROW_CLASS}
           >
@@ -493,7 +508,7 @@ export function AssigneePicker({
 
   if (clearable && !trigger) {
     return (
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <span className={cn(PILL_BASE, "hover:bg-accent/70 has-[[data-state=open]]:bg-accent")}>
           <PopoverTrigger asChild>
             <button
@@ -537,7 +552,7 @@ export function AssigneePicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         {trigger ?? (
           <PillButton aria-label={t("channels:tasks.pickers.selectAssigneeAria")}>
@@ -576,6 +591,10 @@ export function ChannelPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  }, []);
   const current = channels.find(c => c.id === value) ?? channels[0];
   const q = query.trim().toLowerCase();
   const filtered = useMemo(
@@ -589,7 +608,7 @@ export function ChannelPicker({
   );
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <PillButton aria-label={t("channels:tasks.pickers.selectChannelAria")}>
           {current?.kind === "private" ? (
@@ -621,7 +640,7 @@ export function ChannelPicker({
                 aria-selected={value === ch.id}
                 onClick={() => {
                   onChange(ch.id);
-                  setOpen(false);
+                  handleOpenChange(false);
                 }}
                 className={OPTION_ROW_CLASS}
               >

@@ -29,6 +29,8 @@ import {
   subscribeChannelsState,
   syncTaskPr,
   updateKanbanTask,
+  type ChannelAgentRecord,
+  type ChannelSummaryView,
   type ChannelTaskPriority,
   type ChannelTaskRecord,
   type ChannelTaskStatus,
@@ -62,6 +64,9 @@ import {
 
 const UNASSIGNED_FILTER = "__unassigned__";
 const UNDO_TTL_MS = 8000;
+const EMPTY_TASKS: readonly ChannelTaskRecord[] = [];
+const EMPTY_AGENTS: readonly ChannelAgentRecord[] = [];
+const EMPTY_CHANNELS: readonly ChannelSummaryView[] = [];
 
 interface UndoEntry {
   readonly id: number;
@@ -124,7 +129,10 @@ export function TasksKanbanPage() {
   const [createInitialStatus, setCreateInitialStatus] = useState<ChannelTaskStatus | undefined>(undefined);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [threadView, setThreadView] = useState<ChannelThreadView | null>(null);
+  const [threadState, setThreadState] = useState<{
+    readonly key: string;
+    readonly view: ChannelThreadView | null;
+  } | null>(null);
   const [gitBusy, setGitBusy] = useState(false);
   const [gitMessage, setGitMessage] = useState<string | null>(null);
 
@@ -161,9 +169,9 @@ export function TasksKanbanPage() {
     };
   }, []);
 
-  const tasks = state?.tasks ?? [];
-  const agents = state?.agents ?? [];
-  const channels = state?.channels ?? [];
+  const tasks = state?.tasks ?? EMPTY_TASKS;
+  const agents = state?.agents ?? EMPTY_AGENTS;
+  const channels = state?.channels ?? EMPTY_CHANNELS;
   const workingAgentIds = useMemo(
     () => new Set(agents.filter(a => a.presence === "working").map(a => a.id)),
     [agents],
@@ -216,17 +224,22 @@ export function TasksKanbanPage() {
     [tasks, selectedTaskId],
   );
 
+  const selectedTaskChannelId = selectedTask?.channelId;
+  const selectedTaskThreadRootId = selectedTask?.threadRootId;
+  const threadKey =
+    selectedTask && selectedTaskChannelId && selectedTaskThreadRootId
+      ? `${selectedTask.id}:${selectedTaskChannelId}:${selectedTaskThreadRootId}`
+      : null;
+  const threadView = threadKey && threadState?.key === threadKey ? threadState.view : null;
+
   useEffect(() => {
-    if (!selectedTask?.threadRootId) {
-      setThreadView(null);
-      return;
-    }
+    if (!threadKey || !selectedTaskChannelId || !selectedTaskThreadRootId) return;
     let active = true;
-    void fetchChannelThread(selectedTask.channelId, selectedTask.threadRootId)
-      .then(v => { if (active) setThreadView(v); })
-      .catch(() => { if (active) setThreadView(null); });
+    void fetchChannelThread(selectedTaskChannelId, selectedTaskThreadRootId)
+      .then(view => { if (active) setThreadState({ key: threadKey, view }); })
+      .catch(() => { if (active) setThreadState({ key: threadKey, view: null }); });
     return () => { active = false; };
-  }, [selectedTask?.id, selectedTask?.channelId, selectedTask?.threadRootId, state?.sequence]);
+  }, [threadKey, selectedTaskChannelId, selectedTaskThreadRootId, state?.sequence]);
 
   const pushUndo = useCallback((entry: Omit<UndoEntry, "id">) => {
     if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
@@ -676,7 +689,12 @@ export function TasksKanbanPage() {
       threadRootId: task.threadRootId,
       taskId: task.id,
     });
-    if (res.thread) setThreadView(res.thread);
+    if (res.thread) {
+      setThreadState({
+        key: `${task.id}:${task.channelId}:${task.threadRootId}`,
+        view: res.thread,
+      });
+    }
   }
 
   function handleOpenChannel(task: ChannelTaskRecord) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { ArrowUp, ChevronDown, ChevronRight, X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
@@ -20,10 +20,14 @@ import { getCachedTeamRoom, markTeamRoomRead, setCachedTeamRoom } from "./room-c
 import { TeamAvatar } from "./team-avatar";
 
 export function EmployeeDmPage() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
   const { employeeId: rawId } = useParams<{ employeeId: string }>();
   const employeeId = rawId ?? "";
+  return <EmployeeDmRoom key={employeeId} employeeId={employeeId} />;
+}
+
+function EmployeeDmRoom({ employeeId }: { readonly employeeId: string }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
   const roomId = employeeId ? `dm:${employeeId}` : "";
 
   const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));
@@ -38,21 +42,15 @@ export function EmployeeDmPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  function applySnapshot(next: TeamRoomView) {
+  const applySnapshot = useCallback((next: TeamRoomView) => {
     setCachedTeamRoom(next.room.id, next);
     markTeamRoomRead(next.room.id, next.room.updatedAt);
     setView(prev => mergeRoomStreamPayload(prev, next));
-  }
+  }, []);
 
   useEffect(() => {
     if (!roomId || !employeeId) return;
     let active = true;
-    setView(getCachedTeamRoom(roomId) ?? null);
-    setProfile(null);
-    setSendError(null);
-    setOptimisticText(null);
-    setProfileOpen(false);
-    setExpandedTraces({});
     void fetchTeamRoom(roomId).then(data => { if (active) applySnapshot(data); }).catch(() => undefined);
     void fetchEmployeeProfile(employeeId).then(data => { if (active) setProfile(data); }).catch(() => undefined);
     const unsub = subscribeTeamRoom(roomId, payload => {
@@ -71,7 +69,7 @@ export function EmployeeDmPage() {
       active = false;
       unsub();
     };
-  }, [roomId, employeeId]);
+  }, [roomId, employeeId, applySnapshot]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -96,7 +94,6 @@ export function EmployeeDmPage() {
 
   useEffect(() => {
     if (!view?.busy) return;
-    setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [view?.busy]);

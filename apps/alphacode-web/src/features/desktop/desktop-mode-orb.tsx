@@ -37,6 +37,17 @@ function clampBrowserOffset(dx: number, dy: number): { x: number; y: number } {
 }
 
 export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopModeOrbProps) {
+  if (!open) return null;
+  return <DesktopModeOrbSession onClose={onClose} standalone={standalone} />;
+}
+
+function DesktopModeOrbSession({
+  onClose,
+  standalone,
+}: {
+  readonly onClose: () => void;
+  readonly standalone: boolean;
+}) {
   const { t } = useTranslation();
 
   const [expanded, setExpanded] = useState(true);
@@ -193,7 +204,7 @@ export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopMod
 
   // Sync Electron standalone window focusability: only focusable when accepting text input.
   useEffect(() => {
-    if (!standalone || !open) return;
+    if (!standalone) return;
     const wantsFocus = visualMode === "command" || visualMode === "reply";
     window.alphacodeDesktop?.setWidgetFocusable?.(wantsFocus);
     if (wantsFocus) {
@@ -201,11 +212,11 @@ export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopMod
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [open, standalone, visualMode]);
+  }, [standalone, visualMode]);
 
   // Sync Electron standalone transparent click-through so empty canvas clicks pass through.
   useEffect(() => {
-    if (!standalone || !open) return;
+    if (!standalone) return;
     const desktop = window.alphacodeDesktop;
     if (!desktop?.setWidgetInteractive) return;
 
@@ -238,7 +249,7 @@ export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopMod
       document.documentElement.removeEventListener("pointerleave", onPointerLeave);
       lastInteractiveRef.current = null;
     };
-  }, [open, standalone]);
+  }, [standalone]);
 
   // Listen to Electron host lifecycle events (global shortcut toggle, tray activate/deactivate).
   useEffect(() => {
@@ -263,27 +274,21 @@ export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopMod
     return () => { unsubscribe?.(); };
   }, [cleanupRuntime, standalone]);
 
-  // Auto-start voice listening when opened and clean up everything when closed.
+  // Auto-start voice listening when opened and clean up everything when closed/unmounted.
   useEffect(() => {
-    if (!open) {
-      cleanupRuntime();
-      return;
-    }
     userToggledExpandedRef.current = false;
-    setExpanded(true);
     const raf = requestAnimationFrame(() => inputRef.current?.focus());
     void startVoiceLoopRef.current({ auto: true });
-    return () => cancelAnimationFrame(raf);
-  }, [cleanupRuntime, open]);
-
-  useEffect(() => () => {
-    clearAutoCollapseTimer();
-    voiceSessionTokenRef.current += 1;
-    voiceStartingRef.current = false;
-    voiceActiveRef.current = false;
-    voiceEngineRef.current?.close();
-    voiceEngineRef.current = null;
-    turnAbortRef.current?.abort();
+    return () => {
+      cancelAnimationFrame(raf);
+      clearAutoCollapseTimer();
+      voiceSessionTokenRef.current += 1;
+      voiceStartingRef.current = false;
+      voiceActiveRef.current = false;
+      voiceEngineRef.current?.close();
+      voiceEngineRef.current = null;
+      turnAbortRef.current?.abort();
+    };
   }, [clearAutoCollapseTimer]);
 
   // Re-clamp browser fallback drag position on resize.
@@ -883,8 +888,6 @@ export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopMod
       </div>
     </div>
   );
-
-  if (!open) return null;
 
   if (standalone) {
     return (

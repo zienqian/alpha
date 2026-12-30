@@ -56,18 +56,27 @@ export function Composer(props: {
   const menuRef = useRef(menu);
   const [mentionState, setMentionState] = useState({ dismissed: false, selected: 0 });
   const mentionStateRef = useRef(mentionState);
-  const [workspaceFiles, setWorkspaceFiles] = useState<readonly string[] | undefined>(undefined);
-  const [workspaceGitStatuses, setWorkspaceGitStatuses] = useState<ReadonlyMap<string, WorkspaceGitFileStatus> | undefined>(undefined);
-  const [filesLoading, setFilesLoading] = useState(false);
-  const loadedRootRef = useRef<string | undefined>(undefined);
+  const [workspaceIndex, setWorkspaceIndex] = useState<{
+    readonly root: string;
+    readonly files?: readonly string[];
+    readonly gitStatuses?: ReadonlyMap<string, WorkspaceGitFileStatus>;
+  } | undefined>(undefined);
   const historyIndexRef = useRef(-1);
   const savedDraftRef = useRef("");
   const applyingHistoryRef = useRef(false);
   const pasteStoreRef = useRef(createPasteStore());
 
+  const workspaceFiles = props.workspaceRoot && workspaceIndex?.root === props.workspaceRoot
+    ? workspaceIndex.files
+    : undefined;
+  const workspaceGitStatuses = props.workspaceRoot && workspaceIndex?.root === props.workspaceRoot
+    ? workspaceIndex.gitStatuses
+    : undefined;
+
   const slashMatch = /^\/[^\s/]*$/.test(draft.trimStart());
   const mentionMatch = !menu.permission && !slashMatch ? extractMentionQuery(draft, cursorOffset) : undefined;
   const hasMention = Boolean(mentionMatch);
+  const filesLoading = Boolean(hasMention && props.workspaceRoot && workspaceIndex?.root !== props.workspaceRoot);
   const rankedFiles = useMemo(
     () => (mentionMatch && workspaceFiles ? rankWorkspaceFiles(workspaceFiles, mentionMatch.query, 30, workspaceGitStatuses) : []),
     [mentionMatch, workspaceFiles, workspaceGitStatuses],
@@ -104,32 +113,21 @@ export function Composer(props: {
   };
 
   useEffect(() => {
-    if (!props.workspaceRoot) return;
-    if (loadedRootRef.current === props.workspaceRoot) return;
-    setWorkspaceFiles(undefined);
-    setWorkspaceGitStatuses(undefined);
-  }, [props.workspaceRoot]);
-
-  useEffect(() => {
     if (!hasMention || !props.workspaceRoot) return;
-    if (loadedRootRef.current === props.workspaceRoot && workspaceFiles !== undefined) return;
+    if (workspaceIndex?.root === props.workspaceRoot) return;
     let active = true;
     const targetRoot = props.workspaceRoot;
-    setFilesLoading(true);
     void Promise.all([
       listWorkspaceFiles(targetRoot),
       listWorkspaceGitStatuses(targetRoot),
     ]).then(([files, gitStatuses]) => {
       if (!active) return;
-      loadedRootRef.current = targetRoot;
-      setWorkspaceFiles(files);
-      setWorkspaceGitStatuses(gitStatuses);
-      setFilesLoading(false);
+      setWorkspaceIndex({ root: targetRoot, files, gitStatuses });
     }).catch(() => {
-      if (active) setFilesLoading(false);
+      if (active) setWorkspaceIndex({ root: targetRoot });
     });
     return () => { active = false; };
-  }, [hasMention, props.workspaceRoot, workspaceFiles]);
+  }, [hasMention, props.workspaceRoot, workspaceIndex?.root]);
 
   const contentChanged = () => {
     const text = input.current?.plainText ?? "";
@@ -178,14 +176,20 @@ export function Composer(props: {
     insertPastedText(decoded);
   };
 
+  const externalDraft = props.externalDraft;
+  const contentChangedRef = useRef(contentChanged);
+  contentChangedRef.current = contentChanged;
+  const appliedExternalDraftNonceRef = useRef<number | undefined>(undefined);
+
   useEffect(() => {
-    const ext = props.externalDraft;
-    if (!ext || !input.current || input.current.isDestroyed) return;
-    if (!ext.replace && draftRef.current.trim()) return;
-    input.current.setText(ext.text);
+    if (!externalDraft || externalDraft.nonce === appliedExternalDraftNonceRef.current) return;
+    if (!input.current || input.current.isDestroyed) return;
+    appliedExternalDraftNonceRef.current = externalDraft.nonce;
+    if (!externalDraft.replace && draftRef.current.trim()) return;
+    input.current.setText(externalDraft.text);
     input.current.gotoBufferEnd();
-    contentChanged();
-  }, [props.externalDraft?.nonce]);
+    contentChangedRef.current();
+  }, [externalDraft]);
 
   const { onCommandOpenChange } = props;
   useLayoutEffect(() => onCommandOpenChange(anyPanelOpen), [onCommandOpenChange, anyPanelOpen]);

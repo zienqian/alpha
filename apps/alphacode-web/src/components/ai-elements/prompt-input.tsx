@@ -109,11 +109,12 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
     }
   }, [draft.attachments]);
 
-  useEffect(() => {
-    if (previewAttachment && !draft.attachments.some(item => item.id === previewAttachment.id)) {
-      setPreviewAttachment(undefined);
-    }
-  }, [draft.attachments, previewAttachment]);
+  const activePreviewAttachment = previewAttachment
+    ? draft.attachments.find(item => item.id === previewAttachment.id)
+    : undefined;
+  const hasProjectPicker = Boolean(projectPicker);
+  const hasFolder = Boolean(folder);
+  const hasStatusText = Boolean(statusText);
 
   useEffect(() => {
     if (actionsToolbarRef.current) syncToolbarTabStops(actionsToolbarRef.current);
@@ -121,7 +122,7 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
 
   useEffect(() => {
     if (statusToolbarRef.current) syncToolbarTabStops(statusToolbarRef.current);
-  }, [Boolean(projectPicker), Boolean(folder), Boolean(statusText)]);
+  }, [hasProjectPicker, hasFolder, hasStatusText]);
 
   function handleAddFiles(files: File[]) {
     if (!onAddFiles || attachDisabled || files.length === 0) return;
@@ -291,6 +292,9 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
     let nextAttachments: DraftAttachment[] | undefined;
     if (removedIds.length > 0) {
       const removedSet = new Set(removedIds);
+      if (previewAttachment && (removedSet.has(previewAttachment.id) || Boolean(previewAttachment.uploaded && removedSet.has(previewAttachment.uploaded.id)))) {
+        setPreviewAttachment(undefined);
+      }
       const filtered = draft.attachments.filter(item => {
         const matched = removedSet.has(item.id) || Boolean(item.uploaded && removedSet.has(item.uploaded.id));
         if (matched) {
@@ -324,6 +328,7 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   }
 
   function handleRemoveAttachment(id: string) {
+    if (previewAttachment?.id === id) setPreviewAttachment(undefined);
     const target = draft.attachments.find(item => item.id === id);
     const idsToRemove = [id, ...(target?.uploaded?.id && target.uploaded.id !== id ? [target.uploaded.id] : [])];
     for (const refId of idsToRemove) {
@@ -628,7 +633,7 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
         </div>
       )}
       <DraftImagePreviewDialog
-        attachment={previewAttachment}
+        attachment={activePreviewAttachment}
         onOpenChange={open => { if (!open) setPreviewAttachment(undefined); }}
       />
     </div>

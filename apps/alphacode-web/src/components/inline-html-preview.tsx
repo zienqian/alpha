@@ -137,8 +137,15 @@ function SandboxedPreviewFrame({
   onRuntimeError,
 }: SandboxedPreviewFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(() => clampInlineHeight(initialHeight));
-  const [ready, setReady] = useState(false);
+  const frameStateKey = `${src}:${reloadKey}:${initialHeight}`;
+  const defaultHeight = clampInlineHeight(initialHeight);
+  const [frameState, setFrameState] = useState<{ key: string; height: number; ready: boolean }>(() => ({
+    key: frameStateKey,
+    height: defaultHeight,
+    ready: false,
+  }));
+  const height = frameState.key === frameStateKey ? frameState.height : defaultHeight;
+  const ready = frameState.key === frameStateKey ? frameState.ready : false;
 
   const postTheme = useCallback(() => {
     const target = iframeRef.current?.contentWindow;
@@ -155,11 +162,6 @@ function SandboxedPreviewFrame({
   }, [frameId, resolvedTheme]);
 
   useEffect(() => {
-    setReady(false);
-    setHeight(clampInlineHeight(initialHeight));
-  }, [src, reloadKey, initialHeight]);
-
-  useEffect(() => {
     postTheme();
   }, [postTheme]);
 
@@ -172,11 +174,16 @@ function SandboxedPreviewFrame({
       if (typeof data.frameId === "string" && data.frameId !== frameId) return;
 
       if (data.type === "alphacode:preview:ready" || data.type === "alphacode:preview:resize") {
-        if (typeof data.height === "number" && Number.isFinite(data.height)) {
-          setHeight(clampInlineHeight(data.height));
-        }
-        if (data.type === "alphacode:preview:ready") {
-          setReady(true);
+        const nextHeight = typeof data.height === "number" && Number.isFinite(data.height)
+          ? clampInlineHeight(data.height)
+          : undefined;
+        const isReadyEvent = data.type === "alphacode:preview:ready";
+        if (nextHeight !== undefined || isReadyEvent) {
+          setFrameState(prev => ({
+            key: frameStateKey,
+            height: nextHeight ?? (prev.key === frameStateKey ? prev.height : defaultHeight),
+            ready: isReadyEvent ? true : (prev.key === frameStateKey ? prev.ready : false),
+          }));
         }
       } else if (data.type === "alphacode:preview:error" && typeof data.message === "string") {
         onRuntimeError?.(data.message);
@@ -199,14 +206,20 @@ function SandboxedPreviewFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameId, onRuntimeError]);
+  }, [frameId, frameStateKey, defaultHeight, onRuntimeError]);
 
   const handleLoad = useCallback(() => {
     postTheme();
     iframeRef.current?.contentWindow?.postMessage({ type: "alphacode:preview:measure", frameId }, "*");
     // Fallback so a non-script static page becomes visible immediately even without bridge ready.
-    window.setTimeout(() => setReady(true), 140);
-  }, [frameId, postTheme]);
+    window.setTimeout(() => {
+      setFrameState(prev => ({
+        key: frameStateKey,
+        height: prev.key === frameStateKey ? prev.height : defaultHeight,
+        ready: true,
+      }));
+    }, 140);
+  }, [frameId, frameStateKey, defaultHeight, postTheme]);
 
   return (
     <div
@@ -263,8 +276,10 @@ export const InlineHtmlPreview = memo(function InlineHtmlPreview({
   // without reloading the iframe or losing user interaction state.
   const initialThemeRef = useRef<ColorMode>(resolvedTheme);
 
-  const [ephemeralBaseUrl, setEphemeralBaseUrl] = useState<string | null>(null);
-  const [ephemeralError, setEphemeralError] = useState<string | null>(null);
+  const ephemeralHtml = !artifactRef && rawHtml ? rawHtml : undefined;
+  const [ephemeralResult, setEphemeralResult] = useState<{ html: string; url: string | null; error: string | null } | null>(null);
+  const ephemeralBaseUrl = ephemeralHtml && ephemeralResult?.html === ephemeralHtml ? ephemeralResult.url : null;
+  const ephemeralError = ephemeralHtml && ephemeralResult?.html === ephemeralHtml ? ephemeralResult.error : null;
   const [reloadKey, setReloadKey] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [showSource, setShowSource] = useState(false);
@@ -273,31 +288,32 @@ export const InlineHtmlPreview = memo(function InlineHtmlPreview({
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (artifactRef || !rawHtml) {
-      setEphemeralBaseUrl(null);
-      setEphemeralError(null);
-      return;
-    }
+    if (!ephemeralHtml) return;
     const controller = new AbortController();
-    setEphemeralError(null);
     void fetch("/api/html-preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ html: rawHtml }),
+      body: JSON.stringify({ html: ephemeralHtml }),
       signal: controller.signal,
     })
       .then(async response => {
         if (!response.ok) throw new Error(`HTTP_${response.status}`);
         const body = await response.json() as { url?: string };
         if (!body.url) throw new Error("INVALID_PREVIEW_RESPONSE");
-        if (!controller.signal.aborted) setEphemeralBaseUrl(body.url);
+        if (!controller.signal.aborted) {
+          setEphemeralResult({ html: ephemeralHtml, url: body.url, error: null });
+        }
       })
       .catch(error => {
         if (controller.signal.aborted) return;
-        setEphemeralError(error instanceof Error ? error.message : "PREVIEW_UNAVAILABLE");
+        setEphemeralResult({
+          html: ephemeralHtml,
+          url: null,
+          error: error instanceof Error ? error.message : "PREVIEW_UNAVAILABLE",
+        });
       });
     return () => controller.abort();
-  }, [artifactRef, rawHtml]);
+  }, [ephemeralHtml]);
 
   const inlineSrc = useMemo(() => {
     if (sessionId && artifactRef) {

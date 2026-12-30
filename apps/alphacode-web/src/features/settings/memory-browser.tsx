@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,10 @@ import {
   memoryFilesQueryKey,
   readMemoryFile,
   saveMemoryFile,
+  type MemoryFileSummary,
 } from "./memory-api";
+
+const EMPTY_MEMORY_FILES: readonly MemoryFileSummary[] = [];
 
 export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
   const { t } = useTranslation();
@@ -19,8 +22,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [original, setOriginal] = useState("");
+  const [draftState, setDraftState] = useState<{ path: string; base: string; value: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -43,16 +45,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
     retry: false,
   });
 
-  useEffect(() => {
-    if (fileQuery.data) {
-      setDraft(fileQuery.data.content);
-      setOriginal(fileQuery.data.content);
-      setConfirmDelete(false);
-      setErrorMessage(null);
-    }
-  }, [fileQuery.data]);
-
-  const files = filesQuery.data?.files ?? [];
+  const files = filesQuery.data?.files ?? EMPTY_MEMORY_FILES;
   const filteredFiles = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!needle) return files;
@@ -62,7 +55,19 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
     );
   }, [files, filter]);
 
-  const dirty = Boolean(selectedPath) && draft !== original;
+  const original = fileQuery.data?.content ?? "";
+  const draft =
+    draftState && draftState.path === selectedPath && draftState.base === original
+      ? draftState.value
+      : original;
+  const dirty = Boolean(selectedPath && fileQuery.data) && draft !== original;
+
+  function selectFile(path: string) {
+    setSelectedPath(path);
+    setDraftState(null);
+    setConfirmDelete(false);
+    setErrorMessage(null);
+  }
 
   async function handleSave() {
     if (!selectedPath || saving || !dirty) return;
@@ -70,8 +75,8 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
     setErrorMessage(null);
     try {
       const updated = await saveMemoryFile(selectedPath, draft);
-      setOriginal(updated.content);
-      setDraft(updated.content);
+      client.setQueryData([...memoryFilesQueryKey, selectedPath], updated);
+      setDraftState(null);
       setSavedFlag(true);
       window.setTimeout(() => setSavedFlag(false), 1800);
       await client.invalidateQueries({ queryKey: memoryFilesQueryKey });
@@ -89,8 +94,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
     try {
       await deleteMemoryFile(selectedPath);
       setSelectedPath(null);
-      setDraft("");
-      setOriginal("");
+      setDraftState(null);
       setConfirmDelete(false);
       await client.invalidateQueries({ queryKey: memoryFilesQueryKey });
     } catch {
@@ -165,7 +169,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
                     <li key={file.relativePath}>
                       <button
                         type="button"
-                        onClick={() => setSelectedPath(file.relativePath)}
+                        onClick={() => selectFile(file.relativePath)}
                         className={cn(
                           "flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors",
                           active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -198,7 +202,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
                           size="sm"
                           variant="outline"
                           className="h-7 rounded-lg text-xs"
-                          onClick={() => setSelectedPath(first.relativePath)}
+                          onClick={() => selectFile(first.relativePath)}
                         >
                           {first.relativePath}
                         </Button>
@@ -258,7 +262,11 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
 
                     <textarea
                       value={draft}
-                      onChange={event => setDraft(event.target.value)}
+                      onChange={event => {
+                        if (selectedPath) {
+                          setDraftState({ path: selectedPath, base: original, value: event.target.value });
+                        }
+                      }}
                       rows={8}
                       aria-label={selectedPath}
                       className="min-h-36 w-full flex-1 resize-y rounded-lg border border-border bg-surface-sunken/50 p-2.5 font-mono text-xs leading-relaxed text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
@@ -281,7 +289,7 @@ export function MemoryBrowser({ memoryDir }: { memoryDir?: string }) {
                           size="xs"
                           variant="ghost"
                           disabled={saving}
-                          onClick={() => setDraft(original)}
+                          onClick={() => setDraftState(null)}
                           className="h-7 rounded-lg px-2.5 text-xs"
                         >
                           {t("settings:memory.fileDiscard")}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, Cpu, FileText, History, Plug, Search, ShieldCheck, SlidersHorizontal, Webhook, X, type LucideIcon } from "lucide-react";
@@ -129,6 +129,17 @@ const settingsNavGroups = [
   { headingKey: "settings:nav.groups.diagnostics", items: ["recovery"] },
 ] as const;
 
+function resolveScrollBehavior(requested: ScrollBehavior): ScrollBehavior {
+  if (
+    requested === "smooth"
+    && typeof window !== "undefined"
+    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return "auto";
+  }
+  return requested;
+}
+
 export function SettingsPage() {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -138,10 +149,16 @@ export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const requestedSection = searchParams.get("section");
-  const initialCategory: SettingsCategory = settingsCategories.some(item => item.id === requestedSection)
+  const requestedCategory: SettingsCategory | null = settingsCategories.some(item => item.id === requestedSection)
     ? (requestedSection as SettingsCategory)
-    : "general";
-  const [category, setCategory] = useState<SettingsCategory>(initialCategory);
+    : null;
+  const [categoryState, setCategoryState] = useState<{ section: string | null; value: SettingsCategory }>(() => ({
+    section: requestedSection,
+    value: requestedCategory ?? "general",
+  }));
+  const category: SettingsCategory = categoryState.section === requestedSection
+    ? categoryState.value
+    : (requestedCategory ?? categoryState.value);
   const [memorySaving, setMemorySaving] = useState(false);
   const [memoryError, setMemoryError] = useState(false);
   const memoryQuery = useQuery({
@@ -155,22 +172,12 @@ export function SettingsPage() {
   const sectionRefs = useRef<Partial<Record<SettingsCategory, HTMLDivElement | null>>>({});
   const scrollLockUntilRef = useRef(0);
   const pendingScrollRef = useRef<{ id: SettingsCategory; behavior: ScrollBehavior } | null>(null);
+  const lastScrolledSectionRef = useRef<SettingsCategory | null>(null);
   const cloudEnabled = isCloudMode();
   const enabledCategories = settingsCategories.filter(item => item.id !== "cloud" || cloudEnabled);
   const navOrder = enabledCategories.map(item => item.id);
 
-  function resolveScrollBehavior(requested: ScrollBehavior): ScrollBehavior {
-    if (
-      requested === "smooth"
-      && typeof window !== "undefined"
-      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return "auto";
-    }
-    return requested;
-  }
-
-  function scrollToCategory(id: SettingsCategory, behavior: ScrollBehavior = "smooth") {
+  const scrollToCategory = useCallback((id: SettingsCategory, behavior: ScrollBehavior = "smooth") => {
     const container = contentRef.current;
     const target = sectionRefs.current[id];
     if (!container || !target) return false;
@@ -185,15 +192,7 @@ export function SettingsPage() {
       target.scrollIntoView?.({ behavior: effectiveBehavior, block: "start" });
     }
     return true;
-  }
-
-  useEffect(() => {
-    if (requestedSection && settingsCategories.some(item => item.id === requestedSection)) {
-      const nextId = requestedSection as SettingsCategory;
-      setCategory(nextId);
-      pendingScrollRef.current = { id: nextId, behavior: "auto" };
-    }
-  }, [requestedSection]);
+  }, []);
 
   function handleNavKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -347,14 +346,22 @@ export function SettingsPage() {
   const headingLabel = searching ? t("settings:searchTitle") : t(activeCategory.labelKey);
 
   useEffect(() => {
-    const pending = pendingScrollRef.current;
-    if (!pending || searching) return;
+    if (searching) return;
+    let pending = pendingScrollRef.current;
+    if (!pending && requestedCategory && lastScrolledSectionRef.current !== requestedCategory) {
+      lastScrolledSectionRef.current = requestedCategory;
+      pending = { id: requestedCategory, behavior: "auto" };
+    } else if (!requestedCategory) {
+      lastScrolledSectionRef.current = null;
+    }
+    if (!pending) return;
     pendingScrollRef.current = null;
+    const target = pending;
     const frame = window.requestAnimationFrame(() => {
-      scrollToCategory(pending.id, pending.behavior);
+      scrollToCategory(target.id, target.behavior);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [searching, category, requestedSection]);
+  }, [searching, category, requestedCategory, scrollToCategory]);
 
   useEffect(() => {
     const container = contentRef.current;
@@ -375,7 +382,13 @@ export function SettingsPage() {
         && container.scrollTop + container.clientHeight >= container.scrollHeight - 8;
       if (atBottom) {
         const lastId = ids[ids.length - 1];
-        if (lastId) setCategory(prev => (prev === lastId ? prev : lastId));
+        if (lastId) {
+          setCategoryState(prev => (
+            prev.section === requestedSection && prev.value === lastId
+              ? prev
+              : { section: requestedSection, value: lastId }
+          ));
+        }
         return;
       }
 
@@ -388,7 +401,11 @@ export function SettingsPage() {
           nextActive = id;
         }
       }
-      setCategory(prev => (prev === nextActive ? prev : nextActive));
+      setCategoryState(prev => (
+        prev.section === requestedSection && prev.value === nextActive
+          ? prev
+          : { section: requestedSection, value: nextActive }
+      ));
     };
 
     const onScroll = () => {
@@ -411,10 +428,10 @@ export function SettingsPage() {
       container.removeEventListener("touchstart", clearLock);
       if (frame !== 0) window.cancelAnimationFrame(frame);
     };
-  }, [searching, cloudEnabled]);
+  }, [searching, cloudEnabled, requestedSection]);
 
   function selectCategory(id: SettingsCategory) {
-    setCategory(id);
+    setCategoryState({ section: null, value: id });
     if (searchParams.has("section")) {
       const next = new URLSearchParams(searchParams);
       next.delete("section");

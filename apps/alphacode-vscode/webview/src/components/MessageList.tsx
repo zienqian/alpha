@@ -109,14 +109,15 @@ export function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
-  const [confirmRewind, setConfirmRewind] = useState<{ messageId: string; turnIndex: number } | null>(null);
+  const [confirmRewind, setConfirmRewind] = useState<{
+    readonly messageId: string;
+    readonly turnIndex: number;
+    readonly messages: readonly HistoryMessage[];
+  } | null>(null);
   const [mutating, setMutating] = useState(false);
 
   const { entries, totalUserTurns } = groupMessages(messages);
-
-  useEffect(() => {
-    if (!canMutateSession) setConfirmRewind(null);
-  }, [canMutateSession]);
+  const activeConfirmRewind = canMutateSession && confirmRewind?.messages === messages ? confirmRewind : null;
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -166,7 +167,7 @@ export function MessageList({
           if (message.role === "user") {
             const turnIndex = userTurnIndex ?? 0;
             const targetId = message.sourceId || message.id;
-            const isConfirmingRewind = confirmRewind?.messageId === targetId && confirmRewind.turnIndex === turnIndex;
+            const isConfirmingRewind = activeConfirmRewind?.messageId === targetId && activeConfirmRewind.turnIndex === turnIndex;
             const removedTurns = Math.max(1, totalUserTurns - turnIndex);
             return (
               <div key={message.id} className="ac-msg-user-wrap">
@@ -181,6 +182,7 @@ export function MessageList({
                         aria-label="Fork thread from this turn"
                         disabled={!canMutateSession || mutating}
                         onClick={() => {
+                          setConfirmRewind(null);
                           setMutating(true);
                           void onForkAtMessage(targetId, turnIndex).finally(() => setMutating(false));
                         }}
@@ -196,7 +198,9 @@ export function MessageList({
                         aria-label="Rewind to before this turn"
                         disabled={!canMutateSession || mutating}
                         onClick={() => setConfirmRewind(prev =>
-                          prev?.messageId === targetId ? null : { messageId: targetId, turnIndex },
+                          prev?.messageId === targetId && prev.messages === messages
+                            ? null
+                            : { messageId: targetId, turnIndex, messages },
                         )}
                       >
                         <RotateCcw size={12} strokeWidth={1.6} aria-hidden="true" />

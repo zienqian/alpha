@@ -1,56 +1,70 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { SessionFolder } from "./types";
 
 const emptyOpenSessions: ReadonlySet<string> = new Set();
+
+interface CompletionTracker {
+  readonly folders: readonly SessionFolder[] | undefined;
+  readonly openSessionIds: ReadonlySet<string> | undefined;
+  readonly statuses: ReadonlyMap<string, string | undefined>;
+  readonly completed: ReadonlySet<string>;
+}
+
+function advanceCompletions(
+  previous: CompletionTracker,
+  folders: readonly SessionFolder[],
+  openSessionIds: ReadonlySet<string>,
+): CompletionTracker {
+  if (previous.folders === folders && previous.openSessionIds === openSessionIds) {
+    return previous;
+  }
+  const statuses = new Map(
+    folders.flatMap(folder => folder.sessions.map(session => [session.id, session.status] as const)),
+  );
+  const next = new Set<string>();
+  for (const id of previous.completed) {
+    if (statuses.has(id) && statuses.get(id) !== "running" && !openSessionIds.has(id)) {
+      next.add(id);
+    }
+  }
+  for (const [id, status] of statuses) {
+    if (previous.statuses.get(id) === "running" && status === "ready" && !openSessionIds.has(id)) {
+      next.add(id);
+    }
+  }
+  const unchanged = next.size === previous.completed.size && [...next].every(id => previous.completed.has(id));
+  return {
+    folders,
+    openSessionIds,
+    statuses,
+    completed: unchanged ? previous.completed : next,
+  };
+}
 
 export function useSessionCompletions(
   folders: readonly SessionFolder[],
   openSessionIds: ReadonlySet<string> = emptyOpenSessions,
 ) {
-  const previous = useRef(new Map<string, string | undefined>());
-  const [completed, setCompleted] = useState<ReadonlySet<string>>(new Set());
-
-  useEffect(() => {
-    const statuses = new Map(folders.flatMap(folder => folder.sessions.map(session => [session.id, session.status] as const)));
-    const finished = new Set<string>();
-    for (const [id, status] of statuses) {
-      if (previous.current.get(id) === "running" && status === "ready" && !openSessionIds.has(id)) {
-        finished.add(id);
-      }
-    }
-    previous.current = statuses;
-    setCompleted(current => {
-      const next = new Set(
-        [...current].filter(id => statuses.has(id) && statuses.get(id) !== "running" && !openSessionIds.has(id)),
-      );
-      finished.forEach(id => next.add(id));
-      return next.size === current.size && [...next].every(id => current.has(id)) ? current : next;
-    });
-  }, [folders, openSessionIds]);
+  const [trackerState, setTrackerState] = useState<CompletionTracker>(() =>
+    advanceCompletions(
+      { folders: undefined, openSessionIds: undefined, statuses: new Map(), completed: new Set() },
+      folders,
+      openSessionIds,
+    ),
+  );
+  const tracker = advanceCompletions(trackerState, folders, openSessionIds);
+  if (tracker !== trackerState) {
+    setTrackerState(tracker);
+  }
 
   const markRead = useCallback((id: string) => {
-    setCompleted(current => {
-      if (!current.has(id)) return current;
-      const next = new Set(current);
+    setTrackerState(previous => {
+      if (!previous.completed.has(id)) return previous;
+      const next = new Set(previous.completed);
       next.delete(id);
-      return next;
+      return { ...previous, completed: next };
     });
   }, []);
 
-  const unreadCompleted = useMemo(() => {
-    if (completed.size === 0 || openSessionIds.size === 0) return completed;
-    let hasOpen = false;
-    for (const id of openSessionIds) {
-      if (completed.has(id)) {
-        hasOpen = true;
-        break;
-      }
-    }
-    if (!hasOpen) return completed;
-    const next = new Set(completed);
-    for (const id of openSessionIds) next.delete(id);
-    return next;
-  }, [completed, openSessionIds]);
-
-  return { completed: unreadCompleted, markRead };
+  return { completed: tracker.completed, markRead };
 }

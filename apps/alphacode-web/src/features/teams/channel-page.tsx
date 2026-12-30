@@ -64,11 +64,35 @@ import { ChannelRecovery } from "./channel-recovery";
 import { DeleteChannelDialog } from "./delete-channel-dialog";
 import { deleteCachedTeamRoom, getCachedTeamRoom, markTeamRoomRead, setCachedTeamRoom } from "./room-cache";
 
+function createOptimisticTeamMessage(
+  roomId: string,
+  authorName: string,
+  content: string,
+  replyToMessageId?: string,
+): TeamMessageView {
+  return {
+    id: `opt-${Date.now()}`,
+    roomId,
+    authorKind: "user",
+    authorId: "user",
+    authorName,
+    content,
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+const EMPTY_MEMBERS: readonly TeamRoomView["members"][number][] = [];
+
 export function ChannelPage() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
   const { roomId: rawRoomId } = useParams<{ roomId: string }>();
   const roomId = rawRoomId ?? "";
+  return <ChannelRoom key={roomId} roomId={roomId} />;
+}
+
+function ChannelRoom({ roomId }: { readonly roomId: string }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
 
   const [view, setView] = useState<TeamRoomView | null>(() => (roomId ? getCachedTeamRoom(roomId) ?? null : null));
   const [loading, setLoading] = useState(() => !(roomId && getCachedTeamRoom(roomId)));
@@ -124,21 +148,6 @@ export function ChannelPage() {
     let active = true;
     activeRoom.current = roomId;
     const cached = getCachedTeamRoom(roomId);
-    setView(cached ?? null);
-    setLoading(!cached);
-    setNotFound(false);
-    setReplyToId(null);
-    setMentionIndex(0);
-    setMentionDismissed(false);
-    setSlashIndex(0);
-    setSlashDismissed(false);
-    setOptimisticMsg(null);
-    setConfirmDelete(false);
-    setActionError(null);
-    setStatusAnnouncement("");
-    setExpandedArtifacts({});
-    setArtifactErrors({});
-    setInviteOpen(false);
 
     void fetchTeamRoom(roomId)
       .then(data => {
@@ -216,12 +225,11 @@ export function ChannelPage() {
   useEffect(() => {
     const hasRunning = Boolean(view?.busy && (view.activeActivities?.length || view.activeActivity?.startedAt));
     if (!hasRunning) return;
-    setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [view?.busy, view?.activeActivities?.length, view?.activeActivity?.startedAt]);
 
-  const membersList = view?.members ?? [];
+  const membersList = view?.members ?? EMPTY_MEMBERS;
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const memberIds = new Set(membersList.map(m => m.id));
@@ -537,16 +545,14 @@ export function ChannelPage() {
     setReplyToId(null);
     pinnedRef.current = true;
     setPinnedToBottom(true);
-    setOptimisticMsg({
-      id: `opt-${Date.now()}`,
-      roomId,
-      authorKind: "user",
-      authorId: "user",
-      authorName: t("workspace:teamsAuthorYou"),
-      content,
-      ...(currentReply ? { replyToMessageId: currentReply } : {}),
-      createdAt: new Date().toISOString(),
-    });
+    setOptimisticMsg(
+      createOptimisticTeamMessage(
+        roomId,
+        t("workspace:teamsAuthorYou"),
+        content,
+        currentReply,
+      ),
+    );
     try {
       const res = await sendTeamRoomMessage(roomId, content, currentReply);
       setOptimisticMsg(null);

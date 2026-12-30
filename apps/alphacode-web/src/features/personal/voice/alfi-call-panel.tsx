@@ -25,22 +25,23 @@ function formatDuration(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function CallTimer({ active, className }: { readonly active: boolean; readonly className?: string }) {
+function ActiveCallTimer({ className }: { readonly className?: string }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
-    if (!active) {
-      setElapsedSeconds(0);
-      return;
-    }
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
       setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [active]);
+  }, []);
 
   return <span className={className}>{formatDuration(elapsedSeconds)}</span>;
+}
+
+function CallTimer({ active, className }: { readonly active: boolean; readonly className?: string }) {
+  if (!active) return <span className={className}>{formatDuration(0)}</span>;
+  return <ActiveCallTimer className={className} />;
 }
 
 function usePhaseLabel(

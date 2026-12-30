@@ -92,7 +92,7 @@ export function App(props: {
     };
   }, [chat]);
   const state = useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot);
-  const queuedRequests = state.queuedRequests ?? [];
+  const queuedRequests = useMemo(() => state.queuedRequests ?? [], [state.queuedRequests]);
   const dimensions = useTerminalDimensions();
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   const commandOpen = useRef(false);
@@ -103,7 +103,13 @@ export function App(props: {
   const [modelSaving, setModelSaving] = useState(false);
   const [rewindPanelOpen, setRewindPanelOpen] = useState(false);
   const [rewindWorking, setRewindWorking] = useState(false);
-  const [rewindCheckpoints, setRewindCheckpoints] = useState<SessionCheckpointsSummary | undefined>(undefined);
+  const [rewindCheckpointsState, setRewindCheckpointsState] = useState<{
+    readonly sessionId: string;
+    readonly summary: SessionCheckpointsSummary | undefined;
+  } | undefined>(undefined);
+  const rewindCheckpoints = rewindPanelOpen && rewindCheckpointsState?.sessionId === chat.sessionId
+    ? rewindCheckpointsState.summary
+    : undefined;
   const draftEmptyRef = useRef(true);
   const [recentModels, setRecentModels] = useState<readonly string[]>(() => (chat.modelId ? [chat.modelId] : []));
   const [localEntries, setLocalEntries] = useState<readonly LocalEntry[]>([]);
@@ -176,10 +182,10 @@ export function App(props: {
     return () => { active = false; };
   }, [chat.workspaceRoot]);
 
-  useEffect(() => {
-    if (!chat.modelId) return;
-    setRecentModels(prev => (prev.includes(chat.modelId) ? prev : [chat.modelId, ...prev.slice(0, 7)]));
-  }, [chat.modelId]);
+  const effectiveRecentModels = useMemo(() => {
+    if (!chat.modelId || recentModels.includes(chat.modelId)) return recentModels;
+    return [chat.modelId, ...recentModels.slice(0, 7)];
+  }, [chat.modelId, recentModels]);
 
   // Apply deferred switch to Auto approval once the active turn settles.
   useEffect(() => {
@@ -198,10 +204,12 @@ export function App(props: {
     if (!state.canSend || state.closing) return;
     sentInitialPrompt.current = true;
     const staged = pendingAttachments;
-    if (staged.length > 0) setPendingAttachments([]);
     historyStore.push(prompt);
-    setHistoryEntries([...historyStore.entries]);
     void chat.send(prompt, undefined, staged.length ? staged : undefined);
+    queueMicrotask(() => {
+      if (staged.length > 0) setPendingAttachments([]);
+      setHistoryEntries([...historyStore.entries]);
+    });
   }, [props.initialPrompt, resumePanel, state.canSend, state.closing, chat, historyStore, pendingAttachments]);
 
   const handleScroll = useCallback((delta: "pageUp" | "pageDown" | "lineUp" | "lineDown" | "top" | "bottom") => {
@@ -274,6 +282,7 @@ export function App(props: {
     onDoubleEscape: () => {
       setResumePanel(undefined);
       setModelPanelTab(undefined);
+      setRewindCheckpointsState(undefined);
       setRewindPanelOpen(true);
     },
     onScroll: handleScroll,
@@ -293,6 +302,9 @@ export function App(props: {
     setRewindPanelOpen(false);
     setPendingAttachments([]);
     setLocalEntries([]);
+    if (nextChat.modelId) {
+      setRecentModels(prev => (prev.includes(nextChat.modelId) ? prev : [nextChat.modelId, ...prev.slice(0, 7)]));
+    }
     if (noticeText) showToast(noticeText, "success");
     else setToast(undefined);
     setSwitched({ from: props.chat, to: nextChat });
@@ -414,14 +426,12 @@ export function App(props: {
   }, [props.manager, chat.sessionId, state.busy, switchToChat, appendLocal, t]);
 
   useEffect(() => {
-    if (!rewindPanelOpen || !props.manager?.getSessionCheckpoints) {
-      setRewindCheckpoints(undefined);
-      return;
-    }
+    if (!rewindPanelOpen || !props.manager?.getSessionCheckpoints) return;
     let cancelled = false;
-    void props.manager.getSessionCheckpoints(chat.sessionId).then(
-      summary => { if (!cancelled) setRewindCheckpoints(summary); },
-      () => { if (!cancelled) setRewindCheckpoints(undefined); },
+    const sessionId = chat.sessionId;
+    void props.manager.getSessionCheckpoints(sessionId).then(
+      summary => { if (!cancelled) setRewindCheckpointsState({ sessionId, summary }); },
+      () => { if (!cancelled) setRewindCheckpointsState({ sessionId, summary: undefined }); },
     );
     return () => { cancelled = true; };
   }, [rewindPanelOpen, props.manager, chat.sessionId]);
@@ -642,6 +652,7 @@ export function App(props: {
       case "rewind":
         setResumePanel(undefined);
         setModelPanelTab(undefined);
+        setRewindCheckpointsState(undefined);
         setRewindPanelOpen(true);
         return;
       case "memoryToggle": {
@@ -815,7 +826,7 @@ export function App(props: {
             currentProviderId={state.providerId}
             initialTab={modelPanelTab}
             manager={props.manager}
-            recentModels={recentModels}
+            recentModels={effectiveRecentModels}
             presetModels={props.presetModels}
             reasoningEffort={state.reasoningEffort}
             busy={state.busy}

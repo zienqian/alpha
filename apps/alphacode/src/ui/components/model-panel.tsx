@@ -251,20 +251,19 @@ export function ModelPanel(props: {
   const currentEffort: ReasoningEffort = props.reasoningEffort ?? "off";
   const providers = useMemo(() => catalog?.providers ?? [], [catalog]);
 
-  const refreshCatalog = useCallback(async () => {
-    if (!props.manager?.getProviderCatalog) return;
-    try {
-      const next = await props.manager.getProviderCatalog();
-      setCatalog(next);
-    } catch {
-      /* Keep static presets if catalog cannot be fetched. */
-    }
-  }, [props.manager]);
-
   useEffect(() => {
-    if (!canManageProviders) return;
-    void refreshCatalog();
-  }, [canManageProviders, refreshCatalog]);
+    if (!canManageProviders || !props.manager?.getProviderCatalog) return;
+    let active = true;
+    void props.manager.getProviderCatalog().then(
+      next => {
+        if (active) setCatalog(next);
+      },
+      () => {
+        /* Keep static presets if catalog cannot be fetched. */
+      },
+    );
+    return () => { active = false; };
+  }, [canManageProviders, props.manager]);
 
   const modelRows = useMemo<readonly ModelRow[]>(() => {
     const entries: Array<Extract<ModelRow, { kind: "model" }>> = [];

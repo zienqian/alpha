@@ -153,8 +153,6 @@ export function AlfiPage() {
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    setLoading(true);
-    setFatalErrorCode(null);
     didInitialScrollRef.current = false;
 
     void (async () => {
@@ -668,7 +666,12 @@ export function AlfiPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setRetryToken(prev => prev + 1)}
+                onClick={() => {
+                  setLoading(true);
+                  setFatalErrorCode(null);
+                  didInitialScrollRef.current = false;
+                  setRetryToken(prev => prev + 1);
+                }}
                 className="inline-flex h-[30px] items-center rounded-full border border-border bg-background px-4 text-xs font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96]"
               >
                 {t("workspace:alfiRetry")}

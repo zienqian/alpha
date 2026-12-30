@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -108,18 +108,17 @@ export function TaskPeekPanel({
   readonly onSendReply: (content: string) => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
-  const [titleDraft, setTitleDraft] = useState(task.title);
-  const [descDraft, setDescDraft] = useState(task.description ?? "");
+  const draftKey = `${task.id}\0${task.title}\0${task.description ?? ""}`;
+  const [titleEdit, setTitleEdit] = useState<{ readonly key: string; readonly value: string } | null>(null);
+  const [descEdit, setDescEdit] = useState<{ readonly key: string; readonly value: string } | null>(null);
   const [replyText, setReplyText] = useState("");
   const [replyBusy, setReplyBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activityTab, setActivityTab] = useState<ActivityTab>("all");
 
-  useEffect(() => {
-    setTitleDraft(task.title);
-    setDescDraft(task.description ?? "");
-    setCopied(false);
-  }, [task.id, task.title, task.description]);
+  const titleDraft = titleEdit?.key === draftKey ? titleEdit.value : task.title;
+  const descDraft = descEdit?.key === draftKey ? descEdit.value : (task.description ?? "");
+  const copied = copiedKey === draftKey;
 
   const assignee = task.assigneeAgentId ? agents.find(a => a.id === task.assigneeAgentId) : undefined;
   const channel = channels.find(c => c.id === task.channelId);
@@ -135,7 +134,7 @@ export function TaskPeekPanel({
   function commitTitle() {
     const trimmed = titleDraft.trim();
     if (!trimmed) {
-      setTitleDraft(task.title);
+      setTitleEdit(null);
       return;
     }
     if (trimmed !== task.title) {
@@ -164,8 +163,9 @@ export function TaskPeekPanel({
 
   function handleCopy() {
     onCopyKey();
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
+    const keyAtCopy = draftKey;
+    setCopiedKey(keyAtCopy);
+    window.setTimeout(() => setCopiedKey(curr => (curr === keyAtCopy ? null : curr)), 1400);
   }
 
   return (
@@ -253,7 +253,7 @@ export function TaskPeekPanel({
         {/* Editable Title */}
         <input
           value={titleDraft}
-          onChange={e => setTitleDraft(e.target.value)}
+          onChange={e => setTitleEdit({ key: draftKey, value: e.target.value })}
           onBlur={commitTitle}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -272,7 +272,7 @@ export function TaskPeekPanel({
             placeholder={t("channels:tasks.peek.descPlaceholder")}
             ariaLabel={t("channels:tasks.peek.editDescAria")}
             minHeightClass="min-h-[56px]"
-            onChange={setDescDraft}
+            onChange={value => setDescEdit({ key: draftKey, value })}
             onBlur={commitDescription}
           />
         </div>

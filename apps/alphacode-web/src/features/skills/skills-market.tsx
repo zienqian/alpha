@@ -42,6 +42,8 @@ function SkillsSkeleton({ label }: { label: string }) {
   );
 }
 
+const EMPTY_SKILLS: readonly InstalledSkill[] = [];
+
 export function SkillsMarket({
   initialProjectId,
   showHeader = true,
@@ -52,7 +54,8 @@ export function SkillsMarket({
   onUseSkill?: (skillName: string, projectId?: string) => void;
 }) {
   const { t } = useTranslation();
-  const [projectId, setProjectId] = useState(initialProjectId);
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId);
+  const projectId = selectedProjectId ?? initialProjectId;
   const [filter, setFilter] = useState<FilterKind>("all");
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -67,17 +70,6 @@ export function SkillsMarket({
 
   const { catalogQuery, installMutation, settingsMutation, uninstallMutation } = useSkillsCatalog(projectId);
   const catalog = catalogQuery.data;
-
-  // Sync project selection when workspace selection updates or active project is removed.
-  useEffect(() => {
-    if (initialProjectId && projectId === undefined) setProjectId(initialProjectId);
-  }, [initialProjectId, projectId]);
-
-  useEffect(() => {
-    if (catalog && projectId && catalog.projects.length > 0 && !catalog.projects.some(item => item.id === projectId)) {
-      setProjectId(catalog.projectId);
-    }
-  }, [catalog, projectId]);
 
   // Auto-dismiss transient success feedback banners; errors persist until dismissed (better-accessibility).
   useEffect(() => {
@@ -114,7 +106,7 @@ export function SkillsMarket({
     [catalog?.directories],
   );
 
-  const allSkills = catalog?.skills ?? [];
+  const allSkills = catalog?.skills ?? EMPTY_SKILLS;
   const showClaudeTab = Boolean(
     catalog?.settings?.claudeDirectories
     || allSkills.some(skill => skill.kind === "claude"),
@@ -251,7 +243,7 @@ export function SkillsMarket({
                   value={catalog.projectId}
                   disabled={installMutation.isPending}
                   onValueChange={value => {
-                    setProjectId(value);
+                    setSelectedProjectId(value);
                     installMutation.reset();
                   }}
                 >

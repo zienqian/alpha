@@ -65,12 +65,12 @@ const DockedSession = memo(function DockedSession({ node, closeMissing, focus }:
   }, [node]);
   const snapshot = useCallback(() => isCollapsed(node.getParent()) ? "" : sessionIdOf(node), [node]);
   const sessionId = useSyncExternalStore(subscribe, snapshot);
-  const [visible, setVisible] = useState(node.isVisible());
-  useLayoutEffect(() => {
-    node.setEventListener("visibility", ({ visible }: { visible: boolean }) => setVisible(visible));
-    setVisible(node.isVisible());
+  const subscribeVisibility = useCallback((notify: () => void) => {
+    node.setEventListener("visibility", notify);
     return () => node.removeEventListener("visibility");
   }, [node]);
+  const visibilitySnapshot = useCallback(() => node.isVisible(), [node]);
+  const visible = useSyncExternalStore(subscribeVisibility, visibilitySnapshot);
   return visible && sessionId ? <CanvasSession sessionId={sessionId} panelId={node.getId()} closeMissing={closeMissing} focus={focus} /> : null;
 });
 

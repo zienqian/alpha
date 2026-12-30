@@ -1,8 +1,9 @@
 import {
   createContext,
+  useCallback,
   useContext,
-  useLayoutEffect,
   useState,
+  useSyncExternalStore,
   forwardRef,
   type ButtonHTMLAttributes,
   type ReactNode,
@@ -18,13 +19,17 @@ export function TraceSurface({ children }: { children: ReactNode }) {
     element.className = "trace-ui";
     return element;
   });
-  const [mounted, setMounted] = useState(false);
   // Radix's focus trap and aria-hidden effects require an attached portal parent.
-  useLayoutEffect(() => {
-    document.body.append(container);
-    setMounted(true);
-    return () => container.remove();
-  }, [container]);
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      document.body.append(container);
+      notify();
+      return () => container.remove();
+    },
+    [container],
+  );
+  const getSnapshot = useCallback(() => container.isConnected, [container]);
+  const mounted = useSyncExternalStore(subscribe, getSnapshot, () => false);
   return (
     <PortalContext.Provider value={container}>
       <Tooltip.Provider delayDuration={350}>

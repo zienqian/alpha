@@ -45,6 +45,8 @@ interface PluginSectionGroup {
   readonly items: readonly MarketplacePluginSummary[];
 }
 
+const EMPTY_PLUGINS: readonly MarketplacePluginSummary[] = [];
+
 export function PluginsHub({
   activeTab,
   onTabChange,
@@ -81,7 +83,7 @@ export function PluginsHub({
   });
 
   const data = marketplaceQuery.data;
-  const items = data?.items ?? [];
+  const items = data?.items ?? EMPTY_PLUGINS;
 
   const filteredItems = useMemo(() => {
     const needle = deferredSearch.trim().toLowerCase();

@@ -13,6 +13,7 @@ import {
 } from "./api";
 
 type ActivityFilter = "all" | ChannelActivityItem["kind"];
+const EMPTY_ACTIVITY: readonly ChannelActivityItem[] = [];
 
 function relativeTime(iso: string, t: Translate, language: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -45,7 +46,7 @@ export function ChannelsActivityPage() {
     return () => { active = false; unsub(); };
   }, []);
 
-  const items = state?.activity ?? [];
+  const items = state?.activity ?? EMPTY_ACTIVITY;
   const filtered = useMemo(
     () => (filter === "all" ? items : items.filter(i => i.kind === filter)),
     [items, filter],

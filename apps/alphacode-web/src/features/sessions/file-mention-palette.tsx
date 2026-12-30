@@ -173,11 +173,28 @@ export interface UseFileMentionPaletteOptions {
 export function useFileMentionPalette(options: UseFileMentionPaletteOptions) {
   const { scope, textBeforeCursor, inCode, suppressed, onSelectFile } = options;
   const mention = !suppressed && !inCode && scope ? extractFileMentionQuery(textBeforeCursor) : null;
-  const [dismissedText, setDismissedText] = useState<string | null>(null);
-  const open = mention !== null && dismissedText !== textBeforeCursor;
-  const [activeIndex, setActiveIndex] = useState(0);
+  const textStateRef = useRef({ text: textBeforeCursor, revision: 0 });
+  if (textStateRef.current.text !== textBeforeCursor) {
+    textStateRef.current = { text: textBeforeCursor, revision: textStateRef.current.revision + 1 };
+  }
+  const textRevision = textStateRef.current.revision;
+  const [dismissedRevision, setDismissedRevision] = useState<number | null>(null);
+  const open = mention !== null && dismissedRevision !== textRevision;
 
   const query = mention?.query ?? "";
+  const activeIndexKey = `${scope?.kind ?? ""}:${scope?.id ?? ""}:${query}`;
+  const [activeIndexState, setActiveIndexState] = useState<{ key: string; index: number }>({
+    key: activeIndexKey,
+    index: 0,
+  });
+  const activeIndex = activeIndexState.key === activeIndexKey ? activeIndexState.index : 0;
+  const setActiveIndex = useCallback((next: number | ((previous: number) => number)) => {
+    setActiveIndexState(previous => {
+      const current = previous.key === activeIndexKey ? previous.index : 0;
+      const resolved = typeof next === "function" ? next(current) : next;
+      return { key: activeIndexKey, index: resolved };
+    });
+  }, [activeIndexKey]);
 
   const searchQuery = useQuery({
     queryKey: ["workspace-files", scope?.kind, scope?.id, query],
@@ -199,23 +216,13 @@ export function useFileMentionPalette(options: UseFileMentionPaletteOptions) {
 
   const safeActiveIndex = files.length === 0 ? 0 : Math.min(activeIndex, files.length - 1);
 
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query, scope?.kind, scope?.id]);
-
-  useEffect(() => {
-    if (dismissedText !== null && dismissedText !== textBeforeCursor) {
-      setDismissedText(null);
-    }
-  }, [dismissedText, textBeforeCursor]);
-
   const dismiss = useCallback(() => {
-    setDismissedText(textBeforeCursor);
-  }, [textBeforeCursor]);
+    setDismissedRevision(textRevision);
+  }, [textRevision]);
 
   const selectFile = useCallback((entry: WorkspaceFileEntry) => {
     if (!mention) return;
-    setDismissedText(null);
+    setDismissedRevision(null);
     onSelectFile(entry, mention);
   }, [mention, onSelectFile]);
 
@@ -253,7 +260,7 @@ export function useFileMentionPalette(options: UseFileMentionPaletteOptions) {
       return true;
     }
     return false;
-  }, [open, mention, files, safeActiveIndex, dismiss, selectFile]);
+  }, [open, mention, files, safeActiveIndex, setActiveIndex, dismiss, selectFile]);
 
   return {
     open,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
   AlertCircle,
@@ -55,7 +55,6 @@ import {
   type ChannelAgentPresence,
   type ChannelAgentRecord,
   type ChannelAgentResetMode,
-  type ChannelAgentRuntime,
   type ChannelMessageReactionView,
   type ChannelMessageView,
   type ChannelReminderRecord,
@@ -74,6 +73,24 @@ import {
 
 type DrawerMode = "closed" | "thread" | "tasks" | "artifacts" | "agent";
 
+interface DrawerState {
+  readonly scope: string;
+  readonly drawer: DrawerMode;
+  readonly activeThreadRootId: string | null;
+  readonly inspectedAgentId: string | null;
+  readonly confirmFullReset: boolean;
+}
+
+interface AgentEditState {
+  readonly agentId: string;
+  readonly description: string;
+  readonly model: string | undefined;
+  readonly providerId: string | undefined;
+  readonly reasoningEffort: ReasoningEffort;
+  readonly permissionMode: PermissionMode;
+}
+
+const EMPTY_REMINDERS: readonly ChannelReminderRecord[] = [];
 const QUICK_EMOJIS = ["👍", "❤️", "🎉", "👀", "😄", "🔥", "🚀", "✅"] as const;
 const MENTION_SPLIT_RX = /(@[a-zA-Z0-9_-]+)/g;
 const MARKDOWN_HINT_RX = /(^|\n)\s*(```|#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.+\|)|(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/;
@@ -208,16 +225,29 @@ export function ChannelWorkspacePage() {
   const [roomView, setRoomView] = useState<ChannelRoomView | null>(null);
   const [runtimes, setRuntimes] = useState<readonly DetectedChannelRuntime[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChannelMessageView[]>([]);
-  const [drawer, setDrawer] = useState<DrawerMode>("closed");
-  const [inspectedAgentId, setInspectedAgentId] = useState<string | null>(null);
-  const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(null);
-  const [threadView, setThreadView] = useState<ChannelThreadView | null>(null);
-  const [agentReminders, setAgentReminders] = useState<readonly ChannelReminderRecord[]>([]);
+  const [drawerState, setDrawerState] = useState<DrawerState>({
+    scope: "",
+    drawer: "closed",
+    activeThreadRootId: null,
+    inspectedAgentId: null,
+    confirmFullReset: false,
+  });
+  const [threadState, setThreadState] = useState<{
+    readonly key: string;
+    readonly view: ChannelThreadView;
+  } | null>(null);
+  const [agentRemindersState, setAgentRemindersState] = useState<{
+    readonly agentId: string;
+    readonly items: readonly ChannelReminderRecord[];
+  } | null>(null);
   const [draft, setDraft] = useState("");
   const [asTask, setAsTask] = useState(false);
   const [quotedMsg, setQuotedMsg] = useState<{ readonly authorName: string; readonly snippet: string } | null>(null);
   const [caretPos, setCaretPos] = useState(0);
-  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionSelection, setMentionSelection] = useState<{
+    readonly query: string | null;
+    readonly index: number;
+  }>({ query: null, index: 0 });
   const [threadDraft, setThreadDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -229,15 +259,12 @@ export function ChannelWorkspacePage() {
   const [artContent, setArtContent] = useState("");
   const [artPin, setArtPin] = useState(false);
   const [rawArtifactIds, setRawArtifactIds] = useState<Record<string, boolean>>({});
-  const [bridgeCommand, setBridgeCommand] = useState<string | null>(null);
-  const [confirmFullReset, setConfirmFullReset] = useState(false);
-  const [confirmDeleteAgent, setConfirmDeleteAgent] = useState(false);
-  const [editingAgent, setEditingAgent] = useState(false);
-  const [editDesc, setEditDesc] = useState("");
-  const [editModel, setEditModel] = useState<string | undefined>(undefined);
-  const [editProviderId, setEditProviderId] = useState<string | undefined>(undefined);
-  const [editEffort, setEditEffort] = useState<ReasoningEffort>("off");
-  const [editPermissionMode, setEditPermissionMode] = useState<PermissionMode>("auto");
+  const [bridgeCommandState, setBridgeCommandState] = useState<{
+    readonly agentId: string;
+    readonly command: string | null;
+  } | null>(null);
+  const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(null);
+  const [agentEditState, setAgentEditState] = useState<AgentEditState | null>(null);
   const [cardBusyId, setCardBusyId] = useState<string | null>(null);
   const [pendingAgentCard, setPendingAgentCard] = useState<CreateAgentInitialValues | null>(null);
   const [pendingChannelCard, setPendingChannelCard] = useState<CreateChannelInitialValues | null>(null);
@@ -254,6 +281,38 @@ export function ChannelWorkspacePage() {
   const nearBottomRef = useRef(true);
 
   const isDm = roomView?.channel.kind === "dm";
+  const urlThreadParam = searchParams.get("thread");
+  const drawerScopeKey = `${channelId}|${isDm ? "dm" : "ch"}|${urlThreadParam ?? ""}`;
+  const defaultDrawerState: DrawerState = {
+    scope: drawerScopeKey,
+    drawer: urlThreadParam ? "thread" : isDm ? "agent" : "closed",
+    activeThreadRootId: urlThreadParam ?? null,
+    inspectedAgentId: null,
+    confirmFullReset: false,
+  };
+  const currentDrawerState = drawerState.scope === drawerScopeKey ? drawerState : defaultDrawerState;
+  const { drawer, activeThreadRootId, inspectedAgentId, confirmFullReset } = currentDrawerState;
+
+  function updateDrawerState(updater: (prev: DrawerState) => Partial<Omit<DrawerState, "scope">>) {
+    setDrawerState(prev => {
+      const base = prev.scope === drawerScopeKey ? prev : defaultDrawerState;
+      return { ...base, ...updater(base), scope: drawerScopeKey };
+    });
+  }
+
+  function setDrawer(next: DrawerMode | ((prev: DrawerMode) => DrawerMode)) {
+    updateDrawerState(prev => ({
+      drawer: typeof next === "function" ? next(prev.drawer) : next,
+    }));
+  }
+
+  function setConfirmFullReset(next: boolean) {
+    updateDrawerState(() => ({ confirmFullReset: next }));
+  }
+
+  const threadKey = activeThreadRootId ? `${channelId}:${activeThreadRootId}` : null;
+  const threadView = threadKey && threadState?.key === threadKey ? threadState.view : null;
+
   const dmAgent = useMemo(
     () => (isDm && roomView?.channel.dmAgentId ? roomView.members.find(m => m.id === roomView.channel.dmAgentId) : undefined),
     [isDm, roomView],
@@ -266,6 +325,18 @@ export function ChannelWorkspacePage() {
     }
     return dmAgent;
   }, [roomView, inspectedAgentId, dmAgent]);
+
+  const agentReminders =
+    inspectedAgent && agentRemindersState?.agentId === inspectedAgent.id
+      ? agentRemindersState.items
+      : EMPTY_REMINDERS;
+  const bridgeCommand =
+    inspectedAgent && inspectedAgent.runtime === "external" && bridgeCommandState?.agentId === inspectedAgent.id
+      ? bridgeCommandState.command
+      : null;
+  const activeAgentEdit =
+    inspectedAgent && agentEditState?.agentId === inspectedAgent.id ? agentEditState : null;
+  const confirmDeleteAgent = Boolean(inspectedAgent && confirmDeleteAgentId === inspectedAgent.id);
 
   const mentionMatch = useMemo(() => detectMentionQuery(draft, caretPos), [draft, caretPos]);
   const mentionOptions: readonly MentionOption[] = useMemo(() => {
@@ -295,9 +366,11 @@ export function ChannelWorkspacePage() {
     );
   }, [mentionMatch, roomView, isDm, t]);
 
-  useEffect(() => {
-    setMentionIndex(0);
-  }, [mentionMatch?.query]);
+  const mentionQueryKey = mentionMatch?.query ?? null;
+  const mentionIndex =
+    mentionSelection.query === mentionQueryKey && mentionSelection.index < mentionOptions.length
+      ? mentionSelection.index
+      : 0;
 
   // Auto-grow composer textarea smoothly up to 160px
   useEffect(() => {
@@ -327,31 +400,16 @@ export function ChannelWorkspacePage() {
       load();
     });
     return () => { active = false; unsub(); };
-  }, [channelId]);
-
-  // Handle deep-link ?thread=<rootMsgId> or channel switch
-  const urlThreadParam = searchParams.get("thread");
-  useEffect(() => {
-    if (urlThreadParam) {
-      setActiveThreadRootId(urlThreadParam);
-      setDrawer("thread");
-      return;
-    }
-    setActiveThreadRootId(null);
-    setThreadView(null);
-    setInspectedAgentId(null);
-    setConfirmFullReset(false);
-    setDrawer(isDm ? "agent" : "closed");
-  }, [channelId, isDm, urlThreadParam]);
+  }, [channelId, navigate]);
 
   useEffect(() => {
-    if (!activeThreadRootId) return;
+    if (!activeThreadRootId || !threadKey) return;
     let active = true;
     void fetchChannelThread(channelId, activeThreadRootId)
-      .then(v => { if (active) setThreadView(v); })
+      .then(view => { if (active) setThreadState({ key: threadKey, view }); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [channelId, activeThreadRootId, roomView?.sequence]);
+  }, [channelId, activeThreadRootId, threadKey, roomView?.sequence]);
 
   useEffect(() => {
     if (drawer === "thread") {
@@ -359,47 +417,48 @@ export function ChannelWorkspacePage() {
     }
   }, [drawer, activeThreadRootId]);
 
+  const inspectedAgentIdForFetch = inspectedAgent?.id;
+  const inspectedAgentRuntime = inspectedAgent?.runtime;
   useEffect(() => {
-    if (!inspectedAgent) {
-      setAgentReminders([]);
-      setBridgeCommand(null);
-      setEditingAgent(false);
-      setConfirmDeleteAgent(false);
-      return;
-    }
-    setEditDesc(inspectedAgent.description);
-    setEditModel(inspectedAgent.model ?? undefined);
-    setEditProviderId(inspectedAgent.providerId ?? undefined);
-    setEditEffort(inspectedAgent.reasoningEffort ?? "off");
-    setEditPermissionMode(inspectedAgent.permissionMode ?? "auto");
+    if (!inspectedAgentIdForFetch) return;
     let active = true;
-    void fetchAgentReminders(inspectedAgent.id).then(r => { if (active) setAgentReminders(r); }).catch(() => undefined);
-    if (inspectedAgent.runtime === "external") {
-      void fetchAgentBridgeCommand(inspectedAgent.id)
-        .then(info => { if (active) setBridgeCommand(info.command); })
-        .catch(() => { if (active) setBridgeCommand(null); });
-    } else {
-      setBridgeCommand(null);
+    void fetchAgentReminders(inspectedAgentIdForFetch)
+      .then(items => { if (active) setAgentRemindersState({ agentId: inspectedAgentIdForFetch, items }); })
+      .catch(() => undefined);
+    if (inspectedAgentRuntime === "external") {
+      void fetchAgentBridgeCommand(inspectedAgentIdForFetch)
+        .then(info => { if (active) setBridgeCommandState({ agentId: inspectedAgentIdForFetch, command: info.command }); })
+        .catch(() => { if (active) setBridgeCommandState({ agentId: inspectedAgentIdForFetch, command: null }); });
     }
     return () => { active = false; };
-  }, [inspectedAgent?.id, inspectedAgent?.runtime, roomView?.sequence]);
+  }, [inspectedAgentIdForFetch, inspectedAgentRuntime, roomView?.sequence]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerState(prev => ({
+      scope: drawerScopeKey,
+      drawer: "closed",
+      activeThreadRootId: prev.scope === drawerScopeKey ? prev.activeThreadRootId : (urlThreadParam ?? null),
+      inspectedAgentId: prev.scope === drawerScopeKey ? prev.inspectedAgentId : null,
+      confirmFullReset: false,
+    }));
+    if (urlThreadParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("thread");
+      setSearchParams(next, { replace: true });
+    }
+  }, [drawerScopeKey, urlThreadParam, searchParams, setSearchParams]);
 
   // Esc closes popover or contextual drawer cleanly
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (drawer !== "closed") {
-        setDrawer("closed");
-        if (urlThreadParam) {
-          const next = new URLSearchParams(searchParams);
-          next.delete("thread");
-          setSearchParams(next, { replace: true });
-        }
+        closeDrawer();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawer, urlThreadParam, searchParams, setSearchParams]);
+  }, [drawer, closeDrawer]);
 
   // Smart auto-scroll when new messages arrive and user is near bottom
   const mergedMessages = useMemo(() => {
@@ -423,24 +482,18 @@ export function ChannelWorkspacePage() {
     if (!roomView) return;
     const found = roomView.members.find(m => m.id === handleOrId || m.handle.toLowerCase() === handleOrId.toLowerCase());
     if (!found) return;
-    setInspectedAgentId(found.id);
-    setConfirmFullReset(false);
-    setDrawer("agent");
+    updateDrawerState(() => ({
+      inspectedAgentId: found.id,
+      confirmFullReset: false,
+      drawer: "agent",
+    }));
   }
 
   function openThread(rootId: string) {
-    setActiveThreadRootId(rootId);
-    setDrawer("thread");
-  }
-
-  function closeDrawer() {
-    setDrawer("closed");
-    setConfirmFullReset(false);
-    if (urlThreadParam) {
-      const next = new URLSearchParams(searchParams);
-      next.delete("thread");
-      setSearchParams(next, { replace: true });
-    }
+    updateDrawerState(() => ({
+      activeThreadRootId: rootId,
+      drawer: "thread",
+    }));
   }
 
   function insertMention(handle: string) {
@@ -492,8 +545,9 @@ export function ChannelWorkspacePage() {
       setAsTask(false);
       try {
         const mentionMatchFirst = /@([a-zA-Z0-9_-]+)/.exec(raw);
-        const matchedAgent = mentionMatchFirst
-          ? roomView?.members.find(m => m.handle.toLowerCase() === mentionMatchFirst[1]!.toLowerCase())
+        const matchedHandle = mentionMatchFirst?.[1]?.toLowerCase();
+        const matchedAgent = matchedHandle
+          ? roomView?.members.find(m => m.handle.toLowerCase() === matchedHandle)
           : undefined;
         const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const title = (lines[0] ?? raw).slice(0, 80);
@@ -553,7 +607,7 @@ export function ChannelWorkspacePage() {
     try {
       const res = await sendChannelMessage(channelId, { content, threadRootId: activeThreadRootId });
       if (res.room) setRoomView(res.room);
-      if (res.thread) setThreadView(res.thread);
+      if (res.thread) setThreadState({ key: `${channelId}:${activeThreadRootId}`, view: res.thread });
     } catch {
       setThreadDraft(content);
       flash(t("channels:workspace.threadSendFailed"), "error");
@@ -629,7 +683,8 @@ export function ChannelWorkspacePage() {
       setRemNote("");
       setNewReminderOpen(false);
       flash(t("channels:workspace.reminderCreatedFlash", { agent: targetAgent, at: remAt }));
-      void fetchChannelThread(channelId, activeThreadRootId).then(setThreadView).catch(() => undefined);
+      const key = `${channelId}:${activeThreadRootId}`;
+      void fetchChannelThread(channelId, activeThreadRootId).then(view => setThreadState({ key, view })).catch(() => undefined);
     } catch {
       flash(t("channels:workspace.reminderCreateFailed"), "error");
     }
@@ -688,7 +743,8 @@ export function ChannelWorkspacePage() {
       if (res.room) setRoomView(res.room);
       else void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
       if (activeThreadRootId) {
-        void fetchChannelThread(channelId, activeThreadRootId).then(setThreadView).catch(() => undefined);
+        const key = `${channelId}:${activeThreadRootId}`;
+        void fetchChannelThread(channelId, activeThreadRootId).then(view => setThreadState({ key, view })).catch(() => undefined);
       }
       flash(
         card.kind === "question:ask"
@@ -710,7 +766,8 @@ export function ChannelWorkspacePage() {
       const res = await dismissActionCard(card.id);
       if (res.room) setRoomView(res.room);
       if (activeThreadRootId) {
-        void fetchChannelThread(channelId, activeThreadRootId).then(setThreadView).catch(() => undefined);
+        const key = `${channelId}:${activeThreadRootId}`;
+        void fetchChannelThread(channelId, activeThreadRootId).then(view => setThreadState({ key, view })).catch(() => undefined);
       }
       if (card.kind === "approval:tool") {
         flash(t("channels:workspace.cardDeniedFlash"));
@@ -723,17 +780,17 @@ export function ChannelWorkspacePage() {
   }
 
   async function handleSaveAgentProfile() {
-    if (!inspectedAgent) return;
+    if (!inspectedAgent || !activeAgentEdit) return;
     try {
       await updateChannelAgent(inspectedAgent.id, {
-        description: editDesc.trim() || inspectedAgent.description,
+        description: activeAgentEdit.description.trim() || inspectedAgent.description,
         runtime: "alphacode",
-        model: editModel?.trim() ?? "",
-        providerId: editProviderId?.trim() ?? "",
-        reasoningEffort: editEffort,
-        permissionMode: editPermissionMode,
+        model: activeAgentEdit.model?.trim() ?? "",
+        providerId: activeAgentEdit.providerId?.trim() ?? "",
+        reasoningEffort: activeAgentEdit.reasoningEffort,
+        permissionMode: activeAgentEdit.permissionMode,
       });
-      setEditingAgent(false);
+      setAgentEditState(null);
       flash(t("channels:workspace.agentUpdatedFlash", { handle: inspectedAgent.handle }));
       void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
     } catch {
@@ -745,7 +802,7 @@ export function ChannelWorkspacePage() {
     if (!inspectedAgent) return;
     try {
       await deleteChannelAgent(inspectedAgent.id);
-      setConfirmDeleteAgent(false);
+      setConfirmDeleteAgentId(null);
       flash(t("channels:workspace.agentDeletedFlash", { handle: inspectedAgent.handle }));
       if (isDm) {
         void navigate("/channels/rooms/all");
@@ -768,7 +825,9 @@ export function ChannelWorkspacePage() {
     try {
       const res = await toggleMessageReaction(messageId, emoji);
       if (res.room) setRoomView(res.room);
-      if (res.thread && activeThreadRootId) setThreadView(res.thread);
+      if (res.thread && activeThreadRootId) {
+        setThreadState({ key: `${channelId}:${activeThreadRootId}`, view: res.thread });
+      }
     } catch {
       flash(t("channels:workspace.reactionFailed"), "error");
     }
@@ -1342,7 +1401,7 @@ export function ChannelWorkspacePage() {
                     e.preventDefault();
                     insertMention(opt.handle);
                   }}
-                  onMouseEnter={() => setMentionIndex(idx)}
+                  onMouseEnter={() => setMentionSelection({ query: mentionQueryKey, index: idx })}
                   className={cn(
                     "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-100",
                     idx === mentionIndex ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-accent/60",
@@ -1403,12 +1462,18 @@ export function ChannelWorkspacePage() {
                 if (mentionOptions.length > 0) {
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    setMentionIndex(i => (i + 1) % mentionOptions.length);
+                    setMentionSelection(prev => {
+                      const current = prev.query === mentionQueryKey ? prev.index : 0;
+                      return { query: mentionQueryKey, index: (current + 1) % mentionOptions.length };
+                    });
                     return;
                   }
                   if (e.key === "ArrowUp") {
                     e.preventDefault();
-                    setMentionIndex(i => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                    setMentionSelection(prev => {
+                      const current = prev.query === mentionQueryKey ? prev.index : 0;
+                      return { query: mentionQueryKey, index: (current - 1 + mentionOptions.length) % mentionOptions.length };
+                    });
                     return;
                   }
                   if (e.key === "Enter" || e.key === "Tab") {
@@ -1512,7 +1577,11 @@ export function ChannelWorkspacePage() {
                     onClick={() => {
                       const next = !threadView.following;
                       void toggleThreadFollow(threadView.rootMessage.id, next).then(() => {
-                        setThreadView(prev => (prev ? { ...prev, following: next } : prev));
+                        setThreadState(prev => (
+                          prev && prev.key === threadKey
+                            ? { ...prev, view: { ...prev.view, following: next } }
+                            : prev
+                        ));
                       });
                     }}
                   >
@@ -1841,14 +1910,14 @@ export function ChannelWorkspacePage() {
                   )}
                 </div>
 
-                {editingAgent ? (
+                {activeAgentEdit ? (
                   <div className="space-y-2 rounded-lg border border-border bg-surface-sunken p-2.5 text-xs">
                     <div className="space-y-1">
                       <label className="text-[11px] font-medium text-muted-foreground">{t("channels:workspace.roleDescriptionLabel")}</label>
                       <textarea
                         rows={3}
-                        value={editDesc}
-                        onChange={e => setEditDesc(e.target.value)}
+                        value={activeAgentEdit.description}
+                        onChange={e => setAgentEditState(prev => (prev ? { ...prev, description: e.target.value } : prev))}
                         className="w-full resize-none rounded border border-input bg-background p-2 text-xs outline-none focus:border-foreground"
                       />
                     </div>
@@ -1858,32 +1927,39 @@ export function ChannelWorkspacePage() {
                         variant="field"
                         popoverSide="bottom"
                         popoverAlign="end"
-                        modelId={editModel}
-                        providerId={editProviderId}
-                        reasoningEffort={editEffort}
-                        permissionMode={editPermissionMode}
-                        onPermissionChange={setEditPermissionMode}
+                        modelId={activeAgentEdit.model}
+                        providerId={activeAgentEdit.providerId}
+                        reasoningEffort={activeAgentEdit.reasoningEffort}
+                        permissionMode={activeAgentEdit.permissionMode}
+                        onPermissionChange={permissionMode =>
+                          setAgentEditState(prev => (prev ? { ...prev, permissionMode } : prev))
+                        }
                         disabled={false}
                         saving={false}
                         busy={false}
                         onSelectModel={(nextModelId, nextProviderId, presetEffort) => {
-                          setEditModel(nextModelId || undefined);
-                          setEditProviderId(nextProviderId || undefined);
-                          if (presetEffort) setEditEffort(presetEffort);
+                          setAgentEditState(prev => (prev ? {
+                            ...prev,
+                            model: nextModelId || undefined,
+                            providerId: nextProviderId || undefined,
+                            reasoningEffort: presetEffort ?? prev.reasoningEffort,
+                          } : prev));
                         }}
-                        onSelectEffort={setEditEffort}
+                        onSelectEffort={reasoningEffort =>
+                          setAgentEditState(prev => (prev ? { ...prev, reasoningEffort } : prev))
+                        }
                       />
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentPermissionLabel")}</label>
                       <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-0.5">
                         {AGENT_PERMISSION_OPTIONS.map(opt => {
-                          const selected = editPermissionMode === opt.value;
+                          const selected = activeAgentEdit.permissionMode === opt.value;
                           return (
                             <button
                               key={opt.value}
                               type="button"
-                              onClick={() => setEditPermissionMode(opt.value)}
+                              onClick={() => setAgentEditState(prev => (prev ? { ...prev, permissionMode: opt.value } : prev))}
                               className={cn(
                                 "h-6 rounded text-[11px] font-medium transition-colors",
                                 selected ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
@@ -1896,7 +1972,7 @@ export function ChannelWorkspacePage() {
                       </div>
                     </div>
                     <div className="flex justify-end gap-1.5 pt-1">
-                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setEditingAgent(false)}>
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setAgentEditState(null)}>
                         {t("channels:dialogs.cancel")}
                       </Button>
                       <Button size="sm" className="h-6 px-2.5 text-[11px]" onClick={() => void handleSaveAgentProfile()}>
@@ -1926,7 +2002,19 @@ export function ChannelWorkspacePage() {
                         <span className="font-mono text-[11px]">{t("channels:workspace.memoryFilesValue")}</span>
                       </div>
                     </div>
-                    <Button variant="outline" size="sm" className="h-7 w-full text-xs" onClick={() => setEditingAgent(true)}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 w-full text-xs"
+                      onClick={() => setAgentEditState({
+                        agentId: inspectedAgent.id,
+                        description: inspectedAgent.description,
+                        model: inspectedAgent.model ?? undefined,
+                        providerId: inspectedAgent.providerId ?? undefined,
+                        reasoningEffort: inspectedAgent.reasoningEffort ?? "off",
+                        permissionMode: inspectedAgent.permissionMode ?? "auto",
+                      })}
+                    >
                       {t("channels:workspace.editAgentProfile")}
                     </Button>
                   </>
@@ -2008,7 +2096,7 @@ export function ChannelWorkspacePage() {
                         <Button size="sm" variant="destructive" className="h-6 flex-1 text-[11px]" onClick={() => void handleDeleteAgent()}>
                           {t("channels:workspace.confirmRemove")}
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setConfirmDeleteAgent(false)}>
+                        <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setConfirmDeleteAgentId(null)}>
                           {t("channels:dialogs.cancel")}
                         </Button>
                       </div>
@@ -2018,7 +2106,7 @@ export function ChannelWorkspacePage() {
                       variant="ghost"
                       size="sm"
                       className="w-full justify-center text-xs text-muted-foreground hover:text-status-danger"
-                      onClick={() => setConfirmDeleteAgent(true)}
+                      onClick={() => setConfirmDeleteAgentId(inspectedAgent.id)}
                     >
                       {t("channels:workspace.removeAgent")}
                     </Button>

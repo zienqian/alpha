@@ -1,5 +1,5 @@
 import { useTranslation } from "@/i18n/react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
 import {
   AlertDialog,
@@ -101,6 +101,29 @@ function getHistoryItemSpacing(
   return prevHasFooter ? "mt-1.5" : "mt-2";
 }
 
+function useBusyStartedAt(busy: boolean): number | undefined {
+  const stateRef = useRef<{ busy: boolean; startedAt: number | undefined }>({ busy: false, startedAt: undefined });
+  const subscribe = useCallback((listener: () => void) => {
+    if (!busy) {
+      if (stateRef.current.busy || stateRef.current.startedAt !== undefined) {
+        stateRef.current = { busy: false, startedAt: undefined };
+        listener();
+      }
+      return () => undefined;
+    }
+    if (!stateRef.current.busy) {
+      stateRef.current = { busy: true, startedAt: Date.now() };
+      listener();
+    }
+    return () => undefined;
+  }, [busy]);
+  const getSnapshot = useCallback(
+    () => (busy ? stateRef.current.startedAt : undefined),
+    [busy],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
+}
+
 // https://ui.shadcn.com/docs/ai-elements/radix/chat
 export const SessionContent = memo(function SessionContent({
   session,
@@ -158,7 +181,8 @@ export const SessionContent = memo(function SessionContent({
   const { t, i18n } = useTranslation();
   const sharedWorkspace = useOptionalSharedWorkspace();
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [localRunStartedAt, setLocalRunStartedAt] = useState<number | undefined>(() => (busy ? Date.now() : undefined));
+  const rewindAbortRef = useRef<AbortController | null>(null);
+  const localRunStartedAt = useBusyStartedAt(busy);
   const [rewindTarget, setRewindTarget] = useState<{ messageId: string; turnIndex: number } | null>(null);
   const [rewindMode, setRewindMode] = useState<RewindMode>("conversation");
   const [rewindPreview, setRewindPreview] = useState<CheckpointPreview | null>(null);
@@ -167,14 +191,52 @@ export const SessionContent = memo(function SessionContent({
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
   const [inspectBgTaskId, setInspectBgTaskId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!busy) {
-      setLocalRunStartedAt(undefined);
+  const effectiveRunStartedAt = runStartedAt ?? localRunStartedAt;
+
+  useEffect(() => () => {
+    rewindAbortRef.current?.abort();
+  }, []);
+
+  function openRewindDialog(messageId: string, turnIndex: number) {
+    rewindAbortRef.current?.abort();
+    rewindAbortRef.current = null;
+    setMutateError(null);
+    setRewindTarget({ messageId, turnIndex });
+    setRewindMode("conversation");
+    setRewindPreview(null);
+    if (!onLoadRewindPreview) {
+      setPreviewLoading(false);
       return;
     }
-    setLocalRunStartedAt((prev) => prev ?? Date.now());
-  }, [busy]);
-  const effectiveRunStartedAt = runStartedAt ?? localRunStartedAt;
+    const controller = new AbortController();
+    rewindAbortRef.current = controller;
+    setPreviewLoading(true);
+    void onLoadRewindPreview(messageId, turnIndex, controller.signal)
+      .then(summary => {
+        if (controller.signal.aborted) return;
+        const preview = summary?.preview ?? null;
+        setRewindPreview(preview);
+        if (preview && preview.totalFiles > 0) {
+          setRewindMode("both");
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRewindPreview(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPreviewLoading(false);
+      });
+  }
+
+  function closeRewindDialog() {
+    rewindAbortRef.current?.abort();
+    rewindAbortRef.current = null;
+    setRewindTarget(null);
+    setRewindPreview(null);
+    setPreviewLoading(false);
+    setMutateError(null);
+  }
   const { items, finalReplyIds, last, lastTurnProcessId, hasCurrentTurnReply, streamingReply, empty } = useMemo(
     () => buildSessionHistory(session.messages, busy, phase, connected),
     [session.messages, busy, phase, connected],
@@ -208,38 +270,6 @@ export const SessionContent = memo(function SessionContent({
     }
     setInspectBgTaskId(taskId);
   };
-  useEffect(() => {
-    if (!rewindTarget) {
-      setRewindPreview(null);
-      setPreviewLoading(false);
-      return;
-    }
-    setRewindMode("conversation");
-    setRewindPreview(null);
-    if (!onLoadRewindPreview) {
-      setPreviewLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setPreviewLoading(true);
-    void onLoadRewindPreview(rewindTarget.messageId, rewindTarget.turnIndex, controller.signal)
-      .then(summary => {
-        if (controller.signal.aborted) return;
-        const preview = summary?.preview ?? null;
-        setRewindPreview(preview);
-        if (preview && preview.totalFiles > 0) {
-          setRewindMode("both");
-        }
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setRewindPreview(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPreviewLoading(false);
-      });
-    return () => controller.abort();
-  }, [rewindTarget, onLoadRewindPreview]);
 
   const affectedFiles = rewindPreview?.files ?? [];
   const hasFileCheckpoints = affectedFiles.length > 0;
@@ -311,7 +341,7 @@ export const SessionContent = memo(function SessionContent({
       } else {
         setStatusAnnouncement(t("sessions:rewind.conversationStatus"));
       }
-      setRewindTarget(null);
+      closeRewindDialog();
     } catch {
       setMutateError(t("sessions:rewindFailed"));
     } finally {
@@ -386,7 +416,7 @@ export const SessionContent = memo(function SessionContent({
                             className="shrink-0 text-muted-foreground hover:text-foreground"
                             disabled={!canMutateHistory || mutating}
                             aria-label={t("sessions:rewindToHere")}
-                            onClick={() => { setMutateError(null); setRewindTarget({ messageId: userMessageId, turnIndex: userTurnIndex }); }}
+                            onClick={() => openRewindDialog(userMessageId, userTurnIndex)}
                           >
                             <RotateCcw className="size-3.5" aria-hidden="true" />
                           </Button>
@@ -565,7 +595,7 @@ export const SessionContent = memo(function SessionContent({
 
     <div role="status" aria-live="polite" className="sr-only">{statusAnnouncement}</div>
 
-    <AlertDialog open={Boolean(rewindTarget)} onOpenChange={open => { if (!mutating && !open) { setRewindTarget(null); setMutateError(null); } }}>
+    <AlertDialog open={Boolean(rewindTarget)} onOpenChange={open => { if (!mutating && !open) closeRewindDialog(); }}>
       <AlertDialogContent size="default" className="block max-w-md space-y-4 p-5">
         <AlertDialogTitle className="text-base leading-[1.35] font-semibold tracking-[-0.015em]">
           {t("sessions:rewindTitle")}

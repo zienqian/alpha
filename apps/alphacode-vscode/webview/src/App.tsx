@@ -50,7 +50,8 @@ export function App() {
   const [ideContext, setIdeContext] = useState<IdeContextState>({});
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialPersisted.activeSessionId ?? null);
-  const [sessionView, setSessionView] = useState<SessionView | null>(null);
+  const [rawSessionView, setSessionView] = useState<SessionView | null>(null);
+  const sessionView = activeSessionId && rawSessionView?.session.id === activeSessionId ? rawSessionView : null;
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connected");
   const [actionError, setActionError] = useState<string | undefined>();
 
@@ -88,37 +89,56 @@ export function App() {
     }
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
-    setServerStatus("connecting");
-    setServerError(undefined);
-    try {
-      const data = await rpc<BootstrapPayload>("bootstrap");
-      setSurface(data.surface);
-      setServerStatus(data.serverStatus);
-      setServerError(data.serverError);
-      setWorkspaceProject(data.workspaceProject);
-      setSessions(data.sessions);
-      setProviders(data.providers);
-      setIdeContext(data.ideContext);
+  const applyBootstrapPayload = useCallback((data: BootstrapPayload) => {
+    setSurface(data.surface);
+    setServerStatus(data.serverStatus);
+    setServerError(data.serverError);
+    setWorkspaceProject(data.workspaceProject);
+    setSessions(data.sessions);
+    setProviders(data.providers);
+    setIdeContext(data.ideContext);
 
-      if (data.initialSessionId) {
-        setActiveSessionId(data.initialSessionId);
-      } else if (
-        activeSessionRef.current
-        && !data.sessions.some(item => item.id === activeSessionRef.current)
-      ) {
-        setActiveSessionId(null);
-      }
-    } catch (error) {
-      setServerStatus("error");
-      setServerError(error instanceof Error ? error.message : String(error));
+    if (data.initialSessionId) {
+      setActiveSessionId(data.initialSessionId);
+    } else if (
+      activeSessionRef.current
+      && !data.sessions.some(item => item.id === activeSessionRef.current)
+    ) {
+      setActiveSessionId(null);
     }
   }, []);
 
+  const handleReconnect = useCallback(() => {
+    postToHost({ type: "server:reconnect" });
+    setServerStatus("connecting");
+    setServerError(undefined);
+    void rpc<BootstrapPayload>("bootstrap").then(
+      applyBootstrapPayload,
+      error => {
+        setServerStatus("error");
+        setServerError(error instanceof Error ? error.message : String(error));
+      },
+    );
+  }, [applyBootstrapPayload]);
+
   useEffect(() => {
+    let cancelled = false;
     postToHost({ type: "webview:ready" });
-    void loadBootstrap();
-  }, [loadBootstrap]);
+    void rpc<BootstrapPayload>("bootstrap").then(
+      data => {
+        if (!cancelled) applyBootstrapPayload(data);
+      },
+      error => {
+        if (!cancelled) {
+          setServerStatus("error");
+          setServerError(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [applyBootstrapPayload]);
 
   useEffect(() => {
     return onHostMessage(message => {
@@ -189,10 +209,7 @@ export function App() {
   // Subscribe to SSE whenever activeSessionId changes
   useEffect(() => {
     postToHost({ type: "session:subscribe", sessionId: activeSessionId });
-    if (!activeSessionId) {
-      setSessionView(null);
-      return;
-    }
+    if (!activeSessionId) return;
     let cancelled = false;
     void rpc<SessionView>("getSession", { sessionId: activeSessionId })
       .then(view => {
@@ -536,10 +553,7 @@ export function App() {
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onOpenInEditorTab={() => postToHost({ type: "ide:openInEditorTab", sessionId: activeSessionId })}
-        onReconnect={() => {
-          postToHost({ type: "server:reconnect" });
-          void loadBootstrap();
-        }}
+        onReconnect={handleReconnect}
       />
 
       {serverStatus === "connecting" && (
@@ -556,10 +570,7 @@ export function App() {
           <button
             type="button"
             className="ac-banner-action"
-            onClick={() => {
-              postToHost({ type: "server:reconnect" });
-              void loadBootstrap();
-            }}
+            onClick={handleReconnect}
           >
             Retry
           </button>

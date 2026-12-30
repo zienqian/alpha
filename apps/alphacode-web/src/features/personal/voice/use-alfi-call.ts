@@ -65,6 +65,13 @@ export function resolveAlfiCallPhase(input: AlfiCallPhaseInput): AlfiCallPhase {
   return "listening";
 }
 
+function areVoiceModelsReady(state: VoiceStateView | null): boolean {
+  if (!state?.available || !Array.isArray(state.models)) return false;
+  const activeTts = state.models.find(m => m.id === state.settings?.ttsModelId);
+  const activeAsr = state.models.find(m => m.id === state.settings?.asrModelId);
+  return activeTts?.status === "installed" && activeAsr?.status === "installed";
+}
+
 const DELAYED_THINKING_MS = 2200;
 const IDLE_ACK_PREFETCH_DELAY_MS = 2500;
 const TOOL_ACK_DELAY_MS = 550;
@@ -119,7 +126,6 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
   const [callActive, setCallActive] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [pendingAutoStart, setPendingAutoStart] = useState(false);
   const [muted, setMuted] = useState(false);
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -163,6 +169,11 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
   const slowBrainGoalRef = useRef<string | undefined>(undefined);
   slowBrainGoalRef.current = slowBrainGoal;
   const slowBrainHandoffAtRef = useRef(0);
+  const pendingAutoStartRef = useRef(false);
+  const callActiveRef = useRef(false);
+  callActiveRef.current = callActive;
+  const connectingRef = useRef(false);
+  connectingRef.current = connecting;
 
   const ignoredMessageIdsRef = useRef<Set<string>>(new Set());
   const completedMessageIdsRef = useRef<Set<string>>(new Set());
@@ -238,44 +249,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     };
   }, [disabled]);
 
-  // Only keep the voice SSE stream open while the setup dialog or call is active.
-  useEffect(() => {
-    if (!setupOpen && !callActive) return;
-    const controller = new AbortController();
-    let active = true;
-
-    void (async () => {
-      try {
-        const initial = await fetchVoiceState();
-        if (!active) return;
-        setVoiceState(initial);
-        setVoiceLoaded(true);
-        await subscribeVoiceState(
-          next => {
-            if (!active) return;
-            setVoiceState(next);
-            setVoiceLoaded(true);
-          },
-          controller.signal,
-        );
-      } catch {
-        if (!active || controller.signal.aborted) return;
-        setVoiceLoaded(true);
-      }
-    })();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [setupOpen, callActive]);
-
-  const modelsReady = useMemo(() => {
-    if (!voiceState?.available || !Array.isArray(voiceState.models)) return false;
-    const activeTts = voiceState.models.find(m => m.id === voiceState.settings?.ttsModelId);
-    const activeAsr = voiceState.models.find(m => m.id === voiceState.settings?.asrModelId);
-    return activeTts?.status === "installed" && activeAsr?.status === "installed";
-  }, [voiceState]);
+  const modelsReady = useMemo(() => areVoiceModelsReady(voiceState), [voiceState]);
 
   const cancelAckPrefetch = useCallback(() => {
     if (ackPrefetchTimerRef.current !== null) {
@@ -323,7 +297,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     setLiveSubtitle("");
     setStreamingSubtitle("");
     setSlowBrainGoal(undefined);
-    setPendingAutoStart(false);
+    pendingAutoStartRef.current = false;
   }, [cancelAckPrefetch, clearAwaitingSafetyTimer]);
 
   useEffect(() => () => {
@@ -696,6 +670,53 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     }
   }, [cancelAckPrefetch, clearAwaitingSafetyTimer, disabled, dispatchVoiceTurn, formatVoiceError, scheduleIdleAckPrefetch, stopPreview]);
 
+  const applyVoiceState = useCallback((next: VoiceStateView) => {
+    voiceStateRef.current = next;
+    setVoiceState(next);
+    if (
+      pendingAutoStartRef.current
+      && areVoiceModelsReady(next)
+      && !callActiveRef.current
+      && !connectingRef.current
+    ) {
+      pendingAutoStartRef.current = false;
+      setSetupOpen(false);
+      void launchCallEngine();
+    }
+  }, [launchCallEngine]);
+
+  // Only keep the voice SSE stream open while the setup dialog or call is active.
+  useEffect(() => {
+    if (!setupOpen && !callActive) return;
+    const controller = new AbortController();
+    let active = true;
+
+    void (async () => {
+      try {
+        const initial = await fetchVoiceState();
+        if (!active) return;
+        applyVoiceState(initial);
+        setVoiceLoaded(true);
+        await subscribeVoiceState(
+          next => {
+            if (!active) return;
+            applyVoiceState(next);
+            setVoiceLoaded(true);
+          },
+          controller.signal,
+        );
+      } catch {
+        if (!active || controller.signal.aborted) return;
+        setVoiceLoaded(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [setupOpen, callActive, applyVoiceState]);
+
   const startCall = useCallback(async () => {
     if (disabled || callActive || connecting) return;
     setCallError(null);
@@ -737,20 +758,13 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     const activeAsr = latest.models.find(m => m.id === latest.settings.asrModelId);
     if (activeTts?.status !== "installed" || activeAsr?.status !== "installed") {
       void preUnlockedCtx?.close().catch(() => undefined);
-      setPendingAutoStart(true);
+      pendingAutoStartRef.current = true;
       setSetupOpen(true);
       return;
     }
 
     await launchCallEngine(preUnlockedCtx);
   }, [callActive, connecting, disabled, formatVoiceError, launchCallEngine]);
-
-  useEffect(() => {
-    if (!pendingAutoStart || !modelsReady || callActive || connecting) return;
-    setPendingAutoStart(false);
-    setSetupOpen(false);
-    void launchCallEngine();
-  }, [pendingAutoStart, modelsReady, callActive, connecting, launchCallEngine]);
 
   useEffect(() => {
     if (!callActive || !engineRef.current || !view) return;
@@ -880,18 +894,18 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
 
   const startModelDownload = useCallback(async (modelId: string) => {
     const res = await downloadVoiceModel(modelId);
-    setVoiceState(res.state);
-  }, []);
+    applyVoiceState(res.state);
+  }, [applyVoiceState]);
 
   const cancelModelDownload = useCallback(async (modelId: string) => {
     const res = await cancelVoiceDownload(modelId);
-    setVoiceState(res.state);
-  }, []);
+    applyVoiceState(res.state);
+  }, [applyVoiceState]);
 
   const removeModel = useCallback(async (modelId: string) => {
     const res = await deleteVoiceModel(modelId);
-    setVoiceState(res.state);
-  }, []);
+    applyVoiceState(res.state);
+  }, [applyVoiceState]);
 
   const downloadDefaultBundle = useCallback(async () => {
     const current = voiceStateRef.current;
@@ -905,18 +919,17 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
       const item = current.models.find(m => m.id === id);
       if (item && item.status !== "installed" && item.status !== "downloading" && item.status !== "extracting") {
         const res = await downloadVoiceModel(id);
-        setVoiceState(res.state);
+        applyVoiceState(res.state);
       }
     }
-  }, []);
+  }, [applyVoiceState]);
 
   const saveVoiceSettings = useCallback(async (patch: Partial<VoiceSettings>) => {
     setPreviewError(null);
     cachedAckRef.current = null;
     const next = await updateVoiceSettings(patch);
-    voiceStateRef.current = next;
-    setVoiceState(next);
-  }, []);
+    applyVoiceState(next);
+  }, [applyVoiceState]);
 
   const previewVoice = useCallback(async (
     sampleText: string,
@@ -1111,14 +1124,14 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
   );
 
   useEffect(() => {
-    if (!waitingWithoutOutput) {
-      setDelayedThinking(false);
-      return;
-    }
+    if (!waitingWithoutOutput) return;
     const timer = window.setTimeout(() => {
       setDelayedThinking(true);
     }, DELAYED_THINKING_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      setDelayedThinking(false);
+    };
   }, [waitingWithoutOutput]);
 
   useEffect(() => {
@@ -1166,6 +1179,8 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     return () => window.clearTimeout(timer);
   }, [callActive, userSpeaking, transcribing, alfiSpeaking, ttsPending, awaitingReply, warmingUp, view?.thinking, view?.busy, view?.sequence, scheduleIdleAckPrefetch]);
 
+  const effectiveDelayedThinking = waitingWithoutOutput && delayedThinking;
+
   const phase: AlfiCallPhase = useMemo(() => resolveAlfiCallPhase({
     connecting,
     callActive,
@@ -1178,7 +1193,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     viewBusy: Boolean(view?.busy),
     viewThinking: Boolean(view?.thinking),
     hasActivityHint: Boolean(view?.activityHint),
-    delayedThinking,
+    delayedThinking: effectiveDelayedThinking,
     backgroundHandoff: Boolean(slowBrainGoal),
   }), [
     connecting,
@@ -1192,7 +1207,7 @@ export function useAlfiCall({ view, disabled, onSendVoiceText }: UseAlfiCallOpti
     view?.busy,
     view?.thinking,
     view?.activityHint,
-    delayedThinking,
+    effectiveDelayedThinking,
     slowBrainGoal,
   ]);
 

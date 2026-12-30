@@ -7,6 +7,7 @@ import { colors } from "../theme";
 import { formatWorkspacePath } from "../workspace-path";
 
 const maxVisibleRows = 8;
+const EMPTY_SESSIONS: readonly SessionSummary[] = [];
 
 export function formatRelativeTime(iso: string, t: Translate, now = Date.now()): string {
   const timestamp = Date.parse(iso);
@@ -36,48 +37,59 @@ export function ResumePanel(props: {
 }) {
   const { t } = useTranslation();
   const dimensions = useTerminalDimensions();
-  const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
-  const [searchHits, setSearchHits] = useState<readonly SessionSearchHit[] | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [sessionLoad, setSessionLoad] = useState<{
+    readonly manager: SessionManager;
+    readonly sessions: readonly SessionSummary[];
+    readonly failed?: boolean;
+  } | undefined>(undefined);
+  const [searchState, setSearchState] = useState<{
+    readonly manager: SessionManager;
+    readonly query: string;
+    readonly hits: readonly SessionSearchHit[] | undefined;
+  } | undefined>(undefined);
   const [query, setQuery] = useState(props.initialQuery ?? "");
   const [showAll, setShowAll] = useState(Boolean(props.initialAll));
   const [selected, setSelected] = useState(0);
 
+  const currentLoad = sessionLoad?.manager === props.manager ? sessionLoad : undefined;
+  const loading = currentLoad === undefined;
+  const sessions = currentLoad?.sessions ?? EMPTY_SESSIONS;
+  const error = currentLoad?.failed ? t("chat:resume.loadFailed") : undefined;
+  const trimmedQuery = query.trim();
+  const searchHits = trimmedQuery.length >= 2
+    && searchState?.manager === props.manager
+    && searchState.query === trimmedQuery
+    ? searchState.hits
+    : undefined;
+
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError(undefined);
-    void props.manager.listSessions().then(
+    const manager = props.manager;
+    void manager.listSessions().then(
       list => {
         if (!active) return;
-        setSessions(list);
-        setLoading(false);
+        setSessionLoad({ manager, sessions: list });
       },
       () => {
         if (!active) return;
-        setError(t("chat:resume.loadFailed"));
-        setLoading(false);
+        setSessionLoad({ manager, sessions: EMPTY_SESSIONS, failed: true });
       },
     );
     return () => { active = false; };
-  }, [props.manager, t]);
+  }, [props.manager]);
 
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setSearchHits(undefined);
-      return;
-    }
+    if (trimmedQuery.length < 2) return;
     let active = true;
+    const manager = props.manager;
     const timer = setTimeout(() => {
-      void props.manager.searchSessions(trimmed).then(
-        hits => { if (active) setSearchHits(hits); },
-        () => { if (active) setSearchHits(undefined); },
+      void manager.searchSessions(trimmedQuery).then(
+        hits => { if (active) setSearchState({ manager, query: trimmedQuery, hits }); },
+        () => { if (active) setSearchState({ manager, query: trimmedQuery, hits: undefined }); },
       );
     }, 180);
     return () => { active = false; clearTimeout(timer); };
-  }, [props.manager, query]);
+  }, [props.manager, trimmedQuery]);
 
   const items = useMemo<readonly PickerItem[]>(() => {
     const scoped = showAll

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -167,11 +167,12 @@ export function SessionModelPicker({
     return [...fixed, ...providerTabs];
   }, [groups, t]);
 
-  useEffect(() => {
-    if (!open) {
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (!nextOpen) {
       setSearchQuery("");
     }
-  }, [open]);
+  }
 
   function handleToggleFavorite(modelKey: string) {
     setFavoriteKeys(prev => {
@@ -219,7 +220,7 @@ export function SessionModelPicker({
       if (firstItem && !disabled) {
         event.preventDefault();
         onSelectModel(firstItem.id, firstItem.providerId ?? "", firstItem.reasoningEffort);
-        setOpen(false);
+        handleOpenChange(false);
       }
     }
   }
@@ -263,7 +264,7 @@ export function SessionModelPicker({
   let renderedModelIndex = 0;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <Tooltip open={variant === "composer" && !open && tooltipOpen} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild disabled={disabled}>
@@ -584,7 +585,7 @@ export function SessionModelPicker({
                                   aria-label={rowAriaLabel}
                                   onClick={() => {
                                     onSelectModel(item.id, item.providerId ?? "", item.reasoningEffort);
-                                    setOpen(false);
+                                    handleOpenChange(false);
                                   }}
                                   className={cn(
                                     "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
@@ -717,7 +718,7 @@ export function SessionModelPicker({
             type="button"
             className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-start text-xs leading-[1.35] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => {
-              setOpen(false);
+              handleOpenChange(false);
               void navigate("/settings");
             }}
           >

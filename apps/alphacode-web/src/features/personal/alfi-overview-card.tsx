@@ -101,6 +101,123 @@ export interface AlfiOverviewCardProps {
   readonly onSelectTask?: (task: PersonalActiveTaskSummary) => void;
 }
 
+function AlfiOverviewCardDetails({
+  activityTasks,
+  outputs,
+  onSelectTask,
+}: {
+  readonly activityTasks: readonly PersonalActiveTaskSummary[];
+  readonly outputs: readonly AlfiOutputItem[];
+  readonly onSelectTask?: (task: PersonalActiveTaskSummary) => void;
+}) {
+  const { t } = useTranslation();
+  const [showAllActivity, setShowAllActivity] = useState(false);
+  const [showAllOutputs, setShowAllOutputs] = useState(false);
+
+  const visibleActivityTasks = showAllActivity ? activityTasks : activityTasks.slice(0, 4);
+  const visibleOutputs = showAllOutputs ? outputs : outputs.slice(0, 3);
+
+  return (
+    <>
+      {/* Recent activity */}
+      <div className="mt-3.5 px-2.5">
+        <div className="text-[11.5px] font-medium text-muted-foreground">
+          {t("workspace:alfiRecentActivity")}
+        </div>
+        {activityTasks.length > 0 ? (
+          <>
+            <ul className="mt-1.5 space-y-0.5">
+              {visibleActivityTasks.map(task => (
+                <li key={task.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTask?.(task)}
+                    aria-label={t("workspace:alfiTaskOpenSession", { title: task.title })}
+                    title={task.title}
+                    className="group flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 -mx-1.5 text-start text-xs text-foreground/90 transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring active:scale-[0.99]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        personalTaskStatusDotClass(task.status),
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {task.title}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {presentPersonalTaskStatus(t, task.status)}
+                    </span>
+                    <ChevronRight
+                      className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {activityTasks.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllActivity(prev => !prev)}
+                className="mt-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              >
+                {showAllActivity
+                  ? <ChevronUp className="size-3.5" aria-hidden="true" />
+                  : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                <span>{showAllActivity ? t("workspace:alfiShowLess") : t("workspace:alfiShowMore")}</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <p className="mt-1.5 text-xs text-muted-foreground/75">
+            {t("workspace:alfiNoRecentActivity")}
+          </p>
+        )}
+      </div>
+
+      {/* Outputs (when local files exist) */}
+      {outputs.length > 0 && (
+        <div className="mt-3.5 px-2.5">
+          <div className="text-[11.5px] font-medium text-muted-foreground">
+            {t("workspace:alfiOutputs")}
+          </div>
+          <ul className="mt-1.5 space-y-0.5">
+            {visibleOutputs.map(item => (
+              <li key={item.href}>
+                <a
+                  href={alfiDocumentURL(item.href)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 -mx-1.5 text-xs text-foreground/90 transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
+                >
+                  {item.isImage
+                    ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    : <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          {outputs.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllOutputs(prev => !prev)}
+              className="mt-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            >
+              {showAllOutputs
+                ? <ChevronUp className="size-3.5" aria-hidden="true" />
+                : <ChevronDown className="size-3.5" aria-hidden="true" />}
+              <span>{showAllOutputs ? t("workspace:alfiShowLess") : t("workspace:alfiShowMore")}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function AlfiOverviewCard({
   open,
   onClose,
@@ -124,24 +241,13 @@ export function AlfiOverviewCard({
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const cardRef = useRef<HTMLElement>(null);
-  const [showAllActivity, setShowAllActivity] = useState(false);
-  const [showAllOutputs, setShowAllOutputs] = useState(false);
 
   const activityTasks = recentTasks ?? activeTasks;
-  const visibleActivityTasks = showAllActivity ? activityTasks : activityTasks.slice(0, 4);
 
   const outputs = useMemo(
     () => extractAlfiOutputs(activityTasks, messages),
     [activityTasks, messages],
   );
-  const visibleOutputs = showAllOutputs ? outputs : outputs.slice(0, 3);
-
-  useEffect(() => {
-    if (!open) {
-      setShowAllActivity(false);
-      setShowAllOutputs(false);
-    }
-  }, [open]);
 
   useEffect(() => {
     if (!open || hasOpenModal) return;
@@ -281,101 +387,11 @@ export function AlfiOverviewCard({
                 </button>
               </div>
 
-              {/* Recent activity */}
-              <div className="mt-3.5 px-2.5">
-                <div className="text-[11.5px] font-medium text-muted-foreground">
-                  {t("workspace:alfiRecentActivity")}
-                </div>
-                {activityTasks.length > 0 ? (
-                  <>
-                    <ul className="mt-1.5 space-y-0.5">
-                      {visibleActivityTasks.map(task => (
-                        <li key={task.id}>
-                          <button
-                            type="button"
-                            onClick={() => onSelectTask?.(task)}
-                            aria-label={t("workspace:alfiTaskOpenSession", { title: task.title })}
-                            title={task.title}
-                            className="group flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 -mx-1.5 text-start text-xs text-foreground/90 transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring active:scale-[0.99]"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                personalTaskStatusDotClass(task.status),
-                              )}
-                            />
-                            <span className="min-w-0 flex-1 truncate">
-                              {task.title}
-                            </span>
-                            <span className="shrink-0 text-[11px] text-muted-foreground">
-                              {presentPersonalTaskStatus(t, task.status)}
-                            </span>
-                            <ChevronRight
-                              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                    {activityTasks.length > 4 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllActivity(prev => !prev)}
-                        className="mt-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                      >
-                        {showAllActivity
-                          ? <ChevronUp className="size-3.5" aria-hidden="true" />
-                          : <ChevronDown className="size-3.5" aria-hidden="true" />}
-                        <span>{showAllActivity ? t("workspace:alfiShowLess") : t("workspace:alfiShowMore")}</span>
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <p className="mt-1.5 text-xs text-muted-foreground/75">
-                    {t("workspace:alfiNoRecentActivity")}
-                  </p>
-                )}
-              </div>
-
-              {/* Outputs (when local files exist) */}
-              {outputs.length > 0 && (
-                <div className="mt-3.5 px-2.5">
-                  <div className="text-[11.5px] font-medium text-muted-foreground">
-                    {t("workspace:alfiOutputs")}
-                  </div>
-                  <ul className="mt-1.5 space-y-0.5">
-                    {visibleOutputs.map(item => (
-                      <li key={item.href}>
-                        <a
-                          href={alfiDocumentURL(item.href)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 -mx-1.5 text-xs text-foreground/90 transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
-                        >
-                          {item.isImage
-                            ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            : <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                  {outputs.length > 3 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllOutputs(prev => !prev)}
-                      className="mt-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                    >
-                      {showAllOutputs
-                        ? <ChevronUp className="size-3.5" aria-hidden="true" />
-                        : <ChevronDown className="size-3.5" aria-hidden="true" />}
-                      <span>{showAllOutputs ? t("workspace:alfiShowLess") : t("workspace:alfiShowMore")}</span>
-                    </button>
-                  )}
-                </div>
-              )}
+              <AlfiOverviewCardDetails
+                activityTasks={activityTasks}
+                outputs={outputs}
+                onSelectTask={onSelectTask}
+              />
             </div>
           </div>
         </m.aside>

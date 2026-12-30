@@ -40,6 +40,21 @@ interface CloudUsage {
   daily_token_budget: number;
 }
 
+async function fetchCloudOverview() {
+  const [meRes, nodesRes, keysRes, usageRes] = await Promise.all([
+    fetch("/api/v1/auth/me").then(r => r.json()).catch(() => null),
+    fetch("/api/v1/nodes").then(r => r.json()).catch(() => null),
+    fetch("/api/v1/api-keys").then(r => r.json()).catch(() => null),
+    fetch("/api/v1/usage/summary").then(r => r.json()).catch(() => null),
+  ]);
+  return {
+    email: typeof meRes?.data?.email === "string" ? meRes.data.email : null,
+    nodes: Array.isArray(nodesRes?.data?.items) ? (nodesRes.data.items as CloudNode[]) : null,
+    apiKeys: Array.isArray(keysRes?.data?.items) ? (keysRes.data.items as CloudAPIKey[]) : null,
+    usage: (usageRes?.data as CloudUsage | undefined) ?? null,
+  };
+}
+
 export function CloudSettingsSection() {
   const { t } = useTranslation();
   const [nodes, setNodes] = useState<CloudNode[]>([]);
@@ -50,30 +65,37 @@ export function CloudSettingsSection() {
   const [keyName, setKeyName] = useState("");
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => isCloudMode());
+
+  const applyOverview = useCallback((overview: Awaited<ReturnType<typeof fetchCloudOverview>>) => {
+    if (overview.email) setUserEmail(overview.email);
+    if (overview.nodes) setNodes(overview.nodes);
+    if (overview.apiKeys) setApiKeys(overview.apiKeys);
+    if (overview.usage) setUsage(overview.usage);
+  }, []);
 
   const loadAll = useCallback(async () => {
     if (!isCloudMode()) return;
     setLoading(true);
     try {
-      const [meRes, nodesRes, keysRes, usageRes] = await Promise.all([
-        fetch("/api/v1/auth/me").then(r => r.json()).catch(() => null),
-        fetch("/api/v1/nodes").then(r => r.json()).catch(() => null),
-        fetch("/api/v1/api-keys").then(r => r.json()).catch(() => null),
-        fetch("/api/v1/usage/summary").then(r => r.json()).catch(() => null),
-      ]);
-      if (meRes?.data?.email) setUserEmail(meRes.data.email);
-      if (Array.isArray(nodesRes?.data?.items)) setNodes(nodesRes.data.items);
-      if (Array.isArray(keysRes?.data?.items)) setApiKeys(keysRes.data.items);
-      if (usageRes?.data) setUsage(usageRes.data);
+      applyOverview(await fetchCloudOverview());
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyOverview]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (!isCloudMode()) return;
+    let active = true;
+    void fetchCloudOverview()
+      .then(overview => {
+        if (active) applyOverview(overview);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [applyOverview]);
 
   if (!isCloudMode()) return null;
 

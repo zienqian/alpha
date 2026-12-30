@@ -78,14 +78,10 @@ function StatusPill({ item }: { item: PersonalConnectorView }) {
   );
 }
 
-export function AlfiConnectorsDialog({
-  open,
-  onOpenChange,
+function AlfiConnectorsDialogBody({
   initialConnectors,
   onConnectorsChange,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   initialConnectors?: readonly PersonalConnectorView[];
   onConnectorsChange?: (connectors: PersonalConnectorView[]) => void;
 }) {
@@ -105,11 +101,6 @@ export function AlfiConnectorsDialog({
   }
 
   useEffect(() => {
-    if (!open) {
-      setEditing(null);
-      setFeedback(null);
-      return;
-    }
     let active = true;
     void fetchAlfiConnectors()
       .then(result => {
@@ -120,7 +111,7 @@ export function AlfiConnectorsDialog({
       })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [open, onConnectorsChange]);
+  }, [onConnectorsChange]);
 
   function openEditor(type: PersonalConnectorType, existing?: PersonalConnectorView, createNew = false) {
     setFeedback(null);
@@ -238,106 +229,40 @@ export function AlfiConnectorsDialog({
   const mcpConnectors = connectors.filter(item => item.type === "mcp_http");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[82vh] overflow-y-auto sm:max-w-[540px]">
-        <DialogHeader>
-          <DialogTitle>{t("workspace:alfiConnectors")}</DialogTitle>
-          <DialogDescription>{t("workspace:alfiConnectorsSubtitle")}</DialogDescription>
-        </DialogHeader>
+    <>
+      <DialogHeader>
+        <DialogTitle>{t("workspace:alfiConnectors")}</DialogTitle>
+        <DialogDescription>{t("workspace:alfiConnectorsSubtitle")}</DialogDescription>
+      </DialogHeader>
 
-        <div className="flex flex-col gap-2">
-          {builtinPresets.map(preset => {
-            const existing = connectors.find(item => item.type === preset.type);
-            const isEditing = editing?.key === (existing?.id ?? preset.type);
-            const Icon = preset.Icon;
-            return (
-              <div
-                key={preset.type}
-                className="rounded-xl border border-border/75 bg-background/60 p-3 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-foreground">
-                    <Icon className="size-4" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[13.5px] font-medium text-foreground">
-                        {existing?.name ?? preset.label}
-                      </span>
-                      {existing && <StatusPill item={existing} />}
-                    </div>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {existing?.statusMessage ?? t(preset.descKey)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {existing && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={testingId !== null}
-                          aria-label={t("workspace:alfiConnectorTest")}
-                          title={t("workspace:alfiConnectorTest")}
-                          onClick={() => void handleQuickTest(existing)}
-                          className="size-7 rounded-full text-muted-foreground hover:text-foreground"
-                        >
-                          <RefreshCw className={cn("size-3.5", testingId === existing.id && "animate-spin")} aria-hidden="true" />
-                        </Button>
-                        <Switch
-                          checked={existing.enabled}
-                          onCheckedChange={checked => void handleToggle(existing, checked)}
-                          aria-label={existing.name}
-                        />
-                      </>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 rounded-full px-3 text-xs"
-                      onClick={() => isEditing ? setEditing(null) : openEditor(preset.type, existing)}
-                    >
-                      {t("workspace:alfiConnectorConfigure")}
-                    </Button>
-                  </div>
+      <div className="flex flex-col gap-2">
+        {builtinPresets.map(preset => {
+          const existing = connectors.find(item => item.type === preset.type);
+          const isEditing = editing?.key === (existing?.id ?? preset.type);
+          const Icon = preset.Icon;
+          return (
+            <div
+              key={preset.type}
+              className="rounded-xl border border-border/75 bg-background/60 p-3 transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-foreground">
+                  <Icon className="size-4" aria-hidden="true" />
                 </div>
-
-                {isEditing && editing && (
-                  <ConnectorEditorPanel
-                    editing={editing}
-                    saving={saving}
-                    onChange={setEditing}
-                    onSave={() => void handleSaveAndTest()}
-                    onCancel={() => setEditing(null)}
-                    onDelete={existing ? () => void handleDelete(existing.id) : undefined}
-                  />
-                )}
-              </div>
-            );
-          })}
-
-          {/* Custom MCP Servers */}
-          <div className="mt-1 flex flex-col gap-2">
-            {mcpConnectors.map(item => {
-              const isEditing = editing?.key === item.id;
-              return (
-                <div key={item.id} className="rounded-xl border border-border/75 bg-background/60 p-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-foreground">
-                      <Plug className="size-4" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13.5px] font-medium text-foreground">{item.name}</span>
-                        <StatusPill item={item} />
-                      </div>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {item.statusMessage ?? item.config.baseUrl ?? t("workspace:alfiConnectorMcpDesc")}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-[13.5px] font-medium text-foreground">
+                      {existing?.name ?? preset.label}
+                    </span>
+                    {existing && <StatusPill item={existing} />}
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {existing?.statusMessage ?? t(preset.descKey)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {existing && (
+                    <>
                       <Button
                         type="button"
                         variant="ghost"
@@ -345,99 +270,186 @@ export function AlfiConnectorsDialog({
                         disabled={testingId !== null}
                         aria-label={t("workspace:alfiConnectorTest")}
                         title={t("workspace:alfiConnectorTest")}
-                        onClick={() => void handleQuickTest(item)}
+                        onClick={() => void handleQuickTest(existing)}
                         className="size-7 rounded-full text-muted-foreground hover:text-foreground"
                       >
-                        <RefreshCw className={cn("size-3.5", testingId === item.id && "animate-spin")} aria-hidden="true" />
+                        <RefreshCw className={cn("size-3.5", testingId === existing.id && "animate-spin")} aria-hidden="true" />
                       </Button>
                       <Switch
-                        checked={item.enabled}
-                        onCheckedChange={checked => void handleToggle(item, checked)}
-                        aria-label={item.name}
+                        checked={existing.enabled}
+                        onCheckedChange={checked => void handleToggle(existing, checked)}
+                        aria-label={existing.name}
                       />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 rounded-full px-3 text-xs"
-                        onClick={() => isEditing ? setEditing(null) : openEditor("mcp_http", item)}
-                      >
-                        {t("workspace:alfiConnectorConfigure")}
-                      </Button>
-                    </div>
-                  </div>
-                  {item.discoveredTools && item.discoveredTools.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1 ps-12">
-                      {item.discoveredTools.slice(0, 5).map(tool => (
-                        <span
-                          key={tool.name}
-                          className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-                        >
-                          {tool.name}
-                        </span>
-                      ))}
-                      {item.discoveredTools.length > 5 && (
-                        <span className="px-1 py-0.5 text-[10.5px] text-muted-foreground">
-                          {t("workspace:alfiConnectorToolsCount", { count: item.discoveredTools.length })}
-                        </span>
-                      )}
-                    </div>
+                    </>
                   )}
-                  {isEditing && editing && (
-                    <ConnectorEditorPanel
-                      editing={editing}
-                      saving={saving}
-                      onChange={setEditing}
-                      onSave={() => void handleSaveAndTest()}
-                      onCancel={() => setEditing(null)}
-                      onDelete={() => void handleDelete(item.id)}
-                    />
-                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-full px-3 text-xs"
+                    onClick={() => isEditing ? setEditing(null) : openEditor(preset.type, existing)}
+                  >
+                    {t("workspace:alfiConnectorConfigure")}
+                  </Button>
                 </div>
-              );
-            })}
+              </div>
 
-            {editing?.key === "new:mcp_http" ? (
-              <div className="rounded-xl border border-border/75 bg-background/60 p-3">
+              {isEditing && editing && (
                 <ConnectorEditorPanel
                   editing={editing}
                   saving={saving}
                   onChange={setEditing}
                   onSave={() => void handleSaveAndTest()}
                   onCancel={() => setEditing(null)}
+                  onDelete={existing ? () => void handleDelete(existing.id) : undefined}
                 />
-              </div>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9 justify-center gap-1.5 rounded-xl border-dashed text-xs text-muted-foreground hover:text-foreground"
-                onClick={() => openEditor("mcp_http", undefined, true)}
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                <span>{t("workspace:alfiConnectorAddMcp")}</span>
-              </Button>
-            )}
-          </div>
-
-          {feedback && (
-            <div
-              role="status"
-              className={cn(
-                "mt-1 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs",
-                feedback.ok
-                  ? "border-status-success-border bg-status-success-bg text-status-success"
-                  : "border-status-danger-border bg-status-danger-bg text-status-danger",
               )}
-            >
-              {feedback.ok
-                ? <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                : <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />}
-              <span>{feedback.text}</span>
             </div>
+          );
+        })}
+
+        {/* Custom MCP Servers */}
+        <div className="mt-1 flex flex-col gap-2">
+          {mcpConnectors.map(item => {
+            const isEditing = editing?.key === item.id;
+            return (
+              <div key={item.id} className="rounded-xl border border-border/75 bg-background/60 p-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-foreground">
+                    <Plug className="size-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13.5px] font-medium text-foreground">{item.name}</span>
+                      <StatusPill item={item} />
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {item.statusMessage ?? item.config.baseUrl ?? t("workspace:alfiConnectorMcpDesc")}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={testingId !== null}
+                      aria-label={t("workspace:alfiConnectorTest")}
+                      title={t("workspace:alfiConnectorTest")}
+                      onClick={() => void handleQuickTest(item)}
+                      className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                    >
+                      <RefreshCw className={cn("size-3.5", testingId === item.id && "animate-spin")} aria-hidden="true" />
+                    </Button>
+                    <Switch
+                      checked={item.enabled}
+                      onCheckedChange={checked => void handleToggle(item, checked)}
+                      aria-label={item.name}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 rounded-full px-3 text-xs"
+                      onClick={() => isEditing ? setEditing(null) : openEditor("mcp_http", item)}
+                    >
+                      {t("workspace:alfiConnectorConfigure")}
+                    </Button>
+                  </div>
+                </div>
+                {item.discoveredTools && item.discoveredTools.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1 ps-12">
+                    {item.discoveredTools.slice(0, 5).map(tool => (
+                      <span
+                        key={tool.name}
+                        className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                      >
+                        {tool.name}
+                      </span>
+                    ))}
+                    {item.discoveredTools.length > 5 && (
+                      <span className="px-1 py-0.5 text-[10.5px] text-muted-foreground">
+                        {t("workspace:alfiConnectorToolsCount", { count: item.discoveredTools.length })}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {isEditing && editing && (
+                  <ConnectorEditorPanel
+                    editing={editing}
+                    saving={saving}
+                    onChange={setEditing}
+                    onSave={() => void handleSaveAndTest()}
+                    onCancel={() => setEditing(null)}
+                    onDelete={() => void handleDelete(item.id)}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {editing?.key === "new:mcp_http" ? (
+            <div className="rounded-xl border border-border/75 bg-background/60 p-3">
+              <ConnectorEditorPanel
+                editing={editing}
+                saving={saving}
+                onChange={setEditing}
+                onSave={() => void handleSaveAndTest()}
+                onCancel={() => setEditing(null)}
+              />
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 justify-center gap-1.5 rounded-xl border-dashed text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => openEditor("mcp_http", undefined, true)}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>{t("workspace:alfiConnectorAddMcp")}</span>
+            </Button>
           )}
         </div>
+
+        {feedback && (
+          <div
+            role="status"
+            className={cn(
+              "mt-1 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs",
+              feedback.ok
+                ? "border-status-success-border bg-status-success-bg text-status-success"
+                : "border-status-danger-border bg-status-danger-bg text-status-danger",
+            )}
+          >
+            {feedback.ok
+              ? <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              : <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function AlfiConnectorsDialog({
+  open,
+  onOpenChange,
+  initialConnectors,
+  onConnectorsChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialConnectors?: readonly PersonalConnectorView[];
+  onConnectorsChange?: (connectors: PersonalConnectorView[]) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[82vh] overflow-y-auto sm:max-w-[540px]">
+        <AlfiConnectorsDialogBody
+          initialConnectors={initialConnectors}
+          onConnectorsChange={onConnectorsChange}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -30,19 +30,20 @@ export function SessionExportDialog({ sessionId, sessionTitle, onOpenChange }: S
   const [includeTools, setIncludeTools] = useState(true);
   const [includeToolOutputs, setIncludeToolOutputs] = useState(true);
   const [redactSecrets, setRedactSecrets] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [statusMessage, setStatusMessage] = useState("");
-  const [copyError, setCopyError] = useState(false);
+  const feedbackKey = `${sessionId ?? ""}|${format}|${includeTools}|${includeToolOutputs}|${redactSecrets}`;
+  const [feedback, setFeedback] = useState<{
+    key: string;
+    copied: boolean;
+    copyError: boolean;
+    statusMessage: string;
+  }>({ key: feedbackKey, copied: false, copyError: false, statusMessage: "" });
+  const copied = feedback.key === feedbackKey && feedback.copied;
+  const copyError = feedback.key === feedbackKey && feedback.copyError;
+  const statusMessage = feedback.key === feedbackKey ? feedback.statusMessage : "";
   const copiedTimerRef = useRef<number | undefined>(undefined);
   const toolsSwitchId = useId();
   const outputsSwitchId = useId();
   const redactSwitchId = useId();
-
-  useEffect(() => {
-    setCopied(false);
-    setCopyError(false);
-    setStatusMessage("");
-  }, [sessionId, format, includeTools, includeToolOutputs, redactSecrets]);
 
   useEffect(() => () => {
     if (copiedTimerRef.current !== undefined) window.clearTimeout(copiedTimerRef.current);
@@ -76,16 +77,26 @@ export function SessionExportDialog({ sessionId, sessionTitle, onOpenChange }: S
 
   async function handleCopy() {
     if (!payload) return;
-    setCopyError(false);
+    const activeKey = feedbackKey;
     try {
       await navigator.clipboard.writeText(payload.content);
-      setCopied(true);
-      setStatusMessage(t("sessions:export.copiedStatus", { filename: payload.filename }));
+      setFeedback({
+        key: activeKey,
+        copied: true,
+        copyError: false,
+        statusMessage: t("sessions:export.copiedStatus", { filename: payload.filename }),
+      });
       if (copiedTimerRef.current !== undefined) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setFeedback(previous => (previous.key === activeKey ? { ...previous, copied: false } : previous));
+      }, 2000);
     } catch {
-      setCopyError(true);
-      setStatusMessage(t("sessions:export.copyFailed"));
+      setFeedback({
+        key: activeKey,
+        copied: false,
+        copyError: true,
+        statusMessage: t("sessions:export.copyFailed"),
+      });
     }
   }
 
@@ -100,7 +111,12 @@ export function SessionExportDialog({ sessionId, sessionTitle, onOpenChange }: S
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatusMessage(t("sessions:export.downloadedStatus", { filename: payload.filename }));
+    setFeedback(previous => ({
+      key: feedbackKey,
+      copied: previous.key === feedbackKey ? previous.copied : false,
+      copyError: previous.key === feedbackKey ? previous.copyError : false,
+      statusMessage: t("sessions:export.downloadedStatus", { filename: payload.filename }),
+    }));
   }
 
   const formatOptions: readonly { value: SessionExportFormat; label: string; hint: string; icon: typeof FileText }[] = [

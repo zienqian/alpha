@@ -510,9 +510,12 @@ export function TurnWakeupCard({
   const [now, setNow] = useState(() => Date.now());
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [logTaskId, setLogTaskId] = useState<string | null>(null);
-  const [logOutput, setLogOutput] = useState<BackgroundTaskOutputSnapshot | null>(null);
-  const [logLoading, setLogLoading] = useState(false);
-  const [logError, setLogError] = useState<string | null>(null);
+  const [logState, setLogState] = useState<{
+    key: string;
+    output: BackgroundTaskOutputSnapshot | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
   const hoverTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => () => {
@@ -520,6 +523,10 @@ export function TurnWakeupCard({
   }, []);
 
   const activeLogTaskId = logTaskId ?? externalInspectTaskId ?? null;
+  const logKey = activeLogTaskId ? `${sessionId}:${activeLogTaskId}` : null;
+  const logOutput = logKey && logState?.key === logKey ? logState.output : null;
+  const logLoading = Boolean(logKey && (logState?.key !== logKey || logState.loading));
+  const logError = logKey && logState?.key === logKey ? logState.error : null;
 
   const runningTasks = backgroundTasks.filter(item => item.status === "running");
   const hasTicking = runningTasks.length > 0 || loops.some(item => item.status === "scheduled");
@@ -531,26 +538,21 @@ export function TurnWakeupCard({
   }, [hasTicking]);
 
   useEffect(() => {
-    if (!activeLogTaskId) {
-      setLogOutput(null);
-      setLogError(null);
-      return;
-    }
+    if (!activeLogTaskId || !logKey) return;
     const controller = new AbortController();
-    setLogLoading(true);
-    setLogError(null);
     void getBackgroundTaskOutput(sessionId, activeLogTaskId, true, controller.signal)
       .then(output => {
-        if (!controller.signal.aborted) setLogOutput(output);
+        if (!controller.signal.aborted) {
+          setLogState({ key: logKey, output, loading: false, error: null });
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLogError(t("sessions:wakeup.logLoadFailed"));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLogLoading(false);
+        if (!controller.signal.aborted) {
+          setLogState({ key: logKey, output: null, loading: false, error: t("sessions:wakeup.logLoadFailed") });
+        }
       });
     return () => controller.abort();
-  }, [sessionId, activeLogTaskId, t]);
+  }, [sessionId, activeLogTaskId, logKey, t]);
 
   function openHoverPopover() {
     if (hoverTimerRef.current !== undefined) {
@@ -585,15 +587,24 @@ export function TurnWakeupCard({
   }
 
   async function refreshLog() {
-    if (!activeLogTaskId) return;
-    setLogLoading(true);
-    setLogError(null);
+    if (!activeLogTaskId || !logKey) return;
+    const currentKey = logKey;
+    setLogState(previous => ({
+      key: currentKey,
+      output: previous?.key === currentKey ? previous.output : null,
+      loading: true,
+      error: null,
+    }));
     try {
-      setLogOutput(await getBackgroundTaskOutput(sessionId, activeLogTaskId, true));
+      const output = await getBackgroundTaskOutput(sessionId, activeLogTaskId, true);
+      setLogState({ key: currentKey, output, loading: false, error: null });
     } catch {
-      setLogError(t("sessions:wakeup.logLoadFailed"));
-    } finally {
-      setLogLoading(false);
+      setLogState(previous => ({
+        key: currentKey,
+        output: previous?.key === currentKey ? previous.output : null,
+        loading: false,
+        error: t("sessions:wakeup.logLoadFailed"),
+      }));
     }
   }
 

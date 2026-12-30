@@ -144,9 +144,26 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     if (onSearchOpenChange) onSearchOpenChange(resolved);
     else setUncontrolledSearchOpen(resolved);
   };
-  const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (inRaftChannels || activeChannelId || activeEmployeeId ? "channels" : "projects"));
+  const inChannelsRoute = Boolean(inRaftChannels || activeChannelId || activeEmployeeId);
+  const channelsRouteKey = inChannelsRoute ? `${inRaftChannels ? "1" : "0"}|${activeChannelId ?? ""}|${activeEmployeeId ?? ""}` : "";
+  const sidebarTabTrackerRef = useRef<{ routeKey: string; tab: "projects" | "channels" }>({
+    routeKey: channelsRouteKey,
+    tab: inChannelsRoute ? "channels" : "projects",
+  });
+  if (sidebarTabTrackerRef.current.routeKey !== channelsRouteKey) {
+    sidebarTabTrackerRef.current = {
+      routeKey: channelsRouteKey,
+      tab: inChannelsRoute ? "channels" : sidebarTabTrackerRef.current.tab,
+    };
+  }
+  const [, setSidebarTabTick] = useState(0);
+  const sidebarTab = sidebarTabTrackerRef.current.tab;
+  const setSidebarTab = (tab: "projects" | "channels") => {
+    sidebarTabTrackerRef.current = { routeKey: channelsRouteKey, tab };
+    setSidebarTabTick(v => v + 1);
+  };
   const [sortPreferences, updateSortPreferences] = useSidebarSortPreferences();
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [dragState, setDragState] = useState<
     | { kind: "project"; id: string }
     | { kind: "session"; id: string; scope: string }
@@ -165,6 +182,24 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   const compact = !isMobile && state === "collapsed";
   const searchShortcut = formatCompactShortcut(["Mod", "K"]);
   const activeFolderId = selectedFolderId ?? folders.find((folder) => folder.sessions.some((session) => session.id === selectedSessionId))?.id;
+  const activeFolderSeenRef = useRef<{ id: string | undefined; epoch: number; lastSeenEpoch: Map<string, number> }>({
+    id: activeFolderId,
+    epoch: 0,
+    lastSeenEpoch: new Map(activeFolderId ? [[activeFolderId, 0]] : []),
+  });
+  if (activeFolderSeenRef.current.id !== activeFolderId) {
+    const nextEpoch = activeFolderSeenRef.current.epoch + 1;
+    if (activeFolderId) activeFolderSeenRef.current.lastSeenEpoch.set(activeFolderId, nextEpoch);
+    activeFolderSeenRef.current.id = activeFolderId;
+    activeFolderSeenRef.current.epoch = nextEpoch;
+  }
+  const activeFolderEpoch = activeFolderSeenRef.current.epoch;
+  const isFolderCollapsed = (folderId: string) => {
+    const collapsedEpoch = collapsedFolders.get(folderId);
+    if (collapsedEpoch === undefined) return false;
+    const lastActiveEpoch = activeFolderSeenRef.current.lastSeenEpoch.get(folderId);
+    return lastActiveEpoch === undefined || collapsedEpoch >= lastActiveEpoch;
+  };
 
   const isManualSort = sortPreferences.sort === "manual";
   const sortedFolders = useMemo(
@@ -196,10 +231,6 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     }
   }, [compact]);
 
-  useEffect(() => {
-    if (inRaftChannels || activeChannelId || activeEmployeeId) setSidebarTab("channels");
-  }, [inRaftChannels, activeChannelId, activeEmployeeId]);
-
   useEffect(() => subscribeTeamUnread(() => setUnreadTick(v => v + 1)), []);
 
   async function handleQuickRunRoutine(routineId: string) {
@@ -219,16 +250,6 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   }
 
   useEffect(() => {
-    if (!activeFolderId) return;
-    setCollapsedFolders((previous) => {
-      if (!previous.has(activeFolderId)) return previous;
-      const next = new Set(previous);
-      next.delete(activeFolderId);
-      return next;
-    });
-  }, [activeFolderId]);
-
-  useEffect(() => {
     if (onSearchOpenChange) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -242,9 +263,9 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
 
   function setFolderOpen(folderId: string, open: boolean) {
     setCollapsedFolders((previous) => {
-      const next = new Set(previous);
+      const next = new Map(previous);
       if (open) next.delete(folderId);
-      else next.add(folderId);
+      else next.set(folderId, activeFolderEpoch);
       return next;
     });
   }
@@ -284,7 +305,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
   }
 
   function collapseAllProjects() {
-    setCollapsedFolders(new Set(projectFolders.map(folder => folder.id)));
+    setCollapsedFolders(new Map(projectFolders.map(folder => [folder.id, activeFolderEpoch])));
   }
 
   function clearDragState() {
@@ -1112,7 +1133,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
                   {projectFolders.length > 0 && (
                     <SidebarMenu className="gap-3">
                       {projectFolders.map((folder) => {
-                        const folderOpen = !collapsedFolders.has(folder.id);
+                        const folderOpen = !isFolderCollapsed(folder.id);
                         const isDraggingProject = dragState?.kind === "project" && dragState.id === folder.id;
                         const projectDropPos = dropIndicator?.kind === "project" && dropIndicator.targetId === folder.id
                           ? dropIndicator.position

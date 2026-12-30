@@ -1,5 +1,5 @@
 /* Adapted from Multica's pinned agent-transcript-dialog.tsx. See vendor notice. */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TraceViewStep } from "@alpha/trace/contracts";
@@ -34,23 +34,28 @@ export function TranscriptRow({
   onSelect: (step: TraceViewStep) => void;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
   const containsSelection =
     row.kind === "group" &&
     row.steps.some((step) => step.stepId === selectedId);
-  useEffect(() => {
-    if (containsSelection) setExpanded(true);
-  }, [containsSelection, selectedId]);
+  const selectionKey = containsSelection ? selectedId : undefined;
+  const [toggleState, setToggleState] = useState<{
+    selectionKey: string | undefined;
+    expanded: boolean;
+  }>({ selectionKey: undefined, expanded: false });
+  const expanded =
+    selectionKey !== undefined && toggleState.selectionKey !== selectionKey
+      ? true
+      : toggleState.expanded;
   if (row.kind === "group")
     return (
       <div
-        className={`row-wrap ${row.steps.some((s) => s.stepId === selectedId) ? "group-selected" : ""}`}
+        className={`row-wrap ${containsSelection ? "group-selected" : ""}`}
       >
         <button
           type="button"
           className="step-row"
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => setToggleState({ selectionKey, expanded: !expanded })}
         >
           <span className="offset">{offsetLabel(row.offsetMs)}</span>
           <span className="marker" />

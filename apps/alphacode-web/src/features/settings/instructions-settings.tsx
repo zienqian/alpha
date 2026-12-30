@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -39,8 +39,7 @@ export function InstructionsSettingsSection({ projectId }: { projectId?: string 
   const headingId = useId();
   const editorId = useId();
   const isProjectScope = Boolean(projectId);
-  const [draft, setDraft] = useState("");
-  const [syncedContent, setSyncedContent] = useState<string | undefined>(undefined);
+  const [editedDraft, setEditedDraft] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -53,16 +52,8 @@ export function InstructionsSettingsSection({ projectId }: { projectId?: string 
 
   const data = query.data;
   const serverContent = data?.global.content ?? "";
-
-  useEffect(() => {
-    if (!data || isProjectScope) return;
-    if (syncedContent === undefined) {
-      setDraft(serverContent);
-      setSyncedContent(serverContent);
-    }
-  }, [data, isProjectScope, serverContent, syncedContent]);
-
-  const dirty = syncedContent !== undefined && draft !== syncedContent;
+  const draft = editedDraft ?? serverContent;
+  const dirty = Boolean(data) && !isProjectScope && editedDraft !== undefined && editedDraft !== serverContent;
 
   async function handleSave() {
     if (saving || !dirty) return;
@@ -72,9 +63,7 @@ export function InstructionsSettingsSection({ projectId }: { projectId?: string 
     try {
       const updated = await saveGlobalInstructions(draft);
       client.setQueryData(instructionsSettingsQueryKey(projectId), updated);
-      const nextContent = updated.global.content ?? draft;
-      setDraft(nextContent);
-      setSyncedContent(nextContent);
+      setEditedDraft(undefined);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1800);
     } catch {
@@ -144,7 +133,7 @@ export function InstructionsSettingsSection({ projectId }: { projectId?: string 
               disabled={query.isPending || saving}
               placeholder={t("settings:instructions.editorPlaceholder")}
               onChange={event => {
-                setDraft(event.target.value);
+                setEditedDraft(event.target.value);
                 if (saved) setSaved(false);
                 if (saveError) setSaveError(false);
               }}

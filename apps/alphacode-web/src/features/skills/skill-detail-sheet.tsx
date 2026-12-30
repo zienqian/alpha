@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, CircleAlert, Copy, FileText, FolderOpen, Layers, LoaderCircle, MessageSquare, ShieldCheck, Terminal, Trash2 } from "lucide-react";
@@ -53,25 +53,37 @@ export function SkillDetailSheet({
   onUseSkill?: (skill: InstalledSkill) => void;
 }) {
   const { t } = useTranslation();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [copiedField, setCopiedField] = useState<"command" | "path" | null>(null);
-  const [uninstallError, setUninstallError] = useState<string>();
+  const scopeKey = open ? (skill?.filePath ?? "") : "";
+  const [confirmState, setConfirmState] = useState<{ key: string; open: boolean }>({ key: "", open: false });
+  const [copiedState, setCopiedState] = useState<{ key: string; field: "command" | "path" | null }>({ key: "", field: null });
+  const [errorState, setErrorState] = useState<{ key: string; message: string | undefined }>({ key: "", message: undefined });
+
+  const confirmOpen = Boolean(scopeKey) && confirmState.key === scopeKey && confirmState.open;
+  const copiedField = scopeKey && copiedState.key === scopeKey ? copiedState.field : null;
+  const uninstallError = scopeKey && errorState.key === scopeKey ? errorState.message : undefined;
 
   const contentQuery = useSkillContent(
     open && skill ? { projectId, directoryId: skill.directoryId, name: skill.name } : undefined,
   );
 
-  useEffect(() => {
-    setCopiedField(null);
-    setUninstallError(undefined);
-    setConfirmOpen(false);
-  }, [skill?.filePath, open]);
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setCopiedState({ key: "", field: null });
+      setErrorState({ key: "", message: undefined });
+      setConfirmState({ key: "", open: false });
+    }
+    onOpenChange(next);
+  }
 
   async function copyText(field: "command" | "path", value: string) {
     try {
       await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      setTimeout(() => setCopiedField(current => (current === field ? null : current)), 2000);
+      const key = scopeKey;
+      setCopiedState({ key, field });
+      setTimeout(
+        () => setCopiedState(current => (current.key === key && current.field === field ? { key: "", field: null } : current)),
+        2000,
+      );
     } catch {
       /* Ignore clipboard denial gracefully */
     }
@@ -79,14 +91,14 @@ export function SkillDetailSheet({
 
   async function confirmUninstall() {
     if (!skill) return;
-    setUninstallError(undefined);
+    setErrorState({ key: scopeKey, message: undefined });
     try {
       await onUninstall(skill);
-      setConfirmOpen(false);
-      onOpenChange(false);
+      setConfirmState({ key: "", open: false });
+      handleOpenChange(false);
     } catch (error) {
-      setUninstallError(error instanceof Error ? error.message : t("skills:market.errors.request"));
-      setConfirmOpen(false);
+      setErrorState({ key: scopeKey, message: error instanceof Error ? error.message : t("skills:market.errors.request") });
+      setConfirmState({ key: "", open: false });
     }
   }
 
@@ -102,7 +114,7 @@ export function SkillDetailSheet({
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
         <SheetContent
           side="right"
           className="w-full max-w-full gap-0 bg-background p-0 sm:max-w-[520px]"
@@ -289,7 +301,7 @@ export function SkillDetailSheet({
                   size="sm"
                   className="shrink-0 text-status-danger hover:bg-status-danger-bg hover:text-status-danger"
                   disabled={uninstalling}
-                  onClick={() => setConfirmOpen(true)}
+                  onClick={() => setConfirmState({ key: scopeKey, open: true })}
                 >
                   {uninstalling ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
                   {t(uninstalling ? "skills:market.uninstalling" : "skills:market.uninstall")}
@@ -300,7 +312,7 @@ export function SkillDetailSheet({
                     className="shrink-0"
                     onClick={() => {
                       onUseSkill(skill);
-                      onOpenChange(false);
+                      handleOpenChange(false);
                     }}
                   >
                     <MessageSquare aria-hidden="true" />
@@ -313,7 +325,7 @@ export function SkillDetailSheet({
         </SheetContent>
       </Sheet>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={next => setConfirmState({ key: scopeKey, open: next })}>
         <AlertDialogContent size="sm" className="p-5">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-base">{skill ? t("skills:market.uninstallTitle", { name: skill.name }) : ""}</AlertDialogTitle>

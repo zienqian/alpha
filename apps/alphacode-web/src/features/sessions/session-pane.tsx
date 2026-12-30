@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { PromptInput } from "@/components/ai-elements/prompt-input";
@@ -55,14 +55,27 @@ export function HistoryLoading() {
 export function SessionPane({ workspace, contentId = "session-content" }: { workspace: SessionWorkspace; contentId?: string }) {
   const { t } = useTranslation();
   const { selectedFolder, selectedSession, selectedSessionId, draft } = workspace;
-  const [worktreeSlashError, setWorktreeSlashError] = useState<string>();
-  const [worktreeSlashErrorCode, setWorktreeSlashErrorCode] = useState<string>();
+  const [worktreeSlashErrorState, setWorktreeSlashErrorState] = useState<{
+    sessionId: string;
+    message?: string;
+    code?: string;
+  }>();
+  const worktreeSlashError = worktreeSlashErrorState?.sessionId === selectedSessionId
+    ? worktreeSlashErrorState.message
+    : undefined;
+  const worktreeSlashErrorCode = worktreeSlashErrorState?.sessionId === selectedSessionId
+    ? worktreeSlashErrorState.code
+    : undefined;
   const editorApiRef = useRef<MarkdownEditorApi | null>(null);
-  const [cursorContext, setCursorContext] = useState<MarkdownEditorCursorContext>({ textBeforeCursor: "", inCode: false });
-  useEffect(() => {
-    setWorktreeSlashError(undefined);
-    setWorktreeSlashErrorCode(undefined);
-    setCursorContext({ textBeforeCursor: "", inCode: false });
+  const [cursorContextState, setCursorContextState] = useState<{
+    sessionId: string;
+    context: MarkdownEditorCursorContext;
+  }>({ sessionId: selectedSessionId, context: { textBeforeCursor: "", inCode: false } });
+  const cursorContext = cursorContextState.sessionId === selectedSessionId
+    ? cursorContextState.context
+    : { textBeforeCursor: "", inCode: false };
+  const handleCursorContextChange = useCallback((context: MarkdownEditorCursorContext) => {
+    setCursorContextState({ sessionId: selectedSessionId, context });
   }, [selectedSessionId]);
   const isWelcome = workspace.isWelcome;
   const view = workspace.history.data;
@@ -132,8 +145,11 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         workspace.updateDraft({ text: "" });
         void workspace.newWorktreeSession(selectedFolder?.id).catch(error => {
           workspace.updateDraft({ text: "" });
-          setWorktreeSlashError(worktreeErrorMessage(t, error));
-          setWorktreeSlashErrorCode(error instanceof SessionApiError ? error.code : undefined);
+          setWorktreeSlashErrorState({
+            sessionId: selectedSessionId,
+            message: worktreeErrorMessage(t, error),
+            code: error instanceof SessionApiError ? error.code : undefined,
+          });
         });
         break;
       case "fork":
@@ -274,7 +290,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
     <PromptInput key={composerKey} draft={draft} onChange={handleDraftChange} onAddFiles={workspace.addFiles} focusRequest={workspace.focusRequest}
       onEditorKeyDown={handleEditorKeyDown}
-      onCursorContextChange={setCursorContext}
+      onCursorContextChange={handleCursorContextChange}
       editorApiRef={editorApiRef}
       onMentionFile={workspaceFileScope ? handleMentionFileTrigger : undefined}
       composerOverlay={

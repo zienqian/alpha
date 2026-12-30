@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useKeyboard } from "@opentui/react";
 import type { ApprovalRequest } from "@alpha/alphacode-app-server/contracts";
 import { colors } from "../theme";
@@ -43,13 +43,13 @@ export function ApprovalPanel(props: {
     return list;
   }, [suggestedPattern, t]);
 
-  const [selected, setSelected] = useState(0);
-  const selectedRef = useRef(0);
+  const [selection, setSelection] = useState<{ readonly request: ApprovalRequest; readonly index: number }>(() => ({
+    request: props.request,
+    index: 0,
+  }));
+  const selected = selection.request === props.request ? selection.index : 0;
+  const selectedRef = useRef(selected);
   selectedRef.current = selected;
-
-  useEffect(() => {
-    setSelected(0);
-  }, [props.request]);
 
   useKeyboard(key => {
     if (key.defaultPrevented || key.ctrl || key.meta || key.super) return;
@@ -67,7 +67,13 @@ export function ApprovalPanel(props: {
       props.onDecide?.("deny");
     } else if (key.name === "up" || key.name === "down") {
       key.preventDefault();
-      setSelected(prev => (prev + (key.name === "up" ? -1 : 1) + choices.length) % choices.length);
+      setSelection(prev => {
+        const current = prev.request === props.request ? prev.index : 0;
+        return {
+          request: props.request,
+          index: (current + (key.name === "up" ? -1 : 1) + choices.length) % choices.length,
+        };
+      });
     } else if (key.name === "return") {
       key.preventDefault();
       const choice = choices[selectedRef.current];

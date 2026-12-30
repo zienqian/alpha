@@ -628,9 +628,7 @@ export function WorkspaceDiffSidebar({
   const queryClient = useQueryClient();
   const shared = useSharedWorkspace();
   const filterInputId = useId();
-  const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const [filterQuery, setFilterQuery] = useState("");
-  const [filterTab, setFilterTab] = useState<GitFilterTab>("all");
+  const [collapsedPaths, setCollapsedPaths] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -657,10 +655,6 @@ export function WorkspaceDiffSidebar({
   const snapshot = query.data;
   const files = useMemo(() => snapshot?.files ?? [], [snapshot?.files]);
   const buckets = useMemo(() => countGitFileBuckets(files), [files]);
-  const visibleFiles = useMemo(
-    () => filterChangedFiles(files, filterTab, filterQuery),
-    [files, filterTab, filterQuery],
-  );
 
   const resolvedSelectedPath = useMemo(() => {
     if (!selectedPath) return null;
@@ -674,17 +668,54 @@ export function WorkspaceDiffSidebar({
     return suffix?.path ?? selectedPath;
   }, [files, selectedPath]);
 
-  // When a file is explicitly chosen from ToolActivity or the Changes summary popover, ensure it is visible, expanded, and scrolled into view.
+  const selectionResetKey = open && resolvedSelectedPath ? `${resolvedSelectedPath}\0${files.length}` : "";
+  const [filterState, setFilterState] = useState<{
+    resetKey: string;
+    query: string;
+    tab: GitFilterTab;
+  }>({ resetKey: selectionResetKey, query: "", tab: "all" });
+  const filterQuery = selectionResetKey && filterState.resetKey !== selectionResetKey ? "" : filterState.query;
+  const filterTab: GitFilterTab = selectionResetKey && filterState.resetKey !== selectionResetKey ? "all" : filterState.tab;
+  const setFilterQuery = (query: string) => {
+    setFilterState({ resetKey: selectionResetKey, query, tab: filterTab });
+  };
+  const setFilterTab = (tab: GitFilterTab) => {
+    setFilterState({ resetKey: selectionResetKey, query: filterQuery, tab });
+  };
+
+  const selectionTrackerRef = useRef<{
+    key: string;
+    epoch: number;
+    lastSelectedEpoch: Map<string, number>;
+  }>({
+    key: selectionResetKey,
+    epoch: 0,
+    lastSelectedEpoch: new Map(open && resolvedSelectedPath ? [[resolvedSelectedPath, 0]] : []),
+  });
+  if (selectionTrackerRef.current.key !== selectionResetKey) {
+    const nextEpoch = selectionTrackerRef.current.epoch + 1;
+    if (open && resolvedSelectedPath) {
+      selectionTrackerRef.current.lastSelectedEpoch.set(resolvedSelectedPath, nextEpoch);
+    }
+    selectionTrackerRef.current.key = selectionResetKey;
+    selectionTrackerRef.current.epoch = nextEpoch;
+  }
+  const selectionEpoch = selectionTrackerRef.current.epoch;
+  const isPathCollapsed = (filePath: string) => {
+    const collapsedEpoch = collapsedPaths.get(filePath);
+    if (collapsedEpoch === undefined) return false;
+    const lastSelected = selectionTrackerRef.current.lastSelectedEpoch.get(filePath);
+    return lastSelected === undefined || collapsedEpoch >= lastSelected;
+  };
+
+  const visibleFiles = useMemo(
+    () => filterChangedFiles(files, filterTab, filterQuery),
+    [files, filterTab, filterQuery],
+  );
+
+  // When a file is explicitly chosen from ToolActivity or the Changes summary popover, ensure it is scrolled into view.
   useEffect(() => {
     if (!open || !resolvedSelectedPath) return;
-    setFilterTab("all");
-    setFilterQuery("");
-    setCollapsedPaths(previous => {
-      if (!previous.has(resolvedSelectedPath)) return previous;
-      const next = new Set(previous);
-      next.delete(resolvedSelectedPath);
-      return next;
-    });
     const node = cardRefs.current.get(resolvedSelectedPath);
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -692,26 +723,26 @@ export function WorkspaceDiffSidebar({
   }, [open, resolvedSelectedPath, files.length]);
 
   const toggleCard = (filePath: string) => {
-    const willExpand = collapsedPaths.has(filePath);
+    const willExpand = isPathCollapsed(filePath);
     setCollapsedPaths(previous => {
-      const next = new Set(previous);
+      const next = new Map(previous);
       if (willExpand) next.delete(filePath);
-      else next.add(filePath);
+      else next.set(filePath, selectionEpoch);
       return next;
     });
     if (willExpand) onSelectPath(filePath);
     else if (selectedPath === filePath) onSelectPath(null);
   };
 
-  const allVisibleCollapsed = visibleFiles.length > 0 && visibleFiles.every(file => collapsedPaths.has(file.path));
+  const allVisibleCollapsed = visibleFiles.length > 0 && visibleFiles.every(file => isPathCollapsed(file.path));
 
   const toggleAllCards = () => {
     setCollapsedPaths(previous => {
-      const next = new Set(previous);
+      const next = new Map(previous);
       if (allVisibleCollapsed) {
         for (const file of visibleFiles) next.delete(file.path);
       } else {
-        for (const file of visibleFiles) next.add(file.path);
+        for (const file of visibleFiles) next.set(file.path, selectionEpoch);
       }
       return next;
     });
@@ -997,8 +1028,7 @@ export function WorkspaceDiffSidebar({
               variant="outline"
               size="sm"
               onClick={() => {
-                setFilterQuery("");
-                setFilterTab("all");
+                setFilterState({ resetKey: selectionResetKey, query: "", tab: "all" });
               }}
             >
               {t("sessions:git.clearFilter")}
@@ -1007,7 +1037,7 @@ export function WorkspaceDiffSidebar({
         ) : (
           <div className="space-y-2.5">
             {visibleFiles.map(file => {
-              const expanded = !collapsedPaths.has(file.path);
+              const expanded = !isPathCollapsed(file.path);
               return (
                 <CollapsibleFileDiffCard
                   key={file.path}

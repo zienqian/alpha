@@ -24,8 +24,18 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
   pending?: boolean;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [openEpoch, setOpenEpoch] = useState<number | null>(null);
+  const disabledTrackerRef = useRef({ disabled, epoch: 0 });
+  if (disabledTrackerRef.current.disabled !== disabled) {
+    disabledTrackerRef.current = {
+      disabled,
+      epoch: disabledTrackerRef.current.epoch + (disabled ? 1 : 0),
+    };
+  }
+  const currentEpoch = disabledTrackerRef.current.epoch;
+  const open = !disabled && openEpoch === currentEpoch;
   const [hoveredMode, setHoveredMode] = useState<PermissionMode | undefined>(undefined);
+  const activeHoveredMode = open ? hoveredMode : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -41,21 +51,16 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
         : busy
           ? t("settings:permissions.changeNextTurn", { mode: label })
           : t("settings:permissions.change", { mode: label });
-  const previewMode: PermissionMode = hoveredMode ?? mode ?? "ask";
+  const previewMode: PermissionMode = activeHoveredMode ?? mode ?? "ask";
 
   useEffect(() => {
     if (!open) return;
-    if (disabled) {
-      setOpen(false);
-      setHoveredMode(undefined);
-      return;
-    }
     const activeIndex = Math.max(0, options.findIndex(option => option.value === (mode ?? "ask")));
     optionRefs.current[activeIndex]?.focus();
 
     const handlePointerDown = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+        setOpenEpoch(null);
         setHoveredMode(undefined);
       }
     };
@@ -63,7 +68,7 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
+      setOpenEpoch(null);
       setHoveredMode(undefined);
       triggerRef.current?.focus();
     };
@@ -73,10 +78,10 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleDocumentKeyDown, true);
     };
-  }, [open, disabled, mode]);
+  }, [open, mode]);
 
   function closePanel(restoreFocus = false) {
-    setOpen(false);
+    setOpenEpoch(null);
     setHoveredMode(undefined);
     if (restoreFocus) triggerRef.current?.focus();
   }
@@ -89,7 +94,7 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
       closePanel(true);
       return;
     }
-    const currentIndex = Math.max(0, options.findIndex(option => option.value === (hoveredMode ?? mode ?? "ask")));
+    const currentIndex = Math.max(0, options.findIndex(option => option.value === (activeHoveredMode ?? mode ?? "ask")));
     let nextIndex: number | undefined;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       nextIndex = (currentIndex + 1) % options.length;
@@ -120,9 +125,9 @@ export function SessionPermissions({ mode, source = "global", globalMode, onChan
         aria-expanded={open}
         onClick={() => {
           if (disabled) return;
-          setOpen(previous => {
-            const next = !previous;
-            if (!next) setHoveredMode(undefined);
+          setOpenEpoch(previous => {
+            const next = previous === currentEpoch ? null : currentEpoch;
+            if (next === null) setHoveredMode(undefined);
             return next;
           });
         }}

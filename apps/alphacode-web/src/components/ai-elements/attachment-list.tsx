@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Check,
   Copy,
@@ -65,20 +65,54 @@ export function AttachmentTypeIcon({ mediaType, name }: { mediaType?: string; na
   return <FileIcon aria-hidden="true" />;
 }
 
+interface PreviewUrlRecord {
+  url: string | undefined;
+  count: number;
+  listeners: Set<() => void>;
+}
+
+const previewUrlRecords = new WeakMap<File, PreviewUrlRecord>();
+
+function getOrCreatePreviewUrlRecord(file: File): PreviewUrlRecord {
+  let record = previewUrlRecords.get(file);
+  if (!record) {
+    record = { url: undefined, count: 0, listeners: new Set() };
+    previewUrlRecords.set(file, record);
+  }
+  return record;
+}
+
 export function useObjectPreviewUrl(file: File | undefined, enabled: boolean): string | undefined {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!enabled || !file || typeof URL.createObjectURL !== "function") {
-      setUrl(undefined);
-      return;
+  const activeFile = enabled && file && typeof URL.createObjectURL === "function" ? file : undefined;
+
+  const subscribe = useCallback((listener: () => void) => {
+    if (!activeFile || typeof URL.createObjectURL !== "function") return () => undefined;
+    const record = getOrCreatePreviewUrlRecord(activeFile);
+    record.count += 1;
+    record.listeners.add(listener);
+    if (!record.url) {
+      record.url = URL.createObjectURL(activeFile);
+      for (const notify of record.listeners) notify();
     }
-    const created = URL.createObjectURL(file);
-    setUrl(created);
     return () => {
-      if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(created);
+      record.listeners.delete(listener);
+      record.count -= 1;
+      if (record.count <= 0) {
+        const toRevoke = record.url;
+        record.url = undefined;
+        if (toRevoke && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(toRevoke);
+        }
+      }
     };
-  }, [file, enabled]);
-  return url;
+  }, [activeFile]);
+
+  const getSnapshot = useCallback(
+    () => (activeFile ? previewUrlRecords.get(activeFile)?.url : undefined),
+    [activeFile],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
 }
 
 export function DraftImagePreviewDialog({
@@ -307,19 +341,16 @@ export function MessageAttachments({
 }) {
   const { t } = useTranslation();
   const [uncontrolledPreview, setUncontrolledPreview] = useState<ChatAttachment>();
-  const [copiedPreview, setCopiedPreview] = useState(false);
+  const [copiedPreviewId, setCopiedPreviewId] = useState<string>();
   const preview = onPreviewChange ? controlledPreview : uncontrolledPreview;
   const setPreview = onPreviewChange ?? setUncontrolledPreview;
+  const copiedPreview = Boolean(preview?.id && copiedPreviewId === preview.id);
 
   useEffect(() => {
-    setCopiedPreview(false);
-  }, [preview?.id]);
-
-  useEffect(() => {
-    if (!copiedPreview) return;
-    const timer = window.setTimeout(() => setCopiedPreview(false), 2000);
+    if (!copiedPreviewId) return;
+    const timer = window.setTimeout(() => setCopiedPreviewId(undefined), 2000);
     return () => window.clearTimeout(timer);
-  }, [copiedPreview]);
+  }, [copiedPreviewId]);
 
   if (!attachments.length) return null;
   const images = attachments.filter((item): item is ChatAttachment & { url: string } => Boolean(item.url) && isRasterImage(item.mediaType, item.name));
@@ -337,7 +368,10 @@ export function MessageAttachments({
               <button
                 key={image.id}
                 type="button"
-                onClick={() => setPreview(image)}
+                onClick={() => {
+                  setCopiedPreviewId(undefined);
+                  setPreview(image);
+                }}
                 onMouseEnter={() => onHover?.(image.id)}
                 onMouseLeave={() => onHover?.(null)}
                 aria-label={t("sessions:previewImage", { name: image.name })}
@@ -416,7 +450,7 @@ export function MessageAttachments({
         </AttachmentGroup>
       )}
 
-      <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(undefined); }}>
+      <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) { setCopiedPreviewId(undefined); setPreview(undefined); } }}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
           {preview && preview.url && (
             <>
@@ -441,7 +475,7 @@ export function MessageAttachments({
                   onClick={async () => {
                     try {
                       const ok = await copyImageAttachmentToClipboard(preview);
-                      if (ok) setCopiedPreview(true);
+                      if (ok) setCopiedPreviewId(preview.id);
                     } catch {
                       /* Ignore clipboard denial without claiming success. */
                     }

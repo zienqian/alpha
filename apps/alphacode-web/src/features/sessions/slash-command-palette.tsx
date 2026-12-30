@@ -82,9 +82,13 @@ export interface UseSlashPaletteOptions {
 export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
   const { t } = useTranslation();
   const query = extractSlashQuery(options.draftText);
-  const [dismissedText, setDismissedText] = useState<string | null>(null);
-  const open = query !== null && dismissedText !== options.draftText;
-  const [activeIndex, setActiveIndex] = useState(0);
+  const textStateRef = useRef({ text: options.draftText, revision: 0 });
+  if (textStateRef.current.text !== options.draftText) {
+    textStateRef.current = { text: options.draftText, revision: textStateRef.current.revision + 1 };
+  }
+  const textRevision = textStateRef.current.revision;
+  const [dismissedRevision, setDismissedRevision] = useState<number | null>(null);
+  const open = query !== null && dismissedRevision !== textRevision;
 
   const skillsQuery = useQuery({
     queryKey: ["skills", options.projectId],
@@ -382,21 +386,25 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
     return idx >= 0 ? idx : 0;
   }, [items]);
 
+  const activeIndexKey = `${open ? "1" : "0"}:${query ?? ""}:${firstEnabledIndex}`;
+  const [activeIndexState, setActiveIndexState] = useState<{ key: string; index: number }>({
+    key: activeIndexKey,
+    index: firstEnabledIndex,
+  });
+  const activeIndex = activeIndexState.key === activeIndexKey ? activeIndexState.index : firstEnabledIndex;
+  const setActiveIndex = useCallback((next: number | ((previous: number) => number)) => {
+    setActiveIndexState(previous => {
+      const current = previous.key === activeIndexKey ? previous.index : firstEnabledIndex;
+      const resolved = typeof next === "function" ? next(current) : next;
+      return { key: activeIndexKey, index: resolved };
+    });
+  }, [activeIndexKey, firstEnabledIndex]);
+
   const clampedIndex = items.length === 0
     ? 0
     : activeIndex < items.length && !items[activeIndex]?.disabled
       ? activeIndex
       : firstEnabledIndex;
-
-  useEffect(() => {
-    setActiveIndex(firstEnabledIndex);
-  }, [query, open, firstEnabledIndex]);
-
-  useEffect(() => {
-    if (dismissedText !== null && dismissedText !== options.draftText) {
-      setDismissedText(null);
-    }
-  }, [dismissedText, options.draftText]);
 
   const moveSelection = useCallback((delta: 1 | -1) => {
     if (items.length === 0) return;
@@ -408,18 +416,18 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
       }
       return start;
     });
-  }, [items, firstEnabledIndex]);
+  }, [items, firstEnabledIndex, setActiveIndex]);
 
   const selectItem = useCallback((item: SlashPaletteItem) => {
     if (item.disabled) return;
-    setDismissedText(null);
+    setDismissedRevision(null);
     options.onExecute(item.action);
   }, [options]);
 
   const completeItem = useCallback((item: SlashPaletteItem) => {
     if (item.disabled) return;
     if (item.tabFill.endsWith(" ")) {
-      setDismissedText(null);
+      setDismissedRevision(null);
       options.onReplaceDraft(item.tabFill);
       return;
     }
@@ -430,7 +438,7 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
     if (!open) return false;
     if (event.key === "Escape") {
       event.preventDefault();
-      setDismissedText(options.draftText);
+      setDismissedRevision(textRevision);
       return true;
     }
     if (items.length === 0) return false;
@@ -459,7 +467,7 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
       return true;
     }
     return false;
-  }, [open, options.draftText, items, clampedIndex, selectItem, completeItem]);
+  }, [open, textRevision, items, clampedIndex, moveSelection, selectItem, completeItem]);
 
   const untrustedSkillCount = useMemo(
     () => (skillsQuery.data?.skills ?? []).filter(skill => skill.status === "untrusted" && skill.userInvocable).length,
@@ -467,8 +475,8 @@ export function useSlashCommandPalette(options: UseSlashPaletteOptions) {
   );
 
   const dismiss = useCallback(() => {
-    setDismissedText(options.draftText);
-  }, [options.draftText]);
+    setDismissedRevision(textRevision);
+  }, [textRevision]);
 
   return {
     open,

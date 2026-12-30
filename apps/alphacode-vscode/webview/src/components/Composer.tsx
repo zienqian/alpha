@@ -91,7 +91,10 @@ export function Composer(props: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
   const [openMenu, setOpenMenu] = useState<"model" | "permission" | "reasoning" | "context" | null>(null);
-  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashSelection, setSlashSelection] = useState<{ readonly draft: string; readonly index: number }>({
+    draft: props.draft,
+    index: 0,
+  });
   const [slashDismissedDraft, setSlashDismissedDraft] = useState<string | null>(null);
 
   useEffect(() => {
@@ -117,11 +120,8 @@ export function Composer(props: ComposerProps) {
     [props.draft, props.hasActiveSession],
   );
   const slashOpen = !openMenu && slashCommands.length > 0 && slashDismissedDraft !== props.draft;
+  const slashIndex = slashSelection.draft === props.draft ? slashSelection.index : 0;
   const clampedSlashIndex = slashCommands.length > 0 ? Math.min(slashIndex, slashCommands.length - 1) : 0;
-
-  useEffect(() => {
-    setSlashIndex(0);
-  }, [props.draft]);
 
   const modelGroups = useMemo(() => {
     const groups: { label: string; providerId?: string; models: { id: string; label: string }[] }[] = [];
@@ -190,7 +190,7 @@ export function Composer(props: ComposerProps) {
                   role="option"
                   aria-selected={isSelected}
                   className={`ac-slash-item${isSelected ? " is-selected" : ""}`}
-                  onMouseEnter={() => setSlashIndex(idx)}
+                  onMouseEnter={() => setSlashSelection({ draft: props.draft, index: idx })}
                   onMouseDown={e => {
                     e.preventDefault();
                     props.onRunSlashCommand(cmd);
@@ -444,12 +444,18 @@ export function Composer(props: ComposerProps) {
             if (slashOpen) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSlashIndex(prev => (prev + 1) % slashCommands.length);
+                setSlashSelection(prev => {
+                  const current = prev.draft === props.draft ? prev.index : 0;
+                  return { draft: props.draft, index: (current + 1) % slashCommands.length };
+                });
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSlashIndex(prev => (prev - 1 + slashCommands.length) % slashCommands.length);
+                setSlashSelection(prev => {
+                  const current = prev.draft === props.draft ? prev.index : 0;
+                  return { draft: props.draft, index: (current - 1 + slashCommands.length) % slashCommands.length };
+                });
                 return;
               }
               if (e.key === "Tab") {
