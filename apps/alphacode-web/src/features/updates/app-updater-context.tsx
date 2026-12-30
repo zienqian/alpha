@@ -53,12 +53,14 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
     const updater = getBridge();
     if (!updater) return;
     let active = true;
-    void updater.getState().then(initial => {
-      if (active && initial) setState(initial);
-    }).catch(() => undefined);
+    let receivedPush = false;
     const unsubscribe = updater.onStateChange(next => {
+      receivedPush = true;
       if (active) setState(next);
     });
+    void updater.getState().then(initial => {
+      if (active && initial && !receivedPush) setState(initial);
+    }).catch(() => undefined);
     return () => {
       active = false;
       unsubscribe();
