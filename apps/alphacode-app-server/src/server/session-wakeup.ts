@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { BackgroundCommandEvent } from "@alpha/coding-agent";
 import type {
   ChatMessageTrigger,
+  ChatMessageTriggerStatus,
   ChatRunStatus,
   SessionLoopKind,
   SessionLoopStatus,
@@ -101,6 +102,11 @@ interface BufferedEvent {
   readonly seq?: number;
   readonly label: string;
   readonly promptFragment: string;
+  readonly title?: string;
+  readonly status?: ChatMessageTriggerStatus;
+  readonly exitCode?: number | null;
+  readonly elapsed?: string;
+  readonly detail?: string;
 }
 
 interface SessionBucket {
@@ -196,15 +202,44 @@ function formatDurationSeconds(ms: number): string {
   return rem > 0 ? `${mins}m${rem}s` : `${mins}m`;
 }
 
-function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { kind: "background_task" | "monitor"; label: string; promptFragment: string } {
-  const shortCmd = (event.label ?? event.command).trim().slice(0, 80);
+function formatTaskStatusZh(status: string, isMonitorExit = false): string {
+  switch (status) {
+    case "completed":
+      return isMonitorExit ? "已退出" : "已完成";
+    case "failed":
+      return "已失败";
+    case "timed_out":
+      return "已超时";
+    case "killed":
+      return "已停止";
+    default:
+      return status;
+  }
+}
+
+function formatBackgroundEventPrompt(event: BackgroundCommandEvent): {
+  kind: "background_task" | "monitor";
+  label: string;
+  promptFragment: string;
+  title?: string;
+  status?: ChatMessageTriggerStatus;
+  exitCode?: number | null;
+  elapsed?: string;
+  detail?: string;
+} {
+  const fullTitle = (event.label ?? event.command).replace(/\s+/g, " ").trim().slice(0, 120);
+  const shortCmd = fullTitle.slice(0, 80);
   if (event.type === "monitor_lines") {
     const droppedNote = event.droppedLines > 0
       ? `\n(... ${event.droppedLines} additional lines omitted from this batch; inspect full log via \`alphacode bg output ${event.taskId}\`)`
       : "";
+    const detail = `${event.lines.length} 行 · ${event.eventCount}/${event.maxEvents}`;
     return {
       kind: "monitor",
-      label: `监听事件 ${event.taskId} (${shortCmd}) · ${event.lines.length} 行 · ${event.eventCount}/${event.maxEvents}`,
+      label: `监听事件 ${event.taskId} (${shortCmd}) · ${detail}`,
+      title: fullTitle,
+      status: "event",
+      detail,
       promptFragment: [
         `[Monitor Event: ${event.taskId} — ${event.label}]`,
         `Command: ${event.command}`,
@@ -219,13 +254,18 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { kind: "ba
     const reasonLabel = event.reason === "quota_reached"
       ? `达到事件上限 (${event.eventCount}/${event.maxEvents})`
       : "已到达监听期限";
+    const elapsed = formatDurationSeconds(event.elapsedMs);
     return {
       kind: "monitor",
       label: `监听已结束 ${event.taskId} (${shortCmd}) · ${reasonLabel}`,
+      title: fullTitle,
+      status: "stopped",
+      elapsed,
+      detail: reasonLabel,
       promptFragment: [
         `[Monitor Stopped: ${event.taskId} — ${event.label}]`,
         `Command: ${event.command}`,
-        `Reason: ${event.reason === "quota_reached" ? `event quota reached (${event.eventCount}/${event.maxEvents})` : "deadline expired"} (elapsed=${formatDurationSeconds(event.elapsedMs)})`,
+        `Reason: ${event.reason === "quota_reached" ? `event quota reached (${event.eventCount}/${event.maxEvents})` : "deadline expired"} (elapsed=${elapsed})`,
         ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
         `Output tail:\n${event.tail}`,
         `If you still need to observe this stream, re-arm with a new \`monitor\` call (consider narrowing \`matchPattern\` if quota was reached).`,
@@ -233,28 +273,38 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { kind: "ba
     };
   }
   if (event.type === "still_running") {
+    const elapsed = formatDurationSeconds(event.elapsedMs);
     return {
       kind: "background_task",
-      label: `后台任务 ${event.taskId} 已运行 ${event.timeoutSeconds}s 仍在进行`,
+      label: `后台任务 ${event.taskId}${shortCmd ? ` (${shortCmd})` : ""} 已运行 ${event.timeoutSeconds}s 仍在进行`,
+      title: fullTitle,
+      status: "running",
+      elapsed,
       promptFragment: [
-        `[Background Task Still Running: ${event.taskId}]`,
+        `[Background Task Still Running: ${event.taskId}${event.label ? ` — ${event.label}` : ""}]`,
         `Command: ${event.command}`,
-        `Elapsed: ${formatDurationSeconds(event.elapsedMs)} (reminder threshold: ${event.timeoutSeconds}s)`,
+        `Elapsed: ${elapsed} (reminder threshold: ${event.timeoutSeconds}s)`,
         ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
         `Recent output:\n${event.tail}`,
         `Inspect logs with \`alphacode bg output ${event.taskId}\` or stop it with \`alphacode bg stop ${event.taskId}\` via run_command if stuck, or let it continue running.`,
       ].join("\n"),
     };
   }
+  const elapsed = formatDurationSeconds(event.elapsedMs);
   const exitLabel = event.exitCode !== null ? `exit ${event.exitCode}` : event.status;
   if (event.kind === "monitor") {
+    const monitorStatus: ChatMessageTriggerStatus = event.status === "completed" ? "exited" : event.status;
     return {
       kind: "monitor",
-      label: `监听进程 ${event.taskId} (${shortCmd}) ${event.status === "completed" ? "已退出" : event.status} · ${exitLabel} · ${formatDurationSeconds(event.elapsedMs)}`,
+      label: `监听进程 ${event.taskId} (${shortCmd}) ${formatTaskStatusZh(event.status, true)} · ${exitLabel} · ${elapsed}`,
+      title: fullTitle,
+      status: monitorStatus,
+      exitCode: event.exitCode,
+      elapsed,
       promptFragment: [
         `[Monitor Process Exited: ${event.taskId}${event.label ? ` — ${event.label}` : ""}]`,
         `Command: ${event.command}`,
-        `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${formatDurationSeconds(event.elapsedMs)})`,
+        `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${elapsed})`,
         ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
         `Output tail:\n${event.tail}`,
         `The monitored command has exited. Inspect full logs with \`alphacode bg output ${event.taskId} --from-start\` if needed.`,
@@ -263,11 +313,15 @@ function formatBackgroundEventPrompt(event: BackgroundCommandEvent): { kind: "ba
   }
   return {
     kind: "background_task",
-    label: `后台任务 ${event.taskId} (${shortCmd}) ${event.status === "completed" ? "已完成" : event.status} · ${exitLabel} · ${formatDurationSeconds(event.elapsedMs)}`,
+    label: `后台任务 ${event.taskId} (${shortCmd}) ${formatTaskStatusZh(event.status)} · ${exitLabel} · ${elapsed}`,
+    title: fullTitle,
+    status: event.status,
+    exitCode: event.exitCode,
+    elapsed,
     promptFragment: [
-      `[Background Task Finished: ${event.taskId}]`,
+      `[Background Task Finished: ${event.taskId}${event.label ? ` — ${event.label}` : ""}]`,
       `Command: ${event.command}`,
-      `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${formatDurationSeconds(event.elapsedMs)})`,
+      `Status: ${event.status} (exitCode=${event.exitCode ?? "null"}, elapsed=${elapsed})`,
       ...(event.outputPath ? [`Log: ${event.outputPath}`] : []),
       `Output tail:\n${event.tail}`,
       `Continue handling the task based on this result. Use \`alphacode bg output ${event.taskId} --from-start\` via run_command or read_file on the log path if you need complete output.`,
@@ -402,10 +456,37 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
       : kind === "monitor"
         ? `${items.length} 条监听事件 (${sourceIds.join(", ")})`
         : `${items.length} 个后台任务状态更新 (${sourceIds.join(", ")})`;
+    const batchStatus: ChatMessageTriggerStatus | undefined = items.length > 1
+      ? items.some(item => item.status === "failed" || item.status === "timed_out")
+        ? "failed"
+        : items.every(item => item.status === "completed")
+          ? "completed"
+          : items.every(item => item.status === "event")
+            ? "event"
+            : undefined
+      : first?.status;
+    const trigger: ChatMessageTrigger = items.length === 1 && first
+      ? {
+          kind,
+          sourceIds,
+          label,
+          ...(first.title !== undefined ? { title: first.title } : {}),
+          ...(first.status !== undefined ? { status: first.status } : {}),
+          ...(first.exitCode !== undefined ? { exitCode: first.exitCode } : {}),
+          ...(first.elapsed !== undefined ? { elapsed: first.elapsed } : {}),
+          ...(first.detail !== undefined ? { detail: first.detail } : {}),
+        }
+      : {
+          kind,
+          sourceIds,
+          label,
+          count: items.length,
+          ...(batchStatus ? { status: batchStatus } : {}),
+        };
     const input = items.map(item => item.promptFragment).join("\n\n---\n\n");
     const delivered = await options.onDeliverWakeup(sessionId, {
       input,
-      trigger: { kind, sourceIds, label },
+      trigger,
     });
     if (delivered) {
       for (const item of items) {
@@ -507,6 +588,7 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
         label: loop.kind === "wakeup"
           ? `定时唤醒 · ${shortLabel}`
           : `自动循环 #${nextRunNumber} · ${shortLabel}`,
+        ...(shortLabel ? { title: shortLabel } : {}),
         runNumber: nextRunNumber,
       },
       loopId: loop.id,
@@ -733,6 +815,11 @@ export function createSessionWakeupManager(options: SessionWakeupManagerOptions)
         ...(event.seq !== undefined ? { seq: event.seq } : {}),
         label: formatted.label,
         promptFragment: formatted.promptFragment,
+        ...(formatted.title !== undefined ? { title: formatted.title } : {}),
+        ...(formatted.status !== undefined ? { status: formatted.status } : {}),
+        ...(formatted.exitCode !== undefined ? { exitCode: formatted.exitCode } : {}),
+        ...(formatted.elapsed !== undefined ? { elapsed: formatted.elapsed } : {}),
+        ...(formatted.detail !== undefined ? { detail: formatted.detail } : {}),
       });
     },
 

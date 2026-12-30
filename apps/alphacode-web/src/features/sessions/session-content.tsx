@@ -44,7 +44,7 @@ import { SessionApproval } from "./session-approval";
 import { SessionInlineAlert } from "./session-inline-alert";
 import { SessionPlanBar, shouldDisplaySessionPlan } from "./session-plan";
 import { SessionRetry } from "./session-retry";
-import { TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
+import { formatWakeupTriggerSummary, TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
 
 function TurnErrorBlock({
   title,
@@ -77,6 +77,13 @@ function getHistoryItemSpacing(
   prevHasFooter: boolean,
 ): string | undefined {
   if (!previous) return undefined;
+  const currentIsTrigger = current.type === "message" && current.message.role === "user" && Boolean(current.message.trigger);
+  const prevIsTrigger = previous.type === "message" && previous.message.role === "user" && Boolean(previous.message.trigger);
+  if (currentIsTrigger) {
+    if (prevIsTrigger) return "mt-2";
+    return prevHasFooter ? "mt-3.5" : "mt-4";
+  }
+  if (prevIsTrigger) return "mt-3";
   const currentIsUser = current.type === "message" && current.message.role === "user";
   const prevIsUser = previous.type === "message" && previous.message.role === "user";
   if (currentIsUser) {
@@ -173,7 +180,7 @@ export const SessionContent = memo(function SessionContent({
   const outlineEntries = useMemo(
     () => buildSessionOutline(items, finalReplyIds, {
       messageText: message => message.trigger
-        ? message.trigger.label
+        ? formatWakeupTriggerSummary(t, message.trigger)
         : message.localResult
           ? presentLocalResult(t, message.localResult)
           : message.content,

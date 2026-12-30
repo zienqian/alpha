@@ -1,5 +1,5 @@
 import type { SessionData } from "@alpha/session";
-import type { ChatMessage, ChatMessageTrigger } from "../chat/contracts";
+import type { ChatMessage, ChatMessageTrigger, ChatMessageTriggerStatus } from "../chat/contracts";
 import { completeToolRecord, createToolRecord } from "./tool-records";
 import { describeAssistantNote, describeRunNotice, type DiagnosticContext } from "./diagnostics";
 import { decodeUserInput } from "../input";
@@ -8,11 +8,47 @@ function clipLabel(value: string, maxLen = 80): string {
   return value.replace(/\s+/g, " ").trim().slice(0, maxLen);
 }
 
+function normalizeTriggerStatus(status: string): ChatMessageTriggerStatus | undefined {
+  switch (status) {
+    case "completed":
+    case "failed":
+    case "killed":
+    case "timed_out":
+    case "running":
+    case "stopped":
+    case "exited":
+    case "event":
+      return status;
+    default:
+      return undefined;
+  }
+}
+
+function formatTaskStatusLabel(status: string, isMonitorExit = false): string {
+  switch (status) {
+    case "completed":
+      return isMonitorExit ? "已退出" : "已完成";
+    case "failed":
+      return "已失败";
+    case "timed_out":
+      return "已超时";
+    case "killed":
+      return "已停止";
+    default:
+      return status;
+  }
+}
+
 function parseSingleWakeupFragment(fragment: string): {
   readonly kind: ChatMessageTrigger["kind"];
   readonly sourceId: string;
   readonly label: string;
   readonly runNumber?: number;
+  readonly title?: string;
+  readonly status?: ChatMessageTriggerStatus;
+  readonly exitCode?: number | null;
+  readonly elapsed?: string;
+  readonly detail?: string;
 } | undefined {
   const trimmed = fragment.trim();
   if (!trimmed.startsWith("[")) return undefined;
@@ -23,64 +59,125 @@ function parseSingleWakeupFragment(fragment: string): {
   const cmdMatch = /^Command:\s*(.+)$/m.exec(rest);
   const shortCmd = cmdMatch?.[1] ? clipLabel(cmdMatch[1], 72) : "";
 
-  const bgFinished = /^\[Background Task Finished:\s*([^\]\s]+)\]$/.exec(header);
+  const bgFinished = /^\[Background Task Finished:\s*([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
   if (bgFinished?.[1]) {
     const taskId = bgFinished[1];
+    const title = clipLabel(bgFinished[2] ?? shortCmd, 120);
+    const shortTitle = clipLabel(bgFinished[2] ?? shortCmd, 72);
     const statusMatch = /^Status:\s*([^\s(]+)\s*\(exitCode=([^,]+),\s*elapsed=([^)]+)\)/m.exec(rest);
-    const status = statusMatch?.[1] ?? "finished";
-    const exitCode = statusMatch?.[2];
-    const elapsed = statusMatch?.[3];
-    const exitLabel = exitCode && exitCode !== "null" ? `exit ${exitCode}` : status;
-    const statusText = status === "completed" ? "已完成" : status;
+    const rawStatus = statusMatch?.[1] ?? "finished";
+    const status = normalizeTriggerStatus(rawStatus);
+    const rawExitCode = statusMatch?.[2];
+    const parsedExitCode = rawExitCode && rawExitCode !== "null" && /^-?\d+$/.test(rawExitCode.trim())
+      ? Number(rawExitCode.trim())
+      : null;
+    const elapsed = statusMatch?.[3]?.trim() || undefined;
+    const exitLabel = parsedExitCode !== null ? `exit ${parsedExitCode}` : rawStatus;
+    const statusText = formatTaskStatusLabel(rawStatus);
     const parts = [
-      `后台任务 ${taskId}${shortCmd ? ` (${shortCmd})` : ""} ${statusText}`,
+      `后台任务 ${taskId}${shortTitle ? ` (${shortTitle})` : ""} ${statusText}`,
       exitLabel,
       elapsed,
     ].filter(Boolean);
-    return { kind: "background_task", sourceId: taskId, label: parts.join(" · ") };
-  }
-
-  const bgRunning = /^\[Background Task Still Running:\s*([^\]\s]+)\]$/.exec(header);
-  if (bgRunning?.[1]) {
-    const taskId = bgRunning[1];
     return {
       kind: "background_task",
       sourceId: taskId,
-      label: `后台任务 ${taskId}${shortCmd ? ` (${shortCmd})` : ""} 仍在进行`,
+      label: parts.join(" · "),
+      ...(title ? { title } : {}),
+      ...(status ? { status } : {}),
+      exitCode: parsedExitCode,
+      ...(elapsed ? { elapsed } : {}),
+    };
+  }
+
+  const bgRunning = /^\[Background Task Still Running:\s*([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
+  if (bgRunning?.[1]) {
+    const taskId = bgRunning[1];
+    const title = clipLabel(bgRunning[2] ?? shortCmd, 120);
+    const shortTitle = clipLabel(bgRunning[2] ?? shortCmd, 72);
+    const elapsedMatch = /^Elapsed:\s*([^\s(]+)/m.exec(rest);
+    const elapsed = elapsedMatch?.[1]?.trim() || undefined;
+    return {
+      kind: "background_task",
+      sourceId: taskId,
+      label: `后台任务 ${taskId}${shortTitle ? ` (${shortTitle})` : ""} 仍在进行`,
+      ...(title ? { title } : {}),
+      status: "running",
+      ...(elapsed ? { elapsed } : {}),
     };
   }
 
   const monEvent = /^\[Monitor Event:\s*([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
   if (monEvent?.[1]) {
     const taskId = monEvent[1];
+    const title = clipLabel(monEvent[2] ?? shortCmd, 120);
     const desc = clipLabel(monEvent[2] ?? shortCmd, 72);
     const evtMatch = /\(event\s+(\d+\/\d+)\)/m.exec(rest);
+    const detail = evtMatch?.[1];
     const parts = [
       `监听事件 ${taskId}${desc ? ` (${desc})` : ""}`,
-      evtMatch?.[1],
+      detail,
     ].filter(Boolean);
-    return { kind: "monitor", sourceId: taskId, label: parts.join(" · ") };
+    return {
+      kind: "monitor",
+      sourceId: taskId,
+      label: parts.join(" · "),
+      ...(title ? { title } : {}),
+      status: "event",
+      ...(detail ? { detail } : {}),
+    };
   }
 
   const monStopped = /^\[Monitor Stopped:\s*([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
   if (monStopped?.[1]) {
     const taskId = monStopped[1];
+    const title = clipLabel(monStopped[2] ?? shortCmd, 120);
     const desc = clipLabel(monStopped[2] ?? shortCmd, 72);
-    return { kind: "monitor", sourceId: taskId, label: `监听已结束 ${taskId}${desc ? ` (${desc})` : ""}` };
+    return {
+      kind: "monitor",
+      sourceId: taskId,
+      label: `监听已结束 ${taskId}${desc ? ` (${desc})` : ""}`,
+      ...(title ? { title } : {}),
+      status: "stopped",
+    };
   }
 
   const monExited = /^\[Monitor Process Exited:\s*([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
   if (monExited?.[1]) {
     const taskId = monExited[1];
+    const title = clipLabel(monExited[2] ?? shortCmd, 120);
     const desc = clipLabel(monExited[2] ?? shortCmd, 72);
-    return { kind: "monitor", sourceId: taskId, label: `监听进程 ${taskId}${desc ? ` (${desc})` : ""} 已退出` };
+    const statusMatch = /^Status:\s*([^\s(]+)\s*\(exitCode=([^,]+),\s*elapsed=([^)]+)\)/m.exec(rest);
+    const rawStatus = statusMatch?.[1];
+    const status: ChatMessageTriggerStatus = rawStatus === "failed" || rawStatus === "timed_out" || rawStatus === "killed"
+      ? rawStatus
+      : "exited";
+    const rawExitCode = statusMatch?.[2];
+    const parsedExitCode = rawExitCode && rawExitCode !== "null" && /^-?\d+$/.test(rawExitCode.trim())
+      ? Number(rawExitCode.trim())
+      : undefined;
+    const elapsed = statusMatch?.[3]?.trim() || undefined;
+    return {
+      kind: "monitor",
+      sourceId: taskId,
+      label: `监听进程 ${taskId}${desc ? ` (${desc})` : ""} 已退出`,
+      ...(title ? { title } : {}),
+      status,
+      ...(parsedExitCode !== undefined ? { exitCode: parsedExitCode } : {}),
+      ...(elapsed ? { elapsed } : {}),
+    };
   }
 
   const wakeupMatch = /^\[Scheduled Wakeup #([^\]\s]+)(?:\s+—\s+([^\]]+))?\]$/.exec(header);
   if (wakeupMatch?.[1]) {
     const loopId = wakeupMatch[1];
     const detail = clipLabel(wakeupMatch[2] ?? rest.trim(), 72);
-    return { kind: "loop", sourceId: loopId, label: detail ? `定时唤醒 · ${detail}` : `定时唤醒 #${loopId}` };
+    return {
+      kind: "loop",
+      sourceId: loopId,
+      label: detail ? `定时唤醒 · ${detail}` : `定时唤醒 #${loopId}`,
+      ...(detail ? { title: detail } : {}),
+    };
   }
 
   const loopMatch = /^\[Session Loop #([^\]\s]+)\s+·\s+Run\s+(\d+)(?:\s+\(([^)]+)\))?\]$/.exec(header);
@@ -92,6 +189,7 @@ function parseSingleWakeupFragment(fragment: string): {
       kind: "loop",
       sourceId: loopId,
       label: detail ? `自动循环 #${runNumber} · ${detail}` : `自动循环 #${runNumber}`,
+      ...(detail ? { title: detail } : {}),
       ...(Number.isFinite(runNumber) ? { runNumber } : {}),
     };
   }
@@ -100,13 +198,25 @@ function parseSingleWakeupFragment(fragment: string): {
   if (swarmWorker?.[1] && swarmWorker[2]) {
     const state = swarmWorker[1].toLowerCase();
     const worker = swarmWorker[2].trim();
-    return { kind: "swarm", sourceId: worker, label: `[Swarm:${worker}] ${state}` };
+    const status: ChatMessageTriggerStatus | undefined = state === "completed"
+      ? "completed"
+      : state === "failed" || state === "error"
+        ? "failed"
+        : undefined;
+    return {
+      kind: "swarm",
+      sourceId: worker,
+      label: `[Swarm:${worker}] ${state}`,
+      title: worker,
+      ...(status ? { status } : {}),
+    };
   }
 
   const swarmMsg = /^\[Swarm Message from\s+([^\s(\]]+)\s+\(([^)]+)\)\]$/.exec(header);
   if (swarmMsg?.[1] && swarmMsg[2]) {
     const actor = swarmMsg[1].trim();
-    return { kind: "swarm", sourceId: actor, label: `[Swarm:${actor}] ${swarmMsg[2].trim()}` };
+    const detail = swarmMsg[2].trim();
+    return { kind: "swarm", sourceId: actor, label: `[Swarm:${actor}] ${detail}`, title: actor, detail };
   }
 
   return undefined;
@@ -132,6 +242,11 @@ export function inferWakeupTrigger(text: string): ChatMessageTrigger | undefined
       sourceIds,
       label: first.label,
       ...(first.runNumber !== undefined ? { runNumber: first.runNumber } : {}),
+      ...(first.title !== undefined ? { title: first.title } : {}),
+      ...(first.status !== undefined ? { status: first.status } : {}),
+      ...(first.exitCode !== undefined ? { exitCode: first.exitCode } : {}),
+      ...(first.elapsed !== undefined ? { elapsed: first.elapsed } : {}),
+      ...(first.detail !== undefined ? { detail: first.detail } : {}),
     };
   }
   const kind: ChatMessageTrigger["kind"] = items.every(item => item.kind === "swarm")
@@ -146,7 +261,20 @@ export function inferWakeupTrigger(text: string): ChatMessageTrigger | undefined
     : kind === "swarm"
       ? `${items.length} 条 Swarm 事件 (${sourceIds.join(", ")})`
       : `${items.length} 个后台任务状态更新 (${sourceIds.join(", ")})`;
-  return { kind, sourceIds, label };
+  const batchStatus: ChatMessageTriggerStatus | undefined = items.some(item => item.status === "failed" || item.status === "timed_out")
+    ? "failed"
+    : items.every(item => item.status === "completed")
+      ? "completed"
+      : items.every(item => item.status === "event")
+        ? "event"
+        : undefined;
+  return {
+    kind,
+    sourceIds,
+    label,
+    count: items.length,
+    ...(batchStatus ? { status: batchStatus } : {}),
+  };
 }
 
 function extractDiagnosticContext(data: SessionData): DiagnosticContext {
