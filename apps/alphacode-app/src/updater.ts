@@ -6,7 +6,9 @@ import type { AppUpdateErrorCode, AppUpdateState } from "./update-contract";
 
 export const DEFAULT_UPDATE_ENDPOINT = "https://api.github.com/repos/zienqian/alpha/releases/latest";
 export const DEFAULT_STARTUP_CHECK_DELAY_MS = 5_000;
-export const DEFAULT_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
+export const DEFAULT_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+export const DEFAULT_FOCUS_CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+const FAILED_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_REDIRECTS = 5;
 const MAX_RELEASE_NOTES_LENGTH = 32_768;
 const CHECK_TIMEOUT_MS = 15_000;
@@ -91,6 +93,29 @@ export function isAllowedUpdateURL(raw: string, endpoint: string): string | unde
     }
   } catch { /* Reject invalid URLs. */ }
   return undefined;
+}
+
+export function deriveGitHubWebLatestUrl(endpoint: string): string | undefined {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:" || url.hostname !== "api.github.com") return undefined;
+    const match = /^\/repos\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/latest\/?$/.exec(url.pathname);
+    if (!match || !match[1] || !match[2]) return undefined;
+    return `https://github.com/${match[1]}/${match[2]}/releases/latest`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseGitHubReleaseTagFromUrl(rawUrl: string): string | undefined {
+  try {
+    const url = new URL(rawUrl);
+    const match = /\/releases\/tag\/([^/?#]+)\/?$/.exec(url.pathname);
+    if (!match || !match[1]) return undefined;
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ParsedRelease {
@@ -181,11 +206,13 @@ export interface AppUpdaterOptions {
   readonly userDataDir: string;
   readonly downloadsDir: string;
   readonly endpoint?: string;
+  readonly fallbackEndpoint?: string;
   readonly startupDelayMs?: number;
   readonly checkIntervalMs?: number;
   readonly fetch?: FetchLike;
   readonly openExternal?: (url: string) => Promise<void> | void;
   readonly showItemInFolder?: (filePath: string) => void;
+  readonly onDiagnostic?: (message: string) => void;
   readonly now?: () => number;
 }
 
@@ -194,7 +221,7 @@ export interface AppUpdater {
   subscribe(listener: (state: AppUpdateState) => void): () => void;
   startAutoCheck(): void;
   stopAutoCheck(): void;
-  checkForUpdates(options?: { manual?: boolean }): Promise<AppUpdateState>;
+  checkForUpdates(options?: { manual?: boolean; minIntervalMs?: number }): Promise<AppUpdateState>;
   downloadUpdate(): Promise<AppUpdateState>;
   cancelDownload(): Promise<AppUpdateState>;
   openReleasePage(): Promise<boolean>;
@@ -275,7 +302,11 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
   const endpoint = resolveUpdateEndpoint(options.endpoint);
+  const fallbackEndpoint = options.fallbackEndpoint
+    ? isAllowedUpdateURL(options.fallbackEndpoint, endpoint)
+    : deriveGitHubWebLatestUrl(endpoint);
   const fetchFn: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
+  const onDiagnostic = options.onDiagnostic;
   const now = options.now ?? (() => Date.now());
   const startupDelayMs = options.startupDelayMs ?? DEFAULT_STARTUP_CHECK_DELAY_MS;
   const checkIntervalMs = options.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS;
@@ -289,6 +320,7 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
   let currentRelease: ParsedRelease | undefined;
   let disposed = false;
   let autoCheckRunning = false;
+  let lastAttemptAt: number | undefined;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let intervalTimer: ReturnType<typeof setInterval> | undefined;
   let activeCheck: Promise<AppUpdateState> | undefined;
@@ -441,13 +473,136 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
     return state;
   }
 
-  async function checkForUpdates(checkOptions?: { manual?: boolean }): Promise<AppUpdateState> {
+  async function fetchGitHubWebReleaseFallback(
+    fallbackUrl: string,
+    signal: AbortSignal,
+  ): Promise<ParsedRelease | undefined> {
+    const safeFallback = isAllowedUpdateURL(fallbackUrl, endpoint);
+    if (!safeFallback) return undefined;
+    try {
+      const response = await fetchFn(safeFallback, {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/json",
+          "User-Agent": `AlphaCode/${normalizedCurrentVersion}`,
+        },
+        cache: "no-store",
+        redirect: "manual",
+        signal,
+      });
+
+      let rawTag: string | undefined;
+      let releaseUrl: string | undefined;
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        try { await response.body?.cancel(); } catch { /* Best-effort cancel. */ }
+        if (!location) return undefined;
+        const resolved = isAllowedUpdateURL(new URL(location, safeFallback).href, endpoint);
+        if (!resolved) return undefined;
+        rawTag = parseGitHubReleaseTagFromUrl(resolved);
+        releaseUrl = resolved;
+      } else if (response.ok) {
+        try {
+          const body = await response.json() as Record<string, unknown>;
+          if (typeof body.tag_name === "string") {
+            rawTag = body.tag_name.trim();
+            const base = safeFallback.replace(/\/releases\/latest\/?$/, "");
+            releaseUrl = isAllowedUpdateURL(`${base}/releases/tag/${encodeURIComponent(rawTag)}`, endpoint);
+          }
+        } catch {
+          return undefined;
+        }
+      } else {
+        try { await response.body?.cancel(); } catch { /* Best-effort cancel. */ }
+        return undefined;
+      }
+
+      if (!rawTag) return undefined;
+      const version = parseStableVersion(rawTag);
+      if (!version) return undefined;
+
+      const cachedSameVersion = prefs.cachedRelease?.version === version ? prefs.cachedRelease : undefined;
+      let assetName = cachedSameVersion?.assetName;
+      let assetDownloadUrl = cachedSameVersion?.assetDownloadUrl;
+      let checksumAssetUrl = cachedSameVersion?.checksumAssetUrl;
+
+      const downloadBaseRaw = releaseUrl
+        ? releaseUrl.replace(/\/releases\/tag\/[^/?#]+\/?$/, `/releases/download/${encodeURIComponent(rawTag)}`)
+        : undefined;
+      const downloadBase = downloadBaseRaw ? isAllowedUpdateURL(downloadBaseRaw, endpoint) : undefined;
+
+      if (downloadBase && (!assetDownloadUrl || !checksumAssetUrl)) {
+        const sumsUrl = isAllowedUpdateURL(`${downloadBase}/SHA256SUMS`, endpoint);
+        if (sumsUrl) {
+          try {
+            const sumResponse = await fetchWithSafeRedirects(
+              fetchFn,
+              sumsUrl,
+              {
+                method: "GET",
+                headers: { "User-Agent": `AlphaCode/${normalizedCurrentVersion}` },
+                cache: "no-store",
+                signal,
+              },
+              endpoint,
+            );
+            if (sumResponse.ok) {
+              const sumText = await sumResponse.text();
+              checksumAssetUrl = sumsUrl;
+              for (const candidate of platformAssetNames(platform, arch)) {
+                if (parseSha256Sums(sumText, candidate)) {
+                  const candidateUrl = isAllowedUpdateURL(`${downloadBase}/${candidate}`, endpoint);
+                  if (candidateUrl) {
+                    assetName = candidate;
+                    assetDownloadUrl = candidateUrl;
+                    break;
+                  }
+                }
+              }
+            } else {
+              try { await sumResponse.body?.cancel(); } catch { /* Best-effort cancel. */ }
+            }
+          } catch { /* Still surface the release page link if SHA256SUMS probe fails. */ }
+        }
+      }
+
+      return {
+        version,
+        releaseName: cachedSameVersion?.releaseName ?? `AlphaCode v${version}`,
+        releaseNotes: cachedSameVersion?.releaseNotes,
+        releaseUrl: releaseUrl ?? cachedSameVersion?.releaseUrl,
+        publishedAt: cachedSameVersion?.publishedAt,
+        assetName,
+        assetSize: cachedSameVersion?.assetSize,
+        assetDownloadUrl,
+        checksumAssetUrl,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function checkForUpdates(checkOptions?: { manual?: boolean; minIntervalMs?: number }): Promise<AppUpdateState> {
     if (disposed) return state;
     const manual = Boolean(checkOptions?.manual);
 
     // Never interrupt an active or finished download with a background check.
     if (state.status === "downloading" || (!manual && state.status === "downloaded")) {
       return state;
+    }
+
+    if (!manual && checkOptions?.minIntervalMs !== undefined && checkOptions.minIntervalMs > 0) {
+      if (!prefs.autoCheck || startupTimer) return state;
+      const currentMs = now();
+      const lastCheckedMs = prefs.lastCheckedAt ? Date.parse(prefs.lastCheckedAt) : Number.NaN;
+      if (Number.isFinite(lastCheckedMs) && currentMs >= lastCheckedMs && currentMs - lastCheckedMs < checkOptions.minIntervalMs) {
+        return state;
+      }
+      const retryCooldown = Math.min(checkOptions.minIntervalMs, FAILED_RETRY_COOLDOWN_MS);
+      if (lastAttemptAt !== undefined && currentMs >= lastAttemptAt && currentMs - lastAttemptAt < retryCooldown) {
+        return state;
+      }
     }
 
     if (activeCheck) {
@@ -458,6 +613,7 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
       return activeCheck;
     }
 
+    lastAttemptAt = now();
     const previousState = state;
     activeCheckManual = manual;
     const abortController = new AbortController();
@@ -473,6 +629,17 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
     const run = (async (): Promise<AppUpdateState> => {
       const timeout = setTimeout(() => abortController.abort(), CHECK_TIMEOUT_MS);
       timeout.unref?.();
+      const tryFallback = async (reason: string): Promise<AppUpdateState | undefined> => {
+        if (!fallbackEndpoint || disposed) return undefined;
+        onDiagnostic?.(`Primary update check failed (${reason}); trying GitHub web fallback.`);
+        const fallbackRelease = await fetchGitHubWebReleaseFallback(fallbackEndpoint, abortController.signal);
+        if (disposed || !fallbackRelease) return undefined;
+        if (prefs.cachedRelease?.version !== fallbackRelease.version) {
+          prefs.etag = undefined;
+        }
+        const checkedAt = new Date(now()).toISOString();
+        return applyCheckedRelease(fallbackRelease, activeCheckManual, checkedAt, previousState.downloadedPath);
+      };
       try {
         const headers: Record<string, string> = {
           Accept: "application/vnd.github+json",
@@ -484,7 +651,7 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
         const response = await fetchWithSafeRedirects(
           fetchFn,
           endpoint,
-          { method: "GET", headers, signal: abortController.signal },
+          { method: "GET", headers, cache: "no-store", signal: abortController.signal },
           endpoint,
         );
         if (disposed) return state;
@@ -495,9 +662,15 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
         }
 
         if (response.status === 403 || response.status === 429) {
+          const recovered = await tryFallback(`HTTP ${response.status}`);
+          if (recovered) return recovered;
+          onDiagnostic?.(`Update check rate-limited (HTTP ${response.status}).`);
           return handleCheckFailure("RATE_LIMITED", previousState);
         }
         if (!response.ok) {
+          const recovered = await tryFallback(`HTTP ${response.status}`);
+          if (recovered) return recovered;
+          onDiagnostic?.(`Update check failed with HTTP ${response.status}.`);
           return handleCheckFailure("NETWORK_ERROR", previousState);
         }
 
@@ -505,19 +678,25 @@ export function createAppUpdater(options: AppUpdaterOptions): AppUpdater {
         try {
           payload = await response.json();
         } catch {
+          onDiagnostic?.("Update check returned invalid JSON.");
           return handleCheckFailure("INVALID_RELEASE", previousState);
         }
 
         const parsed = parseGitHubRelease(payload, platform, arch, endpoint);
         if (!parsed) {
+          onDiagnostic?.("Update check returned an unrecognized release payload.");
           return handleCheckFailure("INVALID_RELEASE", previousState);
         }
 
         const nextEtag = response.headers.get("etag");
         if (nextEtag) prefs.etag = nextEtag;
         return applyCheckedRelease(parsed, activeCheckManual, checkedAt, previousState.downloadedPath);
-      } catch {
+      } catch (error) {
         if (disposed) return state;
+        const reason = error instanceof Error ? error.message : "NETWORK_ERROR";
+        const recovered = await tryFallback(reason);
+        if (recovered) return recovered;
+        onDiagnostic?.(`Update check error: ${reason}`);
         return handleCheckFailure("NETWORK_ERROR", previousState);
       } finally {
         clearTimeout(timeout);

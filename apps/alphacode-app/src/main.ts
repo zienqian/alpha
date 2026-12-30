@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, screen, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerNotificationIdentity } from "./notification-identity";
 import { readFile } from "node:fs/promises";
@@ -12,7 +12,8 @@ import { installCliCommand, syncInstalledCliBridge } from "./install-cli";
 import { promptAndMoveToApplications } from "./mac-applications";
 import { buildApplicationMenuTemplate } from "./menu";
 import { applicationContentSecurityPolicy, applicationURL, assetPath, clampDesktopWidgetPosition, createRendererCrashGuard, databaseArgument, desktopModeGlobalShortcut, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, resolveDesktopWidgetBounds, shouldShowNotification, supportsNativeGlass, userDataDirectoryName } from "./policy";
-import { createAppUpdater, parseStableVersion, type AppUpdater } from "./updater";
+import { createAppUpdater, DEFAULT_FOCUS_CHECK_INTERVAL_MS, parseStableVersion, type AppUpdater } from "./updater";
+import { createElectronUpdateFetch } from "./updater-net";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -750,14 +751,16 @@ async function start() {
   } catch (error) {
     console.warn("[alphacode-app] Could not register Desktop Mode global shortcut:", error);
   }
+  const autoUpdateEnabled = app.isPackaged || process.env.ALPHACODE_UPDATE_CHECK === "1" || Boolean(process.env.ALPHACODE_UPDATE_URL);
   updater = createAppUpdater({
     currentVersion: resolveCurrentAppVersion(),
     userDataDir: app.getPath("userData"),
     downloadsDir: app.getPath("downloads"),
     endpoint: process.env.ALPHACODE_UPDATE_URL,
-    fetch: (input, init) => net.fetch(input, init),
+    fetch: createElectronUpdateFetch(net),
     openExternal: url => shell.openExternal(url),
     showItemInFolder: filePath => shell.showItemInFolder(filePath),
+    onDiagnostic: message => { console.warn(`[alphacode-app] ${message}`); },
   });
   updater.subscribe(nextState => {
     if (window && !window.isDestroyed()) {
@@ -768,8 +771,15 @@ async function start() {
   // while the window paints its lightweight splash frame immediately.
   if (!rendererURL) void ensureBackend();
   await createWindow();
-  if (app.isPackaged || process.env.ALPHACODE_UPDATE_CHECK === "1" || Boolean(process.env.ALPHACODE_UPDATE_URL)) {
+  if (autoUpdateEnabled) {
     updater.startAutoCheck();
+    const checkOnActivity = () => {
+      void updater?.checkForUpdates({ manual: false, minIntervalMs: DEFAULT_FOCUS_CHECK_INTERVAL_MS });
+    };
+    app.on("browser-window-focus", (_event, focusedWindow) => {
+      if (focusedWindow === window) checkOnActivity();
+    });
+    powerMonitor.on("resume", checkOnActivity);
   }
 }
 

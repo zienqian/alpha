@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -5,19 +6,23 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import type { ClientRequest, ClientRequestConstructorOptions } from "electron";
 import { isAppUpdateState } from "../src/update-contract";
 import {
   compareVersions,
   createAppUpdater,
   DEFAULT_UPDATE_ENDPOINT,
+  deriveGitHubWebLatestUrl,
   isAllowedUpdateURL,
   parseGitHubRelease,
+  parseGitHubReleaseTagFromUrl,
   parseSha256Sums,
   parseStableVersion,
   platformAssetName,
   platformAssetNames,
   resolveUpdateEndpoint,
 } from "../src/updater";
+import { createElectronUpdateFetch } from "../src/updater-net";
 
 async function withTempDirs(fn: (dirs: { root: string; userDataDir: string; downloadsDir: string }) => Promise<void>) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "alphacode-updater-test-"));
@@ -441,4 +446,262 @@ test("skipVersion, autoCheck persistence, corrupt file preservation, and downloa
       }
     });
   });
+});
+
+test("derives GitHub web latest fallback URL and extracts release tags from redirect URLs", () => {
+  expect(deriveGitHubWebLatestUrl(DEFAULT_UPDATE_ENDPOINT))
+    .toBe("https://github.com/zienqian/alpha/releases/latest");
+  expect(deriveGitHubWebLatestUrl("https://api.github.com/repos/owner/repo-name/releases/latest/"))
+    .toBe("https://github.com/owner/repo-name/releases/latest");
+  expect(deriveGitHubWebLatestUrl("http://127.0.0.1:4567/releases/latest")).toBeUndefined();
+  expect(deriveGitHubWebLatestUrl("https://example.com/repos/a/b/releases/latest")).toBeUndefined();
+
+  expect(parseGitHubReleaseTagFromUrl("https://github.com/zienqian/alpha/releases/tag/v0.1.17")).toBe("v0.1.17");
+  expect(parseGitHubReleaseTagFromUrl("https://github.com/zienqian/alpha/releases/tag/v0.1.17/")).toBe("v0.1.17");
+  expect(parseGitHubReleaseTagFromUrl("https://github.com/zienqian/alpha/releases/latest")).toBeUndefined();
+});
+
+test("falls back to GitHub web latest redirect and SHA256SUMS when API is rate-limited (403)", async () => {
+  const archivePayload = "simulated-alphacode-v0.1.17-fallback-binary";
+  const archiveDigest = sha256(archivePayload);
+  let apiHits = 0;
+  let webHits = 0;
+
+  await withTempDirs(async ({ userDataDir, downloadsDir }) => {
+    await withHttpServer((req, res, origin) => {
+      if (req.url === "/api/releases/latest") {
+        apiHits += 1;
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ message: "API rate limit exceeded" }));
+        return;
+      }
+      if (req.url === "/web/releases/latest") {
+        webHits += 1;
+        res.writeHead(302, { location: `${origin}/web/releases/tag/v0.1.17` });
+        res.end();
+        return;
+      }
+      if (req.url === "/web/releases/download/v0.1.17/SHA256SUMS") {
+        res.writeHead(302, { location: `${origin}/cdn/SHA256SUMS` });
+        res.end();
+        return;
+      }
+      if (req.url === "/cdn/SHA256SUMS") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`${archiveDigest}  alphacode-app-win32-x64.tar.gz\n`);
+        return;
+      }
+      if (req.url === "/web/releases/download/v0.1.17/alphacode-app-win32-x64.tar.gz") {
+        res.writeHead(302, { location: `${origin}/cdn/alphacode-app-win32-x64.tar.gz` });
+        res.end();
+        return;
+      }
+      if (req.url === "/cdn/alphacode-app-win32-x64.tar.gz") {
+        res.writeHead(200, {
+          "content-type": "application/gzip",
+          "content-length": String(Buffer.byteLength(archivePayload)),
+        });
+        res.end(archivePayload);
+        return;
+      }
+      res.writeHead(404).end();
+    }, async origin => {
+      const diagnostics: string[] = [];
+      const updater = createAppUpdater({
+        currentVersion: "0.1.16",
+        platform: "win32",
+        arch: "x64",
+        userDataDir,
+        downloadsDir,
+        endpoint: `${origin}/api/releases/latest`,
+        fallbackEndpoint: `${origin}/web/releases/latest`,
+        onDiagnostic: message => diagnostics.push(message),
+      });
+
+      try {
+        // Automatic background check recovers from API 403 via web redirect + SHA256SUMS.
+        const available = await updater.checkForUpdates({ manual: false });
+        expect(apiHits).toBe(1);
+        expect(webHits).toBe(1);
+        expect(available.status).toBe("available");
+        expect(available.latestVersion).toBe("0.1.17");
+        expect(available.releaseUrl).toBe(`${origin}/web/releases/tag/v0.1.17`);
+        expect(available.assetName).toBe("alphacode-app-win32-x64.tar.gz");
+        expect(available.hasDirectDownload).toBe(true);
+        expect(diagnostics.some(msg => msg.includes("HTTP 403"))).toBe(true);
+
+        // Direct download & SHA-256 verification work end-to-end from fallback metadata.
+        const downloaded = await updater.downloadUpdate();
+        expect(downloaded.status).toBe("downloaded");
+        expect(downloaded.checksumVerified).toBe(true);
+        expect(downloaded.downloadedPath).toBeTruthy();
+        if (downloaded.downloadedPath) {
+          expect(await readFile(downloaded.downloadedPath, "utf8")).toBe(archivePayload);
+        }
+      } finally {
+        updater.dispose();
+      }
+    });
+  });
+});
+
+test("throttled background checks respect minIntervalMs, autoCheck, and failure retry cooldown", async () => {
+  let currentNow = Date.parse("2026-12-30T10:00:00Z");
+  let version = "v0.1.16";
+  let shouldFail = false;
+  let hits = 0;
+
+  await withTempDirs(async ({ userDataDir, downloadsDir }) => {
+    await withHttpServer((req, res, origin) => {
+      if (req.url === "/releases/latest") {
+        hits += 1;
+        if (shouldFail) {
+          res.writeHead(503).end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          tag_name: version,
+          html_url: `${origin}/releases/tag/${version}`,
+          assets: [],
+        }));
+        return;
+      }
+      res.writeHead(404).end();
+    }, async origin => {
+      const updater = createAppUpdater({
+        currentVersion: "0.1.16",
+        platform: "win32",
+        arch: "x64",
+        userDataDir,
+        downloadsDir,
+        endpoint: `${origin}/releases/latest`,
+        now: () => currentNow,
+      });
+
+      try {
+        // Initial failure starts a 5-minute retry cooldown for focus checks.
+        shouldFail = true;
+        await updater.checkForUpdates({ manual: false });
+        expect(hits).toBe(1);
+
+        currentNow += 2 * 60 * 1000; // +2 min -> still within retry cooldown
+        await updater.checkForUpdates({ manual: false, minIntervalMs: 30 * 60 * 1000 });
+        expect(hits).toBe(1);
+
+        currentNow += 4 * 60 * 1000; // +6 min total -> retries and succeeds
+        shouldFail = false;
+        const upToDate = await updater.checkForUpdates({ manual: false, minIntervalMs: 30 * 60 * 1000 });
+        expect(hits).toBe(2);
+        expect(upToDate.status).toBe("up-to-date");
+
+        // Publish v0.1.17: within 30 min window, focus check is throttled.
+        version = "v0.1.17";
+        currentNow += 10 * 60 * 1000;
+        await updater.checkForUpdates({ manual: false, minIntervalMs: 30 * 60 * 1000 });
+        expect(hits).toBe(2);
+
+        // After 30 min elapse, focus check detects v0.1.17 automatically.
+        currentNow += 25 * 60 * 1000;
+        const detected = await updater.checkForUpdates({ manual: false, minIntervalMs: 30 * 60 * 1000 });
+        expect(hits).toBe(3);
+        expect(detected.status).toBe("available");
+        expect(detected.latestVersion).toBe("0.1.17");
+
+        // When autoCheck is disabled, throttled background checks do nothing.
+        updater.setAutoCheck(false);
+        currentNow += 60 * 60 * 1000;
+        await updater.checkForUpdates({ manual: false, minIntervalMs: 30 * 60 * 1000 });
+        expect(hits).toBe(3);
+      } finally {
+        updater.dispose();
+      }
+    });
+  });
+});
+
+test("createElectronUpdateFetch surfaces 3xx redirects for manual mode, handles 304, streams bodies, and aborts", async () => {
+  class MockClientRequest extends EventEmitter {
+    aborted = false;
+    constructor(readonly options: ClientRequestConstructorOptions) { super(); }
+    abort() { this.aborted = true; }
+    end() {
+      const url = this.options.url ?? "";
+      queueMicrotask(() => {
+        if (this.aborted) return;
+        if (url.endsWith("/redirect")) {
+          this.emit("redirect", 302, "GET", "https://objects.example/pkg.tar.gz", {
+            location: ["https://objects.example/pkg.tar.gz"],
+          });
+          return;
+        }
+        if (url.endsWith("/not-modified")) {
+          const incoming = Object.assign(new EventEmitter(), {
+            statusCode: 304,
+            statusMessage: "Not Modified",
+            headers: { etag: 'W/"abc"' },
+          });
+          this.emit("response", incoming);
+          return;
+        }
+        if (url.endsWith("/stream")) {
+          const incoming = Object.assign(new EventEmitter(), {
+            statusCode: 200,
+            statusMessage: "OK",
+            headers: { "content-type": "application/octet-stream", "content-length": "11" },
+          });
+          this.emit("response", incoming);
+          incoming.emit("data", Buffer.from("hello "));
+          incoming.emit("data", Buffer.from("world"));
+          incoming.emit("end");
+          return;
+        }
+      });
+    }
+  }
+
+  const created: MockClientRequest[] = [];
+  const electronFetch = createElectronUpdateFetch({
+    request: options => {
+      const req = new MockClientRequest(options);
+      created.push(req);
+      return req as unknown as ClientRequest;
+    },
+  });
+
+  // Manual redirect resolves with status 302 + Location header and aborts Electron request cleanly.
+  const redir = await electronFetch("https://github.com/zienqian/alpha/releases/latest/redirect", {
+    method: "GET",
+    redirect: "manual",
+  });
+  expect(redir.status).toBe(302);
+  expect(redir.headers.get("location")).toBe("https://objects.example/pkg.tar.gz");
+  expect(created[0]?.aborted).toBe(true);
+
+  // 304 Not Modified returns null body and preserves ETag.
+  const notMod = await electronFetch("https://api.github.com/not-modified", {
+    method: "GET",
+    headers: { "If-None-Match": 'W/"abc"' },
+    redirect: "manual",
+  });
+  expect(notMod.status).toBe(304);
+  expect(notMod.headers.get("etag")).toBe('W/"abc"');
+
+  // Streaming 200 response assembles chunks intact.
+  const streamed = await electronFetch("https://objects.example/stream", {
+    method: "GET",
+    redirect: "manual",
+  });
+  expect(streamed.status).toBe(200);
+  expect(await streamed.text()).toBe("hello world");
+
+  // Aborted signal rejects immediately and aborts the underlying ClientRequest.
+  const ac = new AbortController();
+  const pending = electronFetch("https://objects.example/hang", {
+    method: "GET",
+    signal: ac.signal,
+  });
+  ac.abort(new Error("USER_CANCELLED"));
+  await expect(pending).rejects.toThrow("USER_CANCELLED");
+  expect(created[created.length - 1]?.aborted).toBe(true);
 });
