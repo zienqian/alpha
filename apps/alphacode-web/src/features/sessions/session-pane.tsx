@@ -263,7 +263,7 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
         </>
       }
       interactionMode={workspace.interactionMode} interactionModePending={workspace.interactionModePending} onTogglePlanMode={workspace.togglePlanMode}
-      permissionMode={workspace.permissionMode} permissionPending={workspace.permissionPending} onPermissionChange={workspace.changePermission}
+      permissionMode={workspace.permissionMode} permissionModeSource={workspace.permissionModeSource} globalPermissionMode={workspace.globalDefaultPermissionMode} permissionPending={workspace.permissionPending} onPermissionChange={workspace.changePermission} onPermissionResetToGlobal={workspace.resetPermissionToGlobal}
       canChangeSettings={workspace.canChangeSettings} canChangePermission={workspace.canChangePermission} permissionSaving={workspace.actions.permissionSaving || Boolean(view?.state.settingsSaving)}
       modelId={workspace.modelId} providerId={workspace.providerId} reasoningEffort={workspace.reasoningEffort} modelPending={workspace.modelPending}
       onModelChange={workspace.changeModel} onReasoningEffortChange={workspace.changeReasoningEffort}

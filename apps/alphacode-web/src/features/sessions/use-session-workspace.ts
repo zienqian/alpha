@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, getSessionCheckpoints as getSessionCheckpointsApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type RewindSessionResult, type SessionCheckpointsSummary, type SessionInfo, type SessionView } from "@/features/sessions/api";
+import { actionErrorMessage, createProject, createSession, deleteProject, forkSession as forkSessionApi, getSessionCheckpoints as getSessionCheckpointsApi, rewindSession as rewindSessionApi, SessionApiError, uploadSessionFiles, type ChatAttachment, type ForkSessionOptions, type InteractionMode, type PermissionMode, type PermissionModeSource, type ProjectInfo, type ReasoningEffort, type RewindSessionOptions, type RewindSessionResult, type SessionCheckpointsSummary, type SessionInfo, type SessionView } from "@/features/sessions/api";
 import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
 import { useSessionActions } from "@/features/sessions/use-session-actions";
 import { useProjectsQuery, useSessionQuery, useSessionsQuery } from "@/features/sessions/queries";
@@ -65,8 +65,10 @@ export function useSessionWorkspace(paneId?: string) {
     retry: false,
     staleTime: 60_000,
   });
-  const globalDefaultPermissionMode: PermissionMode = providerCatalog.data?.defaultPermissionMode ?? "ask";
-  const globalDefaultReasoningEffort: ReasoningEffort = providerCatalog.data?.defaultReasoningEffort ?? "off";
+  const loadedDefaultPermissionMode = providerCatalog.data?.defaultPermissionMode;
+  const loadedDefaultReasoningEffort = providerCatalog.data?.defaultReasoningEffort;
+  const globalDefaultPermissionMode: PermissionMode = loadedDefaultPermissionMode ?? "ask";
+  const globalDefaultReasoningEffort: ReasoningEffort = loadedDefaultReasoningEffort ?? "off";
   const shared = useSharedWorkspace();
   const { localSessions, setLocalSessions, setSelectedSessionId, selection, creating, creatingIds, setCreatingIds,
     creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
@@ -414,6 +416,9 @@ export function useSessionWorkspace(paneId?: string) {
   const permissionMode = usesDraftSettings
     ? (draft.permissionMode ?? globalDefaultPermissionMode)
     : (pendingSettings?.permissionMode ?? history.data?.state.permissionMode);
+  const permissionModeSource: PermissionModeSource = usesDraftSettings
+    ? (draft.permissionMode ? "local" : "global")
+    : (history.data?.state.permissionModeSource ?? "global");
   const interactionMode: InteractionMode = usesDraftSettings
     ? draft.interactionMode ?? "default"
     : (pendingSettings?.interactionMode ?? history.data?.state.interactionMode ?? "default");
@@ -442,6 +447,11 @@ export function useSessionWorkspace(paneId?: string) {
     if (!canChangePermission) return;
     if (usesDraftSettings) updateDraft({ permissionMode: mode });
     else void actions.setPermissionMode(selectedSessionId, mode);
+  }
+  function resetPermissionToGlobal() {
+    if (!canChangePermission) return;
+    if (usesDraftSettings) updateDraft({ permissionMode: undefined });
+    else void actions.setPermissionMode(selectedSessionId, "global");
   }
   function changeInteractionMode(mode: InteractionMode) {
     if (!canChangeSettings) return;
@@ -664,6 +674,7 @@ export function useSessionWorkspace(paneId?: string) {
     lock(selectedSessionId);
     let id = selectedSessionId;
     let preparedDraft = draft;
+    let createdView: SessionView | undefined;
     try {
       if (isLocal) {
         const localId = id;
@@ -671,6 +682,7 @@ export function useSessionWorkspace(paneId?: string) {
         const requestId = draft.creationRequestId ?? crypto.randomUUID();
         setDrafts(previous => ({ ...previous, [localId]: { ...(previous[localId] ?? draft), creationRequestId: requestId } }));
         const created = await createSession(targetFolderId, { requestId });
+        createdView = created;
         id = created.session.id;
         lockedIds.push(id);
         lock(id);
@@ -692,10 +704,16 @@ export function useSessionWorkspace(paneId?: string) {
         if (preparedDraft.initialSetup.title) await saveSessionTitle(id, preparedDraft.initialSetup.title);
         // Retry preparation on this same remote session. A partial failure must
         // never turn the next click into a send with server defaults.
-        if (!await actions.setPermissionMode(id, preparedDraft.permissionMode ?? globalDefaultPermissionMode)) return;
+        const currentRemotePermissionMode = createdView?.state.permissionMode ?? history.data?.state.permissionMode;
+        const targetPermissionMode = preparedDraft.permissionMode
+          ?? (loadedDefaultPermissionMode && currentRemotePermissionMode !== loadedDefaultPermissionMode
+            ? loadedDefaultPermissionMode
+            : undefined);
+        if (targetPermissionMode && !await actions.setPermissionMode(id, targetPermissionMode)) return;
         if (!await actions.setInteractionMode(id, preparedDraft.interactionMode ?? "default")) return;
         if (preparedDraft.modelId && !await actions.setModel(id, preparedDraft.modelId, preparedDraft.providerId ?? "")) return;
-        if (!await actions.setReasoningEffort(id, preparedDraft.reasoningEffort ?? globalDefaultReasoningEffort)) return;
+        const targetReasoningEffort = preparedDraft.reasoningEffort ?? loadedDefaultReasoningEffort;
+        if (targetReasoningEffort && !await actions.setReasoningEffort(id, targetReasoningEffort)) return;
         setDrafts(previous => {
           const current = previous[id];
           return current ? { ...previous, [id]: { ...current, initialSetup: undefined } } : previous;
@@ -732,7 +750,7 @@ export function useSessionWorkspace(paneId?: string) {
   return { folders, selectedFolder, selectedSession, selectedSessionId, selectSession, draft, updateDraft, addFiles, replacements, deletedIds,
     projects, selectProject, addProject, removeProject, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId,
     newSession, newWorktreeSession, renameSession, deleteSession, creatingIds, focusRequest, focusComposer: () => requestFocus(selectedSessionId), isLocal, isWelcome, index, history, canSend, send, busy, connected, actions,
-    permissionMode, canChangeSettings, canChangePermission, canMutateHistory, changePermission,
+    permissionMode, permissionModeSource, globalDefaultPermissionMode, canChangeSettings, canChangePermission, canMutateHistory, changePermission, resetPermissionToGlobal,
     interactionMode, changeInteractionMode, togglePlanMode,
     modelId, providerId, reasoningEffort, changeModel, changeReasoningEffort,
     modelPending, permissionPending, interactionModePending,

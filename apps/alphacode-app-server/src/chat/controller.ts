@@ -16,6 +16,7 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
     messages: runtime.messages, busy: false, closing: false,
     canSend: !runtime.unsaved && !runtime.blocked, status: "Ready", phase: "idle",
     permissionMode: runtime.permissionMode,
+    permissionModeSource: runtime.permissionModeSource ?? "global",
     interactionMode: runtime.interactionMode ?? "default",
     reasoningEffort: runtime.reasoningEffort ?? "off",
     ...(runtime.providerId ? { providerId: runtime.providerId } : {}),
@@ -123,12 +124,15 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       if (state.closing || !runtime.setTitle) throw Object.assign(new Error("SESSION_BUSY"), { code: "SESSION_BUSY" });
       await runtime.setTitle(title);
     },
-    async setPermissionMode(mode) {
+    async setPermissionMode(mode, options) {
       if (state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval || !["ask", "auto", "full"].includes(mode)) return false;
       update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });
       try {
-        await runtime.setPermissionMode(mode);
-        update({ permissionMode: runtime.permissionMode });
+        await runtime.setPermissionMode(mode, options);
+        update({
+          permissionMode: runtime.permissionMode,
+          permissionModeSource: runtime.permissionModeSource ?? options?.source ?? "local",
+        });
         return true;
       } catch (error) {
         update({ error: `Could not save permissions: ${errorCode(error)}. Previous permissions remain active.`, notice: { code: "PERMISSION_SAVE_FAILED", params: { cause: errorCode(error) } } });
@@ -136,6 +140,9 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
       } finally {
         update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
       }
+    },
+    setUserPermissionRules(permissions) {
+      runtime.setUserPermissionRules?.(permissions);
     },
     async setInteractionMode(mode) {
       if (!runtime.setInteractionMode || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval || !["default", "plan"].includes(mode)) return false;

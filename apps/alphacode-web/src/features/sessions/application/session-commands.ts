@@ -1,4 +1,4 @@
-import type { ApprovalAnswerOptions, InteractionMode, PermissionMode, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, InteractionMode, PermissionModeTarget, QueueAction, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { isUncertainSubmission, type SessionActionError } from "@/features/sessions/domain/errors";
 import { hasAdvanced, type PendingRequest } from "@/features/sessions/domain/request";
 import type { SessionGateway } from "./session-gateway";
@@ -136,18 +136,26 @@ export class SessionCommands {
     }
   }
 
-  async setPermissionMode(id: string, mode: PermissionMode): Promise<boolean> {
+  async setPermissionMode(id: string, mode: PermissionModeTarget): Promise<boolean> {
     const view = this.cache.get(id);
     if (!view || this.controlling.has(id) || this.sending.has(id) || this.getState(id).pending
       || view.state.closing || view.state.settingsSaving || view.state.approval || (!view.state.canSend && !view.state.busy)) return false;
     const effectiveMode = view.state.pendingSettings?.permissionMode ?? view.state.permissionMode;
-    if (effectiveMode === mode) return true;
+    const currentSource = view.state.permissionModeSource ?? "global";
+    if (mode === "global") {
+      if (currentSource === "global" && !view.state.pendingSettings?.permissionMode) return true;
+    } else if (effectiveMode === mode) {
+      return true;
+    }
     this.controlling.add(id);
     this.update(id, { controlling: true, permissionSaving: true, error: undefined });
     try {
       // The server snapshot is authoritative, including when SSE arrives first.
       this.cache.write(await this.gateway.setPermissionMode(id, mode));
       const updated = this.cache.get(id);
+      if (mode === "global") {
+        return Boolean(updated && (updated.state.permissionModeSource !== "local" || updated.state.pendingSettings?.permissionMode !== undefined));
+      }
       return (updated?.state.pendingSettings?.permissionMode ?? updated?.state.permissionMode) === mode;
     } catch (cause) {
       this.update(id, { error: { cause, kind: "permission" } });

@@ -73,7 +73,7 @@
     "effortHigh": "高 (high)",
     "effortXhigh": "极高 (xhigh)",
     "defaultPermissionModeLabel": "默认审批模式",
-    "defaultPermissionModeDescription": "决定新建会话默认采用安全审批模式还是完全访问模式；显式拒绝规则始终生效。",
+    "defaultPermissionModeDescription": "为新建会话和未单独设置的会话选择默认审批模式（运行中的会话在下一轮生效；会话内手动修改的局部权限不会被覆盖）。显式拒绝规则始终优先。",
     "addProvider": "添加服务商",
     "connectFirst": "接入自定义服务商",
     "empty": "尚未配置自定义服务商。支持 DeepSeek、OpenRouter、Ollama 本地模型、Anthropic、OpenAI 及任意兼容中转站。",
@@ -185,6 +185,9 @@
     "busy": "本次任务结束后可切换审批模式",
     "unavailable": "会话就绪后可切换审批模式",
     "saveFailed": "权限保存失败，请重试。",
+    "followingGlobal": "跟随全局",
+    "sessionOverride": "局部覆盖",
+    "resetToGlobal": "恢复跟随全局（{{mode}}）",
     "ask": {
       "short": "请求审批",
       "name": "请求审批",

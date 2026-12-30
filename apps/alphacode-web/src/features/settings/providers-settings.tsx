@@ -1100,6 +1100,9 @@ export function ProvidersSettingsSection() {
     try {
       const updated = await updateGlobalDefaults(patch);
       client.setQueryData(providerCatalogQueryKey, updated);
+      if (patch.permissionMode !== undefined) {
+        void client.invalidateQueries({ queryKey: ["session"] });
+      }
     } catch {
       setSectionError(t("settings:providers.saveFailed"));
     } finally {

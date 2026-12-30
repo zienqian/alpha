@@ -16,12 +16,12 @@ import type {
 import type { RuntimePluginHost } from "@alpha/plugin-host";
 import type { MemoryModelConnection, MemoryService } from "../memory/service";
 import type { RuntimeTrace } from "./trace-bridge";
-import { createSessionManager, createSessionPlugin, type Session, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/session";
+import { createSessionManager, createSessionPlugin, type Session, type SessionData, type SessionManager, type SessionStore, type SessionTurn } from "@alpha/session";
 import { createSqliteSessionStore } from "@alpha/session/sqlite";
 import { codingTools, connectMcpServers, createCodingAgent, inspectProjectInstructions, readFileTool, searchTool, type BackgroundCommandManager, type BackgroundCommandSummary, type CodingAction, type CodingContext, type CodingDecision, type CommandInterceptor, type LoadHooksResult, type LoadSkillsResult, type McpConfigLoadResult, type McpSessionManager, type ProjectInstructionsSnapshot, type SkillRoot } from "@alpha/coding-agent";
 import { createProvider, type CreateProviderOptions, type Credential, type LanguageModel, type ThinkingLevel } from "@alpha/provider";
 import type { AppConfig } from "../config";
-import type { ChatEvent, ChatMessage, ChatRuntime, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
+import type { ChatEvent, ChatMessage, ChatRuntime, PermissionModeSource, ProviderAdapterKind, RequestApproval, SessionBackgroundTaskView, SessionPlan, SessionUsage } from "../chat/contracts";
 import { getProviderApiKey } from "../auth-store";
 import { defaultPermissionsSettings, globalConfigDirectory, readGlobalDefaults, updatePermissionsSettings } from "../global-config";
 import { subscribeToAgent } from "./events";
@@ -42,7 +42,7 @@ import {
 } from "./permission-rules";
 import { restoreMessages } from "./history";
 import { globalInstructionsPlugin } from "./global-instructions";
-import { isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
+import { hasLocalPermissionOverride, isInteractionMode, isPermissionMode, isReasoningEffort, readSessionSettings, sameSettings, settingsError, type SessionSettings } from "./session-settings";
 import { loadRuntimeSkills, prepareSkillInput, skillStatus } from "./skills";
 import { createHookSessionStats, formatHooksStatus, loadRuntimeHooks, recordHookExecution } from "./hooks";
 import { formatInstructionsStatus, inspectGlobalInstructions } from "./instructions";
@@ -200,6 +200,7 @@ export async function createRuntime(config: AppConfig, options: {
   schedules?: RuntimeScheduleOptions;
   browser?: RuntimeBrowserOptions;
   wakeup?: RuntimeWakeupOptions;
+  permissionModeSource?: PermissionModeSource;
 } = {}): Promise<ChatRuntime> {
   const cwd = await realpath(config.workspaceRoot);
   let store: SessionStore | undefined;
@@ -379,6 +380,10 @@ export async function createRuntime(config: AppConfig, options: {
     ...(config.interactionMode && config.interactionMode !== "default" ? { interactionMode: config.interactionMode } : {}),
     ...(config.reasoningEffort && config.reasoningEffort !== "off" ? { reasoningEffort: config.reasoningEffort } : {}),
   };
+  let permissionModeSource: PermissionModeSource = options.permissionModeSource ?? "global";
+  const matchesPersistedSettings = (data: SessionData): boolean =>
+    sameSettings(readSessionSettings(data), settings)
+    && (hasLocalPermissionOverride(data) ? "local" : "global") === permissionModeSource;
   let contextUsage = modelContext(config.modelId, config.contextWindow);
   let sessionUsage: SessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
   const customPricing = extractCustomPricingMap(config.presetModels);
@@ -449,7 +454,10 @@ export async function createRuntime(config: AppConfig, options: {
       }
     }
     sessionWorktree = config.worktree ?? parseSessionWorktree(saved?.data.metadata.alphacodeWorktree);
-    if (saved) settings = readSessionSettings(saved.data);
+    if (saved) {
+      settings = readSessionSettings(saved.data);
+      permissionModeSource = hasLocalPermissionOverride(saved.data) ? "local" : "global";
+    }
     const initialLimits = await resolveModelLimits(settings.modelId, settings.providerId);
     contextUsage = restoreContext(saved?.data.metadata.alphacodeContext,
       modelContext(settings.modelId, initialLimits.contextWindow));
@@ -800,7 +808,14 @@ export async function createRuntime(config: AppConfig, options: {
     manager = createSessionManager({ store, namespace, agentKey });
     if (saved) {
       session = await manager.openSession(sessionId);
-      if (saved.data.metadata.alphacode === undefined) {
+      const globalPermissionMode = config.permissionMode;
+      const shouldAdoptGlobalPermission = permissionModeSource === "global"
+        && globalPermissionMode !== undefined
+        && settings.permissionMode !== globalPermissionMode;
+      if (shouldAdoptGlobalPermission) {
+        settings = { ...settings, permissionMode: globalPermissionMode };
+      }
+      if (saved.data.metadata.alphacode === undefined || shouldAdoptGlobalPermission) {
         await manager.updateSession(session.id, { metadata: { ...saved.data.metadata, alphacode: { ...settings } } }, { expectedRevision: saved.revision });
       }
       const snapshot = await session.getSnapshot();
@@ -846,6 +861,7 @@ export async function createRuntime(config: AppConfig, options: {
           title: createdTitle,
           metadata: {
             alphacode: { ...settings },
+            ...(permissionModeSource === "local" ? { alphacodePermissionOverride: true } : {}),
             ...(sessionWorktree ? { alphacodeWorktree: serializeSessionWorktree(sessionWorktree) } : {}),
           },
         });
@@ -1017,8 +1033,7 @@ export async function createRuntime(config: AppConfig, options: {
         },
         policy: { decide: async (action, ctx) => {
           // A second process may have changed metadata before this run's admission.
-          const current = readSessionSettings((await policySession.getSnapshot()).data);
-          if (!sameSettings(current, settings)) return "deny";
+          if (!matchesPersistedSettings((await policySession.getSnapshot()).data)) return "deny";
           const evaluation = evaluatePermissionPolicy(
             settings.permissionMode,
             action,
@@ -1331,6 +1346,7 @@ export async function createRuntime(config: AppConfig, options: {
     },
     messages,
     get permissionMode() { return settings.permissionMode; },
+    get permissionModeSource() { return permissionModeSource; },
     get interactionMode() { return settings.interactionMode ?? "default"; },
     get reasoningEffort() { return settings.reasoningEffort ?? "off"; },
     get canSteer() { return !closing && !cancelled && Boolean(agent?.state.canSteer); },
@@ -1348,26 +1364,39 @@ export async function createRuntime(config: AppConfig, options: {
       const payload = hasAttachments && orderedAttachments ? encodeAttachmentInput(prepared, orderedAttachments) : prepared;
       return !closing && !cancelled && agent.state.canSteer ? agent.steer(payload) : false;
     },
-    setPermissionMode(mode) {
+    setPermissionMode(mode, setOptions) {
       if (!isPermissionMode(mode)) return Promise.reject(settingsError("SESSION_SETTINGS_INVALID"));
+      const nextSource: PermissionModeSource = setOptions?.source ?? "local";
       if (closing || running || changing || session?.state.persistence?.status === "pending") return Promise.reject(settingsError("SESSION_BUSY"));
       const work = (async () => {
         await titleSaving;
-        if (!session) { settings = { ...settings, permissionMode: mode }; return; }
+        if (!session) {
+          settings = { ...settings, permissionMode: mode };
+          permissionModeSource = nextSource;
+          return;
+        }
         const snapshot = await session.getSnapshot();
-        if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+        if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
         const next: SessionSettings = { ...settings, permissionMode: mode };
-        if (sameSettings(next, settings)) return;
+        if (sameSettings(next, settings) && nextSource === permissionModeSource) return;
+        const { alphacodePermissionOverride: _previousOverride, ...restMetadata } = snapshot.data.metadata;
+        const nextMetadata: SessionData["metadata"] = {
+          ...restMetadata,
+          alphacode: { ...next },
+          ...(nextSource === "local" ? { alphacodePermissionOverride: true } : {}),
+        };
         try {
           await activeManager.updateSession(session.id, {
-            metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
+            metadata: nextMetadata,
           }, { expectedRevision: snapshot.revision });
         } catch (error) {
           // A lost acknowledgement must not leave persisted and active permissions different.
           const found = await session.getSnapshot();
-          if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next)) throw error;
+          const foundSource: PermissionModeSource = hasLocalPermissionOverride(found.data) ? "local" : "global";
+          if (found.revision !== snapshot.revision + 1 || found.data.pending || !sameSettings(readSessionSettings(found.data), next) || foundSource !== nextSource) throw error;
         }
         settings = next;
+        permissionModeSource = nextSource;
       })();
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
@@ -1388,7 +1417,7 @@ export async function createRuntime(config: AppConfig, options: {
         if (sameSettings(next, settings)) return;
         if (session) {
           const snapshot = await session.getSnapshot();
-          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
           try {
             await activeManager.updateSession(session.id, {
               metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
@@ -1419,7 +1448,7 @@ export async function createRuntime(config: AppConfig, options: {
         if (sameSettings(next, settings)) return;
         if (session) {
           const snapshot = await session.getSnapshot();
-          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
           try {
             await activeManager.updateSession(session.id, {
               metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
@@ -1466,7 +1495,7 @@ export async function createRuntime(config: AppConfig, options: {
         const rebuilt = await buildModel(cleaned, resolvedProviderId);
         if (!sameSettings(next, settings) && session) {
           const snapshot = await session.getSnapshot();
-          if (!sameSettings(readSessionSettings(snapshot.data), settings)) throw settingsError("SESSION_CONFLICT");
+          if (!matchesPersistedSettings(snapshot.data)) throw settingsError("SESSION_CONFLICT");
           try {
             await activeManager.updateSession(session.id, {
               metadata: { ...snapshot.data.metadata, alphacode: { ...next } },
@@ -1497,6 +1526,16 @@ export async function createRuntime(config: AppConfig, options: {
       })();
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
+    },
+    setUserPermissionRules(permissions) {
+      loadedPermissions = {
+        ...loadedPermissions,
+        user: {
+          allow: [...permissions.allow],
+          ask: [...permissions.ask],
+          deny: [...permissions.deny],
+        },
+      };
     },
     async rememberApprovalRule(rule, scope) {
       const parsed = parsePermissionRule(rule);
@@ -1658,6 +1697,7 @@ export async function createRuntime(config: AppConfig, options: {
               status: "completed",
               localText: formatPermissionsStatus({
                 permissionMode: settings.permissionMode,
+                permissionModeSource,
                 interactionMode: settings.interactionMode ?? "default",
                 loaded: loadedPermissions,
                 session: sessionPermissions,

@@ -1,6 +1,6 @@
 import type { ChatState, SessionLoopView } from "../chat/contracts";
 
-export type RestoredChat = Pick<ChatState, "messages" | "lastRunStatus" | "notice" | "error" | "permissionMode">;
+export type RestoredChat = Pick<ChatState, "messages" | "lastRunStatus" | "notice" | "error" | "permissionMode" | "permissionModeSource">;
 export interface SessionLoopSnapshot extends SessionLoopView {
   readonly lastCheckHash?: string;
 }

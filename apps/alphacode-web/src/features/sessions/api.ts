@@ -4,6 +4,8 @@ import type { Notice, LocalResult } from "@/i18n/presentation";
 // Browser-owned projections of server/protocol.ts and chat/contracts.ts.
 // Keep this module free of CLI, runtime and Bun imports.
 export type PermissionMode = "ask" | "auto" | "full";
+export type PermissionModeSource = "global" | "local";
+export type PermissionModeTarget = PermissionMode | "global";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
@@ -300,6 +302,7 @@ export interface SessionView {
     settingsSaving: boolean;
     phase: string;
     permissionMode: PermissionMode;
+    permissionModeSource?: PermissionModeSource;
     interactionMode?: InteractionMode;
     reasoningEffort?: ReasoningEffort;
     providerId?: string;
@@ -548,7 +551,7 @@ export const answerApproval = (
   ...(options?.scope ? { scope: options.scope } : {}),
   ...(options?.rule ? { rule: options.rule } : {}),
 });
-export const setPermissionMode = (id: string, mode: PermissionMode) =>
+export const setPermissionMode = (id: string, mode: PermissionModeTarget) =>
   requestJson<SessionView>(`${sessionPath(id)}/permission`, AbortSignal.timeout(15_000), { mode });
 export const setSessionModel = (id: string, modelId: string, providerId?: string) =>
   requestJson<SessionView>(`${sessionPath(id)}/model`, AbortSignal.timeout(15_000), {

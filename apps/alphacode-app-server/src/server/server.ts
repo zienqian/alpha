@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings } from "../chat/contracts";
+import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings, PermissionMode, PermissionModeSource } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
 import { createApplication } from "../application";
 import type { AppConfig } from "../config";
@@ -72,7 +72,7 @@ import { createChannelsService } from "../channels/service";
 import type { GhBridge } from "../teams/gh-bridge";
 import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
-import { defaultSkillsSettings, globalConfigDirectory, parseGlobalConfig, type GlobalDefaults } from "../global-config";
+import { defaultPermissionsSettings, defaultSkillsSettings, globalConfigDirectory, parseGlobalConfig, type GlobalDefaults, type PermissionsSettings } from "../global-config";
 import { createMemoryService } from "../memory/service";
 import { displayText } from "../runtime/tool-records";
 import { loadLoopFile } from "../runtime/loop-file";
@@ -93,6 +93,7 @@ interface Entry {
   approval?: ApprovalRequest;
   approvalId?: string;
   pendingSettings?: PendingSessionSettings;
+  pendingPermissionModeSource?: PermissionModeSource;
   applyingPendingSettings?: Promise<void>;
   unsubscribe: () => void;
 }
@@ -209,7 +210,10 @@ export async function startServer(options: ServerOptions) {
     configs: registry.configs,
     configDirectory: options.configDirectory,
     onChanged: changed,
-    onPermissionsChanged: registry.updatePermissions,
+    onPermissionsChanged: async permissions => {
+      await registry.updatePermissions(permissions);
+      applyGlobalPermissionRulesToLiveSessions(permissions);
+    },
   });
   const personalService = createPersonalService({
     instanceId,
@@ -384,6 +388,59 @@ export async function startServer(options: ServerOptions) {
     }
   }
 
+  function applyGlobalPermissionRulesToLiveSessions(permissions: PermissionsSettings): void {
+    for (const entry of entries.values()) {
+      if (stopping || removingProjects.has(entry.projectId) || entry.chat.state.closing) continue;
+      entry.chat.setUserPermissionRules?.(permissions);
+    }
+  }
+
+  async function applyGlobalPermissionModeToLiveSessions(mode: PermissionMode): Promise<void> {
+    const tasks: Promise<unknown>[] = [];
+    for (const entry of entries.values()) {
+      const id = entry.chat.sessionId;
+      if (stopping || removingProjects.has(entry.projectId) || managing.has(id) || entry.chat.state.closing) {
+        continue;
+      }
+      // Preserve explicit per-session local overrides (active or staged).
+      if (entry.pendingPermissionModeSource === "local") {
+        continue;
+      }
+      if (entry.chat.state.permissionModeSource === "local" && entry.pendingPermissionModeSource !== "global") {
+        continue;
+      }
+      if (entry.chat.state.permissionMode === mode && entry.chat.state.permissionModeSource !== "local") {
+        if (entry.pendingSettings?.permissionMode !== undefined) {
+          stagePendingSettings(entry, { permissionMode: mode }, "global");
+        }
+        continue;
+      }
+      if (canMutateSettingsNow(entry) && !entry.chat.state.approval) {
+        if (entry.pendingSettings?.permissionMode !== undefined) {
+          stagePendingSettings(
+            entry,
+            { permissionMode: entry.chat.state.permissionMode },
+            entry.chat.state.permissionModeSource ?? "global",
+          );
+        }
+        tasks.push(
+          entry.chat.setPermissionMode(mode, { source: "global" }).then(ok => {
+            if (!ok && (canStageSettings(entry) || entry.chat.state.settingsSaving)) {
+              stagePendingSettings(entry, { permissionMode: mode }, "global");
+            }
+          }).catch(() => undefined),
+        );
+        continue;
+      }
+      if (canStageSettings(entry) || entry.chat.state.settingsSaving) {
+        stagePendingSettings(entry, { permissionMode: mode }, "global");
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
   async function syncGlobalConfig(opts?: { readonly force?: boolean; readonly notify?: boolean }): Promise<boolean> {
     const run = async (): Promise<boolean> => {
       const raw = await readGlobalConfigRaw();
@@ -406,19 +463,29 @@ export async function startServer(options: ServerOptions) {
       const permissionChanged = isExternalUpdate
         && defaults.permissionMode !== undefined
         && defaults.permissionMode !== previousDefaults.permissionMode;
+      const permissionsRulesChanged = isExternalUpdate
+        && JSON.stringify(defaults.permissions ?? defaultPermissionsSettings)
+          !== JSON.stringify(previousDefaults.permissions ?? defaultPermissionsSettings);
       const reasoningRemoved = isExternalUpdate
         && previousDefaults.reasoningEffort !== undefined
         && defaults.reasoningEffort === undefined;
       const updated = await registry.syncGlobalDefaults(defaults, {
         configDirectory: effectiveConfigDir,
-        syncPermissionMode: permissionChanged,
+        syncPermissionMode: defaults.permissionMode !== undefined && (Boolean(opts?.force) || permissionChanged),
+        syncPermissions: Boolean(opts?.force) || permissionsRulesChanged,
         clearRemovedReasoningEffort: reasoningRemoved,
       });
-      if (updated) {
+      if (permissionChanged && defaults.permissionMode !== undefined) {
+        await applyGlobalPermissionModeToLiveSessions(defaults.permissionMode);
+      }
+      if (permissionsRulesChanged) {
+        applyGlobalPermissionRulesToLiveSessions(defaults.permissions ?? defaultPermissionsSettings);
+      }
+      if (updated || permissionChanged || permissionsRulesChanged) {
         personalService.invalidateModel();
         if (opts?.notify !== false) changed();
       }
-      return updated;
+      return updated || permissionChanged || permissionsRulesChanged;
     };
     const next = (syncingGlobalConfig ?? Promise.resolve(false)).then(run, run);
     syncingGlobalConfig = next;
@@ -438,6 +505,9 @@ export async function startServer(options: ServerOptions) {
     },
     onDefaultsChanged: async patch => {
       await registry.updateGlobalDefaults(patch);
+      if (patch.permissionMode !== undefined) {
+        await applyGlobalPermissionModeToLiveSessions(patch.permissionMode);
+      }
       if (patch.modelId !== undefined || patch.providerId !== undefined) {
         await syncGlobalConfig({ force: true, notify: false });
       } else {
@@ -626,7 +696,11 @@ export async function startServer(options: ServerOptions) {
       && !state.closing && (state.busy || state.canSend || Boolean(entry.applyingPendingSettings));
   }
 
-  function stagePendingSettings(entry: Entry, patch: Partial<PendingSessionSettings>) {
+  function stagePendingSettings(
+    entry: Entry,
+    patch: Partial<PendingSessionSettings>,
+    permissionSource?: PermissionModeSource,
+  ) {
     const next: PendingSessionSettings = { ...entry.pendingSettings };
     if ("modelId" in patch && patch.modelId !== undefined) {
       const normalizedProvider = patch.providerId === undefined
@@ -656,13 +730,18 @@ export async function startServer(options: ServerOptions) {
       }
     }
     if ("permissionMode" in patch && patch.permissionMode !== undefined) {
-      if (patch.permissionMode === entry.chat.state.permissionMode) {
+      const currentSource: PermissionModeSource = entry.chat.state.permissionModeSource ?? "global";
+      const nextSource: PermissionModeSource = permissionSource ?? "local";
+      if (patch.permissionMode === entry.chat.state.permissionMode && nextSource === currentSource) {
         delete next.permissionMode;
+        entry.pendingPermissionModeSource = undefined;
       } else {
         next.permissionMode = patch.permissionMode;
+        entry.pendingPermissionModeSource = nextSource;
       }
     }
     entry.pendingSettings = Object.keys(next).length > 0 ? next : undefined;
+    if (!entry.pendingSettings?.permissionMode) entry.pendingPermissionModeSource = undefined;
     changed(`session:${entry.chat.sessionId}`);
   }
 
@@ -677,6 +756,7 @@ export async function startServer(options: ServerOptions) {
         const next = { ...entry.pendingSettings };
         delete next[key];
         if (key === "modelId") delete next.providerId;
+        if (key === "permissionMode") entry.pendingPermissionModeSource = undefined;
         entry.pendingSettings = Object.keys(next).length > 0 ? next : undefined;
         changed(`session:${entry.chat.sessionId}`);
       };
@@ -688,6 +768,7 @@ export async function startServer(options: ServerOptions) {
           const ok = entry.chat.setModelId ? await entry.chat.setModelId(targetModel, targetProvider) : false;
           if (!ok) {
             entry.pendingSettings = undefined;
+            entry.pendingPermissionModeSource = undefined;
             changed(`session:${entry.chat.sessionId}`);
             break;
           }
@@ -701,6 +782,7 @@ export async function startServer(options: ServerOptions) {
           const ok = entry.chat.setReasoningEffort ? await entry.chat.setReasoningEffort(targetEffort) : false;
           if (!ok) {
             entry.pendingSettings = undefined;
+            entry.pendingPermissionModeSource = undefined;
             changed(`session:${entry.chat.sessionId}`);
             break;
           }
@@ -712,6 +794,7 @@ export async function startServer(options: ServerOptions) {
           const ok = entry.chat.setInteractionMode ? await entry.chat.setInteractionMode(targetMode) : false;
           if (!ok) {
             entry.pendingSettings = undefined;
+            entry.pendingPermissionModeSource = undefined;
             changed(`session:${entry.chat.sessionId}`);
             break;
           }
@@ -720,9 +803,11 @@ export async function startServer(options: ServerOptions) {
         }
         if (pending.permissionMode !== undefined) {
           const targetPermission = pending.permissionMode;
-          const ok = await entry.chat.setPermissionMode(targetPermission);
+          const targetSource = entry.pendingPermissionModeSource ?? "local";
+          const ok = await entry.chat.setPermissionMode(targetPermission, { source: targetSource });
           if (!ok) {
             entry.pendingSettings = undefined;
+            entry.pendingPermissionModeSource = undefined;
             changed(`session:${entry.chat.sessionId}`);
             break;
           }
@@ -730,11 +815,13 @@ export async function startServer(options: ServerOptions) {
           continue;
         }
         entry.pendingSettings = undefined;
+        entry.pendingPermissionModeSource = undefined;
         changed(`session:${entry.chat.sessionId}`);
         break;
       }
     })().catch(() => {
       entry.pendingSettings = undefined;
+      entry.pendingPermissionModeSource = undefined;
     }).finally(() => {
       entry.applyingPendingSettings = undefined;
       running.delete(work);
@@ -1449,14 +1536,19 @@ export async function startServer(options: ServerOptions) {
           return Response.json({ ok: true });
         }
         if (action === "permission") {
-          if (!isPermissionMode(body.mode)) return fail(400, "INVALID_PERMISSION");
+          const resetToGlobal = body.mode === "global";
+          if (!resetToGlobal && !isPermissionMode(body.mode)) return fail(400, "INVALID_PERMISSION");
           if (entry.chat.state.approval) return fail(409, "SESSION_BUSY");
+          const targetMode: PermissionMode = resetToGlobal
+            ? (registry.configs.get(entry.projectId)?.permissionMode ?? "ask")
+            : (body.mode as PermissionMode);
+          const targetSource: PermissionModeSource = resetToGlobal ? "global" : "local";
           if (canMutateSettingsNow(entry)) {
-            if (!await entry.chat.setPermissionMode(body.mode)) return fail(409, "SESSION_BUSY");
+            if (!await entry.chat.setPermissionMode(targetMode, { source: targetSource })) return fail(409, "SESSION_BUSY");
             return Response.json(snapshot(entry));
           }
           if (!canStageSettings(entry)) return fail(409, "SESSION_BUSY");
-          stagePendingSettings(entry, { permissionMode: body.mode });
+          stagePendingSettings(entry, { permissionMode: targetMode }, targetSource);
           return Response.json(snapshot(entry));
         }
         if (action === "interaction-mode") {
@@ -2404,7 +2496,14 @@ export async function startServer(options: ServerOptions) {
           createdAt: entry.createdAt,
           updatedAt: entry.updatedAt,
           persisted: Boolean(await registry.find(entry.chat.sessionId)),
-          state: { messages: state.messages, permissionMode: state.permissionMode, lastRunStatus: state.lastRunStatus, notice: state.notice, error: state.error },
+          state: {
+            messages: state.messages,
+            permissionMode: state.permissionMode,
+            ...(state.permissionModeSource ? { permissionModeSource: state.permissionModeSource } : {}),
+            lastRunStatus: state.lastRunStatus,
+            notice: state.notice,
+            error: state.error,
+          },
           ...(loops.length > 0 ? { loops } : {}) });
       }
       return { credentials: [...registry.credentials], sessions, webEnabled: Boolean(webDirectory) };

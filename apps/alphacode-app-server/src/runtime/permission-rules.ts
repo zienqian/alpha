@@ -739,15 +739,21 @@ export async function loadRuntimePermissionRules(
 
 export function formatPermissionsStatus(options: {
   permissionMode: string;
+  permissionModeSource?: "global" | "local";
   interactionMode: string;
   loaded: LoadedPermissionRules;
   session: PermissionsSettings;
   stats?: PermissionSessionStats;
 }): string {
-  const { permissionMode, interactionMode, loaded, session, stats } = options;
+  const { permissionMode, permissionModeSource, interactionMode, loaded, session, stats } = options;
+  const modeScopeSuffix = permissionModeSource === "local"
+    ? " (session override)"
+    : permissionModeSource === "global"
+      ? " (global)"
+      : "";
   const lines: string[] = [
     "Permissions & rules",
-    `Mode: ${permissionMode} · Interaction: ${interactionMode}`,
+    `Mode: ${permissionMode}${modeScopeSuffix} · Interaction: ${interactionMode}`,
     "Precedence: deny > plan mode > ask > allow > permission mode",
   ];
 

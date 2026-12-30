@@ -165,6 +165,7 @@ export async function createRegistry(databasePath: string, directory: string) {
       syncOptions?: {
         readonly configDirectory?: string;
         readonly syncPermissionMode?: boolean;
+        readonly syncPermissions?: boolean;
         readonly clearRemovedReasoningEffort?: boolean;
       },
     ): Promise<boolean> {
@@ -229,6 +230,10 @@ export async function createRegistry(databasePath: string, directory: string) {
 
           if (syncOptions?.syncPermissionMode && defaults.permissionMode !== undefined) {
             nextConfig.permissionMode = defaults.permissionMode;
+          }
+
+          if (syncOptions?.syncPermissions && defaults.permissions !== undefined) {
+            nextConfig.permissions = defaults.permissions;
           }
 
           if (JSON.stringify(nextConfig) !== JSON.stringify(config)) {
