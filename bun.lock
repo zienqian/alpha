@@ -20,7 +20,7 @@
     },
     "apps/alphacode": {
       "name": "@alpha/alphacode",
-      "version": "0.1.19",
+      "version": "0.1.20",
       "bin": {
         "alphacode": "./bin/alphacode.ts",
       },
@@ -40,7 +40,7 @@
     },
     "apps/alphacode-app": {
       "name": "@alpha/alphacode-app",
-      "version": "0.1.19",
+      "version": "0.1.20",
       "devDependencies": {
         "@alpha/alphacode-app-server": "workspace:*",
         "@alpha/alphacode-web": "workspace:*",
