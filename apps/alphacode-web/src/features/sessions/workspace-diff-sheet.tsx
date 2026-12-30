@@ -162,7 +162,7 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
                 aria-label={t("sessions:git.openSummary")}
                 className={cn(
                   "relative text-muted-foreground hover:text-foreground",
-                  summaryOpen && "bg-background text-foreground shadow-2xs",
+                  summaryOpen && "bg-accent text-foreground",
                 )}
               >
                 <GitCompareArrows className="size-icon" aria-hidden="true" />

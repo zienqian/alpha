@@ -282,7 +282,7 @@ export function WorkspaceContextControl({ sessionId }: { sessionId?: string }) {
               aria-expanded={open}
               className={cn(
                 "h-7 cursor-pointer gap-1.5 rounded-md pe-2 ps-1.5 text-xs font-medium text-muted-foreground tabular-nums hover:text-foreground has-[>svg:first-child]:ps-1.5",
-                open && "bg-background text-foreground shadow-2xs",
+                open && "bg-accent text-foreground",
                 warning && "bg-status-warning-bg text-status-warning hover:bg-status-warning-bg hover:text-status-warning",
                 critical && "bg-status-danger-bg text-status-danger hover:bg-status-danger-bg hover:text-status-danger",
               )}
