@@ -19,6 +19,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "@/i18n/react";
+import { MarkdownLink } from "@/components/local-file-links";
 import { cn } from "@/lib/utils";
 import type { InstalledSkill, SkillDirectory } from "./api";
 import { SkillIcon } from "./skill-icon";
@@ -247,8 +248,8 @@ export function SkillDetailSheet({
                       ) : contentQuery.isError ? (
                         <p className="text-muted-foreground">{t("skills:market.instructionsError")}</p>
                       ) : contentQuery.data?.content.trim() ? (
-                        <div className="prose prose-xs max-w-none break-words text-foreground dark:prose-invert [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.6875rem] [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-[0.8125rem] [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:ps-4 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:ps-4">
-                          <Markdown remarkPlugins={[remarkGfm]}>{contentQuery.data.content}</Markdown>
+                        <div className="markdown prose prose-xs max-w-none break-words text-foreground dark:prose-invert [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.6875rem] [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-[0.8125rem] [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:ps-4 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:ps-4">
+                          <Markdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>{contentQuery.data.content}</Markdown>
                         </div>
                       ) : (
                         <p className="text-muted-foreground">{t("skills:market.instructionsEmpty")}</p>

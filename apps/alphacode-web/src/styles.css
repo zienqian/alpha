@@ -41,6 +41,8 @@
   --color-separator: var(--separator);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-link-hover: var(--link-hover);
   --color-surface-sunken: var(--surface-sunken);
   --color-surface-raised: var(--surface-raised);
 
@@ -189,6 +191,9 @@
   --separator: oklch(0.946 0 0);
   --input: oklch(0.89 0 0);
   --ring: oklch(0.68 0 0);
+  --link: oklch(0.51 0.165 256);
+  --link-hover: oklch(0.43 0.175 256);
+  --link-underline: oklch(0.51 0.165 256 / 0.45);
 
   /* Restrained context & data breakdown palette */
   --chart-1: var(--neutral-850);
@@ -300,6 +305,9 @@
   --separator: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.58 0 0);
+  --link: oklch(0.73 0.135 250);
+  --link-hover: oklch(0.81 0.125 250);
+  --link-underline: oklch(0.73 0.135 250 / 0.5);
 
   --chart-1: oklch(0.922 0 0);
   --chart-2: oklch(0.72 0 0);
@@ -362,6 +370,9 @@
     --primary: oklch(0.12 0 0);
     --border: oklch(0.72 0 0);
     --input: oklch(0.56 0 0);
+    --link: oklch(0.39 0.18 256);
+    --link-hover: oklch(0.32 0.18 256);
+    --link-underline: currentColor;
     --shadow-border: 0px 0px 0px 1px oklch(0 0 0 / 0.24);
     --shadow-border-hover: 0px 0px 0px 1px oklch(0 0 0 / 0.38);
   }
@@ -375,6 +386,9 @@
     --primary: oklch(0.98 0 0);
     --border: oklch(1 0 0 / 26%);
     --input: oklch(1 0 0 / 34%);
+    --link: oklch(0.83 0.13 250);
+    --link-hover: oklch(0.9 0.11 250);
+    --link-underline: currentColor;
     --shadow-border: 0px 0px 0px 1px oklch(1 0 0 / 0.26);
     --shadow-border-hover: 0px 0px 0px 1px oklch(1 0 0 / 0.4);
   }
@@ -955,13 +969,38 @@
   }
 
   .markdown a {
-    @apply font-medium text-foreground underline decoration-foreground/35 underline-offset-4 transition-colors duration-150 ease-out;
-    text-decoration-thickness: from-font;
+    color: var(--link);
+    font-weight: inherit;
+    text-decoration: none;
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    overflow-wrap: anywhere;
+    border-radius: 3px;
+    transition: color 150ms ease-out, text-decoration-color 150ms ease-out, background-color 150ms ease-out;
   }
 
   @media (hover: hover) {
-    .markdown a:hover {
-      text-decoration-color: var(--foreground);
+    .markdown a:not([data-link-chip="true"]):hover {
+      color: var(--link-hover);
+      text-decoration-line: underline;
+      text-decoration-color: var(--link-underline);
+    }
+  }
+
+  .markdown a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .markdown a:not([data-link-chip="true"]):focus-visible {
+    text-decoration-line: underline;
+    text-decoration-color: var(--link-underline);
+  }
+
+  @media (prefers-contrast: more) {
+    .markdown a:not([data-link-chip="true"]) {
+      text-decoration-line: underline;
+      text-decoration-color: var(--link-underline);
     }
   }
 

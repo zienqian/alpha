@@ -5,6 +5,7 @@ import { Markdown } from "@/components/markdown";
 import { ChatMessage } from "@/components/ai-elements/message";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocalFileLinks } from "@/components/local-file-links";
+import { formatCompactExternalUrl } from "@/lib/file-links";
 import { SessionContent } from "@/features/sessions/session-content";
 
 const render = (ui: ReactElement) => renderUI(ui, { wrapper: TooltipProvider });
@@ -105,8 +106,66 @@ describe("Markdown", () => {
     const link = screen.getByRole("link", { name: "文档" });
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("title")).toBe("https://ui.shadcn.com");
+    expect(link.getAttribute("data-link-chip")).toBeNull();
     expect(screen.getByRole("table").parentElement?.classList.contains("overflow-x-auto")).toBe(true);
     expect(container.querySelector("pre")?.tabIndex).toBe(0);
+  });
+
+  it("compacts long bare external URLs into single-line chips while keeping short and named links inline", () => {
+    const figmaUrl = "https://www.figma.com/design/qwb7fIw4lSvbvrXwwx2KPS/%F0%9F%94%A5-Forge2?node-id=6458-130061&sublayer-id=I6458-130061%3B10-70330&t=DUg0mVH4x4C0V1To-4";
+    const shortUrl = "http://localhost:5173";
+    const { container } = render(
+      <ChatMessage
+        role="user"
+        content={`${figmaUrl} 试试 ${shortUrl} [查看设计稿](${figmaUrl})`}
+      />,
+    );
+
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links).toHaveLength(3);
+
+    const [figmaChip, shortLink, namedLink] = links;
+    expect(figmaChip?.getAttribute("data-link-chip")).toBe("true");
+    expect(figmaChip?.getAttribute("href")).toBe(figmaUrl);
+    expect(figmaChip?.getAttribute("title")).toBe(figmaUrl);
+    expect(figmaChip?.getAttribute("target")).toBe("_blank");
+    expect(figmaChip?.getAttribute("rel")).toContain("noopener");
+    expect(figmaChip?.textContent).toBe("figma.com/design/…/🔥-Forge2");
+
+    expect(shortLink?.getAttribute("data-link-chip")).toBeNull();
+    expect(shortLink?.getAttribute("href")).toBe(shortUrl);
+    expect(shortLink?.textContent).toBe(shortUrl);
+
+    expect(namedLink?.getAttribute("data-link-chip")).toBeNull();
+    expect(namedLink?.getAttribute("href")).toBe(figmaUrl);
+    expect(namedLink?.textContent).toBe("查看设计稿");
+  });
+
+  it("formats compact external URLs cleanly across path shapes and malformed encodings", () => {
+    expect(formatCompactExternalUrl(
+      "https://github.com/zienqian/alpha/blob/main/apps/alphacode-web/src/components/markdown.tsx",
+      "https://github.com/zienqian/alpha/blob/main/apps/alphacode-web/src/components/markdown.tsx",
+    )).toBe("github.com/zienqian/…/markdown.tsx");
+
+    expect(formatCompactExternalUrl(
+      "https://www.google.com/search?q=codex+markdown+links&sourceid=chrome&ie=UTF-8",
+      "https://www.google.com/search?q=codex+markdown+links&sourceid=chrome&ie=UTF-8",
+    )).toBe("google.com/search?q=codex+markdown+links&sourceid=chrome&ie=UTF-8");
+
+    expect(formatCompactExternalUrl(
+      "https://www.notion.so/team/Design-System-2026-abcdef1234567890?pvs=4",
+      "https://www.notion.so/team/Design-System-2026-abcdef1234567890?pvs=4",
+    )).toBe("notion.so/team/Design-System-2026-abcdef1234567890");
+
+    expect(formatCompactExternalUrl(
+      "https://example.com/path/with/%ZZ/bad-encoding/and-more-segments-to-trigger-compaction",
+      "https://example.com/path/with/%ZZ/bad-encoding/and-more-segments-to-trigger-compaction",
+    )).toBe("example.com/path/…/and-more-segments-to-trigger-compaction");
+
+    expect(formatCompactExternalUrl("https://github.com/zienqian/alpha", "https://github.com/zienqian/alpha")).toBeNull();
+    expect(formatCompactExternalUrl("https://www.figma.com/design/abc/file?node-id=12345678901234567890", "Custom label")).toBeNull();
+    expect(formatCompactExternalUrl("mailto:test@example.com", "mailto:test@example.com")).toBeNull();
   });
 
   it("renders inline image pills in document order inside user bubbles, hover-links previews, and opens preview on click", () => {
