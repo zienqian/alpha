@@ -49,6 +49,8 @@ import {
 } from "@/components/ui/sidebar";
 import type { SessionFolder } from "@/features/sessions/types";
 
+const emptySessionIds: ReadonlySet<string> = new Set();
+
 interface SessionSidebarProps {
   folders: SessionFolder[];
   selectedFolderId?: string;
@@ -57,6 +59,7 @@ interface SessionSidebarProps {
   onOpenProjectSettings?: (folderId: string) => void;
   projectSettingsActiveId?: string;
   selectedSessionId: string | undefined;
+  openSessionIds?: ReadonlySet<string>;
   onSelectSession: (sessionId: string) => void;
   onNewSession: (folderId?: string) => void;
   onNewWorktreeSession?: (folderId?: string) => Promise<unknown>;
@@ -115,9 +118,17 @@ interface SessionSidebarProps {
   onOpenUpdateDialog?: () => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onToggleDesktopMode, desktopModeActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode, updateAvailableVersion, onOpenUpdateDialog }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, openSessionIds, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onToggleDesktopMode, desktopModeActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode, updateAvailableVersion, onOpenUpdateDialog }: SessionSidebarProps) {
   const { t } = useTranslation();
-  const { completed, markRead } = useSessionCompletions(folders);
+  const inRaftChannels = Boolean(activeRaftChannelId || channelsTasksActive || channelsActivityActive);
+  const isSessionViewOpen = !alfiActive && !schedulesActive && !skillsActive && !settingsActive && !projectSettingsActiveId && !activeChannelId && !activeEmployeeId && !inRaftChannels;
+  const effectiveOpenSessionIds = useMemo(() => {
+    if (!isSessionViewOpen) return emptySessionIds;
+    const ids = new Set<string>(openSessionIds);
+    if (selectedSessionId) ids.add(selectedSessionId);
+    return ids;
+  }, [isSessionViewOpen, openSessionIds, selectedSessionId]);
+  const { completed, markRead } = useSessionCompletions(folders, effectiveOpenSessionIds);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
   const [deleteChannel, setDeleteChannel] = useState<{ id: string; title: string }>();
   const [newChannelOpen, setNewChannelOpen] = useState(false);
@@ -133,7 +144,6 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
     if (onSearchOpenChange) onSearchOpenChange(resolved);
     else setUncontrolledSearchOpen(resolved);
   };
-  const inRaftChannels = Boolean(activeRaftChannelId || channelsTasksActive || channelsActivityActive);
   const [sidebarTab, setSidebarTab] = useState<"projects" | "channels">(() => (inRaftChannels || activeChannelId || activeEmployeeId ? "channels" : "projects"));
   const [sortPreferences, updateSortPreferences] = useSidebarSortPreferences();
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
@@ -347,7 +357,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
         : statusKind === "running"
           ? t("sessions:running")
           : t("sessions:taskCompleted");
-    const sessionActive = !alfiActive && !schedulesActive && !skillsActive && !settingsActive && !projectSettingsActiveId && !activeChannelId && !activeEmployeeId && selectedSessionId === session.id;
+    const sessionActive = isSessionViewOpen && selectedSessionId === session.id;
     const isDragging = dragState?.kind === "session" && dragState.id === session.id && dragState.scope === scope;
     const dropPos = dropIndicator?.kind === "session" && dropIndicator.targetId === session.id && dropIndicator.scope === scope
       ? dropIndicator.position
@@ -506,7 +516,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
             <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:createProject")} onClick={openProjectDialog}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="right">{t("workspace:createProject")}</TooltipContent></Tooltip>
             {projectFolders.map(folder => <Tooltip key={folder.id}><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:folder", { name: folder.name })} aria-expanded={false}
-                data-active={(!alfiActive && !schedulesActive && !skillsActive && !settingsActive && !activeChannelId && !activeEmployeeId && activeFolderId === folder.id) || projectSettingsActiveId === folder.id}
+                data-active={(isSessionViewOpen && activeFolderId === folder.id) || projectSettingsActiveId === folder.id}
                 onClick={() => { setSidebarTab("projects"); folderFocusRequest.current = folder.id; setFolderOpen(folder.id, true); setOpen(true); }}><Folder aria-hidden="true" /></Button>
             </TooltipTrigger><TooltipContent side="right">{folder.name}</TooltipContent></Tooltip>)}
             {error && <Tooltip><TooltipTrigger asChild>
@@ -1347,7 +1357,7 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
       onCycleTheme={onCycleTheme}
       themeMode={themeMode}
       onOpenShortcuts={onOpenShortcuts ? () => { onOpenShortcuts(); setOpenMobile(false); } : undefined}
-      onSelectSession={(id) => { onSelectSession(id); setOpenMobile(false); }}
+      onSelectSession={(id) => { markRead(id); onSelectSession(id); setOpenMobile(false); }}
       onCloseFocus={() => {
         const target = searchReturnTarget.current;
         if (target?.isConnected && !target.closest("[inert]") && (!isMobile || openMobile)) target.focus();
