@@ -277,7 +277,7 @@ export function mockSessionApi() {
       };
       if (body.permissionMode !== undefined) {
         for (const current of views.values()) {
-          if (current.state.closing) continue;
+          if (current.state.closing || current.state.permissionModeSource === "local") continue;
           if (current.state.busy || current.state.approval) {
             const nextPending = { ...current.state.pendingSettings };
             if (body.permissionMode === current.state.permissionMode) delete nextPending.permissionMode;
@@ -289,6 +289,7 @@ export function mockSessionApi() {
             current.state = {
               ...current.state,
               permissionMode: body.permissionMode,
+              permissionModeSource: "global",
               pendingSettings: Object.keys(nextPending).length ? nextPending : undefined,
             };
           }
@@ -853,13 +854,16 @@ export function mockSessionApi() {
       }
       if (action[2] === "permission") {
         if (current.state.closing || current.state.settingsSaving || current.state.approval || (!current.state.canSend && !current.state.busy)) return Response.json({ code: "SESSION_BUSY" }, { status: 409 });
+        const resetToGlobal = body.mode === "global";
+        const targetMode = resetToGlobal ? (providerCatalog.defaultPermissionMode ?? "ask") : body.mode;
+        const targetSource = resetToGlobal ? "global" as const : "local" as const;
         if (current.state.busy) {
           const nextPending = { ...current.state.pendingSettings };
-          if (body.mode === current.state.permissionMode) delete nextPending.permissionMode;
-          else nextPending.permissionMode = body.mode;
+          if (targetMode === current.state.permissionMode && targetSource === (current.state.permissionModeSource ?? "global")) delete nextPending.permissionMode;
+          else nextPending.permissionMode = targetMode;
           current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
         } else {
-          current.state = { ...current.state, permissionMode: body.mode };
+          current.state = { ...current.state, permissionMode: targetMode, permissionModeSource: targetSource };
         }
         publish(current.session.id);
         return Response.json(current);

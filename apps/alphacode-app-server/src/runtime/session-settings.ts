@@ -58,3 +58,7 @@ export function sameSettings(left: SessionSettings, right: SessionSettings): boo
     && (left.interactionMode ?? "default") === (right.interactionMode ?? "default")
     && (left.reasoningEffort ?? "off") === (right.reasoningEffort ?? "off");
 }
+
+export function hasLocalPermissionOverride(data: SessionData): boolean {
+  return data.metadata.alphacodePermissionOverride === true;
+}

@@ -14,7 +14,7 @@ import {
 import { InputGroupButton } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { PermissionMode, ReasoningEffort } from "@/features/sessions/api";
+import type { PermissionMode, PermissionModeSource, ReasoningEffort } from "@/features/sessions/api";
 import {
   buildPickerProviderGroups,
   filterPickerProviderGroups,
@@ -43,9 +43,12 @@ export function SessionModelPicker({
   onSelectModel,
   onSelectEffort,
   permissionMode,
+  permissionModeSource,
+  globalPermissionMode,
   permissionDisabled,
   permissionPending = false,
   onPermissionChange,
+  onPermissionResetToGlobal,
   permissionSaving = false,
   variant = "composer",
   popoverSide = "top",
@@ -61,9 +64,12 @@ export function SessionModelPicker({
   onSelectModel: (modelId: string, providerId?: string, presetEffort?: ReasoningEffort) => void;
   onSelectEffort: (effort: ReasoningEffort) => void;
   permissionMode?: PermissionMode;
+  permissionModeSource?: PermissionModeSource;
+  globalPermissionMode?: PermissionMode;
   permissionDisabled?: boolean;
   permissionPending?: boolean;
   onPermissionChange?: (mode: PermissionMode) => void;
+  onPermissionResetToGlobal?: () => void;
   permissionSaving?: boolean;
   variant?: "composer" | "field";
   popoverSide?: "top" | "bottom";
@@ -685,7 +691,10 @@ export function SessionModelPicker({
           {onPermissionChange && (
             <SessionPermissions
               mode={permissionMode}
+              source={permissionModeSource}
+              globalMode={globalPermissionMode}
               onChange={onPermissionChange}
+              onResetToGlobal={onPermissionResetToGlobal}
               disabled={permissionDisabled ?? disabled}
               saving={permissionSaving}
               busy={busy}

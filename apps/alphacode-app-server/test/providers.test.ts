@@ -841,13 +841,16 @@ test("Global permissionMode and permission rules apply immediately to live sessi
     async fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
-        const body = await request.json() as { stream?: boolean; messages?: Array<{ role: string }> };
+        const body = await request.json() as { stream?: boolean; messages?: Array<{ role: string; content?: string }> };
         if (!body.stream) {
           return Response.json({ choices: [{ message: { content: "Perm Sync Title" }, finish_reason: "stop" }] });
         }
-        const lastRole = body.messages?.at(-1)?.role;
-        if (lastRole === "tool") {
+        const lastMessage = body.messages?.at(-1);
+        if (lastMessage?.role === "tool") {
           return sseReply("CMD_DONE");
+        }
+        if (lastMessage?.role === "user" && typeof lastMessage.content === "string" && lastMessage.content.includes("persist local override")) {
+          return sseReply("OVERRIDE_PERSISTED");
         }
         callIndex++;
         const chunks = [
@@ -888,6 +891,8 @@ test("Global permissionMode and permission rules apply immediately to live sessi
   });
 
   let projectId: string;
+  let globalSessionId: string;
+  let localOverrideSessionId: string;
   try {
     const client = createNativeClient({ origin: server.origin, token: server.token });
     const initialView = await client.request<Parameters<typeof remoteChat>[1]>("/api/connect", {
@@ -903,30 +908,57 @@ test("Global permissionMode and permission rules apply immediately to live sessi
       },
     });
     projectId = initialView.session.projectId;
+    globalSessionId = initialView.session.id;
     const manager = createSessionManager(client, projectId, workspace);
-    const liveChat = await manager.openSession(initialView.session.id);
+    const liveChat = await manager.openSession(globalSessionId);
     await waitFor(() => liveChat.state.connection === "connected");
     expect(liveChat.state.permissionMode).toBe("ask");
+    expect(liveChat.state.permissionModeSource).toBe("global");
+
+    // Create a second live session and explicitly override its local permission to "auto".
+    const secondView = await client.request<Parameters<typeof remoteChat>[1]>("/api/sessions", { projectId });
+    localOverrideSessionId = secondView.session.id;
+    const localOverrideView = await client.request<Parameters<typeof remoteChat>[1]>(
+      `/api/sessions/${localOverrideSessionId}/permission`,
+      { mode: "auto" },
+    );
+    expect(localOverrideView.state.permissionMode).toBe("auto");
+    expect(localOverrideView.state.permissionModeSource).toBe("local");
+    const overrideChat = await manager.openSession(localOverrideSessionId);
+    await waitFor(() => overrideChat.state.connection === "connected");
+    await overrideChat.send("/permissions");
+    await waitFor(() => overrideChat.state.messages.some(m => m.role === "assistant" && m.text.includes("Mode: auto (session override)")));
+    // Persist the locally overridden session so we can verify reopen behavior after restart too.
+    await overrideChat.send("persist local override");
+    await waitFor(() => !overrideChat.state.busy && overrideChat.state.messages.some(m => m.role === "assistant" && m.text.includes("OVERRIDE_PERSISTED")));
 
     // 1. Trigger a run_command in ask mode -> blocks on approval.
     const firstTurn = liveChat.send("run echo");
     await waitFor(() => Boolean(liveChat.state.approval));
 
     // 2. While waiting for approval, switch global permissionMode to "full" in Settings.
-    //    Active approval must not be bypassed; new mode is staged for the next turn.
+    //    Active approval must not be bypassed; new mode is staged for the next turn,
+    //    while the locally overridden session MUST keep its local "auto" setting.
     await manager.updateGlobalDefaults?.({ permissionMode: "full" });
-    const stagedView = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${initialView.session.id}`);
+    const stagedView = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${globalSessionId}`);
     expect(stagedView.state.permissionMode).toBe("ask");
+    expect(stagedView.state.permissionModeSource).toBe("global");
     expect(stagedView.state.pendingSettings?.permissionMode).toBe("full");
 
-    // 3. Cancel the pending turn -> staged global permissionMode flushes automatically.
+    const preservedOverride = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${localOverrideSessionId}`);
+    expect(preservedOverride.state.permissionMode).toBe("auto");
+    expect(preservedOverride.state.permissionModeSource).toBe("local");
+    expect(preservedOverride.state.pendingSettings).toBeUndefined();
+
+    // 3. Cancel the pending turn -> staged global permissionMode flushes automatically and stays "global".
     liveChat.cancel();
     await firstTurn;
     await waitFor(() => liveChat.state.permissionMode === "full" && !liveChat.state.busy);
+    expect(liveChat.state.permissionModeSource).toBe("global");
 
-    // 4. /permissions in the same live session immediately reflects "Mode: full", and the next turn executes without approval.
+    // 4. /permissions in the same live session immediately reflects "Mode: full (global)", and the next turn executes without approval.
     await liveChat.send("/permissions");
-    await waitFor(() => liveChat.state.messages.some(m => m.role === "assistant" && m.text.includes("Mode: full")));
+    await waitFor(() => liveChat.state.messages.some(m => m.role === "assistant" && m.text.includes("Mode: full (global)")));
 
     await liveChat.send("继续");
     await waitFor(() => !liveChat.state.busy && liveChat.state.messages.some(m => m.role === "assistant" && m.text.includes("CMD_DONE")));
@@ -943,6 +975,7 @@ test("Global permissionMode and permission rules apply immediately to live sessi
     await liveChat.send("/permissions");
     await waitFor(() => liveChat.state.messages.some(m => m.role === "assistant" && m.text.includes("edit_file(.env*)")));
 
+    await overrideChat.close();
     await liveChat.close();
   } finally {
     await server.close();
@@ -967,10 +1000,38 @@ test("Global permissionMode and permission rules apply immediately to live sessi
       projectId,
     });
     expect(freshAfterRestart.state.permissionMode).toBe("full");
+    expect(freshAfterRestart.state.permissionModeSource).toBe("global");
+
+    // Change global default to "ask" while persisted sessions are closed; reopening them must:
+    // - update the inheriting session to "ask" (global)
+    // - preserve the locally overridden session at "auto" (local)
+    const manager = createSessionManager(client, projectId, workspace);
+    await manager.updateGlobalDefaults?.({ permissionMode: "ask" });
+
+    const reopenedGlobal = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${globalSessionId}`);
+    expect(reopenedGlobal.state.permissionMode).toBe("ask");
+    expect(reopenedGlobal.state.permissionModeSource).toBe("global");
+
+    const reopenedOverride = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${localOverrideSessionId}`);
+    expect(reopenedOverride.state.permissionMode).toBe("auto");
+    expect(reopenedOverride.state.permissionModeSource).toBe("local");
+
+    // Resetting the local override back to "global" adopts the current global mode ("ask") and tracks future global changes.
+    const resetView = await client.request<Parameters<typeof remoteChat>[1]>(
+      `/api/sessions/${localOverrideSessionId}/permission`,
+      { mode: "global" },
+    );
+    expect(resetView.state.permissionMode).toBe("ask");
+    expect(resetView.state.permissionModeSource).toBe("global");
+
+    await manager.updateGlobalDefaults?.({ permissionMode: "full" });
+    const afterResetGlobalChange = await client.request<Parameters<typeof remoteChat>[1]>(`/api/sessions/${localOverrideSessionId}`);
+    expect(afterResetGlobalChange.state.permissionMode).toBe("full");
+    expect(afterResetGlobalChange.state.permissionModeSource).toBe("global");
   } finally {
     await restarted.close();
     await upstream.stop(true);
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
   }
-});
+}, 15_000);
 

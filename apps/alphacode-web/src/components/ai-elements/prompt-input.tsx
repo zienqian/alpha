@@ -7,7 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/i
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DraftAttachment, SessionDraft } from "@/features/sessions/use-session-workspace";
 import type { SessionFolder } from "@/features/sessions/types";
-import type { InteractionMode, PermissionMode, ReasoningEffort } from "@/features/sessions/api";
+import type { InteractionMode, PermissionMode, PermissionModeSource, ReasoningEffort } from "@/features/sessions/api";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
 import { MarkdownEditor, type MarkdownEditorApi, type MarkdownEditorCursorContext } from "@/components/ai-elements/markdown-editor";
 import { DraftAttachmentList, DraftImagePreviewDialog, isRasterImage } from "@/components/ai-elements/attachment-list";
@@ -36,7 +36,7 @@ function hasDraggedFiles(event: DragEvent): boolean {
 // https://ui.shadcn.com/docs/ai-elements/radix/prompt-input
 // Server owns accepted conversation state; InputGroup + Attachment compose the prompt field.
 export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onSend, canSend, busy, submitting, uploading, onCancel, canCancel, status,
-  permissionMode, permissionPending = false, onPermissionChange, canChangeSettings, canChangePermission, permissionSaving,
+  permissionMode, permissionModeSource, globalPermissionMode, permissionPending = false, onPermissionChange, onPermissionResetToGlobal, canChangeSettings, canChangePermission, permissionSaving,
   interactionMode = "default", interactionModePending = false, onTogglePlanMode,
   modelId, providerId, reasoningEffort, modelPending = false, onModelChange, onReasoningEffortChange, modelSaving = false,
   folder, projectPicker, composerOverlay, onEditorKeyDown, onCursorContextChange, editorApiRef, onMentionFile }: {
@@ -51,7 +51,7 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
   focusRequest?: number;
   onSend: () => void; canSend: boolean; busy: boolean; submitting?: boolean; uploading?: boolean;
   onCancel: () => void; canCancel: boolean; status: string;
-  permissionMode?: PermissionMode; permissionPending?: boolean; onPermissionChange: (mode: PermissionMode) => void;
+  permissionMode?: PermissionMode; permissionModeSource?: PermissionModeSource; globalPermissionMode?: PermissionMode; permissionPending?: boolean; onPermissionChange: (mode: PermissionMode) => void; onPermissionResetToGlobal?: () => void;
   canChangeSettings?: boolean; canChangePermission: boolean; permissionSaving: boolean;
   interactionMode?: InteractionMode;
   interactionModePending?: boolean;
@@ -559,9 +559,12 @@ export function PromptInput({ draft, onChange, onAddFiles, focusRequest = 0, onS
                 onSelectModel={onModelChange}
                 onSelectEffort={onReasoningEffortChange}
                 permissionMode={permissionMode}
+                permissionModeSource={permissionModeSource}
+                globalPermissionMode={globalPermissionMode}
                 permissionDisabled={!canChangePermission}
                 permissionPending={permissionPending}
                 onPermissionChange={onPermissionChange}
+                onPermissionResetToGlobal={onPermissionResetToGlobal}
                 permissionSaving={permissionSaving}
               />
             )}

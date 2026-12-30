@@ -1070,6 +1070,7 @@ export default interface Resources {
       "busy": "Approval mode can be changed after this task finishes",
       "change": "Change approval mode: {{mode}}",
       "changeNextTurn": "Change approval mode for next turn: {{mode}}",
+      "followingGlobal": "Global default",
       "full": {
         "description": "Allow all tools and commands with current process permissions",
         "name": "Full access",
@@ -1077,8 +1078,10 @@ export default interface Resources {
       },
       "label": "Approval mode",
       "pendingNextTurn": "Next turn approval mode: {{mode}}",
+      "resetToGlobal": "Follow global ({{mode}})",
       "saveFailed": "Could not save permissions. Try again.",
       "saving": "Saving…",
+      "sessionOverride": "Session override",
       "shortTitle": "Permissions",
       "title": "How should AlphaCode request approval?",
       "unavailable": "Approval mode is unavailable until the session is ready"
@@ -1119,7 +1122,7 @@ export default interface Resources {
       "createTitle": "Connect custom provider",
       "defaultBadgeShort": "Default",
       "defaultModelLabel": "Global default model",
-      "defaultPermissionModeDescription": "Choose the default approval mode for new and active sessions (running sessions apply it on the next turn). Explicit deny rules always apply.",
+      "defaultPermissionModeDescription": "Choose the default approval mode for new sessions and sessions following global defaults (running sessions apply it on the next turn; per-session overrides are preserved). Explicit deny rules always apply.",
       "defaultPermissionModeLabel": "Default approval mode",
       "defaultReasoningEffortDescription": "Default thinking depth for new sessions. You can still override it per session.",
       "defaultReasoningEffortLabel": "Default reasoning effort",

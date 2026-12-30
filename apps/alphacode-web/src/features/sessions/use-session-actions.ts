@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "@/i18n/react";
-import type { ApprovalAnswerOptions, InteractionMode, PermissionMode, ReasoningEffort, SessionView } from "@/features/sessions/api";
+import type { ApprovalAnswerOptions, InteractionMode, PermissionModeTarget, ReasoningEffort, SessionView } from "@/features/sessions/api";
 import { useSharedWorkspace } from "./workspace-state";
 import { presentActionError } from "@/features/sessions/presentation/errors";
 
@@ -20,7 +20,7 @@ export function useSessionActions(view: SessionView | undefined, selectedId: str
     controlling: state.controlling,
     permissionSaving: Boolean(state.permissionSaving),
     modelSaving: Boolean(state.modelSaving),
-    setPermissionMode: (id: string, mode: PermissionMode) => commands.setPermissionMode(id, mode),
+    setPermissionMode: (id: string, mode: PermissionModeTarget) => commands.setPermissionMode(id, mode),
     setModel: (id: string, modelId: string, providerId?: string) => commands.setModel(id, modelId, providerId),
     setReasoningEffort: (id: string, effort: ReasoningEffort) => commands.setReasoningEffort(id, effort),
     setInteractionMode: (id: string, mode: InteractionMode) => commands.setInteractionMode(id, mode),

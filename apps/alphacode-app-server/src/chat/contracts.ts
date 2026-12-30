@@ -31,6 +31,7 @@ export interface MergeSessionWorktreeResult {
 }
 
 export type PermissionMode = "ask" | "auto" | "full";
+export type PermissionModeSource = "global" | "local";
 export type InteractionMode = "default" | "plan";
 export type ReasoningEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 export type ProviderAdapterKind = "openai-completions" | "openai-responses" | "anthropic-messages";
@@ -386,6 +387,7 @@ export interface ChatState {
   /** Monotonic time for the active turn's elapsed indicator. */
   activeRunStartedAt?: number;
   permissionMode: PermissionMode;
+  permissionModeSource?: PermissionModeSource;
   interactionMode?: InteractionMode;
   reasoningEffort?: ReasoningEffort;
   providerId?: string;
@@ -433,7 +435,7 @@ export interface Chat {
   markBackgroundTaskNotified?(taskId: string, seq?: number): boolean;
   cancel(): void;
   answerApproval(allow: boolean, options?: ApprovalAnswerOptions): void;
-  setPermissionMode(mode: PermissionMode): Promise<boolean>;
+  setPermissionMode(mode: PermissionMode, options?: { readonly source?: PermissionModeSource }): Promise<boolean>;
   setUserPermissionRules?(permissions: { readonly allow: readonly string[]; readonly ask: readonly string[]; readonly deny: readonly string[] }): void;
   setInteractionMode?(mode: InteractionMode): Promise<boolean>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<boolean>;
@@ -570,13 +572,14 @@ export interface ChatRuntime {
   readonly sessionId: string;
   readonly worktree?: SessionWorktree;
   readonly permissionMode: PermissionMode;
+  readonly permissionModeSource?: PermissionModeSource;
   readonly interactionMode?: InteractionMode;
   readonly reasoningEffort?: ReasoningEffort;
   readonly providerId?: string;
   readonly messages: readonly ChatMessage[];
   readonly unsaved: boolean;
   readonly blocked: boolean;
-  setPermissionMode(mode: PermissionMode): Promise<void>;
+  setPermissionMode(mode: PermissionMode, options?: { readonly source?: PermissionModeSource }): Promise<void>;
   setUserPermissionRules?(permissions: { readonly allow: readonly string[]; readonly ask: readonly string[]; readonly deny: readonly string[] }): void;
   rememberApprovalRule?(rule: string, scope: "session" | "always"): Promise<void> | void;
   setInteractionMode?(mode: InteractionMode): Promise<void>;

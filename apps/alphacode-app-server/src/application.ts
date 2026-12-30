@@ -32,6 +32,7 @@ export async function createApplication(config: AppConfig, options: {
     browser: options.browser,
     wakeup: options.wakeup,
     draftSessionId: options.restore && !options.restore.persisted ? options.restore.sessionId : undefined,
+    permissionModeSource: options.restore && !options.restore.persisted ? options.restore.state.permissionModeSource : undefined,
   });
   return createChat(runtime, approvals, options.restore?.state);
 }

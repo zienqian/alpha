@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronUp, Hand, LoaderCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { PermissionMode } from "@/features/sessions/api";
+import type { PermissionMode, PermissionModeSource } from "@/features/sessions/api";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 
@@ -12,9 +12,12 @@ const options = [
   { value: "full", Icon: ShieldAlert },
 ] as const;
 
-export function SessionPermissions({ mode, onChange, disabled, saving, busy, pending = false }: {
+export function SessionPermissions({ mode, source = "global", globalMode, onChange, onResetToGlobal, disabled, saving, busy, pending = false }: {
   mode?: PermissionMode;
+  source?: PermissionModeSource;
+  globalMode?: PermissionMode;
   onChange: (mode: PermissionMode) => void;
+  onResetToGlobal?: () => void;
   disabled: boolean;
   saving: boolean;
   busy: boolean;
@@ -153,9 +156,14 @@ export function SessionPermissions({ mode, onChange, disabled, saving, busy, pen
           aria-labelledby={titleId}
           className="absolute end-0 bottom-full z-20 mb-2 w-64 max-w-[calc(100vw-40px)] rounded-xl border border-border/80 bg-popover p-3 text-popover-foreground shadow-(--shadow-overlay) animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1.5 duration-150"
         >
-          <p id={titleId} className="mb-2 text-xs font-medium text-muted-foreground">
-            {t("settings:permissions.shortTitle")}
-          </p>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p id={titleId} className="text-xs font-medium text-muted-foreground">
+              {t("settings:permissions.shortTitle")}
+            </p>
+            <span className="truncate text-[11px] text-muted-foreground/80">
+              {t(source === "local" ? "settings:permissions.sessionOverride" : "settings:permissions.followingGlobal")}
+            </span>
+          </div>
           <div
             role="radiogroup"
             aria-label={t("settings:permissions.label")}
@@ -216,6 +224,25 @@ export function SessionPermissions({ mode, onChange, disabled, saving, busy, pen
               {t(`settings:permissions.${previewMode}.description`)}
             </p>
           </div>
+          {source === "local" && onResetToGlobal && (
+            <div className="mt-2 border-t border-border/60 pt-2">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  if (!disabled) {
+                    onResetToGlobal();
+                    closePanel(true);
+                  }
+                }}
+                className="w-full rounded-md px-2 py-1 text-start text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
+              >
+                {t("settings:permissions.resetToGlobal", {
+                  mode: t(`settings:permissions.${globalMode ?? "ask"}.short`),
+                })}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

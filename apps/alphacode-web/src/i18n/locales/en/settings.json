@@ -74,7 +74,7 @@
     "effortHigh": "High",
     "effortXhigh": "Extra high",
     "defaultPermissionModeLabel": "Default approval mode",
-    "defaultPermissionModeDescription": "Choose the default approval mode for new and active sessions (running sessions apply it on the next turn). Explicit deny rules always apply.",
+    "defaultPermissionModeDescription": "Choose the default approval mode for new sessions and sessions following global defaults (running sessions apply it on the next turn; per-session overrides are preserved). Explicit deny rules always apply.",
     "addProvider": "Add provider",
     "connectFirst": "Connect custom provider",
     "empty": "No custom providers configured yet. Add DeepSeek, OpenRouter, Ollama, Anthropic, OpenAI, or any compatible endpoint.",
@@ -188,6 +188,9 @@
     "busy": "Approval mode can be changed after this task finishes",
     "unavailable": "Approval mode is unavailable until the session is ready",
     "saveFailed": "Could not save permissions. Try again.",
+    "followingGlobal": "Global default",
+    "sessionOverride": "Session override",
+    "resetToGlobal": "Follow global ({{mode}})",
     "ask": {
       "short": "Ask for approval",
       "name": "Ask for approval",

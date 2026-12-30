@@ -318,6 +318,45 @@ describe("Phase 1: Settings Models & Providers and Composer Model/Effort Picker"
     expect(await screen.findByRole("button", { name: "切换审批模式：完全访问" })).toBeTruthy();
   });
 
+  it("preserves a session's explicit local permission override when global defaults change and allows resetting back to global", async () => {
+    const api = mockSessionApi();
+    window.history.replaceState(null, "", "/?session=project-notes");
+    renderApp();
+
+    // Explicitly override the session's local permission to "auto".
+    await screen.findByRole("textbox", { name: "消息草稿" });
+    fireEvent.click(await screen.findByRole("button", { name: /切换模型：/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换审批模式：请求审批" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "自动审批" }));
+    await waitFor(() => expect(api.view("project-notes").state.permissionMode).toBe("auto"));
+    expect(api.view("project-notes").state.permissionModeSource).toBe("local");
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Switch global default in Settings to "full".
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    const modeGroup = await screen.findByRole("radiogroup", { name: "默认审批模式" });
+    fireEvent.click(within(modeGroup).getByRole("radio", { name: "完全访问" }));
+    await waitFor(() =>
+      expect(within(modeGroup).getByRole("radio", { name: "完全访问" }).getAttribute("aria-checked")).toBe("true"),
+    );
+
+    // Return to the locally overridden session -> must remain "auto" (not overwritten by global "full").
+    fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
+    await screen.findByRole("textbox", { name: "消息草稿" });
+    expect(api.view("project-notes").state.permissionMode).toBe("auto");
+    expect(api.view("project-notes").state.permissionModeSource).toBe("local");
+
+    fireEvent.click(await screen.findByRole("button", { name: /切换模型：/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换审批模式：自动审批" }));
+    expect(await screen.findByText("局部覆盖")).toBeTruthy();
+
+    // Reset back to follow global -> immediately adopts global "full" and clears local override.
+    fireEvent.click(await screen.findByRole("button", { name: "恢复跟随全局（完全访问）" }));
+    await waitFor(() => expect(api.view("project-notes").state.permissionMode).toBe("full"));
+    expect(api.view("project-notes").state.permissionModeSource).toBe("global");
+    expect(await screen.findByRole("button", { name: "切换审批模式：完全访问" })).toBeTruthy();
+  });
+
   it("does not clobber the server global permissionMode back to ask when provider catalog has not loaded yet", async () => {
     const api = mockSessionApi();
     const baseFetch = api.fetch.getMockImplementation();

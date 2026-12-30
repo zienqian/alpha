@@ -31,7 +31,14 @@ function setup() {
     cancel: vi.fn(async () => undefined),
     updateQueue: vi.fn<SessionGateway["updateQueue"]>(async id => view(id, 2)),
     answerApproval: vi.fn(async () => undefined),
-    setPermissionMode: vi.fn<SessionGateway["setPermissionMode"]>(async (id, mode) => ({ ...view(id, 2), state: { ...view(id).state, permissionMode: mode } })),
+    setPermissionMode: vi.fn<SessionGateway["setPermissionMode"]>(async (id, mode) => ({
+      ...view(id, 2),
+      state: {
+        ...view(id).state,
+        permissionMode: mode === "global" ? "ask" : mode,
+        permissionModeSource: mode === "global" ? "global" : "local",
+      },
+    })),
   };
   const accepted = vi.fn();
   const invalidateList = vi.fn();
