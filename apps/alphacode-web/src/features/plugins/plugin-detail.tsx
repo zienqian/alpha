@@ -6,21 +6,27 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
-  Globe,
   KeyRound,
   LoaderCircle,
+  MoreHorizontal,
   Play,
+  Power,
   RefreshCw,
   Settings2,
-  Terminal,
   Trash2,
   Unplug,
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 import type { McpTestStatusView } from "@/features/settings/governance-api";
@@ -48,36 +54,42 @@ function heroBannerStyle(iconKey?: PluginIconKey, brandColor?: string): React.CS
   if (iconKey === "figma") {
     return {
       background:
-        "radial-gradient(60% 120% at 12% 15%, rgba(126, 152, 255, 0.30) 0%, rgba(126, 152, 255, 0) 68%), radial-gradient(58% 120% at 88% 20%, rgba(182, 134, 255, 0.28) 0%, rgba(182, 134, 255, 0) 68%), radial-gradient(70% 100% at 50% 105%, rgba(110, 214, 255, 0.20) 0%, rgba(110, 214, 255, 0) 70%), linear-gradient(135deg, rgba(145, 165, 255, 0.14) 0%, rgba(196, 174, 255, 0.12) 100%)",
+        "radial-gradient(62% 125% at 14% 18%, rgba(132, 162, 255, 0.36) 0%, rgba(132, 162, 255, 0) 68%), radial-gradient(60% 120% at 88% 22%, rgba(186, 146, 255, 0.34) 0%, rgba(186, 146, 255, 0) 68%), radial-gradient(75% 100% at 50% 100%, rgba(140, 212, 255, 0.24) 0%, rgba(140, 212, 255, 0) 70%), linear-gradient(135deg, rgba(162, 180, 255, 0.18) 0%, rgba(206, 186, 255, 0.16) 100%)",
+    };
+  }
+  if (iconKey === "github") {
+    return {
+      background:
+        "radial-gradient(62% 125% at 16% 18%, rgba(134, 158, 255, 0.34) 0%, rgba(134, 158, 255, 0) 68%), radial-gradient(60% 120% at 86% 24%, rgba(178, 146, 255, 0.30) 0%, rgba(178, 146, 255, 0) 68%), radial-gradient(70% 100% at 50% 100%, rgba(154, 198, 255, 0.22) 0%, rgba(154, 198, 255, 0) 70%), linear-gradient(135deg, rgba(158, 178, 255, 0.16) 0%, rgba(196, 182, 255, 0.14) 100%)",
     };
   }
   if (iconKey === "linear") {
     return {
       background:
-        "radial-gradient(60% 120% at 15% 20%, rgba(94, 106, 210, 0.28) 0%, rgba(94, 106, 210, 0) 70%), radial-gradient(60% 110% at 85% 85%, rgba(139, 92, 246, 0.22) 0%, rgba(139, 92, 246, 0) 70%)",
+        "radial-gradient(62% 125% at 15% 20%, rgba(94, 106, 210, 0.32) 0%, rgba(94, 106, 210, 0) 70%), radial-gradient(60% 115% at 86% 85%, rgba(147, 112, 255, 0.26) 0%, rgba(147, 112, 255, 0) 70%), linear-gradient(135deg, rgba(120, 134, 240, 0.14) 0%, rgba(176, 154, 255, 0.12) 100%)",
     };
   }
   if (iconKey === "playwright") {
     return {
       background:
-        "radial-gradient(58% 120% at 15% 20%, rgba(46, 173, 51, 0.22) 0%, rgba(46, 173, 51, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(226, 87, 76, 0.18) 0%, rgba(226, 87, 76, 0) 70%)",
+        "radial-gradient(60% 120% at 15% 20%, rgba(46, 173, 51, 0.24) 0%, rgba(46, 173, 51, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(226, 87, 76, 0.18) 0%, rgba(226, 87, 76, 0) 70%), linear-gradient(135deg, rgba(120, 216, 148, 0.12) 0%, rgba(242, 168, 156, 0.10) 100%)",
     };
   }
   if (iconKey === "context7") {
     return {
       background:
-        "radial-gradient(60% 120% at 18% 20%, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0) 70%), radial-gradient(55% 110% at 84% 80%, rgba(56, 189, 248, 0.20) 0%, rgba(56, 189, 248, 0) 70%)",
+        "radial-gradient(60% 120% at 18% 20%, rgba(16, 185, 129, 0.26) 0%, rgba(16, 185, 129, 0) 70%), radial-gradient(55% 110% at 84% 80%, rgba(56, 189, 248, 0.22) 0%, rgba(56, 189, 248, 0) 70%)",
     };
   }
   if (iconKey === "sentry") {
     return {
       background:
-        "radial-gradient(60% 120% at 18% 20%, rgba(117, 83, 255, 0.26) 0%, rgba(117, 83, 255, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(251, 113, 133, 0.18) 0%, rgba(251, 113, 133, 0) 70%)",
+        "radial-gradient(60% 120% at 18% 20%, rgba(117, 83, 255, 0.28) 0%, rgba(117, 83, 255, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(251, 113, 133, 0.20) 0%, rgba(251, 113, 133, 0) 70%)",
     };
   }
   const accent = brandColor ?? "#6366F1";
   return {
-    background: `radial-gradient(65% 120% at 15% 15%, ${accent}24 0%, transparent 70%), radial-gradient(60% 110% at 85% 90%, ${accent}18 0%, transparent 70%)`,
+    background: `radial-gradient(65% 120% at 15% 15%, ${accent}28 0%, transparent 70%), radial-gradient(60% 110% at 85% 90%, ${accent}1c 0%, transparent 70%)`,
   };
 }
 
@@ -306,7 +318,7 @@ export function PluginDetailPage({
 
   if (detailQuery.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-[780px] space-y-7 px-6 py-8 sm:px-8">
+      <div className="mx-auto w-full max-w-[700px] space-y-7 px-6 py-8 sm:px-8">
         <div className="flex items-center gap-4">
           <Skeleton className="size-14 rounded-[16px]" />
           <div className="flex-1 space-y-2">
@@ -315,7 +327,7 @@ export function PluginDetailPage({
           </div>
           <Skeleton className="h-9 w-28 rounded-full" />
         </div>
-        <Skeleton className="h-44 w-full rounded-[22px]" />
+        <Skeleton className="h-52 w-full rounded-[20px]" />
         <Skeleton className="h-24 w-full rounded-xl" />
       </div>
     );
@@ -323,7 +335,7 @@ export function PluginDetailPage({
 
   if (detailQuery.isError || !plugin) {
     return (
-      <div className="mx-auto flex w-full max-w-[780px] flex-col items-start gap-3 px-6 py-10 sm:px-8">
+      <div className="mx-auto flex w-full max-w-[700px] flex-col items-start gap-3 px-6 py-10 sm:px-8">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="-ms-2 text-muted-foreground">
           <ArrowLeft className="size-3.5" aria-hidden="true" />
           {t("skills:plugins.actions.backToPlugins")}
@@ -342,14 +354,14 @@ export function PluginDetailPage({
 
   return (
     <section className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[780px] space-y-8 px-6 py-8 sm:px-8 sm:py-9">
-        {/* Header */}
+      <div className="mx-auto w-full max-w-[700px] space-y-7 px-6 py-8 sm:px-8 sm:py-9">
+        {/* Header (matches Codex GitHub/Figma detail header) */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
             <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="lg" />
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[1.375rem] leading-7 font-semibold tracking-[-0.025em] text-foreground">
+                <h1 className="text-[1.25rem] leading-6 font-semibold tracking-[-0.02em] text-foreground">
                   {plugin.displayName}
                 </h1>
                 <StatusPill state={plugin.connectionState} />
@@ -364,36 +376,48 @@ export function PluginDetailPage({
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {plugin.installed && (
               <>
-                <Switch
-                  checked={plugin.enabled}
-                  disabled={Boolean(busyAction)}
-                  aria-label={plugin.enabled ? t("skills:plugins.actions.disable") : t("skills:plugins.actions.enable")}
-                  onCheckedChange={checked => void handleToggle(checked)}
-                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={Boolean(busyAction)}
+                      aria-label={t("skills:plugins.actions.settings")}
+                      className="size-8 rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                    >
+                      <MoreHorizontal className="size-4" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem onSelect={() => void handleToggle(!plugin.enabled)}>
+                      <Power className="size-3.5" aria-hidden="true" />
+                      {plugin.enabled ? t("skills:plugins.actions.disable") : t("skills:plugins.actions.enable")}
+                    </DropdownMenuItem>
+                    {plugin.source !== "builtin" && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => void handleUninstall()}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                          {t("skills:plugins.actions.uninstall")}
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 {credentialFields.length > 0 && (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8.5 rounded-full border-border/80 bg-background px-3.5 text-xs font-medium"
+                    className="h-8.5 rounded-full border-border/80 bg-background px-3.5 text-xs font-medium shadow-none"
                     onClick={() => setShowCredentials(v => !v)}
                   >
                     <Settings2 className="size-3.5" aria-hidden="true" />
                     {t("skills:plugins.actions.settings")}
-                  </Button>
-                )}
-                {plugin.source !== "builtin" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={Boolean(busyAction)}
-                    aria-label={t("skills:plugins.actions.uninstall")}
-                    title={t("skills:plugins.actions.uninstall")}
-                    onClick={() => void handleUninstall()}
-                    className="size-8.5 rounded-full text-muted-foreground hover:text-status-danger"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
                   </Button>
                 )}
               </>
@@ -405,7 +429,7 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={Boolean(busyAction)}
                 onClick={() => void handleInstallAndConnect()}
-                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
+                className="h-8.5 rounded-full px-4 text-xs font-medium"
               >
                 {busyAction === "install" || busyAction === "oauth"
                   ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -422,7 +446,7 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={Boolean(busyAction)}
                 onClick={() => void handleStartOAuth(plugin.id)}
-                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
+                className="h-8.5 rounded-full px-4 text-xs font-medium"
               >
                 {busyAction === "oauth"
                   ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -437,10 +461,9 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={!plugin.enabled}
                 onClick={() => onUsePrompt(prompts[0] ?? "")}
-                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
+                className="h-8.5 rounded-full px-4 text-xs font-medium"
               >
                 {t("skills:plugins.actions.useInChat")}
-                <ArrowRight className="size-3.5" aria-hidden="true" />
               </Button>
             )}
           </div>
@@ -487,24 +510,33 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Luminous Aurora Starter Prompts Hero Banner */}
+        {/* Luminous Aurora Starter Prompts Banner (Codex-style frosted multi-line cards) */}
         {prompts.length > 0 && (
           <div
-            className="relative overflow-hidden rounded-[22px] px-5 py-8 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.08] sm:px-8 sm:py-9"
+            className="relative overflow-hidden rounded-[20px] px-5 py-7 sm:px-10 sm:py-8"
             style={heroBannerStyle(plugin.iconKey, plugin.brandColor)}
           >
-            <div className="relative z-10 flex flex-col items-center gap-3">
+            <div className="relative z-10 mx-auto flex max-w-[480px] flex-col gap-3">
               {prompts.slice(0, 3).map(prompt => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => onUsePrompt(prompt)}
-                  className="group inline-flex max-w-full items-center gap-2.5 rounded-full bg-background/90 px-4 py-2.5 text-left text-[0.8125rem] text-foreground shadow-[0_2px_12px_rgba(0,0,0,0.06)] ring-1 ring-inset ring-black/[0.06] backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 hover:bg-background hover:shadow-[0_6px_18px_rgba(0,0,0,0.09)] dark:bg-card/88 dark:ring-white/[0.1]"
+                  className="group flex w-full items-center justify-between gap-3.5 rounded-[16px] bg-background/88 px-4 py-3 text-left text-[0.8125rem] leading-5 text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.05)] ring-1 ring-inset ring-black/[0.05] backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 hover:bg-background hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] dark:bg-card/85 dark:ring-white/[0.09]"
                 >
-                  <PluginBrandGlyph iconKey={plugin.iconKey} brandColor={plugin.brandColor} className="size-4 shrink-0" />
-                  <span className="truncate font-medium">{prompt}</span>
-                  <span className="flex size-5.5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground/70 transition-colors group-hover:bg-foreground group-hover:text-background">
-                    <ArrowRight className="size-3" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="me-1.5 inline-flex items-center gap-1 align-baseline font-semibold text-foreground">
+                      <PluginBrandGlyph
+                        iconKey={plugin.iconKey}
+                        brandColor={plugin.brandColor}
+                        className="inline-block size-3.5 translate-y-[2px]"
+                      />
+                      <span>{plugin.displayName}</span>
+                    </span>
+                    <span className="text-foreground/85">{prompt}</span>
+                  </span>
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/70 transition-colors group-hover:bg-foreground group-hover:text-background">
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
                   </span>
                 </button>
               ))}
@@ -514,14 +546,14 @@ export function PluginDetailPage({
 
         {/* Editorial Description */}
         {longDescription && (
-          <p className="text-[0.875rem] leading-7 text-foreground/85">
+          <p className="text-[0.875rem] leading-6.5 text-foreground/85">
             {longDescription}
           </p>
         )}
 
         {/* Optional / Required Credential Form */}
         {showCredentials && credentialFields.length > 0 && (
-          <form onSubmit={handleSaveCredentials} className="space-y-3 rounded-2xl border border-border/75 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <form onSubmit={handleSaveCredentials} className="space-y-3 rounded-2xl border border-border/75 bg-card p-5">
             <h2 className="text-sm font-semibold text-foreground">{t("skills:plugins.detail.credentialsHeading")}</h2>
             {credentialFields.map(field => (
               <div key={field.key} className="space-y-1">
@@ -547,10 +579,10 @@ export function PluginDetailPage({
           </form>
         )}
 
-        {/* Apps & MCP Section */}
+        {/* Apps & MCP Section (Header + hairline divider + open rows) */}
         {plugin.mcpServers.length > 0 && (
-          <div className="space-y-3">
-            <div className="flex items-baseline gap-2">
+          <div className="space-y-1">
+            <div className="flex items-baseline gap-2 border-b border-border/60 pb-2.5">
               <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
                 {t("skills:plugins.detail.appsHeading")}
               </h2>
@@ -559,7 +591,7 @@ export function PluginDetailPage({
               </span>
             </div>
 
-            <div className="divide-y divide-border/50">
+            <div className="divide-y divide-border/45">
               {plugin.mcpServers.map(server => {
                 const testResult = testStatuses[server.name];
                 const endpoint = server.transport === "stdio"
@@ -568,20 +600,14 @@ export function PluginDetailPage({
                 const serverDesc = isZh ? (server.descriptionZh ?? server.description) : server.description;
 
                 return (
-                  <div key={server.name} className="space-y-3 py-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                        <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="sm" className="mt-0.5" />
-                        <div className="min-w-0 flex-1 space-y-1">
+                  <div key={server.name} className="space-y-3 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                        <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="sm" />
+                        <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[0.875rem] font-medium text-foreground">
                               {server.displayName ?? server.name}
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-muted/80 px-2 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
-                              {server.transport === "stdio"
-                                ? <Terminal className="size-2.5" aria-hidden="true" />
-                                : <Globe className="size-2.5" aria-hidden="true" />}
-                              {server.transport.toUpperCase()}
                             </span>
                             {server.hasOAuthToken && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success">
@@ -609,7 +635,7 @@ export function PluginDetailPage({
                             <p className="text-[0.8125rem] leading-5 text-muted-foreground">{serverDesc}</p>
                           )}
                           {endpoint && (
-                            <p className="truncate font-mono text-[0.75rem] text-muted-foreground/75" title={endpoint}>
+                            <p className="truncate font-mono text-[0.75rem] text-muted-foreground/70" title={endpoint}>
                               {endpoint}
                             </p>
                           )}
@@ -705,10 +731,10 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Bundled Skills Section (Airy Codex-style list) */}
+        {/* Bundled Skills Section */}
         {plugin.skills.length > 0 && (
-          <div className="space-y-2.5">
-            <div className="flex items-baseline gap-2">
+          <div className="space-y-1">
+            <div className="flex items-baseline gap-2 border-b border-border/60 pb-2.5">
               <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
                 {t("skills:plugins.detail.skillsHeading")}
               </h2>
@@ -717,7 +743,7 @@ export function PluginDetailPage({
               </span>
             </div>
 
-            <div className="divide-y divide-border/50">
+            <div className="divide-y divide-border/45">
               {plugin.skills.map(skill => (
                 <div
                   key={skill.name}
@@ -753,57 +779,59 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Information & Metadata Section (Clean open-canvas rows) */}
-        <div className="space-y-3 border-t border-border/60 pt-6">
-          <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
-            {t("skills:plugins.detail.infoHeading")}
-          </h2>
+        {/* Information Section (Codex-style borderless key-value rows under hairline header) */}
+        <div className="space-y-4">
+          <div className="border-b border-border/60 pb-2.5">
+            <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
+              {t("skills:plugins.detail.infoHeading")}
+            </h2>
+          </div>
 
           <dl className="grid grid-cols-1 gap-y-2.5 text-[0.8125rem]">
-            <div className="flex items-center justify-between gap-4 sm:justify-start">
+            <div className="flex items-center gap-4">
               <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.developer")}</dt>
-              <dd className="font-medium text-foreground">{plugin.developerName}</dd>
+              <dd className="text-foreground">{plugin.developerName}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 sm:justify-start">
+            <div className="flex items-center gap-4">
               <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.category")}</dt>
-              <dd className="font-medium text-foreground">{categoryLabel}</dd>
+              <dd className="text-foreground">{categoryLabel}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 sm:justify-start">
+            <div className="flex items-center gap-4">
               <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.version")}</dt>
-              <dd className="font-mono text-xs font-medium text-foreground">{plugin.version}</dd>
+              <dd className="font-mono text-xs text-foreground">{plugin.version}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 sm:justify-start">
+            <div className="flex items-center gap-4">
               <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.format")}</dt>
-              <dd className="font-medium text-foreground">
+              <dd className="text-foreground">
                 {plugin.format === "codex" ? t("skills:plugins.badges.codexCompatible") : "AlphaCode"}
               </dd>
             </div>
             {plugin.websiteUrl && (
-              <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <div className="flex items-center gap-4">
                 <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.website")}</dt>
                 <dd>
                   <a
                     href={plugin.websiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-foreground hover:underline"
+                    className="inline-flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
                     aria-label={t("skills:plugins.detail.website")}
                   >
-                    {new URL(plugin.websiteUrl).hostname}
-                    <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
                   </a>
                 </dd>
               </div>
             )}
             {plugin.privacyPolicyUrl && (
-              <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <div className="flex items-center gap-4">
                 <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.privacyPolicy")}</dt>
                 <dd>
                   <a
                     href={plugin.privacyPolicyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                    className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                    aria-label={t("skills:plugins.detail.privacyPolicy")}
                   >
                     <ExternalLink className="size-3.5" aria-hidden="true" />
                   </a>
@@ -811,14 +839,15 @@ export function PluginDetailPage({
               </div>
             )}
             {plugin.termsOfServiceUrl && (
-              <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <div className="flex items-center gap-4">
                 <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.termsOfService")}</dt>
                 <dd>
                   <a
                     href={plugin.termsOfServiceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                    className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                    aria-label={t("skills:plugins.detail.termsOfService")}
                   >
                     <ExternalLink className="size-3.5" aria-hidden="true" />
                   </a>

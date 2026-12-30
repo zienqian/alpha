@@ -588,8 +588,16 @@ function WorkspaceLayout() {
                   {t("skills:plugins.navTitle")}
                 </button>
                 <span aria-hidden="true" className="select-none text-xs text-(--sidebar-muted)/50">/</span>
-                <span className="truncate font-medium tracking-[-0.008em] text-foreground capitalize">
-                  {activePluginDetailId}
+                <span className="truncate font-medium tracking-[-0.008em] text-foreground">
+                  {({
+                    figma: "Figma",
+                    github: "GitHub",
+                    linear: "Linear",
+                    notion: "Notion",
+                    playwright: "Playwright",
+                    context7: "Context7",
+                    sentry: "Sentry",
+                  }[activePluginDetailId.toLowerCase()] ?? activePluginDetailId)}
                 </span>
               </>
             ) : (
