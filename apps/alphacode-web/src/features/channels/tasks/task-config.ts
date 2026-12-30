@@ -1,3 +1,4 @@
+import type { Translate } from "@/i18n/instance";
 import type {
   ChannelAgentPresence,
   ChannelSummaryView,
@@ -10,20 +11,20 @@ export type TaskStatusCategory = "unstarted" | "started" | "done" | "closed";
 
 export interface TaskStatusMeta {
   readonly status: ChannelTaskStatus;
-  readonly label: string;
+  readonly labelKey: `channels:tasks.status.${ChannelTaskStatus}`;
   readonly category: TaskStatusCategory;
   readonly parked?: boolean;
   readonly defaultVisible?: boolean;
 }
 
 export const TASK_STATUSES: readonly TaskStatusMeta[] = [
-  { status: "backlog", label: "Backlog", category: "unstarted", parked: true, defaultVisible: false },
-  { status: "todo", label: "Todo", category: "unstarted", defaultVisible: true },
-  { status: "in_progress", label: "In Progress", category: "started", defaultVisible: true },
-  { status: "in_review", label: "In Review", category: "started", defaultVisible: true },
-  { status: "blocked", label: "Blocked", category: "started", defaultVisible: false },
-  { status: "done", label: "Done", category: "done", defaultVisible: true },
-  { status: "cancelled", label: "Cancelled", category: "closed", defaultVisible: false },
+  { status: "backlog", labelKey: "channels:tasks.status.backlog", category: "unstarted", parked: true, defaultVisible: false },
+  { status: "todo", labelKey: "channels:tasks.status.todo", category: "unstarted", defaultVisible: true },
+  { status: "in_progress", labelKey: "channels:tasks.status.in_progress", category: "started", defaultVisible: true },
+  { status: "in_review", labelKey: "channels:tasks.status.in_review", category: "started", defaultVisible: true },
+  { status: "blocked", labelKey: "channels:tasks.status.blocked", category: "started", defaultVisible: false },
+  { status: "done", labelKey: "channels:tasks.status.done", category: "done", defaultVisible: true },
+  { status: "cancelled", labelKey: "channels:tasks.status.cancelled", category: "closed", defaultVisible: false },
 ];
 
 export const DEFAULT_VISIBLE_STATUSES: readonly ChannelTaskStatus[] = [
@@ -33,14 +34,14 @@ export const DEFAULT_VISIBLE_STATUSES: readonly ChannelTaskStatus[] = [
   "done",
 ];
 
-export const TASK_STATUS_LABEL: Record<ChannelTaskStatus, string> = {
-  backlog: "Backlog",
-  todo: "Todo",
-  in_progress: "In Progress",
-  in_review: "In Review",
-  blocked: "Blocked",
-  done: "Done",
-  cancelled: "Cancelled",
+export const TASK_STATUS_LABEL_KEY: Record<ChannelTaskStatus, `channels:tasks.status.${ChannelTaskStatus}`> = {
+  backlog: "channels:tasks.status.backlog",
+  todo: "channels:tasks.status.todo",
+  in_progress: "channels:tasks.status.in_progress",
+  in_review: "channels:tasks.status.in_review",
+  blocked: "channels:tasks.status.blocked",
+  done: "channels:tasks.status.done",
+  cancelled: "channels:tasks.status.cancelled",
 };
 
 export function isParkedStatus(status: ChannelTaskStatus): boolean {
@@ -53,7 +54,7 @@ export function isTerminalStatus(status: ChannelTaskStatus): boolean {
 
 export interface TaskPriorityMeta {
   readonly priority: ChannelTaskPriority;
-  readonly label: string;
+  readonly labelKey: `channels:tasks.priority.${ChannelTaskPriority}`;
   readonly shortLabel: string;
 }
 
@@ -68,19 +69,19 @@ export const PRIORITY_SORT_ORDER: readonly ChannelTaskPriority[] = [
 
 /** Menu display order (Multica convention: empty value first, then severity descending). */
 export const TASK_PRIORITIES: readonly TaskPriorityMeta[] = [
-  { priority: "none", label: "无优先级", shortLabel: "—" },
-  { priority: "urgent", label: "紧急", shortLabel: "P0" },
-  { priority: "P1", label: "高优先级", shortLabel: "P1" },
-  { priority: "P2", label: "中优先级", shortLabel: "P2" },
-  { priority: "P3", label: "低优先级", shortLabel: "P3" },
+  { priority: "none", labelKey: "channels:tasks.priority.none", shortLabel: "—" },
+  { priority: "urgent", labelKey: "channels:tasks.priority.urgent", shortLabel: "P0" },
+  { priority: "P1", labelKey: "channels:tasks.priority.P1", shortLabel: "P1" },
+  { priority: "P2", labelKey: "channels:tasks.priority.P2", shortLabel: "P2" },
+  { priority: "P3", labelKey: "channels:tasks.priority.P3", shortLabel: "P3" },
 ];
 
-export const TASK_PRIORITY_LABEL: Record<ChannelTaskPriority, string> = {
-  urgent: "紧急",
-  P1: "高优先级",
-  P2: "中优先级",
-  P3: "低优先级",
-  none: "无优先级",
+export const TASK_PRIORITY_LABEL_KEY: Record<ChannelTaskPriority, `channels:tasks.priority.${ChannelTaskPriority}`> = {
+  urgent: "channels:tasks.priority.urgent",
+  P1: "channels:tasks.priority.P1",
+  P2: "channels:tasks.priority.P2",
+  P3: "channels:tasks.priority.P3",
+  none: "channels:tasks.priority.none",
 };
 
 export type TaskViewMode = "board" | "list";
@@ -146,7 +147,7 @@ export function loadViewPreferences(): TaskViewPreferences {
           : "position",
       sortDirection: parsed.sortDirection === "desc" ? "desc" : "asc",
       hiddenStatuses: Array.isArray(parsed.hiddenStatuses)
-        ? parsed.hiddenStatuses.filter((s): s is ChannelTaskStatus => s in TASK_STATUS_LABEL)
+        ? parsed.hiddenStatuses.filter((s): s is ChannelTaskStatus => s in TASK_STATUS_LABEL_KEY)
         : DEFAULT_VIEW_PREFERENCES.hiddenStatuses,
       cardProperties: {
         ...DEFAULT_CARD_PROPERTIES,
@@ -210,18 +211,18 @@ export function formatChannelLabel(channel: Pick<ChannelSummaryView, "kind" | "s
   return channel.kind === "private" ? channel.title : `#${channel.slug}`;
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, t: Translate, language?: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return "";
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return t("channels:relativeTime.justNow");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 60) return t("channels:relativeTime.minutesShort", { count: diffMin });
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour}h`;
+  if (diffHour < 24) return t("channels:relativeTime.hoursShort", { count: diffHour });
   const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 30) return `${diffDay}d`;
-  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (diffDay < 30) return t("channels:relativeTime.daysShort", { count: diffDay });
+  return new Date(ts).toLocaleDateString(language, { month: "short", day: "numeric" });
 }
 
 /** Strip markdown noise for single-line description previews on cards. */
@@ -241,7 +242,7 @@ export function descriptionPreview(markdown?: string): string {
 export function meaningfulRunSummary(summary?: string): string | undefined {
   const trimmed = summary?.trim();
   if (!trimmed) return undefined;
-  if (trimmed === "待认领" || /^已指派\s+@\S+$/.test(trimmed)) return undefined;
+  if (/^(?:待认领|已指派\s+@\S+)$/.test(trimmed)) return undefined;
   return trimmed;
 }
 
@@ -253,16 +254,16 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-export const SORT_FIELD_LABELS: Record<TaskSortField, string> = {
-  position: "手动排序",
-  priority: "优先级",
-  updated_at: "最近更新",
-  created_at: "创建时间",
-  title: "标题",
+export const SORT_FIELD_LABEL_KEYS: Record<TaskSortField, `channels:tasks.sortField.${TaskSortField}`> = {
+  position: "channels:tasks.sortField.position",
+  priority: "channels:tasks.sortField.priority",
+  updated_at: "channels:tasks.sortField.updated_at",
+  created_at: "channels:tasks.sortField.created_at",
+  title: "channels:tasks.sortField.title",
 };
 
-export const GROUPING_LABELS: Record<TaskBoardGrouping, string> = {
-  status: "状态",
-  assignee: "负责人",
-  channel: "频道",
+export const GROUPING_LABEL_KEYS: Record<TaskBoardGrouping, `channels:tasks.grouping.${TaskBoardGrouping}`> = {
+  status: "channels:tasks.grouping.status",
+  assignee: "channels:tasks.grouping.assignee",
+  channel: "channels:tasks.grouping.channel",
 };

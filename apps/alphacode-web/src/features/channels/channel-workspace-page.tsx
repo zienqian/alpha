@@ -28,6 +28,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Markdown } from "@/components/markdown";
 import type { PermissionMode, ReasoningEffort } from "@/features/sessions/api";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
+import type { Translate } from "@/i18n/instance";
+import { useTranslation } from "@/i18n/react";
 import { ChannelAvatar } from "./agent-avatar";
 import { InlineThreadReplies } from "./inline-thread-replies";
 import {
@@ -76,23 +78,23 @@ const QUICK_EMOJIS = ["👍", "❤️", "🎉", "👀", "😄", "🔥", "🚀", 
 const MENTION_SPLIT_RX = /(@[a-zA-Z0-9_-]+)/g;
 const MARKDOWN_HINT_RX = /(^|\n)\s*(```|#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.+\|)|(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/;
 
-function presenceLabel(p: ChannelAgentPresence): string {
-  if (p === "online") return "在线 Online";
-  if (p === "working") return "工作中 Working";
-  if (p === "error") return "需介入 Error";
-  if (p === "idle") return "休眠 Idle";
-  return "离线 Offline";
+function presenceLabel(p: ChannelAgentPresence, t: Translate): string {
+  if (p === "online") return t("channels:presence.online");
+  if (p === "working") return t("channels:presence.working");
+  if (p === "error") return t("channels:presence.error");
+  if (p === "idle") return t("channels:presence.idle");
+  return t("channels:presence.offline");
 }
 
-function formatDayLabel(iso: string): string {
+function formatDayLabel(iso: string, t: Translate, language: string): string {
   const date = new Date(iso);
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const diffDays = Math.round((today - target) / 86_400_000);
-  if (diffDays === 0) return "今天";
-  if (diffDays === 1) return "昨天";
-  return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric", weekday: "short" });
+  if (diffDays === 0) return t("channels:relativeTime.today");
+  if (diffDays === 1) return t("channels:relativeTime.yesterday");
+  return date.toLocaleDateString(language, { month: "numeric", day: "numeric", weekday: "short" });
 }
 
 function formatShortTime(iso: string): string {
@@ -197,6 +199,7 @@ function ChannelSkeleton() {
 }
 
 export function ChannelWorkspacePage() {
+  const { t, i18n } = useTranslation();
   const { channelId: rawChannelId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const channelId = rawChannelId ? decodeURIComponent(rawChannelId) : "onboarding";
@@ -273,7 +276,7 @@ export function ChannelWorkspacePage() {
             id: "__all__",
             handle: "all",
             label: "@all",
-            description: "唤醒本频道所有成员",
+            description: t("channels:workspace.mentionAllDescription"),
             runtime: "broadcast",
           }]
         : []),
@@ -290,7 +293,7 @@ export function ChannelWorkspacePage() {
     return base.filter(
       opt => opt.handle.toLowerCase().includes(mentionMatch.query) || opt.description.toLowerCase().includes(mentionMatch.query),
     );
-  }, [mentionMatch, roomView, isDm]);
+  }, [mentionMatch, roomView, isDm, t]);
 
   useEffect(() => {
     setMentionIndex(0);
@@ -468,7 +471,7 @@ export function ChannelWorkspacePage() {
       setCopiedId(id);
       setTimeout(() => setCopiedId(prev => (prev === id ? null : prev)), 1600);
     } catch {
-      flash("无法访问剪贴板，请手动复制", "error");
+      flash(t("channels:workspace.clipboardFailed"), "error");
     }
   }
 
@@ -484,7 +487,7 @@ export function ChannelWorkspacePage() {
     setQuotedMsg(null);
     nearBottomRef.current = true;
 
-    // Raft "作为任务" mode: creating a task right from the composer
+    // Raft "as task" mode: creating a task right from the composer
     if (asTask && !isDm) {
       setAsTask(false);
       try {
@@ -501,13 +504,13 @@ export function ChannelWorkspacePage() {
           ...(description ? { description } : {}),
           ...(matchedAgent ? { assigneeAgentId: matchedAgent.id } : {}),
         });
-        flash(`已作为任务创建 ${res.task.key}，并已同步到任务看板`);
+        flash(t("channels:workspace.taskCreatedFlash", { key: res.task.key }));
         const refreshed = await fetchChannelRoom(channelId).catch(() => undefined);
         if (refreshed) setRoomView(refreshed);
       } catch {
         setDraft(raw);
         setAsTask(true);
-        flash("创建任务失败，请重试", "error");
+        flash(t("channels:workspace.taskCreateFailed"), "error");
       } finally {
         setSending(false);
       }
@@ -521,7 +524,7 @@ export function ChannelWorkspacePage() {
       channelId,
       authorKind: "user",
       authorId: "user",
-      authorName: "你",
+      authorName: t("channels:workspace.authorYou"),
       content,
       mentions: [],
       readBy: [],
@@ -536,7 +539,7 @@ export function ChannelWorkspacePage() {
     } catch {
       setOptimisticMessages(prev => prev.filter(m => m.id !== tempId));
       setDraft(raw);
-      flash("消息发送失败，请重试", "error");
+      flash(t("channels:workspace.sendFailed"), "error");
     } finally {
       setSending(false);
     }
@@ -553,7 +556,7 @@ export function ChannelWorkspacePage() {
       if (res.thread) setThreadView(res.thread);
     } catch {
       setThreadDraft(content);
-      flash("线程回复发送失败", "error");
+      flash(t("channels:workspace.threadSendFailed"), "error");
     } finally {
       setSending(false);
     }
@@ -563,10 +566,10 @@ export function ChannelWorkspacePage() {
     const title = snippet.replace(/\s+/g, " ").slice(0, 64);
     try {
       const res = await createKanbanTask({ channelId, title, sourceMessageId: messageId });
-      flash(`已派生看板任务 ${res.task.key}，可在任务看板追踪`);
+      flash(t("channels:workspace.deriveTaskFlash", { key: res.task.key }));
       void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
     } catch {
-      flash("派生任务失败", "error");
+      flash(t("channels:workspace.deriveTaskFailed"), "error");
     }
   }
 
@@ -580,14 +583,14 @@ export function ChannelWorkspacePage() {
     try {
       await resetChannelAgent(inspectedAgent.id, mode);
       const labels: Record<ChannelAgentResetMode, string> = {
-        restart: "Restart：已重启运行时并续接会话",
-        session_reset: "Session Reset：已清空对话上下文，保留记忆与工作区",
-        full_reset: "Full Reset：已清空会话、草稿与提醒",
+        restart: t("channels:workspace.resetRestartFlash"),
+        session_reset: t("channels:workspace.resetSessionFlash"),
+        full_reset: t("channels:workspace.resetFullFlash"),
       };
       flash(labels[mode]);
       void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
     } catch {
-      flash("Agent 重置失败", "error");
+      flash(t("channels:workspace.resetFailed"), "error");
     }
   }
 
@@ -605,9 +608,9 @@ export function ChannelWorkspacePage() {
       setArtContent("");
       setArtPin(false);
       setNewArtifactOpen(false);
-      flash(`已发布产物 ${res.artifact.title} v${res.artifact.version}`);
+      flash(t("channels:workspace.artifactPublishedFlash", { title: res.artifact.title, version: res.artifact.version }));
     } catch {
-      flash("发布产物失败", "error");
+      flash(t("channels:workspace.artifactPublishFailed"), "error");
     }
   }
 
@@ -625,10 +628,10 @@ export function ChannelWorkspacePage() {
       });
       setRemNote("");
       setNewReminderOpen(false);
-      flash(`已为 @${targetAgent} 创建定时提醒 (${remAt})`);
+      flash(t("channels:workspace.reminderCreatedFlash", { agent: targetAgent, at: remAt }));
       void fetchChannelThread(channelId, activeThreadRootId).then(setThreadView).catch(() => undefined);
     } catch {
-      flash("创建定时提醒失败", "error");
+      flash(t("channels:workspace.reminderCreateFailed"), "error");
     }
   }
 
@@ -689,13 +692,13 @@ export function ChannelWorkspacePage() {
       }
       flash(
         card.kind === "question:ask"
-          ? "已回复选项"
+          ? t("channels:workspace.cardRepliedFlash")
           : card.kind === "approval:tool"
-            ? "已批准执行，Agent 继续推进"
-            : "操作已完成",
+            ? t("channels:workspace.cardApprovedFlash")
+            : t("channels:workspace.cardCommittedFlash"),
       );
     } catch {
-      flash("提交操作失败，请重试", "error");
+      flash(t("channels:workspace.cardCommitFailed"), "error");
     } finally {
       setCardBusyId(null);
     }
@@ -710,10 +713,10 @@ export function ChannelWorkspacePage() {
         void fetchChannelThread(channelId, activeThreadRootId).then(setThreadView).catch(() => undefined);
       }
       if (card.kind === "approval:tool") {
-        flash("已拒绝该操作");
+        flash(t("channels:workspace.cardDeniedFlash"));
       }
     } catch {
-      flash("操作失败", "error");
+      flash(t("channels:workspace.actionFailed"), "error");
     } finally {
       setCardBusyId(null);
     }
@@ -731,10 +734,10 @@ export function ChannelWorkspacePage() {
         permissionMode: editPermissionMode,
       });
       setEditingAgent(false);
-      flash(`已更新 @${inspectedAgent.handle} 配置`);
+      flash(t("channels:workspace.agentUpdatedFlash", { handle: inspectedAgent.handle }));
       void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
     } catch {
-      flash("保存配置失败", "error");
+      flash(t("channels:workspace.agentSaveFailed"), "error");
     }
   }
 
@@ -743,7 +746,7 @@ export function ChannelWorkspacePage() {
     try {
       await deleteChannelAgent(inspectedAgent.id);
       setConfirmDeleteAgent(false);
-      flash(`已移除 @${inspectedAgent.handle}`);
+      flash(t("channels:workspace.agentDeletedFlash", { handle: inspectedAgent.handle }));
       if (isDm) {
         void navigate("/channels/rooms/all");
       } else {
@@ -751,7 +754,7 @@ export function ChannelWorkspacePage() {
         void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
       }
     } catch {
-      flash("移除 Agent 失败", "error");
+      flash(t("channels:workspace.agentDeleteFailed"), "error");
     }
   }
 
@@ -767,7 +770,7 @@ export function ChannelWorkspacePage() {
       if (res.room) setRoomView(res.room);
       if (res.thread && activeThreadRootId) setThreadView(res.thread);
     } catch {
-      flash("贴表情失败", "error");
+      flash(t("channels:workspace.reactionFailed"), "error");
     }
   }
 
@@ -778,7 +781,7 @@ export function ChannelWorkspacePage() {
       const res = await retryChannelAgent(agentId, channelId);
       if (res.room) setRoomView(res.room);
     } catch {
-      flash("重试唤醒失败", "error");
+      flash(t("channels:workspace.retryWakeupFailed"), "error");
     } finally {
       setRetryingAgentId(null);
     }
@@ -792,7 +795,10 @@ export function ChannelWorkspacePage() {
           <button
             key={r.emoji}
             type="button"
-            title={`${r.actors.join("、")} 贴了 ${r.emoji}`}
+            title={t("channels:workspace.reactionTooltip", {
+              actors: r.actors.join(t("channels:workspace.actorSeparator")),
+              emoji: r.emoji,
+            })}
             onClick={() => void handleToggleReaction(messageId, r.emoji)}
             className={cn(
               "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums transition-colors duration-150 active:scale-[0.96]",
@@ -807,8 +813,8 @@ export function ChannelWorkspacePage() {
         ))}
         <button
           type="button"
-          aria-label="添加表情"
-          title="添加表情"
+          aria-label={t("channels:workspace.addReaction")}
+          title={t("channels:workspace.addReaction")}
           onClick={() => setReactionPickerMsgId(prev => (prev === messageId ? null : messageId))}
           className="inline-flex size-6 items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground"
         >
@@ -852,12 +858,12 @@ export function ChannelWorkspacePage() {
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {!isDm && members.length > 0 && (
-              <div className="mr-1.5 hidden items-center -space-x-1 sm:flex" aria-label="频道成员">
+              <div className="mr-1.5 hidden items-center -space-x-1 sm:flex" aria-label={t("channels:workspace.channelMembersAria")}>
                 {members.slice(0, 5).map(ag => (
                   <button
                     key={ag.id}
                     type="button"
-                    title={`@${ag.handle} · ${ag.description}（点击查看档案）`}
+                    title={t("channels:workspace.memberProfileTooltip", { handle: ag.handle, description: ag.description })}
                     onClick={() => openAgentProfile(ag.id)}
                     className={cn(
                       "rounded-[6px] transition-transform duration-150 hover:z-10 hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45",
@@ -874,8 +880,8 @@ export function ChannelWorkspacePage() {
                 variant={drawer === "agent" ? "secondary" : "ghost"}
                 size="icon-sm"
                 className="size-8 text-muted-foreground hover:text-foreground"
-                title="Agent 档案与设置"
-                aria-label="Agent 档案"
+                title={t("channels:workspace.agentProfileTitle")}
+                aria-label={t("channels:workspace.agentProfileAria")}
                 onClick={() => setDrawer(d => (d === "agent" ? "closed" : "agent"))}
               >
                 <SlidersHorizontal className="size-4" aria-hidden="true" />
@@ -886,8 +892,8 @@ export function ChannelWorkspacePage() {
                   variant={drawer === "tasks" ? "secondary" : "ghost"}
                   size="icon-sm"
                   className="relative size-8 text-muted-foreground hover:text-foreground"
-                  title={`本频道任务 (${tasks.length})`}
-                  aria-label={`任务 (${tasks.length})`}
+                  title={t("channels:workspace.channelTasksTitle", { count: tasks.length })}
+                  aria-label={t("channels:workspace.channelTasksAria", { count: tasks.length })}
                   onClick={() => setDrawer(d => (d === "tasks" ? "closed" : "tasks"))}
                 >
                   <KanbanSquare className="size-4" aria-hidden="true" />
@@ -901,8 +907,8 @@ export function ChannelWorkspacePage() {
                   variant={drawer === "artifacts" ? "secondary" : "ghost"}
                   size="icon-sm"
                   className="relative size-8 text-muted-foreground hover:text-foreground"
-                  title={`产物与附件 (${artifacts.length})`}
-                  aria-label={`产物 (${artifacts.length})`}
+                  title={t("channels:workspace.channelArtifactsTitle", { count: artifacts.length })}
+                  aria-label={t("channels:workspace.channelArtifactsAria", { count: artifacts.length })}
                   onClick={() => setDrawer(d => (d === "artifacts" ? "closed" : "artifacts"))}
                 >
                   <Paperclip className="size-4" aria-hidden="true" />
@@ -926,14 +932,14 @@ export function ChannelWorkspacePage() {
           >
             <span className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 rounded bg-accent px-1.5 py-px font-mono text-[10px] font-semibold text-foreground">
-                公告
+                {t("channels:workspace.announcementBadge")}
               </span>
               <span className="truncate font-medium text-foreground">
-                {pinnedArtifact.title} v{pinnedArtifact.version}
+                {`${pinnedArtifact.title} v${pinnedArtifact.version}`}
               </span>
-              {pinnedArtifact.lastNote && <span className="hidden truncate sm:inline">· {pinnedArtifact.lastNote}</span>}
+              {pinnedArtifact.lastNote && <span className="hidden truncate sm:inline">{`· ${pinnedArtifact.lastNote}`}</span>}
             </span>
-            <span className="shrink-0 text-[11px] font-medium text-foreground">查看 →</span>
+            <span className="shrink-0 text-[11px] font-medium text-foreground">{t("channels:workspace.viewAnnouncement")}</span>
           </button>
         )}
 
@@ -984,7 +990,7 @@ export function ChannelWorkspacePage() {
                       <h2 className="text-[16px] font-semibold text-foreground">{channel.title}</h2>
                     </div>
                     <p className="max-w-[58ch] text-[13.5px] leading-[1.6] text-pretty text-muted-foreground">
-                      {channel.topic ?? `这是 #${channel.slug} 的起点。`}
+                      {channel.topic ?? t("channels:workspace.channelStartDefault", { slug: channel.slug })}
                     </p>
                   </>
                 )}
@@ -993,7 +999,7 @@ export function ChannelWorkspacePage() {
           ) : (
             <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-end">
               <div className="pb-2 pt-8 text-center font-mono text-[11px] text-muted-foreground/70">
-                消息的开头
+                {t("channels:workspace.messagesStart")}
               </div>
 
               {mergedMessages.map((msg, idx) => {
@@ -1011,7 +1017,7 @@ export function ChannelWorkspacePage() {
                       <div className="my-3.5 flex items-center gap-3" role="separator">
                         <span className="h-px flex-1 bg-separator/70" />
                         <span className="font-mono text-[11px] text-muted-foreground/75">
-                          {formatDayLabel(msg.createdAt)}
+                          {formatDayLabel(msg.createdAt, t, i18n.language)}
                         </span>
                         <span className="h-px flex-1 bg-separator/70" />
                       </div>
@@ -1075,12 +1081,14 @@ export function ChannelWorkspacePage() {
                               </span>
                             )}
                             <span className="font-mono text-[11px] tabular-nums text-muted-foreground/75">
-                              {isOptimistic ? "发送中…" : formatShortTime(msg.createdAt)}
+                              {isOptimistic ? t("channels:workspace.sending") : formatShortTime(msg.createdAt)}
                             </span>
                             {msg.readBy.length > 0 && (
                               <span
                                 className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-status-success"
-                                title={`已读：${msg.readBy.map(id => `@${id}`).join("、")}`}
+                                title={t("channels:workspace.readByTitle", {
+                                  actors: msg.readBy.map(id => `@${id}`).join(t("channels:workspace.actorSeparator")),
+                                })}
                               >
                                 <Check className="size-3" aria-hidden="true" />
                                 <span>{msg.readBy.join(",")}</span>
@@ -1122,7 +1130,9 @@ export function ChannelWorkspacePage() {
                               </span>
                             </div>
                             <span className="font-mono text-[10.5px] text-muted-foreground">
-                              {msg.task.assigneeAgentId ? `@${msg.task.assigneeAgentId}` : "待认领"} · 在任务看板打开 →
+                              {t("channels:workspace.openInTaskBoard", {
+                                assignee: msg.task.assigneeAgentId ? `@${msg.task.assigneeAgentId}` : t("channels:workspace.taskUnclaimed"),
+                              })}
                             </span>
                           </button>
                         )}
@@ -1137,7 +1147,7 @@ export function ChannelWorkspacePage() {
                         />
                       </div>
 
-                      {/* Raft "骑线按钮组" Floating Hover Toolbar (36px frame, 28px icon buttons, concentric radius 10px = 6px + 4px) */}
+                      {/* Raft floating hover toolbar (36px frame, 28px icon buttons, concentric radius 10px = 6px + 4px) */}
                       {!isOptimistic && (
                         <div
                           className={cn(
@@ -1150,14 +1160,14 @@ export function ChannelWorkspacePage() {
                           {reactionPickerMsgId === msg.id && (
                             <div
                               role="toolbar"
-                              aria-label="快捷贴表情"
+                              aria-label={t("channels:workspace.quickReactionsAria")}
                               className="absolute bottom-full right-0 mb-1.5 flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 shadow-lg"
                             >
                               {QUICK_EMOJIS.map(emoji => (
                                 <button
                                   key={emoji}
                                   type="button"
-                                  aria-label={`贴表情 ${emoji}`}
+                                  aria-label={t("channels:workspace.reactWithAria", { emoji })}
                                   onClick={() => void handleToggleReaction(msg.id, emoji)}
                                   className="inline-flex size-7 items-center justify-center rounded-lg text-[15px] transition-transform duration-100 hover:scale-110 hover:bg-accent"
                                 >
@@ -1168,18 +1178,18 @@ export function ChannelWorkspacePage() {
                           )}
                           <button
                             type="button"
-                            onClick={() => void handleToggleReaction(msg.id, "👍")}
-                            title="快捷点赞 👍"
-                            aria-label="快捷点赞"
+                            onClick={() => void handleToggleReaction(msg.id, QUICK_EMOJIS[0])}
+                            title={t("channels:workspace.quickLikeTitle")}
+                            aria-label={t("channels:workspace.quickLikeAria")}
                             className="inline-flex size-7 items-center justify-center rounded-[6px] text-[14px] transition-colors duration-150 hover:bg-accent"
                           >
-                            👍
+                            {QUICK_EMOJIS[0]}
                           </button>
                           <button
                             type="button"
                             onClick={() => setReactionPickerMsgId(prev => (prev === msg.id ? null : msg.id))}
-                            title="贴表情"
-                            aria-label="贴表情"
+                            title={t("channels:workspace.addReactionAction")}
+                            aria-label={t("channels:workspace.addReactionAction")}
                             aria-expanded={reactionPickerMsgId === msg.id}
                             className={cn(
                               "inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground",
@@ -1191,8 +1201,8 @@ export function ChannelWorkspacePage() {
                           <button
                             type="button"
                             onClick={() => openThread(msg.id)}
-                            title="在消息列回复"
-                            aria-label="在消息列回复"
+                            title={t("channels:workspace.replyInThread")}
+                            aria-label={t("channels:workspace.replyInThread")}
                             className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
                           >
                             <MessageSquare className="size-3.5" aria-hidden="true" />
@@ -1206,8 +1216,8 @@ export function ChannelWorkspacePage() {
                               });
                               composerRef.current?.focus();
                             }}
-                            title="引用回复"
-                            aria-label="引用回复"
+                            title={t("channels:workspace.quoteReply")}
+                            aria-label={t("channels:workspace.quoteReply")}
                             className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
                           >
                             <TextQuote className="size-3.5" aria-hidden="true" />
@@ -1216,8 +1226,8 @@ export function ChannelWorkspacePage() {
                             <button
                               type="button"
                               onClick={() => void handleDeriveTask(msg.id, msg.content)}
-                              title="转为看板任务"
-                              aria-label="转为看板任务"
+                              title={t("channels:workspace.convertToTask")}
+                              aria-label={t("channels:workspace.convertToTask")}
                               className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
                             >
                               <KanbanSquare className="size-3.5" aria-hidden="true" />
@@ -1226,8 +1236,8 @@ export function ChannelWorkspacePage() {
                           <button
                             type="button"
                             onClick={() => void handleCopyText(msg.id, msg.content)}
-                            title="复制消息"
-                            aria-label="复制消息"
+                            title={t("channels:workspace.copyMessage")}
+                            aria-label={t("channels:workspace.copyMessage")}
                             className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
                           >
                             {isCopied ? <Check className="size-3.5 text-status-success" /> : <Copy className="size-3.5" />}
@@ -1255,7 +1265,7 @@ export function ChannelWorkspacePage() {
             className="absolute bottom-32 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground shadow-md transition-[transform,background-color] duration-150 hover:bg-accent active:scale-[0.96]"
           >
             <ArrowDown className="size-3" aria-hidden="true" />
-            <span>回到底部</span>
+            <span>{t("channels:workspace.jumpToBottom")}</span>
           </button>
         )}
 
@@ -1273,7 +1283,9 @@ export function ChannelWorkspacePage() {
                     <AlertCircle className="size-3.5 shrink-0 text-status-danger" aria-hidden="true" />
                     <span className="truncate">
                       <strong className="font-medium">{ag.displayName ?? ag.handle}</strong>
-                      <span className="text-muted-foreground"> 执行遇到问题：{ag.errorText}</span>
+                      <span className="text-muted-foreground">
+                        {t("channels:workspace.agentFailedPrefix", { error: ag.errorText })}
+                      </span>
                     </span>
                   </span>
                   <Button
@@ -1282,7 +1294,7 @@ export function ChannelWorkspacePage() {
                     disabled={retryingAgentId === ag.agentId}
                     onClick={() => void handleRetryAgent(ag.agentId)}
                   >
-                    {retryingAgentId === ag.agentId ? "重试中…" : "重试"}
+                    {retryingAgentId === ag.agentId ? t("channels:workspace.retrying") : t("channels:workspace.retry")}
                   </Button>
                 </div>
               ))}
@@ -1303,22 +1315,22 @@ export function ChannelWorkspacePage() {
               )}
               <span className="min-w-0 truncate">{statusNote.text}</span>
             </span>
-            <button type="button" onClick={() => setStatusNote(null)} aria-label="关闭提示" className="text-muted-foreground transition-colors hover:text-foreground">
+            <button type="button" onClick={() => setStatusNote(null)} aria-label={t("channels:workspace.dismissNotice")} className="text-muted-foreground transition-colors hover:text-foreground">
               <X className="size-3" />
             </button>
           </div>
         )}
 
-        {/* Composer with Live @mention Autocomplete & Raft "作为任务" toggle */}
+        {/* Composer with Live @mention Autocomplete & Raft "as task" toggle */}
         <div className="relative shrink-0 px-5 pb-4 pt-2">
           {mentionOptions.length > 0 && (
             <div
               role="listbox"
-              aria-label="提及成员"
+              aria-label={t("channels:workspace.mentionListAria")}
               className="absolute bottom-full left-5 right-5 z-20 mb-2 max-h-56 max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 shadow-lg"
             >
               <div className="px-2.5 py-1 text-[10.5px] font-medium text-muted-foreground">
-                选择成员（↑↓ 切换 · Enter / Tab 插入）
+                {t("channels:workspace.mentionHint")}
               </div>
               {mentionOptions.map((opt, idx) => (
                 <button
@@ -1339,7 +1351,7 @@ export function ChannelWorkspacePage() {
                   <span className="flex min-w-0 items-center gap-2">
                     {opt.id === "__all__" ? (
                       <span className="inline-flex size-5.5 shrink-0 items-center justify-center rounded-[6px] border border-border bg-muted font-mono text-[10px] font-semibold">
-                        @
+                        {"@"}
                       </span>
                     ) : (
                       <ChannelAvatar kind="agent" seed={opt.handle} label={opt.handle} presence={opt.presence} size="sm" />
@@ -1369,7 +1381,7 @@ export function ChannelWorkspacePage() {
                 <button
                   type="button"
                   onClick={() => setQuotedMsg(null)}
-                  aria-label="取消引用"
+                  aria-label={t("channels:workspace.cancelQuote")}
                   className="shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground"
                 >
                   <X className="size-3" />
@@ -1418,12 +1430,12 @@ export function ChannelWorkspacePage() {
               }}
               placeholder={
                 asTask
-                  ? `输入任务标题（第一行）和说明，发送后直接同步至任务看板…`
+                  ? t("channels:workspace.composerPlaceholderTask")
                   : channel.kind === "dm"
-                    ? `发送消息至 ${dmAgent?.displayName ?? channel.title}`
+                    ? t("channels:workspace.composerPlaceholderDm", { name: dmAgent?.displayName ?? channel.title })
                     : channel.id === "all"
-                      ? `发送消息至 #${channel.slug}（输入 @ 提及成员或 @all 唤醒所有人）`
-                      : `发送消息至 #${channel.slug}`
+                      ? t("channels:workspace.composerPlaceholderAll", { slug: channel.slug })
+                      : t("channels:workspace.composerPlaceholderChannel", { slug: channel.slug })
               }
               className="max-h-40 min-h-[26px] w-full resize-none bg-transparent text-[14px] leading-[1.55] outline-none placeholder:text-muted-foreground/75"
             />
@@ -1431,8 +1443,8 @@ export function ChannelWorkspacePage() {
               <div className="flex min-w-0 items-center gap-1">
                 <button
                   type="button"
-                  title="提及成员 (@)"
-                  aria-label="提及成员"
+                  title={t("channels:workspace.mentionMemberTitle")}
+                  aria-label={t("channels:workspace.mentionMemberAria")}
                   onClick={() => {
                     const next = `${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`;
                     setDraft(next);
@@ -1459,15 +1471,15 @@ export function ChannelWorkspacePage() {
                       onChange={e => setAsTask(e.target.checked)}
                       className="size-3.5 rounded border-input accent-foreground"
                     />
-                    <span>作为任务</span>
+                    <span>{t("channels:workspace.asTaskLabel")}</span>
                   </label>
                 )}
                 <Button
                   size="icon-sm"
                   disabled={sending || !draft.trim()}
                   onClick={() => void handleSend()}
-                  aria-label={asTask ? "创建并发送任务" : "发送消息"}
-                  title={asTask ? "作为任务发送 (Enter)" : "发送 (Enter)"}
+                  aria-label={asTask ? t("channels:workspace.sendAsTaskAria") : t("channels:workspace.sendMessageAria")}
+                  title={asTask ? t("channels:workspace.sendAsTaskTitle") : t("channels:workspace.sendMessageTitle")}
                   className="size-7 rounded-lg"
                 >
                   <Send className="size-3.5" aria-hidden="true" />
@@ -1478,16 +1490,16 @@ export function ChannelWorkspacePage() {
         </div>
       </div>
 
-      {/* Right Split Contextual Pane (消息列 / 任务 / 产物 / Agent 档案) */}
+      {/* Right Split Contextual Pane */}
       {drawer !== "closed" && (
         <aside className="flex w-[380px] max-w-[44vw] shrink-0 flex-col border-l border-border/80 bg-background">
           {drawer === "thread" && threadView && (
             <>
               <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-4">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold leading-tight text-foreground">消息列</div>
+                  <div className="text-[13.5px] font-semibold leading-tight text-foreground">{t("channels:thread.title")}</div>
                   <div className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
-                    #{channel.slug} · {threadView.replies.length} 条回复
+                    {t("channels:thread.subtitle", { slug: channel.slug, count: threadView.replies.length })}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -1495,8 +1507,8 @@ export function ChannelWorkspacePage() {
                     variant={threadView.following ? "secondary" : "ghost"}
                     size="icon-sm"
                     className="size-7 text-muted-foreground hover:text-foreground"
-                    title={threadView.following ? "已关注消息列（点击取消）" : "关注消息列"}
-                    aria-label={threadView.following ? "取消关注消息列" : "关注消息列"}
+                    title={threadView.following ? t("channels:thread.followingTitle") : t("channels:thread.followTitle")}
+                    aria-label={threadView.following ? t("channels:thread.unfollowAria") : t("channels:thread.followAria")}
                     onClick={() => {
                       const next = !threadView.following;
                       void toggleThreadFollow(threadView.rootMessage.id, next).then(() => {
@@ -1506,7 +1518,7 @@ export function ChannelWorkspacePage() {
                   >
                     {threadView.following ? <Bell className="size-3.5" /> : <BellOff className="size-3.5" />}
                   </Button>
-                  <Button variant="ghost" size="icon-sm" className="size-7" onClick={closeDrawer} aria-label="关闭消息列">
+                  <Button variant="ghost" size="icon-sm" className="size-7" onClick={closeDrawer} aria-label={t("channels:thread.closeAria")}>
                     <X className="size-3.5" />
                   </Button>
                 </div>
@@ -1538,10 +1550,10 @@ export function ChannelWorkspacePage() {
                   </div>
                 </div>
 
-                {/* Hairline Divider: 回复的开头 */}
+                {/* Hairline Divider */}
                 <div className="my-4 flex items-center gap-3" role="separator">
                   <span className="h-px flex-1 bg-separator/70" />
-                  <span className="font-mono text-[11px] text-muted-foreground/75">回复的开头</span>
+                  <span className="font-mono text-[11px] text-muted-foreground/75">{t("channels:thread.repliesStart")}</span>
                   <span className="h-px flex-1 bg-separator/70" />
                 </div>
 
@@ -1549,7 +1561,7 @@ export function ChannelWorkspacePage() {
                 <div className="space-y-4">
                   {threadView.replies.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted-foreground">
-                      还没有回复，在下方输入第一条讨论。
+                      {t("channels:thread.emptyReplies")}
                     </p>
                   ) : threadView.replies.map(rep => (
                     <div key={rep.id} className="group flex items-start gap-2.5">
@@ -1597,14 +1609,14 @@ export function ChannelWorkspacePage() {
                 <div className="mt-6 space-y-1.5 border-t border-separator/70 pt-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-muted-foreground">
-                      定时提醒 ({threadView.reminders.length})
+                      {t("channels:thread.remindersHeading", { count: threadView.reminders.length })}
                     </span>
                     <button
                       type="button"
                       onClick={() => setNewReminderOpen(v => !v)}
                       className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     >
-                      + 提醒
+                      {t("channels:thread.addReminderButton")}
                     </button>
                   </div>
                   {newReminderOpen && (
@@ -1615,12 +1627,12 @@ export function ChannelWorkspacePage() {
                           onChange={e => setRemAgentId(e.target.value)}
                           className="h-7 flex-1 rounded border border-input bg-background px-1.5 font-mono text-[11px]"
                         >
-                          {members.map(m => <option key={m.id} value={m.id}>@{m.handle}</option>)}
+                          {members.map(m => <option key={m.id} value={m.id}>{`@${m.handle}`}</option>)}
                         </select>
                         <input
                           value={remAt}
                           onChange={e => setRemAt(e.target.value)}
-                          placeholder="+15m"
+                          placeholder={t("channels:thread.reminderDelayPlaceholder")}
                           className="h-7 w-20 rounded border border-input bg-background px-1.5 font-mono text-[11px]"
                         />
                       </div>
@@ -1628,18 +1640,18 @@ export function ChannelWorkspacePage() {
                         value={remNote}
                         onChange={e => setRemNote(e.target.value)}
                         onKeyDown={e => { if (e.key === "Enter") void handleCreateThreadReminder(); }}
-                        placeholder="到点提醒内容…"
+                        placeholder={t("channels:thread.reminderNotePlaceholder")}
                         className="h-7 w-full rounded border border-input bg-background px-2 text-xs"
                       />
                       <Button size="sm" onClick={() => void handleCreateThreadReminder()} className="h-6 w-full text-[11px]">
-                        保存定时提醒
+                        {t("channels:thread.saveReminder")}
                       </Button>
                     </div>
                   )}
                   {threadView.reminders.map(rem => (
                     <div key={rem.id} className="flex items-start gap-2 rounded-lg bg-surface-sunken px-2.5 py-2 font-mono text-[11px] text-muted-foreground">
                       <Bell className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      <span>@{rem.agentId}: {rem.note}（{rem.status}）</span>
+                      <span>{`@${rem.agentId}: ${rem.note} (${rem.status})`}</span>
                     </div>
                   ))}
                 </div>
@@ -1653,14 +1665,14 @@ export function ChannelWorkspacePage() {
                     value={threadDraft}
                     onChange={e => setThreadDraft(e.target.value)}
                     onKeyDown={e => { if (e.key === "Enter") void handleSendThread(); }}
-                    placeholder="发送消息至消息列"
+                    placeholder={t("channels:thread.composerPlaceholder")}
                     className="h-6 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-muted-foreground/75"
                   />
                   <Button
                     size="icon-sm"
                     disabled={!threadDraft.trim() || sending}
                     onClick={() => void handleSendThread()}
-                    aria-label="发送消息列回复"
+                    aria-label={t("channels:thread.sendAria")}
                     className="size-7 shrink-0 rounded-lg"
                   >
                     <Send className="size-3.5" aria-hidden="true" />
@@ -1673,34 +1685,34 @@ export function ChannelWorkspacePage() {
           {drawer === "tasks" && (
             <>
               <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3.5">
-                <span className="text-xs font-semibold">本频道任务 ({tasks.length})</span>
+                <span className="text-xs font-semibold">{t("channels:workspace.channelTasksTitle", { count: tasks.length })}</span>
                 <div className="flex items-center gap-1">
                   <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void navigate("/channels/tasks")}>
-                    <span>打开看板</span>
+                    <span>{t("channels:workspace.openBoard")}</span>
                     <ArrowUpRight className="size-3" />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label="关闭任务抽屉"><X className="size-3.5" /></Button>
+                  <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label={t("channels:workspace.closeTasksDrawerAria")}><X className="size-3.5" /></Button>
                 </div>
               </div>
               <div className="flex-1 space-y-2 overflow-y-auto overscroll-contain p-3.5">
                 {tasks.length === 0 ? (
                   <p className="py-8 text-center text-xs text-muted-foreground">
-                    暂无任务。发消息时勾选「作为任务」，或悬停消息点击转为任务。
+                    {t("channels:workspace.emptyChannelTasks")}
                   </p>
-                ) : tasks.map(t => (
+                ) : tasks.map(task => (
                   <button
-                    key={t.id}
+                    key={task.id}
                     type="button"
                     onClick={() => void navigate("/channels/tasks")}
                     className="w-full rounded-lg border border-border bg-surface-sunken p-2.5 text-left transition-colors duration-150 hover:border-foreground/40 hover:bg-muted"
                   >
                     <div className="mb-1 flex items-center justify-between font-mono text-[10.5px] text-muted-foreground">
-                      <span>{t.key} · {t.priority}</span>
-                      <span>{t.status}</span>
+                      <span>{`${task.key} · ${task.priority}`}</span>
+                      <span>{task.status}</span>
                     </div>
-                    <div className="text-xs font-medium text-foreground">{t.title}</div>
-                    {t.worktreeBranch && (
-                      <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">🌿 {t.worktreeBranch}</div>
+                    <div className="text-xs font-medium text-foreground">{task.title}</div>
+                    {task.worktreeBranch && (
+                      <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">{`🌿 ${task.worktreeBranch}`}</div>
                     )}
                   </button>
                 ))}
@@ -1711,12 +1723,12 @@ export function ChannelWorkspacePage() {
           {drawer === "artifacts" && (
             <>
               <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3.5">
-                <span className="text-xs font-semibold">产物 · Artifacts ({artifacts.length})</span>
+                <span className="text-xs font-semibold">{t("channels:workspace.artifactsDrawerTitle", { count: artifacts.length })}</span>
                 <div className="flex items-center gap-1">
                   <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setNewArtifactOpen(v => !v)}>
-                    + 发布
+                    {t("channels:workspace.publishArtifactButton")}
                   </Button>
-                  <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label="关闭产物抽屉"><X className="size-3.5" /></Button>
+                  <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label={t("channels:workspace.closeArtifactsDrawerAria")}><X className="size-3.5" /></Button>
                 </div>
               </div>
               <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5">
@@ -1725,28 +1737,28 @@ export function ChannelWorkspacePage() {
                     <input
                       value={artTitle}
                       onChange={e => setArtTitle(e.target.value)}
-                      placeholder="产物标题（同名自动递增版本）"
+                      placeholder={t("channels:workspace.artifactTitlePlaceholder")}
                       className="h-7 w-full rounded border border-input bg-background px-2 text-xs"
                     />
                     <textarea
                       rows={4}
                       value={artContent}
                       onChange={e => setArtContent(e.target.value)}
-                      placeholder="Markdown 内容…"
+                      placeholder={t("channels:workspace.artifactContentPlaceholder")}
                       className="w-full rounded border border-input bg-background p-2 font-mono text-xs"
                     />
                     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <input type="checkbox" checked={artPin} onChange={e => setArtPin(e.target.checked)} />
-                      <span>置顶为频道公告</span>
+                      <span>{t("channels:workspace.pinAsAnnouncement")}</span>
                     </label>
                     <Button size="sm" onClick={() => void handlePushArtifact()} className="h-7 w-full text-xs">
-                      推送版本
+                      {t("channels:workspace.pushVersion")}
                     </Button>
                   </div>
                 )}
                 {artifacts.length === 0 ? (
                   <p className="py-8 text-center text-xs text-muted-foreground">
-                    暂无产物。Agent 可用 <code className="font-mono text-foreground">alphacode ch artifact push</code> 发布。
+                    {t("channels:workspace.emptyArtifacts", { command: "alphacode ch artifact push" })}
                   </p>
                 ) : artifacts.map(art => {
                   const showRaw = Boolean(rawArtifactIds[art.id]);
@@ -1757,18 +1769,20 @@ export function ChannelWorkspacePage() {
                         <span className="truncate text-xs font-semibold">{art.title}</span>
                         <div className="flex shrink-0 items-center gap-1">
                           <span className="rounded border border-border bg-surface-sunken px-1.5 py-px font-mono text-[10px]">
-                            v{art.version}{art.isAnnouncement ? " · 公告" : ""}
+                            {art.isAnnouncement
+                              ? t("channels:workspace.artifactVersionAnnouncement", { version: art.version })
+                              : t("channels:workspace.artifactVersion", { version: art.version })}
                           </span>
                           <button
                             type="button"
                             onClick={() => setRawArtifactIds(prev => ({ ...prev, [art.id]: !prev[art.id] }))}
                             className="rounded border border-border px-1.5 py-px font-mono text-[10px] text-muted-foreground hover:text-foreground"
                           >
-                            {showRaw ? "预览" : "源码"}
+                            {showRaw ? t("channels:workspace.artifactPreview") : t("channels:workspace.artifactSource")}
                           </button>
                           <button
                             type="button"
-                            aria-label="复制产物"
+                            aria-label={t("channels:workspace.copyArtifactAria")}
                             onClick={() => void handleCopyText(`art-${art.id}`, art.content)}
                             className="inline-flex size-5 items-center justify-center rounded border border-border text-muted-foreground hover:text-foreground"
                           >
@@ -1795,8 +1809,10 @@ export function ChannelWorkspacePage() {
           {drawer === "agent" && inspectedAgent && (
             <>
               <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3.5">
-                <span className="truncate text-xs font-semibold">Agent · @{inspectedAgent.handle}</span>
-                <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label="关闭 Agent 档案"><X className="size-3.5" /></Button>
+                <span className="truncate text-xs font-semibold">
+                  {t("channels:workspace.agentDrawerTitle", { handle: inspectedAgent.handle })}
+                </span>
+                <Button variant="ghost" size="icon-sm" onClick={closeDrawer} aria-label={t("channels:workspace.closeAgentDrawerAria")}><X className="size-3.5" /></Button>
               </div>
               <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1810,7 +1826,7 @@ export function ChannelWorkspacePage() {
                     />
                     <div>
                       <div className="text-sm font-semibold">{inspectedAgent.displayName}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">{presenceLabel(inspectedAgent.presence)}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">{presenceLabel(inspectedAgent.presence, t)}</div>
                     </div>
                   </div>
                   {!isDm && (
@@ -1820,7 +1836,7 @@ export function ChannelWorkspacePage() {
                       className="h-7 px-2 text-xs"
                       onClick={() => void navigate(`/channels/rooms/${encodeURIComponent(inspectedAgent.dmChannelId)}`)}
                     >
-                      发私聊
+                      {t("channels:workspace.sendDm")}
                     </Button>
                   )}
                 </div>
@@ -1828,7 +1844,7 @@ export function ChannelWorkspacePage() {
                 {editingAgent ? (
                   <div className="space-y-2 rounded-lg border border-border bg-surface-sunken p-2.5 text-xs">
                     <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-muted-foreground">职责描述</label>
+                      <label className="text-[11px] font-medium text-muted-foreground">{t("channels:workspace.roleDescriptionLabel")}</label>
                       <textarea
                         rows={3}
                         value={editDesc}
@@ -1837,7 +1853,7 @@ export function ChannelWorkspacePage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-muted-foreground">模型</label>
+                      <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentModelLabel")}</label>
                       <SessionModelPicker
                         variant="field"
                         popoverSide="bottom"
@@ -1859,7 +1875,7 @@ export function ChannelWorkspacePage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-muted-foreground">执行权限</label>
+                      <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentPermissionLabel")}</label>
                       <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-0.5">
                         {AGENT_PERMISSION_OPTIONS.map(opt => {
                           const selected = editPermissionMode === opt.value;
@@ -1873,7 +1889,7 @@ export function ChannelWorkspacePage() {
                                 selected ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                               )}
                             >
-                              {opt.label}
+                              {t(opt.labelKey)}
                             </button>
                           );
                         })}
@@ -1881,10 +1897,10 @@ export function ChannelWorkspacePage() {
                     </div>
                     <div className="flex justify-end gap-1.5 pt-1">
                       <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setEditingAgent(false)}>
-                        取消
+                        {t("channels:dialogs.cancel")}
                       </Button>
                       <Button size="sm" className="h-6 px-2.5 text-[11px]" onClick={() => void handleSaveAgentProfile()}>
-                        保存
+                        {t("channels:workspace.save")}
                       </Button>
                     </div>
                   </div>
@@ -1893,22 +1909,25 @@ export function ChannelWorkspacePage() {
                     <p className="text-xs leading-relaxed text-muted-foreground">{inspectedAgent.description}</p>
                     <div className="divide-y divide-separator rounded-lg border border-border bg-surface-sunken px-3 text-xs">
                       <div className="flex justify-between gap-2 py-2">
-                        <span className="text-muted-foreground">模型</span>
+                        <span className="text-muted-foreground">{t("channels:dialogs.agentModelLabel")}</span>
                         <span className="truncate font-mono text-[11px]">
-                          {inspectedAgent.model ?? "跟随默认模型"}
+                          {inspectedAgent.model ?? t("channels:workspace.followDefaultModel")}
                           {inspectedAgent.reasoningEffort && inspectedAgent.reasoningEffort !== "off" ? ` · ${inspectedAgent.reasoningEffort}` : ""}
                         </span>
                       </div>
                       <div className="flex justify-between gap-2 py-2">
-                        <span className="text-muted-foreground">执行权限</span>
+                        <span className="text-muted-foreground">{t("channels:dialogs.agentPermissionLabel")}</span>
                         <span className="font-mono text-[11px]">
-                          {(AGENT_PERMISSION_OPTIONS.find(o => o.value === (inspectedAgent.permissionMode ?? "auto")) ?? AGENT_PERMISSION_OPTIONS[1]!).label}
+                          {t((AGENT_PERMISSION_OPTIONS.find(o => o.value === (inspectedAgent.permissionMode ?? "auto")) ?? AGENT_PERMISSION_OPTIONS[1]).labelKey)}
                         </span>
                       </div>
-                      <div className="flex justify-between py-2"><span className="text-muted-foreground">记忆</span><span className="font-mono text-[11px]">MEMORY.md + adk-memory</span></div>
+                      <div className="flex justify-between py-2">
+                        <span className="text-muted-foreground">{t("channels:workspace.memoryLabel")}</span>
+                        <span className="font-mono text-[11px]">{t("channels:workspace.memoryFilesValue")}</span>
+                      </div>
                     </div>
                     <Button variant="outline" size="sm" className="h-7 w-full text-xs" onClick={() => setEditingAgent(true)}>
-                      编辑描述、模型与权限
+                      {t("channels:workspace.editAgentProfile")}
                     </Button>
                   </>
                 )}
@@ -1918,7 +1937,7 @@ export function ChannelWorkspacePage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
                         <Terminal className="size-3" aria-hidden="true" />
-                        <span>Wake Bridge 接入命令</span>
+                        <span>{t("channels:workspace.wakeBridgeHeading")}</span>
                       </span>
                       <button
                         type="button"
@@ -1926,7 +1945,7 @@ export function ChannelWorkspacePage() {
                         className="inline-flex items-center gap-1 rounded border border-border bg-surface-sunken px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors duration-150 hover:text-foreground"
                       >
                         {copiedId === "bridge-cmd" ? <Check className="size-3 text-status-success" /> : <Copy className="size-3" />}
-                        <span>{copiedId === "bridge-cmd" ? "已复制" : "一键复制"}</span>
+                        <span>{copiedId === "bridge-cmd" ? t("channels:workspace.copied") : t("channels:workspace.copyOneClick")}</span>
                       </button>
                     </div>
                     <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-surface-sunken p-2 font-mono text-[10.5px] text-foreground/90">
@@ -1936,35 +1955,37 @@ export function ChannelWorkspacePage() {
                 )}
 
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-muted-foreground">自建 Reminders ({agentReminders.length})</div>
+                  <div className="text-[11px] font-semibold text-muted-foreground">
+                    {t("channels:workspace.agentRemindersHeading", { count: agentReminders.length })}
+                  </div>
                   {agentReminders.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">暂无待触发提醒</p>
+                    <p className="text-xs text-muted-foreground">{t("channels:workspace.emptyAgentReminders")}</p>
                   ) : agentReminders.map(rem => (
                     <div key={rem.id} className="rounded-lg border border-border bg-surface-sunken p-2 font-mono text-[11px] text-muted-foreground">
-                      ⏰ {rem.note} ({rem.status})
+                      {`⏰ ${rem.note} (${rem.status})`}
                     </div>
                   ))}
                 </div>
 
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-[11px] font-semibold text-muted-foreground">Session 生命周期运维（对齐 Raft）</div>
+                  <div className="text-[11px] font-semibold text-muted-foreground">{t("channels:workspace.lifecycleHeading")}</div>
                   <Button variant="outline" size="sm" className="w-full justify-between text-xs" onClick={() => void handleResetAgent("restart")}>
-                    <span className="inline-flex items-center gap-1.5"><RotateCcw className="size-3" />Restart</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">续接上下文</span>
+                    <span className="inline-flex items-center gap-1.5"><RotateCcw className="size-3" />{t("channels:workspace.lifecycleRestartLabel")}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">{t("channels:workspace.lifecycleRestartHint")}</span>
                   </Button>
                   <Button variant="outline" size="sm" className="w-full justify-between text-xs" onClick={() => void handleResetAgent("session_reset")}>
-                    <span>Session Reset</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">清对话留记忆</span>
+                    <span>{t("channels:workspace.lifecycleSessionResetLabel")}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">{t("channels:workspace.lifecycleSessionResetHint")}</span>
                   </Button>
                   {confirmFullReset ? (
                     <div className="space-y-1.5 rounded-lg border border-status-danger-border bg-status-danger-bg p-2.5 text-xs text-status-danger">
-                      <p className="font-medium">确认执行 Full Reset？将清空该 Agent 的草稿与未触发提醒。</p>
+                      <p className="font-medium">{t("channels:workspace.lifecycleFullResetConfirm")}</p>
                       <div className="flex gap-1.5">
                         <Button size="sm" variant="destructive" className="h-6 flex-1 text-[11px]" onClick={() => void handleResetAgent("full_reset")}>
-                          确认清空
+                          {t("channels:workspace.confirmClear")}
                         </Button>
                         <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setConfirmFullReset(false)}>
-                          取消
+                          {t("channels:dialogs.cancel")}
                         </Button>
                       </div>
                     </div>
@@ -1975,20 +1996,20 @@ export function ChannelWorkspacePage() {
                       className="w-full justify-between border-status-danger-border bg-status-danger-bg text-xs text-status-danger hover:bg-status-danger-bg/80"
                       onClick={() => void handleResetAgent("full_reset")}
                     >
-                      <span>Full Reset</span>
-                      <span className="font-mono text-[10px]">清空草稿与提醒</span>
+                      <span>{t("channels:workspace.lifecycleFullResetLabel")}</span>
+                      <span className="font-mono text-[10px]">{t("channels:workspace.lifecycleFullResetHint")}</span>
                     </Button>
                   )}
 
                   {confirmDeleteAgent ? (
                     <div className="space-y-1.5 rounded-lg border border-status-danger-border bg-status-danger-bg p-2.5 text-xs text-status-danger">
-                      <p className="font-medium">确认移除 @{inspectedAgent.handle}？（历史消息仍会保留）</p>
+                      <p className="font-medium">{t("channels:workspace.deleteAgentConfirm", { handle: inspectedAgent.handle })}</p>
                       <div className="flex gap-1.5">
                         <Button size="sm" variant="destructive" className="h-6 flex-1 text-[11px]" onClick={() => void handleDeleteAgent()}>
-                          确认移除
+                          {t("channels:workspace.confirmRemove")}
                         </Button>
                         <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setConfirmDeleteAgent(false)}>
-                          取消
+                          {t("channels:dialogs.cancel")}
                         </Button>
                       </div>
                     </div>
@@ -1999,7 +2020,7 @@ export function ChannelWorkspacePage() {
                       className="w-full justify-center text-xs text-muted-foreground hover:text-status-danger"
                       onClick={() => setConfirmDeleteAgent(true)}
                     >
-                      移除该 Agent
+                      {t("channels:workspace.removeAgent")}
                     </Button>
                   )}
                 </div>
@@ -2016,7 +2037,7 @@ export function ChannelWorkspacePage() {
         initialValues={pendingAgentCard ?? undefined}
         onClose={() => setPendingAgentCard(null)}
         onCreated={ag => {
-          flash(`已创建 Agent @${ag.handle}`);
+          flash(t("channels:workspace.createdAgentFlash", { handle: ag.handle }));
           void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
         }}
       />
@@ -2026,7 +2047,7 @@ export function ChannelWorkspacePage() {
         initialValues={pendingChannelCard ?? undefined}
         onClose={() => setPendingChannelCard(null)}
         onCreated={ch => {
-          flash(`已创建频道 ${ch.kind === "private" ? "🔒" : "#"}${ch.title}`);
+          flash(t("channels:workspace.createdChannelFlash", { prefix: ch.kind === "private" ? "🔒" : "#", title: ch.title }));
           void fetchChannelRoom(channelId).then(setRoomView).catch(() => undefined);
         }}
       />

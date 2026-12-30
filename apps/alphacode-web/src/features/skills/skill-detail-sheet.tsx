@@ -127,7 +127,10 @@ export function SkillDetailSheet({
                     </div>
                     <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                       <Badge variant="secondary" className="text-[0.6875rem] font-normal">
-                        {t(`skills:market.scope.${skill.source}`)} · {t(`skills:market.kind.${skill.kind}`)}
+                        {t("skills:market.scopeAndKind", {
+                          scope: t(`skills:market.scope.${skill.source}`),
+                          kind: t(`skills:market.kind.${skill.kind}`),
+                        })}
                       </Badge>
                       <Badge
                         variant={skill.status === "available" ? "outline" : "secondary"}

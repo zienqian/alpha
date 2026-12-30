@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useTranslation } from "@/i18n/react";
 import {
   createKanbanTask,
   createTaskPr,
@@ -36,9 +37,9 @@ import {
 } from "./api";
 import {
   TASK_PRIORITIES,
-  TASK_PRIORITY_LABEL,
+  TASK_PRIORITY_LABEL_KEY,
   TASK_STATUSES,
-  TASK_STATUS_LABEL,
+  TASK_STATUS_LABEL_KEY,
   formatChannelLabel,
   isEditableEventTarget,
   loadViewPreferences,
@@ -108,6 +109,7 @@ function BoardSkeleton() {
 }
 
 export function TasksKanbanPage() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [state, setState] = useState<ChannelsStateView | null>(null);
   const [prefs, setPrefs] = useState<TaskViewPreferences>(() => loadViewPreferences());
@@ -331,15 +333,18 @@ export function TasksKanbanPage() {
       }
       const label =
         patch.status && existing
-          ? `已将 ${existing.key} 移至 ${TASK_STATUS_LABEL[patch.status]}`
+          ? t("channels:tasks.undoMovedStatus", {
+              key: existing.key,
+              status: t(TASK_STATUS_LABEL_KEY[patch.status]),
+            })
           : patch.priority && existing
-            ? `已更新 ${existing.key} 优先级`
+            ? t("channels:tasks.undoUpdatedPriority", { key: existing.key })
             : patch.assigneeAgentId !== undefined && existing
-              ? `已更新 ${existing.key} 负责人`
+              ? t("channels:tasks.undoUpdatedAssignee", { key: existing.key })
               : undefined;
       void applyUpdateDirect(taskId, patch, label);
     },
-    [tasks, agents, applyUpdateDirect],
+    [tasks, agents, applyUpdateDirect, t],
   );
 
   const applyMoveDirect = useCallback(
@@ -378,8 +383,11 @@ export function TasksKanbanPage() {
         setState(res.state);
         if (existing) {
           const msg = req.status
-            ? `已将 ${existing.key} 移至 ${TASK_STATUS_LABEL[req.status]}`
-            : `已调整 ${existing.key} 排序`;
+            ? t("channels:tasks.undoMovedStatus", {
+                key: existing.key,
+                status: t(TASK_STATUS_LABEL_KEY[req.status]),
+              })
+            : t("channels:tasks.undoReordered", { key: existing.key });
           pushUndo({
             message: msg,
             taskId: req.taskId,
@@ -398,7 +406,7 @@ export function TasksKanbanPage() {
         onSettled();
       }
     },
-    [state, pushUndo],
+    [state, pushUndo, t],
   );
 
   const handleBoardMove = useCallback(
@@ -443,7 +451,10 @@ export function TasksKanbanPage() {
             ...(current.targetStatus ? { status: current.targetStatus } : {}),
             ...(decision.start ? {} : { noStart: true }),
           },
-          `已将 ${current.task.key} 指派给 @${current.agent.handle}`,
+          t("channels:tasks.undoAssigned", {
+            key: current.task.key,
+            handle: current.agent.handle,
+          }),
         );
       } else if (current.mode === "assign-parked") {
         void applyUpdateDirect(
@@ -454,8 +465,14 @@ export function TasksKanbanPage() {
             ...(decision.start ? {} : { noStart: true }),
           },
           decision.moveToTodo
-            ? `已将 ${current.task.key} 移至 Todo 并指派给 @${current.agent.handle}`
-            : `已将 ${current.task.key} 指派给 @${current.agent.handle}`,
+            ? t("channels:tasks.undoMovedToTodoAndAssigned", {
+                key: current.task.key,
+                handle: current.agent.handle,
+              })
+            : t("channels:tasks.undoAssigned", {
+                key: current.task.key,
+                handle: current.agent.handle,
+              }),
         );
       } else if (current.mode === "promote") {
         if (current.moveAnchors) {
@@ -477,12 +494,15 @@ export function TasksKanbanPage() {
               status: current.targetStatus,
               ...(decision.start ? {} : { noStart: true }),
             },
-            `已将 ${current.task.key} 移至 ${TASK_STATUS_LABEL[current.targetStatus]}`,
+            t("channels:tasks.undoMovedStatus", {
+              key: current.task.key,
+              status: t(TASK_STATUS_LABEL_KEY[current.targetStatus]),
+            }),
           );
         }
       }
     },
-    [runConfirm, applyUpdateDirect, applyMoveDirect],
+    [runConfirm, applyUpdateDirect, applyMoveDirect, t],
   );
 
   const openCreateModal = useCallback((status?: ChannelTaskStatus) => {
@@ -613,7 +633,11 @@ export function TasksKanbanPage() {
     try {
       const res = await initTaskWorktree(taskId);
       if (res.state) setState(res.state);
-      setGitMessage(res.ok ? `已初始化 ${res.task?.worktreeBranch ?? ""}` : (res.error ?? "初始化 Worktree 失败"));
+      setGitMessage(
+        res.ok
+          ? t("channels:tasks.worktreeInitialized", { branch: res.task?.worktreeBranch ?? "" })
+          : (res.error ?? t("channels:tasks.worktreeInitFailed")),
+      );
     } finally {
       setGitBusy(false);
     }
@@ -695,7 +719,7 @@ export function TasksKanbanPage() {
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <ListTodo className="size-4 text-muted-foreground" aria-hidden="true" />
-            <h1 className="truncate">任务</h1>
+            <h1 className="truncate">{t("channels:tasks.pageTitle")}</h1>
           </div>
 
           {/* Filter Popover */}
@@ -704,14 +728,14 @@ export function TasksKanbanPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={activeFilterCount > 0 ? `筛选 (${activeFilterCount})` : "筛选任务"}
+                aria-label={activeFilterCount > 0 ? t("channels:tasks.filterAriaCount", { count: activeFilterCount }) : t("channels:tasks.filterAria")}
                 className={cn(
                   "h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground",
                   activeFilterCount > 0 && "bg-accent/60 text-foreground",
                 )}
               >
                 <Filter className="size-3.5" aria-hidden="true" />
-                <span>筛选</span>
+                <span>{t("channels:tasks.filter")}</span>
                 {activeFilterCount > 0 && (
                   <span className="rounded bg-foreground/10 px-1 text-[10.5px] font-semibold tabular-nums text-foreground">
                     {activeFilterCount}
@@ -723,14 +747,14 @@ export function TasksKanbanPage() {
               <div className="flex flex-col gap-3 text-xs">
                 {/* Assignee */}
                 <div>
-                  <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">负责人</div>
+                  <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">{t("channels:tasks.assignee")}</div>
                   <div className="flex flex-col gap-0.5">
                     <button
                       type="button"
                       onClick={() => setAssigneeFilter("all")}
                       className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                     >
-                      <span className="flex-1">全部</span>
+                      <span className="flex-1">{t("channels:tasks.all")}</span>
                       {assigneeFilter === "all" && <Check className="size-3.5 text-muted-foreground" />}
                     </button>
                     <button
@@ -739,7 +763,7 @@ export function TasksKanbanPage() {
                       className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                     >
                       <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      <span className="flex-1 text-muted-foreground">未指派</span>
+                      <span className="flex-1 text-muted-foreground">{t("channels:tasks.unassigned")}</span>
                       {assigneeFilter === UNASSIGNED_FILTER && <Check className="size-3.5 text-muted-foreground" />}
                     </button>
                     {agents.map(ag => (
@@ -759,14 +783,14 @@ export function TasksKanbanPage() {
 
                 {/* Priority */}
                 <div className="border-t border-separator pt-2">
-                  <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">优先级</div>
+                  <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">{t("channels:tasks.priorityLabel")}</div>
                   <div className="flex flex-col gap-0.5">
                     <button
                       type="button"
                       onClick={() => setPriorityFilter("all")}
                       className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                     >
-                      <span className="flex-1">全部</span>
+                      <span className="flex-1">{t("channels:tasks.all")}</span>
                       {priorityFilter === "all" && <Check className="size-3.5 text-muted-foreground" />}
                     </button>
                     {TASK_PRIORITIES.map(p => (
@@ -777,7 +801,7 @@ export function TasksKanbanPage() {
                         className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                       >
                         <PriorityIcon priority={p.priority} className="size-3.5" />
-                        <span className="flex-1">{p.label}</span>
+                        <span className="flex-1">{t(p.labelKey)}</span>
                         <span className="font-mono text-[10.5px] text-muted-foreground">{p.shortLabel}</span>
                         {priorityFilter === p.priority && <Check className="size-3.5 text-muted-foreground" />}
                       </button>
@@ -788,14 +812,14 @@ export function TasksKanbanPage() {
                 {/* Channel */}
                 {channels.length > 0 && (
                   <div className="border-t border-separator pt-2">
-                    <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">频道</div>
+                    <div className="mb-1 px-1.5 text-[11px] font-medium text-muted-foreground">{t("channels:tasks.channel")}</div>
                     <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto">
                       <button
                         type="button"
                         onClick={() => setChannelFilter("all")}
                         className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                       >
-                        <span className="flex-1">全部频道</span>
+                        <span className="flex-1">{t("channels:tasks.allChannels")}</span>
                         {channelFilter === "all" && <Check className="size-3.5 text-muted-foreground" />}
                       </button>
                       {channels.map(ch => (
@@ -826,7 +850,7 @@ export function TasksKanbanPage() {
                       onClick={clearFilters}
                       className="w-full justify-center text-muted-foreground"
                     >
-                      重置筛选
+                      {t("channels:tasks.resetFilters")}
                     </Button>
                   </div>
                 )}
@@ -848,7 +872,7 @@ export function TasksKanbanPage() {
               )}
             >
               <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
-              <span className="tabular-nums">{workingTaskCount} 执行中</span>
+              <span className="tabular-nums">{t("channels:tasks.workingCount", { count: workingTaskCount })}</span>
             </button>
           )}
         </div>
@@ -863,15 +887,15 @@ export function TasksKanbanPage() {
             <input
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="搜索任务…"
-              aria-label="搜索任务"
+              placeholder={t("channels:tasks.searchPlaceholder")}
+              aria-label={t("channels:tasks.searchAria")}
               className="h-7 w-44 rounded-md border border-border bg-muted/35 pr-6 pl-7 text-xs text-foreground outline-none transition-[border-color,background-color] duration-150 placeholder:text-muted-foreground/65 focus:border-foreground/30 focus:bg-background"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                aria-label="清空搜索"
+                aria-label={t("channels:tasks.clearSearchAria")}
                 className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" aria-hidden="true" />
@@ -887,7 +911,7 @@ export function TasksKanbanPage() {
             className="h-7 gap-1 px-2.5 text-xs"
           >
             <Plus className="size-3.5" aria-hidden="true" />
-            <span>新建任务</span>
+            <span>{t("channels:tasks.newTask")}</span>
           </Button>
         </div>
       </header>
@@ -897,10 +921,10 @@ export function TasksKanbanPage() {
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-separator bg-background px-4 py-1.5 text-xs">
           {assigneeFilter !== "all" && (
             <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2">
-              <span className="text-muted-foreground">负责人</span>
+              <span className="text-muted-foreground">{t("channels:tasks.assignee")}</span>
               <span className="font-mono font-medium">
                 {assigneeFilter === UNASSIGNED_FILTER
-                  ? "未指派"
+                  ? t("channels:tasks.unassigned")
                   : activeAssigneeObj
                     ? `@${activeAssigneeObj.handle}`
                     : assigneeFilter}
@@ -908,7 +932,7 @@ export function TasksKanbanPage() {
               <button
                 type="button"
                 onClick={() => setAssigneeFilter("all")}
-                aria-label="清除负责人筛选"
+                aria-label={t("channels:tasks.clearAssigneeFilterAria")}
                 className="cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" />
@@ -917,13 +941,13 @@ export function TasksKanbanPage() {
           )}
           {priorityFilter !== "all" && (
             <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2">
-              <span className="text-muted-foreground">优先级</span>
+              <span className="text-muted-foreground">{t("channels:tasks.priorityLabel")}</span>
               <PriorityIcon priority={priorityFilter} className="size-3" />
-              <span className="font-medium">{TASK_PRIORITY_LABEL[priorityFilter]}</span>
+              <span className="font-medium">{t(TASK_PRIORITY_LABEL_KEY[priorityFilter])}</span>
               <button
                 type="button"
                 onClick={() => setPriorityFilter("all")}
-                aria-label="清除优先级筛选"
+                aria-label={t("channels:tasks.clearPriorityFilterAria")}
                 className="cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" />
@@ -932,14 +956,14 @@ export function TasksKanbanPage() {
           )}
           {channelFilter !== "all" && (
             <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2">
-              <span className="text-muted-foreground">频道</span>
+              <span className="text-muted-foreground">{t("channels:tasks.channel")}</span>
               <span className="font-medium">
                 {activeChannelObj ? formatChannelLabel(activeChannelObj) : channelFilter}
               </span>
               <button
                 type="button"
                 onClick={() => setChannelFilter("all")}
-                aria-label="清除频道筛选"
+                aria-label={t("channels:tasks.clearChannelFilterAria")}
                 className="cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" />
@@ -948,11 +972,11 @@ export function TasksKanbanPage() {
           )}
           {workingOnly && (
             <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2">
-              <span className="font-medium">仅执行中</span>
+              <span className="font-medium">{t("channels:tasks.workingOnlyChip")}</span>
               <button
                 type="button"
                 onClick={() => setWorkingOnly(false)}
-                aria-label="清除执行中筛选"
+                aria-label={t("channels:tasks.clearWorkingFilterAria")}
                 className="cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" />
@@ -964,7 +988,7 @@ export function TasksKanbanPage() {
             onClick={clearFilters}
             className="ml-1 cursor-pointer text-xs text-muted-foreground hover:text-foreground"
           >
-            清除全部
+            {t("channels:tasks.clearAllFilters")}
           </button>
         </div>
       )}
@@ -979,19 +1003,19 @@ export function TasksKanbanPage() {
               <ListTodo className="size-5" aria-hidden="true" />
             </div>
             <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">还没有任务</p>
-              <p className="text-xs text-muted-foreground">按 C 或点击下方按钮创建第一条任务</p>
+              <p className="text-sm font-medium text-foreground">{t("channels:tasks.emptyTitle")}</p>
+              <p className="text-xs text-muted-foreground">{t("channels:tasks.emptyDescription")}</p>
             </div>
             <Button size="sm" onClick={() => openCreateModal("todo")} className="mt-1 h-8 gap-1.5 text-xs">
               <Plus className="size-3.5" aria-hidden="true" />
-              <span>新建任务</span>
+              <span>{t("channels:tasks.newTask")}</span>
             </Button>
           </div>
         ) : filteredTasks.length === 0 && (activeFilterCount > 0 || searchQuery.trim()) ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-sm font-medium text-foreground">没有符合筛选条件的任务</p>
+            <p className="text-sm font-medium text-foreground">{t("channels:tasks.noMatchesTitle")}</p>
             <Button variant="outline" size="sm" onClick={clearFilters} className="h-7 text-xs">
-              清除筛选条件
+              {t("channels:tasks.clearFiltersButton")}
             </Button>
           </div>
         ) : prefs.viewMode === "board" ? (
@@ -1098,14 +1122,14 @@ export function TasksKanbanPage() {
               className="h-6 gap-1 px-2 text-[11px]"
             >
               <RotateCcw className="size-3" aria-hidden="true" />
-              <span>撤销</span>
-              <kbd className="hidden rounded bg-muted px-1 font-mono text-[9.5px] text-muted-foreground sm:inline">
-                ⌘Z
+              <span>{t("channels:tasks.undoButton")}</span>
+              <kbd aria-hidden="true" className="hidden rounded bg-muted px-1 font-mono text-[9.5px] text-muted-foreground sm:inline">
+                {t("channels:tasks.undoShortcut")}
               </kbd>
             </Button>
             <button
               type="button"
-              aria-label="关闭提示"
+              aria-label={t("channels:tasks.closeToastAria")}
               onClick={() => setUndoEntry(null)}
               className="cursor-pointer text-muted-foreground hover:text-foreground"
             >

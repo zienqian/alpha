@@ -3,6 +3,8 @@ import { useNavigate } from "react-router";
 import { AtSign, Bell, KanbanSquare, MessageSquare, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { Translate } from "@/i18n/instance";
+import { useTranslation } from "@/i18n/react";
 import {
   fetchChannelsState,
   subscribeChannelsState,
@@ -12,25 +14,26 @@ import {
 
 type ActivityFilter = "all" | ChannelActivityItem["kind"];
 
-function relativeTime(iso: string): string {
+function relativeTime(iso: string, t: Translate, language: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return t("channels:relativeTime.justNow");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 60) return t("channels:relativeTime.minutesAgo", { count: diffMin });
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
-  return new Date(iso).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  if (diffHr < 24) return t("channels:relativeTime.hoursAgo", { count: diffHr });
+  return new Date(iso).toLocaleDateString(language, { month: "numeric", day: "numeric" });
 }
 
-function kindMeta(kind: ChannelActivityItem["kind"]) {
-  if (kind === "action_card") return { label: "行动卡片", Icon: Sparkles };
-  if (kind === "thread_reply") return { label: "线程回复", Icon: MessageSquare };
-  if (kind === "task") return { label: "任务动态", Icon: KanbanSquare };
-  if (kind === "reminder") return { label: "定时提醒", Icon: Bell };
-  return { label: "频道消息", Icon: AtSign };
+function kindMeta(kind: ChannelActivityItem["kind"], t: Translate) {
+  if (kind === "action_card") return { label: t("channels:activity.kindActionCard"), Icon: Sparkles };
+  if (kind === "thread_reply") return { label: t("channels:activity.kindThreadReply"), Icon: MessageSquare };
+  if (kind === "task") return { label: t("channels:activity.kindTask"), Icon: KanbanSquare };
+  if (kind === "reminder") return { label: t("channels:activity.kindReminder"), Icon: Bell };
+  return { label: t("channels:activity.kindMention"), Icon: AtSign };
 }
 
 export function ChannelsActivityPage() {
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [state, setState] = useState<ChannelsStateView | null>(null);
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -52,17 +55,17 @@ export function ChannelsActivityPage() {
     <div id="channels-activity-content" className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
         <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="truncate text-sm font-semibold">动态</h1>
+          <h1 className="truncate text-sm font-semibold">{t("channels:activity.title")}</h1>
           <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-            聚合频道消息、单层线程回复与看板任务动态 · 点击直达上下文
+            {t("channels:activity.subtitle")}
           </span>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-sunken p-0.5">
           {([
-            { id: "all", label: "全部" },
-            { id: "mention", label: "消息" },
-            { id: "thread_reply", label: "线程" },
-            { id: "task", label: "任务" },
+            { id: "all", label: t("channels:activity.filterAll") },
+            { id: "mention", label: t("channels:activity.filterMention") },
+            { id: "thread_reply", label: t("channels:activity.filterThreadReply") },
+            { id: "task", label: t("channels:activity.filterTask") },
           ] as const).map(tab => (
             <button
               key={tab.id}
@@ -85,10 +88,10 @@ export function ChannelsActivityPage() {
             [0, 1, 2, 3].map(i => <Skeleton key={i} className="h-18 w-full rounded-xl" />)
           ) : filtered.length === 0 ? (
             <div className="py-16 text-center text-xs text-muted-foreground">
-              暂无动态。
+              {t("channels:activity.empty")}
             </div>
           ) : filtered.map(item => {
-            const { label, Icon } = kindMeta(item.kind);
+            const { label, Icon } = kindMeta(item.kind, t);
             const targetUrl = item.taskId && !item.threadRootId
               ? "/channels/tasks"
               : item.threadRootId
@@ -116,7 +119,7 @@ export function ChannelsActivityPage() {
                       </span>
                     </span>
                     <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground">
-                      {relativeTime(item.createdAt)}
+                      {relativeTime(item.createdAt, t, i18n.language)}
                     </span>
                   </div>
                   <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item.summary}</p>

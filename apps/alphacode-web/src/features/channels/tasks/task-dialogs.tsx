@@ -18,8 +18,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useTranslation } from "@/i18n/react";
 import type { ChannelAgentRecord, ChannelTaskRecord, ChannelTaskStatus } from "../api";
-import { TASK_STATUS_LABEL, isParkedStatus, isTerminalStatus } from "./task-config";
+import { TASK_STATUS_LABEL_KEY, isParkedStatus, isTerminalStatus } from "./task-config";
 import { AgentAvatar, StatusIcon } from "./task-icons";
 
 export type RunConfirmIntent =
@@ -114,10 +115,12 @@ export function RunConfirmDialog({
     readonly moveToTodo?: boolean;
   }) => void;
 }) {
+  const { t } = useTranslation();
   if (!intent) return null;
 
   const isAssignParked = intent.mode === "assign-parked";
   const isPromote = intent.mode === "promote";
+  const promoteStatusLabel = isPromote ? t(TASK_STATUS_LABEL_KEY[intent.targetStatus]) : "";
 
   return (
     <Dialog open onOpenChange={open => { if (!open) onCancel(); }}>
@@ -127,43 +130,44 @@ export function RunConfirmDialog({
             <AgentAvatar agent={intent.agent} size="sm" />
             <span>
               {isAssignParked
-                ? `指派给 @${intent.agent.handle}`
+                ? t("channels:tasks.dialogs.assignParkedTitle", { handle: intent.agent.handle })
                 : isPromote
-                  ? `移入 ${TASK_STATUS_LABEL[intent.targetStatus]} 并唤醒 @${intent.agent.handle}？`
-                  : `指派并唤醒 @${intent.agent.handle}？`}
+                  ? t("channels:tasks.dialogs.promoteTitle", {
+                      status: promoteStatusLabel,
+                      handle: intent.agent.handle,
+                    })
+                  : t("channels:tasks.dialogs.assignWakeTitle", { handle: intent.agent.handle })}
             </span>
           </DialogTitle>
           <DialogDescription className="pt-1 text-xs leading-relaxed">
             {isAssignParked ? (
-              <>
-                <span className="font-mono text-foreground">{intent.task.key}</span> 当前处于{" "}
-                <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                  <CirclePause className="size-3" aria-hidden="true" />
-                  Backlog
-                </span>{" "}
-                暂存列。你可以将其移至 Todo 立即开始执行，或仅记录负责人并保持暂存。
-              </>
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <CirclePause className="size-3 shrink-0 text-foreground" aria-hidden="true" />
+                <span>{t("channels:tasks.dialogs.assignParkedDesc", { key: intent.task.key })}</span>
+              </span>
             ) : isPromote ? (
-              <>
-                将 <span className="font-mono text-foreground">{intent.task.key}</span> 移出 Backlog 进入{" "}
-                <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                  <StatusIcon status={intent.targetStatus} className="size-3" />
-                  {TASK_STATUS_LABEL[intent.targetStatus]}
-                </span>{" "}
-                后，将自动唤醒 <span className="font-mono text-foreground">@{intent.agent.handle}</span> 开始执行。
-              </>
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <StatusIcon status={intent.targetStatus} className="size-3 shrink-0" />
+                <span>
+                  {t("channels:tasks.dialogs.promoteDesc", {
+                    key: intent.task.key,
+                    status: promoteStatusLabel,
+                    handle: intent.agent.handle,
+                  })}
+                </span>
+              </span>
             ) : (
-              <>
-                确认将 <span className="font-mono text-foreground">{intent.task.key}</span> 指派给{" "}
-                <span className="font-mono text-foreground">@{intent.agent.handle}</span>？选择「确认并启动」将立即在任务线程唤醒该 Agent。
-              </>
+              t("channels:tasks.dialogs.assignWakeDesc", {
+                key: intent.task.key,
+                handle: intent.agent.handle,
+              })
             )}
           </DialogDescription>
         </DialogHeader>
 
         <DialogFooter className="gap-2 pt-2 sm:justify-end">
           <Button variant="ghost" size="sm" onClick={onCancel} className="h-8 text-xs">
-            取消
+            {t("channels:dialogs.cancel")}
           </Button>
           {isAssignParked ? (
             <>
@@ -173,7 +177,7 @@ export function RunConfirmDialog({
                 onClick={() => onConfirm({ start: false, moveToTodo: false })}
                 className="h-8 text-xs"
               >
-                仅指派，留在 Backlog
+                {t("channels:tasks.dialogs.assignKeepBacklog")}
               </Button>
               <Button
                 size="sm"
@@ -181,7 +185,7 @@ export function RunConfirmDialog({
                 className="h-8 gap-1.5 text-xs"
               >
                 <Play className="size-3" aria-hidden="true" />
-                <span>移至 Todo 并启动</span>
+                <span>{t("channels:tasks.dialogs.moveToTodoAndStart")}</span>
               </Button>
             </>
           ) : (
@@ -192,7 +196,7 @@ export function RunConfirmDialog({
                 onClick={() => onConfirm({ start: false })}
                 className="h-8 text-xs"
               >
-                暂不开始
+                {t("channels:tasks.dialogs.dontStartYet")}
               </Button>
               <Button
                 size="sm"
@@ -200,7 +204,11 @@ export function RunConfirmDialog({
                 className="h-8 gap-1.5 text-xs"
               >
                 <Play className="size-3" aria-hidden="true" />
-                <span>{isPromote ? "移入并启动" : "确认并启动"}</span>
+                <span>
+                  {isPromote
+                    ? t("channels:tasks.dialogs.moveAndStart")
+                    : t("channels:tasks.dialogs.confirmAndStart")}
+                </span>
               </Button>
             </>
           )}
@@ -221,22 +229,22 @@ export function DeleteTaskDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <AlertDialog open={Boolean(task)} onOpenChange={open => { if (!open && !busy) onCancel(); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2 text-sm">
             <Trash2 className="size-4 text-status-danger" aria-hidden="true" />
-            <span>删除任务 {task?.key}？</span>
+            <span>{t("channels:tasks.dialogs.deleteTitle", { key: task?.key ?? "" })}</span>
           </AlertDialogTitle>
           <AlertDialogDescription className="text-xs leading-relaxed">
-            删除后任务「{task?.title}」将从看板永久移除且无法恢复。如果只是不再继续，建议将其状态改为{" "}
-            <span className="font-medium text-foreground">Cancelled</span> 以保留历史记录。
+            {t("channels:tasks.dialogs.deleteDesc", { title: task?.title ?? "" })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy} className="h-8 text-xs">
-            取消
+            {t("channels:dialogs.cancel")}
           </AlertDialogCancel>
           <AlertDialogAction
             disabled={busy}
@@ -246,7 +254,7 @@ export function DeleteTaskDialog({
             }}
             className="h-8 bg-destructive text-xs text-destructive-foreground hover:bg-destructive/90"
           >
-            {busy ? "删除中…" : "确认删除"}
+            {busy ? t("channels:tasks.dialogs.deleting") : t("channels:tasks.dialogs.confirmDelete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

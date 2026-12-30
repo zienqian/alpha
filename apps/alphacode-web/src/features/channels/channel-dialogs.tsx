@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import type { PermissionMode, ReasoningEffort } from "@/features/sessions/api";
 import { SessionModelPicker } from "@/features/sessions/session-model-picker";
+import { useTranslation } from "@/i18n/react";
 import {
   commitActionCard,
   createChannelRoom,
@@ -44,6 +45,7 @@ export function CreateRaftChannelDialog({
   readonly onClose: () => void;
   readonly onCreated: (channel: ChannelRecord, state: ChannelsStateView) => void;
 }) {
+  const { t } = useTranslation();
   const [title, setTitle] = useState("");
   const [topic, setTopic] = useState("");
   const [kind, setKind] = useState<"public" | "private">("public");
@@ -72,7 +74,7 @@ export function CreateRaftChannelDialog({
           ...(topic.trim() ? { topic: topic.trim() } : {}),
           ...(kind === "private" ? { memberAgentIds: selectedAgents } : {}),
         });
-        if (!res.createdChannel) throw new Error("创建频道失败");
+        if (!res.createdChannel) throw new Error(t("channels:dialogs.createChannelFailed"));
         onCreated(res.createdChannel, res.state);
       } else {
         const res = await createChannelRoom({
@@ -85,7 +87,7 @@ export function CreateRaftChannelDialog({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建频道失败");
+      setError(err instanceof Error ? err.message : t("channels:dialogs.createChannelFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -95,9 +97,9 @@ export function CreateRaftChannelDialog({
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">新建频道</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">{t("channels:dialogs.createChannelTitle")}</DialogTitle>
           <DialogDescription className="text-xs">
-            按主题或工作流建一个长期频道。公开频道全员可见，私密频道仅受邀成员可见。
+            {t("channels:dialogs.createChannelDescription")}
           </DialogDescription>
         </DialogHeader>
 
@@ -112,7 +114,7 @@ export function CreateRaftChannelDialog({
               )}
             >
               <Hash className="size-3" aria-hidden="true" />
-              <span>公开频道</span>
+              <span>{t("channels:dialogs.channelKindPublic")}</span>
             </button>
             <button
               type="button"
@@ -123,36 +125,36 @@ export function CreateRaftChannelDialog({
               )}
             >
               <Lock className="size-3" aria-hidden="true" />
-              <span>私密频道</span>
+              <span>{t("channels:dialogs.channelKindPrivate")}</span>
             </button>
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">频道名称</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.channelNameLabel")}</label>
             <input
               autoFocus
               value={title}
               onChange={e => setTitle(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") void handleSubmit(); }}
-              placeholder="例如 frontend、backend、上线排查"
+              placeholder={t("channels:dialogs.channelNamePlaceholder")}
               className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-foreground"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">主题说明（可选）</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.channelTopicLabel")}</label>
             <input
               value={topic}
               onChange={e => setTopic(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") void handleSubmit(); }}
-              placeholder="这个频道主要讨论和协作什么内容"
+              placeholder={t("channels:dialogs.channelTopicPlaceholder")}
               className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-foreground"
             />
           </div>
 
           {kind === "private" && agents.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-muted-foreground">邀请 Agent 成员</div>
+              <div className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.inviteAgentsLabel")}</div>
               <div className="flex flex-wrap gap-1.5">
                 {agents.map(ag => {
                   const checked = selectedAgents.includes(ag.id);
@@ -182,9 +184,9 @@ export function CreateRaftChannelDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={onClose}>取消</Button>
+          <Button variant="ghost" size="sm" onClick={onClose}>{t("channels:dialogs.cancel")}</Button>
           <Button size="sm" disabled={submitting || !title.trim()} onClick={() => void handleSubmit()}>
-            {submitting ? "创建中…" : "创建频道"}
+            {submitting ? t("channels:dialogs.creating") : t("channels:dialogs.createChannelSubmit")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -192,16 +194,26 @@ export function CreateRaftChannelDialog({
   );
 }
 
-export const AGENT_PERMISSION_OPTIONS: readonly {
-  readonly value: PermissionMode;
-  readonly label: string;
-  readonly hint: string;
-  readonly Icon: typeof ShieldCheck;
-}[] = [
-  { value: "ask", label: "请求审批", hint: "执行终端命令前，在频道发审批卡片等你点批准", Icon: Hand },
-  { value: "auto", label: "自动审批", hint: "常规安全命令自动放行，其余命令和高危操作发卡片等你批准", Icon: ShieldCheck },
-  { value: "full", label: "完全访问", hint: "后台全自动执行，不弹审批卡片（全局 deny 规则仍生效）", Icon: ShieldAlert },
-];
+export const AGENT_PERMISSION_OPTIONS = [
+  {
+    value: "ask" as PermissionMode,
+    labelKey: "settings:permissions.ask.short" as const,
+    hintKey: "channels:dialogs.permissionAskHint" as const,
+    Icon: Hand,
+  },
+  {
+    value: "auto" as PermissionMode,
+    labelKey: "settings:permissions.auto.short" as const,
+    hintKey: "channels:dialogs.permissionAutoHint" as const,
+    Icon: ShieldCheck,
+  },
+  {
+    value: "full" as PermissionMode,
+    labelKey: "settings:permissions.full.short" as const,
+    hintKey: "channels:dialogs.permissionFullHint" as const,
+    Icon: ShieldAlert,
+  },
+] as const;
 
 export interface CreateAgentInitialValues {
   readonly handle?: string;
@@ -227,6 +239,7 @@ export function CreateAgentDialog({
   readonly onClose: () => void;
   readonly onCreated: (agent: ChannelAgentRecord, state: ChannelsStateView) => void;
 }) {
+  const { t } = useTranslation();
   const [handle, setHandle] = useState("");
   const [description, setDescription] = useState("");
   const [modelId, setModelId] = useState<string | undefined>(undefined);
@@ -256,7 +269,7 @@ export function CreateAgentDialog({
       const payload = {
         handle: cleanHandle,
         displayName: initialValues?.displayName?.trim() || cleanHandle,
-        description: description.trim() || `${cleanHandle} 专职协作 Agent`,
+        description: description.trim() || t("channels:dialogs.defaultAgentDescription", { handle: cleanHandle }),
         runtime: "alphacode" as const,
         permissionMode,
         ...(modelId?.trim() ? { model: modelId.trim() } : {}),
@@ -265,7 +278,7 @@ export function CreateAgentDialog({
       };
       if (initialValues?.actionCardId) {
         const res = await commitActionCard(initialValues.actionCardId, payload);
-        if (!res.createdAgent) throw new Error("创建 Agent 失败");
+        if (!res.createdAgent) throw new Error(t("channels:dialogs.createAgentFailed"));
         onCreated(res.createdAgent, res.state);
       } else {
         const res = await createOrConnectAgent(payload);
@@ -273,50 +286,50 @@ export function CreateAgentDialog({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建 Agent 失败");
+      setError(err instanceof Error ? err.message : t("channels:dialogs.createAgentFailed"));
     } finally {
       setSubmitting(false);
     }
   }
 
-  const activePermOption = AGENT_PERMISSION_OPTIONS.find(o => o.value === permissionMode) ?? AGENT_PERMISSION_OPTIONS[1]!;
+  const activePermOption = AGENT_PERMISSION_OPTIONS.find(o => o.value === permissionMode) ?? AGENT_PERMISSION_OPTIONS[1];
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">创建 Agent</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">{t("channels:dialogs.createAgentTitle")}</DialogTitle>
           <DialogDescription className="text-xs">
-            给 Agent 起个名字、划定负责的领域，并选择模型与审批权限。创建后会自动加入 #all 并拥有独立记忆。
+            {t("channels:dialogs.createAgentDescription")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3 text-xs">
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">名称（频道内 @ 标识）</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentHandleLabel")}</label>
             <input
               autoFocus
               value={handle}
               onChange={e => setHandle(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") void handleSubmit(); }}
-              placeholder="例如 frontend、docs、reviewer"
+              placeholder={t("channels:dialogs.agentHandlePlaceholder")}
               className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-foreground"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">职责描述（团队成员和 Agent 自己都会参考这段说明）</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentDescriptionLabel")}</label>
             <textarea
               rows={4}
               value={description}
               onChange={e => setDescription(e.target.value)}
-              placeholder="例如：负责前端界面组件、交互走查与体验打磨，独立交付并保持代码简洁。"
+              placeholder={t("channels:dialogs.agentDescriptionPlaceholder")}
               className="w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 text-xs leading-relaxed outline-none focus:border-foreground"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">模型</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentModelLabel")}</label>
             <SessionModelPicker
               variant="field"
               popoverSide="bottom"
@@ -339,7 +352,7 @@ export function CreateAgentDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-muted-foreground">执行权限</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("channels:dialogs.agentPermissionLabel")}</label>
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
               {AGENT_PERMISSION_OPTIONS.map(opt => {
                 const OptIcon = opt.Icon;
@@ -357,12 +370,12 @@ export function CreateAgentDialog({
                     )}
                   >
                     <OptIcon className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{opt.label}</span>
+                    <span>{t(opt.labelKey)}</span>
                   </button>
                 );
               })}
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{activePermOption.hint}</p>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{t(activePermOption.hintKey)}</p>
           </div>
 
           {error && (
@@ -373,9 +386,9 @@ export function CreateAgentDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={onClose}>取消</Button>
+          <Button variant="ghost" size="sm" onClick={onClose}>{t("channels:dialogs.cancel")}</Button>
           <Button size="sm" disabled={submitting || !handle.trim()} onClick={() => void handleSubmit()}>
-            {submitting ? "创建中…" : "创建 Agent"}
+            {submitting ? t("channels:dialogs.creating") : t("channels:dialogs.createAgentSubmit")}
           </Button>
         </DialogFooter>
       </DialogContent>

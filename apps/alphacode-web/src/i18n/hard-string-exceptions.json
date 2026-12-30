@@ -5,6 +5,12 @@
       "Hard-coded string \"{0} · AlphaCode\"."
     ]
   },
+  "src/components/ai-elements/markdown-editor.tsx": {
+    "reason": "Tailwind class string in TipTap node view wrapper.",
+    "messages": [
+      "Hard-coded string \"inline align-baseline\"."
+    ]
+  },
   "src/components/ui/attachment.tsx": {
     "reason": "Tailwind class strings in variant definitions.",
     "messages": [
@@ -81,10 +87,59 @@
       "Hard-coded string \"group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 peer-data-[active=true]/menu-button:text-sidebar-accent-foreground data-[state=open]:opacity-100 md:opacity-0\"."
     ]
   },
+  "src/features/channels/channel-workspace-page.tsx": {
+    "reason": "Canonical CLI command interpolated into localized artifact empty state.",
+    "messages": [
+      "Hard-coded string \"alphacode ch artifact push\"."
+    ]
+  },
+  "src/features/cloud/cloud-settings-section.tsx": {
+    "reason": "Canonical handsd CLI commands interpolated into localized pairing instructions.",
+    "messages": [
+      "Hard-coded string \"handsd init\".",
+      "Hard-coded string \"handsd pair\"."
+    ]
+  },
+  "src/features/desktop/liquid-orb-canvas.tsx": {
+    "reason": "GLSL vertex shader source code.",
+    "messages": [
+      "Hard-coded string \"\nattribute vec2 a_pos;\nvarying vec2 v_uv;\n\nvoid main() {\n  v_uv = a_pos * 0.5 + 0.5;\n  gl_Position = vec4(a_pos, 0.0, 1.0);\n}\n\"."
+    ]
+  },
   "src/features/personal/schedules-dialog.tsx": {
     "reason": "Canonical machine-parsed schedule DSL preset value.",
     "messages": [
       "Hard-coded string \"weekly mon 09:00\"."
+    ]
+  },
+  "src/features/sessions/model-picker-groups.ts": {
+    "reason": "Proper upstream AI provider brand names.",
+    "messages": [
+      "Hard-coded string \"Vertex AI\".",
+      "Hard-coded string \"Tencent Cloud\".",
+      "Hard-coded string \"Hugging Face\"."
+    ]
+  },
+  "src/features/sessions/project-picker.tsx": {
+    "reason": "Tailwind class string for header trigger styling.",
+    "messages": [
+      "Hard-coded string \"inline-flex h-8 min-w-0 max-w-56 gap-1.5 rounded-lg border border-border/80 bg-muted/45 px-2.5 text-[0.875em] leading-none font-semibold tracking-[-0.015em] text-foreground shadow-[0_1px_2px_oklch(0_0_0/0.03)] transition-colors hover:border-border hover:bg-muted/80 data-[state=open]:border-border data-[state=open]:bg-muted/80 sm:max-w-72 dark:bg-card dark:hover:bg-accent/60\"."
+    ]
+  },
+  "src/features/sessions/provider-icon.tsx": {
+    "reason": "Chinese vendor brand substring matchers used to resolve provider icons.",
+    "messages": [
+      "Hard-coded string \"深度求索\".",
+      "Hard-coded string \"通义\".",
+      "Hard-coded string \"千问\".",
+      "Hard-coded string \"月之暗面\".",
+      "Hard-coded string \"智谱\".",
+      "Hard-coded string \"腾讯\".",
+      "Hard-coded string \"混元\".",
+      "Hard-coded string \"豆包\".",
+      "Hard-coded string \"火山\".",
+      "Hard-coded string \"硅基\".",
+      "Hard-coded string \"阶跃\"."
     ]
   },
   "src/features/sessions/session-search.tsx": {
@@ -94,9 +149,29 @@
     ]
   },
   "src/features/sessions/session-sidebar.tsx": {
-    "reason": "Product name.",
+    "reason": "Product and runtime brand names.",
     "messages": [
-      "Hard-coded string \"AlphaCode\"."
+      "Hard-coded string \"AlphaCode\".",
+      "Hard-coded string \"Claude Code\"."
+    ]
+  },
+  "src/features/sessions/turn-wakeup-card.tsx": {
+    "reason": "Tailwind shimmer animation class string.",
+    "messages": [
+      "Hard-coded string \"shimmer motion-reduce:shimmer-none\"."
+    ]
+  },
+  "src/features/settings/settings-page.tsx": {
+    "reason": "Tailwind class string for inactive settings nav item.",
+    "messages": [
+      "Hard-coded string \"text-muted-foreground hover:bg-(--sidebar-hover) hover:text-foreground\"."
+    ]
+  },
+  "src/features/teams/channel-helpers.ts": {
+    "reason": "Bilingual broadcast @mention input aliases matched alongside @everyone and @all.",
+    "messages": [
+      "Hard-coded string \"所有人\".",
+      "Hard-coded string \"全员\"."
     ]
   },
   "src/i18n/provider.tsx": {

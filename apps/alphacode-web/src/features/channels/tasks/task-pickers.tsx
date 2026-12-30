@@ -11,6 +11,7 @@ import {
 import { Check, CirclePause, CircleUser, Hash, Lock, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelSummaryView,
@@ -19,9 +20,9 @@ import type {
 } from "../api";
 import {
   TASK_PRIORITIES,
-  TASK_PRIORITY_LABEL,
+  TASK_PRIORITY_LABEL_KEY,
   TASK_STATUSES,
-  TASK_STATUS_LABEL,
+  TASK_STATUS_LABEL_KEY,
   formatChannelLabel,
 } from "./task-config";
 import { AgentAvatar, PriorityIcon, StatusIcon } from "./task-icons";
@@ -78,8 +79,9 @@ export function CardControl({
 
 // ==================== PillButton ====================
 
-const PILL_BASE =
-  "inline-flex h-7 items-center rounded-md border border-border bg-background text-xs text-foreground min-w-0 max-w-52 overflow-hidden transition-colors duration-150";
+const PILL_BASE = cn(
+  "inline-flex h-7 items-center rounded-md border border-border bg-background text-xs text-foreground min-w-0 max-w-52 overflow-hidden transition-colors duration-150",
+);
 
 export function PillButton({
   children,
@@ -105,8 +107,9 @@ export function PillButton({
 
 const ITEM_SELECTOR = "button[data-picker-item]:not(:disabled)";
 const EMPTY_ITEM_ATTR = "data-picker-empty";
-const OPTION_ROW_CLASS =
-  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent focus:bg-accent focus:outline-none data-[highlighted]:bg-accent";
+const OPTION_ROW_CLASS = cn(
+  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent focus:bg-accent focus:outline-none data-[highlighted]:bg-accent",
+);
 
 function PropertyPickerPanel({
   open,
@@ -125,6 +128,7 @@ function PropertyPickerPanel({
   readonly ariaLabel: string;
   readonly children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [highlighted, setHighlighted] = useState<HTMLButtonElement | null>(null);
@@ -209,8 +213,8 @@ function PropertyPickerPanel({
               pendingSearchHighlight.current = true;
               onQueryChange(e.target.value);
             }}
-            placeholder={searchPlaceholder ?? "筛选…"}
-            aria-label={searchPlaceholder ?? "筛选选项"}
+            placeholder={searchPlaceholder ?? t("channels:tasks.pickers.filterPlaceholder")}
+            aria-label={searchPlaceholder ?? t("channels:tasks.pickers.filterAria")}
             className="h-6 w-full bg-transparent pr-2 pl-5 text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
           />
         </div>
@@ -240,6 +244,7 @@ export function StatusPicker({
   readonly trigger?: ReactNode;
   readonly align?: "start" | "center" | "end";
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -247,19 +252,19 @@ export function StatusPicker({
     () =>
       q
         ? TASK_STATUSES.filter(
-            item => item.label.toLowerCase().includes(q) || item.status.toLowerCase().includes(q),
+            item => t(item.labelKey).toLowerCase().includes(q) || item.status.toLowerCase().includes(q),
           )
         : TASK_STATUSES,
-    [q],
+    [q, t],
   );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {trigger ?? (
-          <PillButton aria-label="选择状态">
+          <PillButton aria-label={t("channels:tasks.pickers.selectStatusAria")}>
             <StatusIcon status={value} className="size-3.5" />
-            <span className="truncate">{TASK_STATUS_LABEL[value]}</span>
+            <span className="truncate">{t(TASK_STATUS_LABEL_KEY[value])}</span>
           </PillButton>
         )}
       </PopoverTrigger>
@@ -267,13 +272,13 @@ export function StatusPicker({
         <PropertyPickerPanel
           open={open}
           searchable
-          searchPlaceholder="筛选状态…"
+          searchPlaceholder={t("channels:tasks.pickers.filterStatusPlaceholder")}
           query={query}
           onQueryChange={setQuery}
-          ariaLabel="状态列表"
+          ariaLabel={t("channels:tasks.pickers.statusListAria")}
         >
           {filtered.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-muted-foreground">无匹配状态</div>
+            <div className="px-2 py-3 text-center text-xs text-muted-foreground">{t("channels:tasks.pickers.noMatchingStatus")}</div>
           ) : (
             filtered.map(item => (
               <button
@@ -289,11 +294,11 @@ export function StatusPicker({
                 className={OPTION_ROW_CLASS}
               >
                 <StatusIcon status={item.status} className="size-3.5" />
-                <span className="flex-1 truncate">{item.label}</span>
+                <span className="flex-1 truncate">{t(item.labelKey)}</span>
                 {item.parked && (
                   <CirclePause
                     className="size-3 shrink-0 text-muted-foreground/70"
-                    aria-label="暂存状态"
+                    aria-label={t("channels:tasks.pickers.parkedStatusAria")}
                   />
                 )}
                 {value === item.status && (
@@ -321,6 +326,7 @@ export function PriorityPicker({
   readonly trigger?: ReactNode;
   readonly align?: "start" | "center" | "end";
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -329,22 +335,22 @@ export function PriorityPicker({
       q
         ? TASK_PRIORITIES.filter(
             item =>
-              item.label.toLowerCase().includes(q)
+              t(item.labelKey).toLowerCase().includes(q)
               || item.shortLabel.toLowerCase().includes(q)
               || item.priority.toLowerCase().includes(q),
           )
         : TASK_PRIORITIES,
-    [q],
+    [q, t],
   );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {trigger ?? (
-          <PillButton aria-label="选择优先级">
+          <PillButton aria-label={t("channels:tasks.pickers.selectPriorityAria")}>
             <PriorityIcon priority={value} className="size-3.5" />
             <span className={cn("truncate", value === "none" && "text-muted-foreground")}>
-              {value === "none" ? "优先级" : TASK_PRIORITY_LABEL[value]}
+              {value === "none" ? t("channels:tasks.priorityLabel") : t(TASK_PRIORITY_LABEL_KEY[value])}
             </span>
           </PillButton>
         )}
@@ -353,13 +359,13 @@ export function PriorityPicker({
         <PropertyPickerPanel
           open={open}
           searchable
-          searchPlaceholder="筛选优先级…"
+          searchPlaceholder={t("channels:tasks.pickers.filterPriorityPlaceholder")}
           query={query}
           onQueryChange={setQuery}
-          ariaLabel="优先级列表"
+          ariaLabel={t("channels:tasks.pickers.priorityListAria")}
         >
           {filtered.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-muted-foreground">无匹配优先级</div>
+            <div className="px-2 py-3 text-center text-xs text-muted-foreground">{t("channels:tasks.pickers.noMatchingPriority")}</div>
           ) : (
             filtered.map(item => (
               <button
@@ -377,7 +383,7 @@ export function PriorityPicker({
               >
                 <PriorityIcon priority={item.priority} className="size-3.5" />
                 <span className={cn("flex-1 truncate", item.priority === "none" && "text-muted-foreground")}>
-                  {item.label}
+                  {t(item.labelKey)}
                 </span>
                 <span className="font-mono text-[10.5px] text-muted-foreground">{item.shortLabel}</span>
                 {value === item.priority && (
@@ -409,6 +415,7 @@ export function AssigneePicker({
   readonly align?: "start" | "center" | "end";
   readonly clearable?: boolean;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const current = value ? agents.find(a => a.id === value) : undefined;
@@ -431,10 +438,10 @@ export function AssigneePicker({
       <PropertyPickerPanel
         open={open}
         searchable
-        searchPlaceholder="搜索负责人…"
+        searchPlaceholder={t("channels:tasks.pickers.searchAssigneePlaceholder")}
         query={query}
         onQueryChange={setQuery}
-        ariaLabel="负责人列表"
+        ariaLabel={t("channels:tasks.pickers.assigneeListAria")}
       >
         <button
           type="button"
@@ -449,7 +456,7 @@ export function AssigneePicker({
           className={OPTION_ROW_CLASS}
         >
           <CircleUser className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="flex-1 truncate text-muted-foreground">未指派</span>
+          <span className="flex-1 truncate text-muted-foreground">{t("channels:tasks.unassigned")}</span>
           {!current && <Check className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
         </button>
         {filteredAgents.map(agent => (
@@ -478,7 +485,7 @@ export function AssigneePicker({
           </button>
         ))}
         {q && filteredAgents.length === 0 && (
-          <div className="px-2 py-2.5 text-center text-xs text-muted-foreground">无匹配成员</div>
+          <div className="px-2 py-2.5 text-center text-xs text-muted-foreground">{t("channels:tasks.pickers.noMatchingMember")}</div>
         )}
       </PropertyPickerPanel>
     </PopoverContent>
@@ -491,7 +498,7 @@ export function AssigneePicker({
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label="选择负责人"
+              aria-label={t("channels:tasks.pickers.selectAssigneeAria")}
               className={cn(
                 "flex h-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden pl-2",
                 current ? "pr-1" : "pr-2",
@@ -505,7 +512,7 @@ export function AssigneePicker({
               ) : (
                 <>
                   <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span className="truncate text-muted-foreground">负责人</span>
+                  <span className="truncate text-muted-foreground">{t("channels:tasks.assignee")}</span>
                 </>
               )}
             </button>
@@ -513,7 +520,7 @@ export function AssigneePicker({
           {current && (
             <button
               type="button"
-              aria-label="取消指派"
+              aria-label={t("channels:tasks.pickers.clearAssigneeAria")}
               onClick={e => {
                 e.stopPropagation();
                 onChange(null);
@@ -533,7 +540,7 @@ export function AssigneePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {trigger ?? (
-          <PillButton aria-label="选择负责人">
+          <PillButton aria-label={t("channels:tasks.pickers.selectAssigneeAria")}>
             {current ? (
               <>
                 <AgentAvatar agent={current} size="xs" showPresence={false} />
@@ -542,7 +549,7 @@ export function AssigneePicker({
             ) : (
               <>
                 <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span className="truncate text-muted-foreground">未指派</span>
+                <span className="truncate text-muted-foreground">{t("channels:tasks.unassigned")}</span>
               </>
             )}
           </PillButton>
@@ -566,6 +573,7 @@ export function ChannelPicker({
   readonly onChange: (channelId: string) => void;
   readonly align?: "start" | "center" | "end";
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const current = channels.find(c => c.id === value) ?? channels[0];
@@ -583,7 +591,7 @@ export function ChannelPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <PillButton aria-label="选择频道">
+        <PillButton aria-label={t("channels:tasks.pickers.selectChannelAria")}>
           {current?.kind === "private" ? (
             <Lock className="size-3 text-muted-foreground" aria-hidden="true" />
           ) : (
@@ -596,13 +604,13 @@ export function ChannelPicker({
         <PropertyPickerPanel
           open={open}
           searchable
-          searchPlaceholder="搜索频道…"
+          searchPlaceholder={t("channels:tasks.pickers.searchChannelPlaceholder")}
           query={query}
           onQueryChange={setQuery}
-          ariaLabel="频道列表"
+          ariaLabel={t("channels:tasks.pickers.channelListAria")}
         >
           {filtered.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-muted-foreground">无匹配频道</div>
+            <div className="px-2 py-3 text-center text-xs text-muted-foreground">{t("channels:tasks.pickers.noMatchingChannel")}</div>
           ) : (
             filtered.map(ch => (
               <button

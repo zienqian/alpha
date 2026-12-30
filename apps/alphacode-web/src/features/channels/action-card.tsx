@@ -1,5 +1,6 @@
 import { ArrowUpRight, Bot, Check, Hash, HelpCircle, Lock, ShieldAlert, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 import type { ChannelActionCardRecord } from "./api";
 
@@ -20,6 +21,7 @@ export function ChannelActionCard({
   readonly onDismiss: (card: ChannelActionCardRecord) => void;
   readonly onNavigate: (path: string) => void;
 }) {
+  const { t } = useTranslation();
   const isPending = card.status === "pending";
   const isCommitted = card.status === "committed";
   const isDismissed = card.status === "dismissed";
@@ -28,14 +30,14 @@ export function ChannelActionCard({
   const result = card.result ?? {};
 
   const badgeLabel = card.kind === "agent:create"
-    ? "建议新建 Agent"
+    ? t("channels:actionCard.badgeAgentCreate")
     : card.kind === "channel:create"
-      ? "建议新建频道"
+      ? t("channels:actionCard.badgeChannelCreate")
       : card.kind === "channel:add_member"
-        ? "建议邀请成员"
+        ? t("channels:actionCard.badgeChannelAddMember")
         : card.kind === "approval:tool"
-          ? "请求执行批准"
-          : "快速选择";
+          ? t("channels:actionCard.badgeApprovalTool")
+          : t("channels:actionCard.badgeQuestionAsk");
 
   const Icon = card.kind === "agent:create"
     ? Bot
@@ -78,12 +80,16 @@ export function ChannelActionCard({
         {isCommitted && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-success/15 px-2 py-0.5 font-mono text-[10px] font-medium text-status-success">
             <Check className="size-3" aria-hidden="true" />
-            {card.kind === "approval:tool" ? "已批准" : "已完成"}
+            {card.kind === "approval:tool"
+              ? t("channels:actionCard.statusApproved")
+              : t("channels:actionCard.statusCompleted")}
           </span>
         )}
         {isDismissed && (
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-            {card.kind === "approval:tool" ? "已拒绝" : "已忽略"}
+            {card.kind === "approval:tool"
+              ? t("channels:actionCard.statusDenied")
+              : t("channels:actionCard.statusDismissed")}
           </span>
         )}
       </div>
@@ -110,11 +116,11 @@ export function ChannelActionCard({
             ? payload.suggestedPermission
             : undefined;
         const permLabel = suggestedPerm === "ask"
-          ? "请求审批"
+          ? t("settings:permissions.ask.short")
           : suggestedPerm === "full"
-            ? "完全访问"
+            ? t("settings:permissions.full.short")
             : suggestedPerm === "auto"
-              ? "自动审批"
+              ? t("settings:permissions.auto.short")
               : undefined;
         if (!suggestedModel && !permLabel) return null;
         return (
@@ -158,7 +164,7 @@ export function ChannelActionCard({
           ) : null}
           {typeof payload.cwd === "string" && (
             <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-              目录：{payload.cwd}
+              {t("channels:actionCard.directoryLabel", { cwd: payload.cwd })}
             </div>
           )}
         </div>
@@ -186,22 +192,22 @@ export function ChannelActionCard({
         <div className="mt-2.5 flex items-center gap-1.5">
           {card.kind === "agent:create" && (
             <Button size="sm" disabled={busy} className="h-7 text-xs" onClick={() => onOpenCreateAgent(card)}>
-              创建 Agent
+              {t("channels:actionCard.createAgent")}
             </Button>
           )}
           {card.kind === "channel:create" && (
             <Button size="sm" disabled={busy} className="h-7 text-xs" onClick={() => onOpenCreateChannel(card)}>
-              创建频道
+              {t("channels:actionCard.createChannel")}
             </Button>
           )}
           {card.kind === "channel:add_member" && (
             <Button size="sm" disabled={busy} className="h-7 text-xs" onClick={() => onCommitDirect(card)}>
-              确认加入
+              {t("channels:actionCard.confirmJoin")}
             </Button>
           )}
           {card.kind === "approval:tool" && (
             <Button size="sm" disabled={busy} className="h-7 text-xs" onClick={() => onCommitDirect(card)}>
-              批准执行
+              {t("channels:actionCard.approveExecution")}
             </Button>
           )}
           <Button
@@ -212,7 +218,11 @@ export function ChannelActionCard({
             onClick={() => onDismiss(card)}
           >
             <X className="size-3" aria-hidden="true" />
-            <span>{card.kind === "approval:tool" ? "拒绝" : "暂不"}</span>
+            <span>
+              {card.kind === "approval:tool"
+                ? t("channels:actionCard.deny")
+                : t("channels:actionCard.notNow")}
+            </span>
           </Button>
         </div>
       )}
@@ -220,13 +230,15 @@ export function ChannelActionCard({
       {/* Committed receipts & quick jump */}
       {isCommitted && card.kind === "agent:create" && typeof result.agentId === "string" && (
         <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="font-mono">@{String(result.handle ?? result.agentId)} 已入驻</span>
+          <span className="font-mono">
+            {t("channels:actionCard.agentJoined", { handle: String(result.handle ?? result.agentId) })}
+          </span>
           <button
             type="button"
             onClick={() => onNavigate(`/channels/rooms/${encodeURIComponent(`dm:${result.agentId}`)}`)}
             className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
           >
-            <span>打开私聊</span>
+            <span>{t("channels:actionCard.openDm")}</span>
             <ArrowUpRight className="size-3" aria-hidden="true" />
           </button>
         </div>
@@ -234,13 +246,15 @@ export function ChannelActionCard({
 
       {isCommitted && card.kind === "channel:create" && typeof result.channelId === "string" && (
         <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="font-mono">#{String(result.slug ?? result.channelId)} 已就绪</span>
+          <span className="font-mono">
+            {t("channels:actionCard.channelReady", { slug: String(result.slug ?? result.channelId) })}
+          </span>
           <button
             type="button"
             onClick={() => onNavigate(`/channels/rooms/${encodeURIComponent(String(result.channelId))}`)}
             className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
           >
-            <span>进入频道</span>
+            <span>{t("channels:actionCard.openChannel")}</span>
             <ArrowUpRight className="size-3" aria-hidden="true" />
           </button>
         </div>
@@ -248,7 +262,8 @@ export function ChannelActionCard({
 
       {isCommitted && card.kind === "question:ask" && typeof result.answer === "string" && (
         <div className="mt-2 text-xs text-muted-foreground">
-          已选择：<span className="font-medium text-foreground">{result.answer}</span>
+          {t("channels:actionCard.selectedAnswer")}{" "}
+          <span className="font-medium text-foreground">{result.answer}</span>
         </div>
       )}
     </div>

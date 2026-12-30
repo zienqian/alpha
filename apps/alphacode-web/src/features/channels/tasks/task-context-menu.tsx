@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelTaskPriority,
@@ -20,10 +21,12 @@ import type {
 import { TASK_PRIORITIES, TASK_STATUSES } from "./task-config";
 import { AgentAvatar, PriorityIcon, StatusIcon } from "./task-icons";
 
-const MENU_CONTENT_CLASS =
-  "z-50 min-w-44 overflow-hidden rounded-(--radius-overlay) border border-border/70 bg-popover p-1 text-popover-foreground shadow-(--shadow-overlay) animate-in fade-in-0 zoom-in-95 duration-120";
-const MENU_ITEM_CLASS =
-  "relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-45";
+const MENU_CONTENT_CLASS = cn(
+  "z-50 min-w-44 overflow-hidden rounded-(--radius-overlay) border border-border/70 bg-popover p-1 text-popover-foreground shadow-(--shadow-overlay) animate-in fade-in-0 zoom-in-95 duration-120",
+);
+const MENU_ITEM_CLASS = cn(
+  "relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
+);
 
 export function TaskContextMenu({
   task,
@@ -46,6 +49,7 @@ export function TaskContextMenu({
   readonly onRequestDelete: () => void;
   readonly children: ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <ContextMenuPrimitive.Root>
       <ContextMenuPrimitive.Trigger asChild>{children}</ContextMenuPrimitive.Trigger>
@@ -55,7 +59,7 @@ export function TaskContextMenu({
           <ContextMenuPrimitive.Sub>
             <ContextMenuPrimitive.SubTrigger className={MENU_ITEM_CLASS}>
               <CircleDot className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span className="flex-1">状态</span>
+              <span className="flex-1">{t("channels:tasks.contextMenu.status")}</span>
               <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </ContextMenuPrimitive.SubTrigger>
             <ContextMenuPrimitive.Portal>
@@ -67,7 +71,7 @@ export function TaskContextMenu({
                     className={MENU_ITEM_CLASS}
                   >
                     <StatusIcon status={item.status} className="size-3.5" />
-                    <span className="flex-1">{item.label}</span>
+                    <span className="flex-1">{t(item.labelKey)}</span>
                     {task.status === item.status && (
                       <Check className="size-3.5 text-muted-foreground" aria-hidden="true" />
                     )}
@@ -81,7 +85,7 @@ export function TaskContextMenu({
           <ContextMenuPrimitive.Sub>
             <ContextMenuPrimitive.SubTrigger className={MENU_ITEM_CLASS}>
               <Flag className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span className="flex-1">优先级</span>
+              <span className="flex-1">{t("channels:tasks.priorityLabel")}</span>
               <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </ContextMenuPrimitive.SubTrigger>
             <ContextMenuPrimitive.Portal>
@@ -93,7 +97,7 @@ export function TaskContextMenu({
                     className={MENU_ITEM_CLASS}
                   >
                     <PriorityIcon priority={item.priority} className="size-3.5" />
-                    <span className="flex-1">{item.label}</span>
+                    <span className="flex-1">{t(item.labelKey)}</span>
                     {task.priority === item.priority && (
                       <Check className="size-3.5 text-muted-foreground" aria-hidden="true" />
                     )}
@@ -107,7 +111,7 @@ export function TaskContextMenu({
           <ContextMenuPrimitive.Sub>
             <ContextMenuPrimitive.SubTrigger className={MENU_ITEM_CLASS}>
               <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span className="flex-1">负责人</span>
+              <span className="flex-1">{t("channels:tasks.assignee")}</span>
               <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </ContextMenuPrimitive.SubTrigger>
             <ContextMenuPrimitive.Portal>
@@ -117,7 +121,7 @@ export function TaskContextMenu({
                   className={MENU_ITEM_CLASS}
                 >
                   <CircleUser className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span className="flex-1 text-muted-foreground">未指派</span>
+                  <span className="flex-1 text-muted-foreground">{t("channels:tasks.unassigned")}</span>
                   {!task.assigneeAgentId && (
                     <Check className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   )}
@@ -143,12 +147,12 @@ export function TaskContextMenu({
 
           <ContextMenuPrimitive.Item onSelect={onCopyKey} className={MENU_ITEM_CLASS}>
             <Copy className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <span className="flex-1">复制编号 {task.key}</span>
+            <span className="flex-1">{t("channels:tasks.contextMenu.copyKey", { key: task.key })}</span>
           </ContextMenuPrimitive.Item>
 
           <ContextMenuPrimitive.Item onSelect={onOpenChannel} className={MENU_ITEM_CLASS}>
             <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <span className="flex-1">前往所属频道</span>
+            <span className="flex-1">{t("channels:tasks.contextMenu.openChannel")}</span>
           </ContextMenuPrimitive.Item>
 
           <ContextMenuPrimitive.Separator className="-mx-1 my-1 h-px bg-separator" />
@@ -161,7 +165,7 @@ export function TaskContextMenu({
             )}
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
-            <span className="flex-1">删除任务</span>
+            <span className="flex-1">{t("channels:tasks.contextMenu.deleteTask")}</span>
           </ContextMenuPrimitive.Item>
         </ContextMenuPrimitive.Content>
       </ContextMenuPrimitive.Portal>

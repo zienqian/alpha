@@ -74,6 +74,7 @@
     "uninstallTitle": "Uninstall “{{name}}”?",
     "uninstallDescription": "This permanently removes the skill folder from disk.",
     "uninstallConfirm": "Uninstall",
+    "scopeAndKind": "{{scope}} · {{kind}}",
     "scope": {
       "user": "Personal",
       "project": "Project"

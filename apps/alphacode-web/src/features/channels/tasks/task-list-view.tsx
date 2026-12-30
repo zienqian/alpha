@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, CircleUser, GitPullRequest, Hash, Lock, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelSummaryView,
@@ -9,7 +10,7 @@ import type {
   ChannelTaskRecord,
   ChannelTaskStatus,
 } from "../api";
-import { TASK_PRIORITY_LABEL, TASK_STATUSES, formatRelativeTime } from "./task-config";
+import { TASK_PRIORITY_LABEL_KEY, TASK_STATUSES, formatRelativeTime } from "./task-config";
 import { AgentAvatar, PriorityIcon, StatusIcon } from "./task-icons";
 import { AssigneePicker, CardControl, PriorityPicker, StatusPicker } from "./task-pickers";
 import { TaskContextMenu } from "./task-context-menu";
@@ -43,6 +44,7 @@ export function TaskListView({
   readonly onCopyKey: (task: ChannelTaskRecord) => void;
   readonly onRequestDelete: (task: ChannelTaskRecord) => void;
 }) {
+  const { t, i18n } = useTranslation();
   const [collapsed, setCollapsed] = useState<Partial<Record<ChannelTaskStatus, boolean>>>({});
   const visibleSet = new Set(visibleStatuses);
   const channelById = new Map(channels.map(c => [c.id, c]));
@@ -52,6 +54,7 @@ export function TaskListView({
     <div className="min-h-0 flex-1 overflow-y-auto bg-background p-3">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
         {TASK_STATUSES.filter(g => visibleSet.has(g.status)).map(group => {
+          const groupLabel = t(group.labelKey);
           const items = tasks.filter(t => t.status === group.status);
           const isCollapsed = Boolean(collapsed[group.status]);
 
@@ -69,14 +72,14 @@ export function TaskListView({
                     <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   )}
                   <StatusIcon status={group.status} className="size-3.5" />
-                  <span>{group.label}</span>
+                  <span>{groupLabel}</span>
                   <span className="font-normal tabular-nums text-muted-foreground">{items.length}</span>
                 </button>
                 <Button
                   variant="ghost"
                   size="icon-xs"
                   onClick={() => onCreateInStatus(group.status)}
-                  aria-label={`在 ${group.label} 新建任务`}
+                  aria-label={t("channels:tasks.board.createInColumnAria", { title: groupLabel })}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
@@ -86,7 +89,7 @@ export function TaskListView({
               {!isCollapsed && (
                 <div className="mt-0.5 divide-y divide-separator/70">
                   {items.length === 0 ? (
-                    <div className="px-4 py-3 text-xs text-muted-foreground/65">暂无任务</div>
+                    <div className="px-4 py-3 text-xs text-muted-foreground/65">{t("channels:tasks.board.noTasks")}</div>
                   ) : (
                     items.map(task => {
                       const assignee = task.assigneeAgentId ? agentById.get(task.assigneeAgentId) : undefined;
@@ -118,7 +121,7 @@ export function TaskListView({
                                 trigger={
                                   <button
                                     type="button"
-                                    aria-label={`优先级 ${TASK_PRIORITY_LABEL[task.priority]}`}
+                                    aria-label={t("channels:tasks.board.priorityAria", { label: t(TASK_PRIORITY_LABEL_KEY[task.priority]) })}
                                     className="inline-flex size-6 cursor-pointer items-center justify-center rounded hover:bg-muted"
                                   >
                                     <PriorityIcon priority={task.priority} className="size-3.5" />
@@ -134,7 +137,7 @@ export function TaskListView({
                                 trigger={
                                   <button
                                     type="button"
-                                    aria-label={`状态 ${group.label}`}
+                                    aria-label={t("channels:tasks.board.statusAria", { label: groupLabel })}
                                     className="inline-flex size-6 cursor-pointer items-center justify-center rounded hover:bg-muted"
                                   >
                                     <StatusIcon status={task.status} className="size-3.5" />
@@ -181,7 +184,7 @@ export function TaskListView({
                                 trigger={
                                   <button
                                     type="button"
-                                    aria-label={assignee ? `负责人 @${assignee.handle}` : "指派负责人"}
+                                    aria-label={assignee ? t("channels:tasks.board.assigneeAria", { handle: assignee.handle }) : t("channels:tasks.board.assignAssigneeAria")}
                                     className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 hover:bg-muted"
                                   >
                                     {assignee ? (
@@ -200,7 +203,7 @@ export function TaskListView({
                             </CardControl>
 
                             <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground/80">
-                              {formatRelativeTime(task.updatedAt)}
+                              {formatRelativeTime(task.updatedAt, t, i18n.language)}
                             </span>
                           </div>
                         </TaskContextMenu>
