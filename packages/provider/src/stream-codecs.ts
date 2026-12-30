@@ -4,8 +4,7 @@ import { responsesProtocol } from './protocols/responses';
 import { responseError, responseFailed } from './protocols/shared';
 import type { GenerateResult, StreamActivity } from './types';
 
-// Wire events are untrusted and differ per protocol; validate accessed fields below.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Wire events are untrusted and differ per protocol; validate accessed fields below.
 type Obj = Record<string, any>;
 export type ProtocolName = 'completions' | 'responses' | 'anthropic';
 export interface StreamCodec {

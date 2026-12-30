@@ -90,7 +90,7 @@ approval and a documented rationale in the commit body.
 | **SWARM-5 (Lead Delegate Confinement)** | While an active swarm has `leadMode === 'delegate'`, Lead is denied all mutating non-swarm tools. |
 | **SWARM-6 (Bounded Concurrency & Clean Teardown)** | Active workers never exceed `maxWorkers`; closing or disposing a swarm transitions all active workers to terminal states, cancels pending protocols, leaves zero live handles, and rejects subsequent spawns. |
 
-### 6. Monitor Event Stream, Quota, Dual-Path Dedup & Permission Parity (`packages/coding-agent/src/process/background-commands.ts`, `packages/coding-agent/src/tools/monitor.ts`, `apps/alphacode-app-server/src/runtime/permission-rules.ts`)
+### 7. Monitor Event Stream, Quota, Dual-Path Dedup & Permission Parity (`packages/coding-agent/src/process/background-commands.ts`, `packages/coding-agent/src/tools/monitor.ts`, `apps/alphacode-app-server/src/runtime/permission-rules.ts`)
 
 | ID | Formal invariant |
 | --- | --- |
@@ -107,6 +107,33 @@ approval and a documented rationale in the commit body.
 | **UPD-2 (Silent Background Failure)** | A failed automatic background check (`manual === false`) never transitions the updater into `status === 'error'`. |
 | **UPD-3 (Fail-Closed Integrity)** | Whenever a release publishes `SHA256SUMS`, `status === 'downloaded'` is reachable only with `checksumVerified === true` and zero leftover `.part` files; any mismatch deletes `.part` and transitions to `errorCode === 'CHECKSUM_MISMATCH'`. |
 | **UPD-4 (Disposed Absorbing & Clean Teardown)** | Once `dispose()` runs, timers and in-flight requests abort, temporary `.part` files are cleaned up, and zero subsequent observer notifications are emitted. |
+
+### 9. Raft Channels Freshness Gate, Threading, Chain Depth & Durable Inbox (`apps/alphacode-app-server/src/channels/store.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **CH-1 (Single-Layer Thread Normalization)** | Replying to any thread reply normalizes `threadRootId` to the top-level root message; nested thread depth never exceeds `1`. |
+| **CH-2 (Freshness Gate Write-Skew Protection)** | When `authorKind === 'agent'`, `!forceAnyway`, `agentReadSeq > 0`, and another actor has posted `seq > agentReadSeq`, `postMessage` rejects with `{ ok: false, stale: true, draftId, unseenMessages }`, holds a single-use draft, advances `agentReadSeq`, and commits zero stale rows to `ch_messages`. |
+| **CH-3 (Causal Chain-Depth Circuit Breaker)** | Any agent message with `chainDepth >= maxChainDepth` persists cleanly yet enqueues zero downstream `ch_agent_inbox` wakeups (prevents infinite agent-to-agent loops). |
+| **CH-4 (At-Most-Once Durable Inbox & Idempotent Ack)** | A message wakes each distinct non-author agent at most once (zero self-wakes), and `checkInbox({ ack: true })` / `ackInbox()` transitions inbox rows monotonically to `acked` with zero redelivery on subsequent polls. |
+
+### 10. Worktree Merge Recovery & Checkout Reconciliation (`apps/alphacode-app-server/src/personal/merge-recovery.ts`, `apps/alphacode-app-server/src/runtime/session-worktree.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **WT-1 (Fail-Closed Invalid Merge Journal)** | Any malformed `MergeCheckpoint` (invalid `phase`, non-`refs/heads/*` ref, non-SHA commit hash, or empty `repoRoot`) throws `INVALID_MERGE_JOURNAL` without mutating Git. |
+| **WT-2 (Non-Destructive Prepared-Merge Classification)** | `inspectMergeCheckpoint` never mutates Git or removes lock/merge markers; for `phase === 'prepared'`, it returns `'merged'` iff both `sourceHead` and `targetHead` are ancestors of `targetRef`, `'retry'` only when `targetRef === targetHead` with zero in-progress Git markers (`MERGE_HEAD`, `index.lock`, etc.), and fails closed to `'uncertain'` otherwise. |
+| **WT-3 (Dirty Primary Checkout Protection)** | `mergeSessionWorktree` rejects with `WORKTREE_TARGET_DIRTY` whenever the primary checkout has tracked staged/unstaged modifications, leaving primary `HEAD` untouched. |
+| **WT-4 (Read-Only Worktree Recovery Verification)** | `recoverSessionWorktree` returns the worktree only when `diagnoseSessionWorktree === 'verified'`; detached, deleted, mismatched, or unregistered checkouts fail closed to `undefined`. |
+
+### 11. Web SessionCommands Admission Lock, Retry Identity & Snapshot Monotonicity (`apps/alphacode-web/src/features/sessions/domain/request.ts`, `application/session-commands.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **WEB-1 (Same-Instance Snapshot Monotonicity & Restart Reset)** | `latestSnapshot(prev, next)` never regresses `sequence` within the same `instanceId`, while allowing sequence reset whenever `instanceId` changes. |
+| **WEB-2 (Per-Session Admission Mutual Exclusion)** | At most one in-flight `send()` or `control()` executes per session at any instant; duplicate sends on the same session are dropped without extra gateway calls, while distinct sessions remain independent. |
+| **WEB-3 (Uncertain Submission Identity Preservation)** | An uncertain submission failure preserves `pending.status === 'uncertain'` with the exact original `requestId`, `input`, and `attachmentIds`, and `retry()` reuses that exact `requestId` verbatim. |
+| **WEB-4 (Receipt-Only Draft Clear & Sequence-Gated Settlement)** | `onAccepted` fires only on non-interrupted admission receipts, and an `accepted` pending request clears only once an observed snapshot satisfies `hasAdvanced(view, request)`. |
 
 ---
 

@@ -1,12 +1,23 @@
 import nx from '@nx/eslint-plugin';
+import reactHooks from 'eslint-plugin-react-hooks';
+import {
+  ALLOWED_DANGEROUS_HTML_FILES,
+  ALLOWED_DOUBLE_ASSERTION_FILES,
+  LEGACY_BARE_USE_EFFECT_FILES,
+  alphaGuardsPlugin,
+} from './scripts/eslint-alpha-guards';
 
 export default [
   { ignores: ['**/dist/**', '**/node_modules/**', '.nx/**'] },
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.mjs', '**/*.mts'],
+    plugins: { alpha: alphaGuardsPlugin },
     rules: {
+      'alpha/require-disable-reason': 'error',
+      'alpha/no-silent-promise-catch': 'error',
       'no-restricted-syntax': ['error', {
         selector: String.raw`:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression, TSImportType) > Literal.source[value=/^[.]{1,2}\u002F.*[.][cm]?[jt]sx?$/]`,
         message: 'Omit code file extensions in relative import/export paths.'
@@ -136,5 +147,76 @@ export default [
         patterns: [{ group: ['@alpha/provider/*', 'zod', 'zod/*', '@anthropic-ai/*', 'openai', '@ai-sdk/*'], message: 'Keep adapters and schema implementations outside the kernel.' }]
       }]
     }
+  },
+  // Code-standards AST guardrails: restrict escape hatches outside tests and audited low-level files.
+  {
+    files: ['apps/**/*.ts', 'apps/**/*.tsx', 'packages/**/*.ts', 'packages/**/*.tsx'],
+    ignores: [
+      '**/*.test.ts',
+      '**/*.test.tsx',
+      '**/*.spec.ts',
+      '**/*.spec.tsx',
+      '**/test/**',
+      '**/tests/**',
+      ...ALLOWED_DOUBLE_ASSERTION_FILES,
+    ],
+    plugins: { alpha: alphaGuardsPlugin },
+    rules: {
+      'alpha/no-double-type-assertion': 'error',
+    },
+  },
+  {
+    files: ['apps/**/*.tsx', 'packages/**/*.tsx'],
+    ignores: [
+      '**/*.test.tsx',
+      '**/test/**',
+      ...ALLOWED_DANGEROUS_HTML_FILES,
+    ],
+    plugins: { alpha: alphaGuardsPlugin },
+    rules: {
+      'alpha/no-dangerously-set-inner-html': 'error',
+    },
+  },
+  // React hooks & Compiler-aligned purity/effect guardrails across all React clients.
+  {
+    files: [
+      'apps/alphacode-web/src/**/*.ts',
+      'apps/alphacode-web/src/**/*.tsx',
+      'apps/alphacode/src/**/*.ts',
+      'apps/alphacode/src/**/*.tsx',
+      'apps/alphacode-vscode/webview/src/**/*.ts',
+      'apps/alphacode-vscode/webview/src/**/*.tsx',
+    ],
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/no-deriving-state-in-effects': 'error',
+      'react-hooks/set-state-in-render': 'error',
+      'react-hooks/static-components': 'error',
+      'react-hooks/purity': 'error',
+      'react-hooks/set-state-in-effect': 'error',
+      'react-hooks/exhaustive-deps': 'error',
+    },
+  },
+  // Confine bare `useEffect` to dedicated hook primitives (`hooks/**`, `use-*.ts(x)`) and frozen legacy UI files.
+  {
+    files: [
+      'apps/alphacode-web/src/**/*.ts',
+      'apps/alphacode-web/src/**/*.tsx',
+      'apps/alphacode/src/ui/**/*.ts',
+      'apps/alphacode/src/ui/**/*.tsx',
+      'apps/alphacode-vscode/webview/src/**/*.ts',
+      'apps/alphacode-vscode/webview/src/**/*.tsx',
+    ],
+    ignores: [
+      '**/hooks/**',
+      '**/use-*.ts',
+      '**/use-*.tsx',
+      ...LEGACY_BARE_USE_EFFECT_FILES,
+    ],
+    plugins: { alpha: alphaGuardsPlugin },
+    rules: {
+      'alpha/no-bare-use-effect': 'error',
+    },
   }
 ];

@@ -41,6 +41,7 @@
     "@types/bun": "1.4.4",
     "@x18n/cli": "0.1.13",
     "eslint": "10.14.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "i18next-cli": "1.87.0",
     "nx": "24.0.4",
     "tsrs": "0.20.1-ts7.1.0-beta",

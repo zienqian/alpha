@@ -1,5 +1,11 @@
 {
   "extends": "../tsconfig.base.json",
-  "compilerOptions": { "types": ["bun"], "noEmit": true },
+  "compilerOptions": {
+    "types": ["bun"],
+    "noEmit": true,
+    "paths": {
+      "@/*": ["../apps/alphacode-web/src/*"]
+    }
+  },
   "include": ["*.ts", "formal/*.ts"]
 }

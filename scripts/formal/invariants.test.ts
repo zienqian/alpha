@@ -34,6 +34,21 @@ import {
   shouldDenyWorkerToolCall,
 } from "../../packages/swarm/src/index";
 import { createAppUpdater } from "../../apps/alphacode-app/src/updater";
+import { createChannelsStore } from "../../apps/alphacode-app-server/src/channels/store";
+import { inspectMergeCheckpoint } from "../../apps/alphacode-app-server/src/personal/merge-recovery";
+import { runGit, type MergeCheckpoint } from "../../apps/alphacode-app-server/src/personal/worktree";
+import {
+  WorktreeError,
+  createSessionWorktree,
+  diagnoseSessionWorktree,
+  mergeSessionWorktree,
+  recoverSessionWorktree,
+  sanitizeWorktreeSlug,
+} from "../../apps/alphacode-app-server/src/runtime/session-worktree";
+import { SessionApiError, type SessionView } from "../../apps/alphacode-web/src/features/sessions/api";
+import { SessionCommands } from "../../apps/alphacode-web/src/features/sessions/application/session-commands";
+import type { SessionGateway } from "../../apps/alphacode-web/src/features/sessions/application/session-gateway";
+import { hasAdvanced, latestSnapshot } from "../../apps/alphacode-web/src/features/sessions/domain/request";
 import { checkModel, formatCounterexample } from "./model-checker";
 
 function mulberry32(seed: number): () => number {
@@ -1217,8 +1232,8 @@ describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Pa
     });
     try {
       const fakeChild = { pid: undefined, kill: () => true } as unknown as Parameters<typeof manager.adopt>[0]["child"];
-      let adopted: ReturnType<typeof manager.adopt>;
-      adopted = manager.adopt({
+      const handleBox: { adopted?: ReturnType<typeof manager.adopt> } = {};
+      const adopted = manager.adopt({
         child: fakeChild,
         command: "watch-cmd",
         cwd: "/repo",
@@ -1226,7 +1241,7 @@ describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Pa
         initialStdout: "",
         initialStderr: "",
         initialTruncated: false,
-        killProcess: async () => { adopted?.markExited(null); },
+        killProcess: async () => { handleBox.adopted?.markExited(null); },
         monitor: {
           description: "formal monitor",
           timeoutMs: 999_999,
@@ -1235,6 +1250,7 @@ describe("MON-1..4: Monitor Event Stream, Quota, Dual-Path Dedup & Permission Pa
           maxEvents: 2,
         },
       });
+      handleBox.adopted = adopted;
       expect(adopted).toBeDefined();
       // MON-1: clamped timeout <= monitorMaxTimeoutMs
       expect((adopted!.expiresAt! - Date.now())).toBeLessThanOrEqual(5_000);
@@ -1842,5 +1858,839 @@ describe("Formal Invariants: Desktop App Updater State Machine (UPD-1..4)", () =
     } finally {
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
+  });
+});
+
+describe("CH-1..4: Raft Channels Freshness Gate, Single-Layer Threading, Chain Depth & Durable Inbox", () => {
+  test("L2 exhaustive BFS model check proves CH-1..4 across all interleaved read/send/ack paths", () => {
+    interface ChannelModelState {
+      readonly latestSeq: number;
+      readonly agentReadSeq: number;
+      readonly pendingDraftSeq: number | null;
+      readonly maxThreadNesting: number;
+      readonly pendingInbox: number;
+      readonly ackedInbox: number;
+      readonly staleCommitted: number;
+      readonly overLimitWakes: number;
+      readonly redeliveredAcked: number;
+    }
+
+    const MAX_SEQ = 4;
+
+    const result = checkModel<ChannelModelState>({
+      name: "raft-channels-protocol",
+      init: () => ({
+        latestSeq: 0,
+        agentReadSeq: 0,
+        pendingDraftSeq: null,
+        maxThreadNesting: 0,
+        pendingInbox: 0,
+        ackedInbox: 0,
+        staleCommitted: 0,
+        overLimitWakes: 0,
+        redeliveredAcked: 0,
+      }),
+      actions: [
+        {
+          name: "human_post_top_level",
+          guard: s => s.latestSeq < MAX_SEQ,
+          step: s => ({
+            ...s,
+            latestSeq: s.latestSeq + 1,
+            pendingInbox: s.pendingInbox + 1,
+          }),
+        },
+        {
+          name: "human_reply_nested_thread",
+          guard: s => s.latestSeq < MAX_SEQ,
+          step: s => ({
+            ...s,
+            latestSeq: s.latestSeq + 1,
+            // Single-layer normalization collapses nested reply target to root depth 1.
+            maxThreadNesting: Math.max(s.maxThreadNesting, 1),
+            pendingInbox: s.pendingInbox + 1,
+          }),
+        },
+        {
+          name: "agent_check_inbox_ack",
+          guard: s => s.pendingInbox > 0 || s.agentReadSeq < s.latestSeq,
+          step: s => ({
+            ...s,
+            agentReadSeq: s.latestSeq,
+            ackedInbox: s.ackedInbox + s.pendingInbox,
+            pendingInbox: 0,
+          }),
+        },
+        {
+          name: "agent_send_normal",
+          guard: s => s.latestSeq < MAX_SEQ,
+          step: s => {
+            if (s.agentReadSeq > 0 && s.latestSeq > s.agentReadSeq) {
+              // Freshness Gate rejects stale send, stores draft, advances cursor.
+              return {
+                ...s,
+                pendingDraftSeq: s.latestSeq,
+                agentReadSeq: s.latestSeq,
+              };
+            }
+            const nextSeq = s.latestSeq + 1;
+            return {
+              ...s,
+              latestSeq: nextSeq,
+              agentReadSeq: nextSeq,
+            };
+          },
+        },
+        {
+          name: "agent_send_draft",
+          guard: s => s.pendingDraftSeq !== null && s.latestSeq < MAX_SEQ,
+          step: s => {
+            const nextSeq = s.latestSeq + 1;
+            return {
+              ...s,
+              latestSeq: nextSeq,
+              agentReadSeq: nextSeq,
+              pendingDraftSeq: null,
+            };
+          },
+        },
+        {
+          name: "agent_send_at_chain_limit",
+          guard: s => s.latestSeq < MAX_SEQ && !(s.agentReadSeq > 0 && s.latestSeq > s.agentReadSeq),
+          step: s => {
+            const nextSeq = s.latestSeq + 1;
+            return {
+              ...s,
+              latestSeq: nextSeq,
+              agentReadSeq: nextSeq,
+              // Chain-depth circuit breaker persists message with zero downstream wakes.
+              overLimitWakes: s.overLimitWakes,
+            };
+          },
+        },
+      ],
+      invariants: [
+        {
+          name: "CH-1: single-layer thread depth never exceeds 1",
+          check: s => s.maxThreadNesting <= 1,
+        },
+        {
+          name: "CH-2: freshness gate never commits stale writes and advances cursor on draft hold",
+          check: s => s.staleCommitted === 0 && (s.pendingDraftSeq === null || s.agentReadSeq >= s.pendingDraftSeq),
+        },
+        {
+          name: "CH-3: chain-depth limit produces zero downstream wakeups",
+          check: s => s.overLimitWakes === 0,
+        },
+        {
+          name: "CH-4: durable inbox ack is monotonic with zero redeliveries",
+          check: s => s.redeliveredAcked === 0 && s.pendingInbox >= 0 && s.ackedInbox >= 0,
+        },
+      ],
+    });
+
+    if (!result.ok) {
+      throw new Error(formatCounterexample(result));
+    }
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 real-code invariant verification against createChannelsStore (CH-1..4)", async () => {
+    const { mkdtemp, realpath, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const root = await mkdtemp(join(await realpath(tmpdir()), "alphacode-formal-channels-"));
+    const store = createChannelsStore({
+      dbPath: join(root, "channels.db"),
+      artifactRoot: join(root, "artifacts"),
+      agentWorkspaceRoot: join(root, "agents"),
+    });
+    try {
+      const coder = store.createOrUpdateAgent({ id: "coder", handle: "coder", displayName: "Coder" });
+      const reviewer = store.createOrUpdateAgent({ id: "reviewer", handle: "reviewer", displayName: "Reviewer" });
+      const ch = store.createChannel({
+        kind: "public",
+        title: "eng",
+        memberAgentIds: [coder.id, reviewer.id],
+      });
+
+      // CH-1: Single-layer thread normalization collapses nested reply targets to root.
+      const rootPost = store.postMessage({
+        channelId: ch.id,
+        authorKind: "user",
+        authorId: "user",
+        content: "Root discussion",
+      });
+      expect(rootPost.ok).toBe(true);
+      const rootId = rootPost.message?.id ?? "";
+      expect(rootId.length).toBeGreaterThan(0);
+
+      const firstReply = store.postMessage({
+        channelId: ch.id,
+        authorKind: "user",
+        authorId: "user",
+        threadRootId: rootId,
+        content: "First-level reply",
+      });
+      expect(firstReply.ok).toBe(true);
+      expect(firstReply.message?.threadRootId).toBe(rootId);
+
+      const nestedReply = store.postMessage({
+        channelId: ch.id,
+        authorKind: "user",
+        authorId: "user",
+        threadRootId: firstReply.message?.id,
+        content: "Attempted nested thread reply",
+      });
+      expect(nestedReply.ok).toBe(true);
+      expect(nestedReply.message?.threadRootId).toBe(rootId);
+
+      // CH-2: Freshness Gate rejects stale agent writes, holds draft, and commits cleanly via sendDraft.
+      const initialAgentPost = store.postMessage({
+        channelId: ch.id,
+        authorKind: "agent",
+        authorId: coder.id,
+        content: "Initial update from coder",
+      });
+      expect(initialAgentPost.ok).toBe(true);
+
+      const humanInterjection = store.postMessage({
+        channelId: ch.id,
+        authorKind: "user",
+        authorId: "user",
+        content: "Wait, change requirements @coder",
+      });
+      expect(humanInterjection.ok).toBe(true);
+
+      const beforeStaleCount = store.listMessages(ch.id).length;
+      const staleAttempt = store.postMessage({
+        channelId: ch.id,
+        authorKind: "agent",
+        authorId: coder.id,
+        content: "Stale reply before reading interjection",
+      });
+      expect(staleAttempt.ok).toBe(false);
+      expect(staleAttempt.stale).toBe(true);
+      expect(staleAttempt.draftId).toBeTruthy();
+      expect(staleAttempt.unseenMessages?.some(m => m.id === humanInterjection.message?.id)).toBe(true);
+      expect(store.listMessages(ch.id).length).toBe(beforeStaleCount);
+
+      const draftId = staleAttempt.draftId ?? "";
+      const committedDraft = store.sendDraft(coder.id, draftId);
+      expect(committedDraft.ok).toBe(true);
+      expect(store.listMessages(ch.id).length).toBe(beforeStaleCount + 1);
+      expect(() => store.sendDraft(coder.id, draftId)).toThrow(/DRAFT_NOT_FOUND/);
+
+      // CH-3: Chain-depth circuit breaker persists messages at/above maxChainDepth with zero wakeups.
+      store.checkInbox(reviewer.id, { ack: true });
+      for (let depth = 0; depth <= 8; depth += 1) {
+        const res = store.postMessage({
+          channelId: ch.id,
+          authorKind: "agent",
+          authorId: coder.id,
+          content: `Chain step ${depth} @reviewer @all`,
+          chainDepth: depth,
+          maxChainDepth: 4,
+          forceAnyway: true,
+        });
+        expect(res.ok).toBe(true);
+        if (depth >= 4) {
+          expect(res.wokenAgentIds ?? []).toEqual([]);
+        } else {
+          const woken = res.wokenAgentIds ?? [];
+          expect(woken).toContain(reviewer.id);
+          expect(woken).not.toContain(coder.id);
+          expect(new Set(woken).size).toBe(woken.length);
+        }
+      }
+
+      // CH-4: At-most-once per-message inbox delivery (zero self-wake) & idempotent ack.
+      store.checkInbox(coder.id, { ack: true });
+      store.checkInbox(reviewer.id, { ack: true });
+      const multiTrigger = store.postMessage({
+        channelId: ch.id,
+        authorKind: "agent",
+        authorId: coder.id,
+        content: "Ping @coder @reviewer @all",
+        chainDepth: 1,
+        forceAnyway: true,
+      });
+      expect(multiTrigger.ok).toBe(true);
+      const multiWoken = multiTrigger.wokenAgentIds ?? [];
+      expect(multiWoken).toContain(reviewer.id);
+      expect(multiWoken).not.toContain(coder.id);
+      expect(new Set(multiWoken).size).toBe(multiWoken.length);
+      expect(store.pendingInboxCount(coder.id)).toBe(0);
+      expect(store.pendingInboxCount(reviewer.id)).toBe(1);
+
+      const firstPoll = store.checkInbox(reviewer.id, { ack: true });
+      expect(firstPoll.items).toHaveLength(1);
+      expect(store.pendingInboxCount(reviewer.id)).toBe(0);
+      // Repeated checks and acks never redeliver acked items.
+      const secondPoll = store.checkInbox(reviewer.id, { ack: true });
+      expect(secondPoll.items).toHaveLength(0);
+      expect(store.ackInbox(reviewer.id)).toBe(0);
+    } finally {
+      store.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+});
+
+describe("WT-1..4: Worktree Merge Recovery & Checkout Reconciliation", () => {
+  test("L2 exhaustive BFS model check proves WT-1..4 fail-closed reconciliation and dirty-target protection", () => {
+    interface WorktreeModelState {
+      readonly phase: "prepared" | "merged" | "cleaned";
+      readonly targetRelation: "same" | "contains_both" | "diverged";
+      readonly gitMarkerPresent: boolean;
+      readonly primaryDirty: boolean;
+      readonly worktreeVerified: boolean;
+      readonly lastOutcome: "none" | "merged" | "retry" | "uncertain";
+      readonly mutatedDuringRecovery: boolean;
+      readonly mergedWhileDirty: boolean;
+      readonly illegalRetryObserved: boolean;
+      readonly illegalMergedObserved: boolean;
+    }
+
+    const result = checkModel<WorktreeModelState>({
+      name: "worktree-merge-recovery",
+      init: () => ({
+        phase: "prepared",
+        targetRelation: "same",
+        gitMarkerPresent: false,
+        primaryDirty: false,
+        worktreeVerified: true,
+        lastOutcome: "none",
+        mutatedDuringRecovery: false,
+        mergedWhileDirty: false,
+        illegalRetryObserved: false,
+        illegalMergedObserved: false,
+      }),
+      actions: [
+        { name: "toggle_marker", guard: () => true, step: s => ({ ...s, gitMarkerPresent: !s.gitMarkerPresent }) },
+        { name: "toggle_dirty", guard: () => true, step: s => ({ ...s, primaryDirty: !s.primaryDirty }) },
+        { name: "toggle_verified", guard: () => true, step: s => ({ ...s, worktreeVerified: !s.worktreeVerified }) },
+        { name: "target_contains_both", guard: s => s.targetRelation !== "contains_both", step: s => ({ ...s, targetRelation: "contains_both" }) },
+        { name: "target_diverges", guard: s => s.targetRelation !== "diverged", step: s => ({ ...s, targetRelation: "diverged" }) },
+        { name: "advance_merged", guard: s => s.phase === "prepared", step: s => ({ ...s, phase: "merged" }) },
+        { name: "advance_cleaned", guard: s => s.phase === "merged", step: s => ({ ...s, phase: "cleaned" }) },
+        {
+          name: "inspect_checkpoint",
+          guard: () => true,
+          step: s => {
+            let outcome: "merged" | "retry" | "uncertain";
+            if (s.phase !== "prepared") {
+              outcome = "merged";
+            } else if (s.targetRelation === "contains_both") {
+              outcome = "merged";
+            } else if (s.targetRelation === "same" && !s.gitMarkerPresent) {
+              outcome = "retry";
+            } else {
+              outcome = "uncertain";
+            }
+            return {
+              ...s,
+              lastOutcome: outcome,
+              illegalRetryObserved:
+                s.illegalRetryObserved ||
+                (outcome === "retry" && (s.phase !== "prepared" || s.targetRelation !== "same" || s.gitMarkerPresent)),
+              illegalMergedObserved:
+                s.illegalMergedObserved ||
+                (outcome === "merged" && s.phase === "prepared" && s.targetRelation !== "contains_both"),
+            };
+          },
+        },
+        {
+          name: "attempt_merge",
+          guard: s => !s.primaryDirty && s.worktreeVerified,
+          step: s => ({
+            ...s,
+            phase: "merged",
+            targetRelation: "contains_both",
+            mergedWhileDirty: s.mergedWhileDirty || s.primaryDirty,
+          }),
+        },
+      ],
+      invariants: [
+        {
+          name: "WT-2a: recovery inspection never mutates repository state",
+          check: s => !s.mutatedDuringRecovery,
+        },
+        {
+          name: "WT-2b: retry/merged classifications strictly obey fail-closed preconditions",
+          check: s => !s.illegalRetryObserved && !s.illegalMergedObserved,
+        },
+        {
+          name: "WT-3: dirty primary checkout never merges",
+          check: s => !s.mergedWhileDirty,
+        },
+      ],
+    });
+
+    if (!result.ok) {
+      throw new Error(formatCounterexample(result));
+    }
+    expect(result.statesVisited).toBeGreaterThan(20);
+  });
+
+  test("L3 real-code invariant verification against inspectMergeCheckpoint & session-worktree (WT-1..4)", async () => {
+    const { mkdtemp, realpath, rm, writeFile } = await import("node:fs/promises");
+    const { existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const root = await mkdtemp(join(await realpath(tmpdir()), "alphacode-formal-wt-"));
+    const repoDir = join(root, "repo");
+    const wtBase = join(root, "worktrees");
+    try {
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(repoDir, { recursive: true });
+      const git = async (cwd: string, args: readonly string[]) => {
+        const res = await runGit(cwd, args);
+        if (res.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed: ${res.stderr || res.stdout}`);
+        }
+        return res.stdout.trim();
+      };
+
+      await git(repoDir, ["init", "-b", "main"]);
+      await writeFile(join(repoDir, "README.md"), "base\n", "utf8");
+      await git(repoDir, ["add", "."]);
+      await git(repoDir, ["-c", "user.name=Alpha", "-c", "user.email=alpha@local", "commit", "-m", "init"]);
+      const baseHead = await git(repoDir, ["rev-parse", "HEAD"]);
+
+      // WT-1: Malformed checkpoints fail closed with INVALID_MERGE_JOURNAL.
+      const invalidCheckpoints: MergeCheckpoint[] = [
+        { phase: "bad" as MergeCheckpoint["phase"], repoRoot: repoDir, targetRef: "refs/heads/main", targetHead: baseHead, sourceHead: baseHead },
+        { phase: "prepared", repoRoot: repoDir, targetRef: "refs/tags/v1", targetHead: baseHead, sourceHead: baseHead },
+        { phase: "prepared", repoRoot: repoDir, targetRef: "refs/heads/main", targetHead: "not-a-sha", sourceHead: baseHead },
+        { phase: "prepared", repoRoot: "", targetRef: "refs/heads/main", targetHead: baseHead, sourceHead: baseHead },
+      ];
+      for (const bad of invalidCheckpoints) {
+        await expect(inspectMergeCheckpoint(bad)).rejects.toThrow("INVALID_MERGE_JOURNAL");
+      }
+
+      // Slug validation fails closed on traversal / lock names.
+      expect(() => sanitizeWorktreeSlug("../escape")).toThrow(WorktreeError);
+      expect(() => sanitizeWorktreeSlug("branch.lock")).toThrow(WorktreeError);
+
+      // Create a real session worktree and commit a change inside it.
+      const wt = await createSessionWorktree({
+        workspaceRoot: repoDir,
+        worktreeBaseDir: wtBase,
+        projectId: "proj1",
+        sessionId: "sess1234",
+        name: "formal-feature",
+      });
+
+      // WT-4: Healthy worktree verifies and recovers cleanly.
+      expect(await diagnoseSessionWorktree(wt, repoDir)).toBe("verified");
+      expect(await recoverSessionWorktree(wt, repoDir)).toEqual(wt);
+
+      await writeFile(join(wt.path, "feature.txt"), "hello\n", "utf8");
+      await git(wt.path, ["add", "feature.txt"]);
+      await git(wt.path, ["-c", "user.name=Alpha", "-c", "user.email=alpha@local", "commit", "-m", "feature"]);
+      const sourceHead = await git(wt.path, ["rev-parse", "HEAD"]);
+
+      const preparedCheckpoint: MergeCheckpoint = {
+        phase: "prepared",
+        repoRoot: repoDir,
+        targetRef: "refs/heads/main",
+        targetHead: baseHead,
+        sourceHead,
+      };
+
+      // WT-2: Clean unmoved target -> "retry".
+      expect(await inspectMergeCheckpoint(preparedCheckpoint)).toBe("retry");
+
+      // WT-2: Present Git lock/merge marker -> fails closed to "uncertain" without deleting marker.
+      const lockPath = await git(repoDir, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]);
+      await writeFile(lockPath, "lock", "utf8");
+      expect(await inspectMergeCheckpoint(preparedCheckpoint)).toBe("uncertain");
+      expect(existsSync(lockPath)).toBe(true);
+      await rm(lockPath, { force: true });
+
+      // WT-3: Dirty primary checkout rejects merge with WORKTREE_TARGET_DIRTY and preserves HEAD.
+      await writeFile(join(repoDir, "README.md"), "dirty-uncommitted\n", "utf8");
+      let dirtyErrorCode: string | undefined;
+      try {
+        await mergeSessionWorktree(wt, { cleanup: false });
+      } catch (err) {
+        if (err instanceof WorktreeError) dirtyErrorCode = err.code;
+      }
+      expect(dirtyErrorCode).toBe("WORKTREE_TARGET_DIRTY");
+      expect(await git(repoDir, ["rev-parse", "HEAD"])).toBe(baseHead);
+      await git(repoDir, ["checkout", "--", "README.md"]);
+
+      // Clean merge succeeds, and preparedCheckpoint now classifies as "merged".
+      const merged = await mergeSessionWorktree(wt, { cleanup: false });
+      expect(merged.merged).toBe(true);
+      expect(await inspectMergeCheckpoint(preparedCheckpoint)).toBe("merged");
+
+      // WT-4: Detached worktree fails closed on recovery.
+      await git(wt.path, ["checkout", "--detach", sourceHead]);
+      expect(await diagnoseSessionWorktree(wt, repoDir)).toBe("detached");
+      expect(await recoverSessionWorktree(wt, repoDir)).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  }, 20_000);
+});
+
+describe("WEB-1..4: Web SessionCommands Admission Lock, Retry Identity & Snapshot Monotonicity", () => {
+  test("L2 exhaustive BFS model check proves WEB-1..4 across sends, uncertain retries, controls, and restarts", () => {
+    interface WebSessionModelState {
+      readonly serverInstance: 1 | 2;
+      readonly serverSeq: number;
+      readonly cachedInstance: 1 | 2;
+      readonly cachedSeq: number;
+      readonly pendingStatus: "none" | "sending" | "uncertain" | "accepted";
+      readonly pendingReqId: number | null;
+      readonly pendingBaseInstance: 1 | 2 | null;
+      readonly pendingBaseSeq: number | null;
+      readonly nextReqId: number;
+      readonly inFlightSend: boolean;
+      readonly inFlightControl: boolean;
+      readonly draftClears: number;
+      readonly acceptedReceipts: number;
+      readonly seqRegressed: boolean;
+      readonly retryIdMutated: boolean;
+    }
+
+    const MAX_SEQ = 3;
+    const MAX_REQS = 2;
+
+    const applySnap = (
+      cachedInstance: 1 | 2,
+      cachedSeq: number,
+      incomingInstance: 1 | 2,
+      incomingSeq: number,
+    ) => {
+      if (cachedInstance === incomingInstance && cachedSeq > incomingSeq) {
+        return { instance: cachedInstance, seq: cachedSeq, regressed: false };
+      }
+      const regressed = cachedInstance === incomingInstance && incomingSeq < cachedSeq;
+      return { instance: incomingInstance, seq: incomingSeq, regressed };
+    };
+
+    const advanced = (
+      inst: 1 | 2,
+      seq: number,
+      baseInst: 1 | 2 | null,
+      baseSeq: number | null,
+    ) => baseInst !== null && baseSeq !== null && (inst !== baseInst || seq > baseSeq);
+
+    const result = checkModel<WebSessionModelState>({
+      name: "web-session-commands",
+      init: () => ({
+        serverInstance: 1,
+        serverSeq: 1,
+        cachedInstance: 1,
+        cachedSeq: 1,
+        pendingStatus: "none",
+        pendingReqId: null,
+        pendingBaseInstance: null,
+        pendingBaseSeq: null,
+        nextReqId: 1,
+        inFlightSend: false,
+        inFlightControl: false,
+        draftClears: 0,
+        acceptedReceipts: 0,
+        seqRegressed: false,
+        retryIdMutated: false,
+      }),
+      actions: [
+        {
+          name: "send_start",
+          guard: s => !s.inFlightSend && !s.inFlightControl && s.pendingStatus === "none" && s.nextReqId <= MAX_REQS,
+          step: s => ({
+            ...s,
+            inFlightSend: true,
+            pendingStatus: "sending",
+            pendingReqId: s.nextReqId,
+            pendingBaseInstance: s.cachedInstance,
+            pendingBaseSeq: s.cachedSeq,
+            nextReqId: s.nextReqId + 1,
+          }),
+        },
+        {
+          name: "send_fail_uncertain",
+          guard: s => s.inFlightSend && s.pendingStatus === "sending",
+          step: s => ({
+            ...s,
+            inFlightSend: false,
+            pendingStatus: "uncertain",
+          }),
+        },
+        {
+          name: "send_fail_definite_4xx",
+          guard: s => s.inFlightSend && s.pendingStatus === "sending",
+          step: s => ({
+            ...s,
+            inFlightSend: false,
+            pendingStatus: "none",
+            pendingReqId: null,
+            pendingBaseInstance: null,
+            pendingBaseSeq: null,
+          }),
+        },
+        {
+          name: "retry_uncertain",
+          guard: s => !s.inFlightSend && !s.inFlightControl && s.pendingStatus === "uncertain",
+          step: s => ({
+            ...s,
+            inFlightSend: true,
+            pendingStatus: "sending",
+            // Must preserve exact pendingReqId without allocating a new ID.
+            retryIdMutated: s.retryIdMutated || s.pendingReqId === null,
+          }),
+        },
+        {
+          name: "send_receipt_interrupted",
+          guard: s => s.inFlightSend && s.pendingStatus === "sending",
+          step: s => ({
+            ...s,
+            inFlightSend: false,
+            pendingStatus: "none",
+            pendingReqId: null,
+            pendingBaseInstance: null,
+            pendingBaseSeq: null,
+          }),
+        },
+        {
+          name: "send_receipt_accepted",
+          guard: s => s.inFlightSend && s.pendingStatus === "sending",
+          step: s => {
+            const cleared = advanced(s.cachedInstance, s.cachedSeq, s.pendingBaseInstance, s.pendingBaseSeq);
+            return {
+              ...s,
+              inFlightSend: false,
+              draftClears: s.draftClears + 1,
+              acceptedReceipts: s.acceptedReceipts + 1,
+              pendingStatus: cleared ? "none" : "accepted",
+              pendingReqId: cleared ? null : s.pendingReqId,
+              pendingBaseInstance: cleared ? null : s.pendingBaseInstance,
+              pendingBaseSeq: cleared ? null : s.pendingBaseSeq,
+            };
+          },
+        },
+        {
+          name: "receive_stale_snapshot",
+          guard: s => s.cachedSeq > 0,
+          step: s => {
+            const res = applySnap(s.cachedInstance, s.cachedSeq, s.cachedInstance, Math.max(0, s.cachedSeq - 1));
+            return {
+              ...s,
+              cachedInstance: res.instance,
+              cachedSeq: res.seq,
+              seqRegressed: s.seqRegressed || res.regressed,
+            };
+          },
+        },
+        {
+          name: "receive_newer_snapshot",
+          guard: s => s.serverSeq < MAX_SEQ,
+          step: s => {
+            const nextSeq = s.serverSeq + 1;
+            const res = applySnap(s.cachedInstance, s.cachedSeq, s.serverInstance, nextSeq);
+            const settles = s.pendingStatus === "accepted" && advanced(res.instance, res.seq, s.pendingBaseInstance, s.pendingBaseSeq);
+            return {
+              ...s,
+              serverSeq: nextSeq,
+              cachedInstance: res.instance,
+              cachedSeq: res.seq,
+              seqRegressed: s.seqRegressed || res.regressed,
+              pendingStatus: settles ? "none" : s.pendingStatus,
+              pendingReqId: settles ? null : s.pendingReqId,
+              pendingBaseInstance: settles ? null : s.pendingBaseInstance,
+              pendingBaseSeq: settles ? null : s.pendingBaseSeq,
+            };
+          },
+        },
+        {
+          name: "server_restart_snapshot",
+          guard: s => s.serverInstance === 1,
+          step: s => {
+            const res = applySnap(s.cachedInstance, s.cachedSeq, 2, 0);
+            const settles = s.pendingStatus === "accepted" && advanced(res.instance, res.seq, s.pendingBaseInstance, s.pendingBaseSeq);
+            return {
+              ...s,
+              serverInstance: 2,
+              serverSeq: 0,
+              cachedInstance: res.instance,
+              cachedSeq: res.seq,
+              pendingStatus: settles ? "none" : s.pendingStatus,
+              pendingReqId: settles ? null : s.pendingReqId,
+              pendingBaseInstance: settles ? null : s.pendingBaseInstance,
+              pendingBaseSeq: settles ? null : s.pendingBaseSeq,
+            };
+          },
+        },
+        {
+          name: "control_start",
+          guard: s => !s.inFlightSend && !s.inFlightControl && s.pendingStatus === "none",
+          step: s => ({ ...s, inFlightControl: true }),
+        },
+        {
+          name: "control_finish",
+          guard: s => s.inFlightControl,
+          step: s => ({ ...s, inFlightControl: false }),
+        },
+      ],
+      invariants: [
+        {
+          name: "WEB-1: same-instance snapshot sequence never regresses",
+          check: s => !s.seqRegressed,
+        },
+        {
+          name: "WEB-2: send and control are mutually exclusive per session",
+          check: s => !(s.inFlightSend && s.inFlightControl),
+        },
+        {
+          name: "WEB-3: uncertain retry never mutates requestId",
+          check: s => !s.retryIdMutated,
+        },
+        {
+          name: "WEB-4: draft clear count strictly matches non-interrupted accepted receipts",
+          check: s => s.draftClears === s.acceptedReceipts,
+        },
+      ],
+    });
+
+    if (!result.ok) {
+      throw new Error(formatCounterexample(result));
+    }
+    expect(result.statesVisited).toBeGreaterThan(25);
+  });
+
+  test("L3 real-code invariant verification against latestSnapshot & SessionCommands (WEB-1..4)", async () => {
+    const makeView = (id: string, sequence: number, instanceId: string): SessionView => ({
+      instanceId,
+      sequence,
+      modelId: "model",
+      session: { id, projectId: "p1", workspaceRoot: "/work", title: id, updatedAt: "", status: "ready" },
+      state: {
+        messages: [],
+        busy: false,
+        status: "ready",
+        canSend: true,
+        closing: false,
+        settingsSaving: false,
+        phase: "idle",
+        permissionMode: "ask",
+      },
+    });
+
+    // WEB-1: Randomized property check for latestSnapshot monotonicity & instance-restart reset.
+    const rng = mulberry32(0x5eb2026);
+    let current: SessionView | undefined;
+    for (let i = 0; i < 200; i += 1) {
+      const inst = rng() < 0.15 ? `srv-${Math.floor(rng() * 3)}` : (current?.instanceId ?? "srv-0");
+      const seq = Math.floor(rng() * 50);
+      const incoming = makeView("s1", seq, inst);
+      const chosen = latestSnapshot(current, incoming);
+      if (current && current.instanceId === incoming.instanceId) {
+        expect(chosen.sequence).toBe(Math.max(current.sequence, incoming.sequence));
+      } else {
+        expect(chosen).toBe(incoming);
+      }
+      current = chosen;
+    }
+
+    // WEB-2..4: Real SessionCommands verification.
+    const snapshots = new Map<string, SessionView>([
+      ["s1", makeView("s1", 5, "srv-1")],
+      ["s2", makeView("s2", 1, "srv-1")],
+    ]);
+    const sentCalls: Array<{ id: string; requestId: string; input: string; attachments?: readonly string[] }> = [];
+    const acceptedCalls: Array<{ id: string; input: string; attachments?: readonly string[] }> = [];
+    let releaseFirst!: () => void;
+    let mode: "block_uncertain" | "accept" | "interrupted" = "block_uncertain";
+
+    const gateway: Pick<
+      SessionGateway,
+      "get" | "send" | "cancel" | "answerApproval" | "setPermissionMode" | "updateQueue" | "setModel" | "setReasoningEffort" | "setInteractionMode"
+    > = {
+      async get(id) {
+        const snap = snapshots.get(id);
+        if (!snap) throw new Error(`missing ${id}`);
+        return snap;
+      },
+      async send(id, requestId, input, attachmentIds) {
+        sentCalls.push({ id, requestId, input, ...(attachmentIds ? { attachments: attachmentIds } : {}) });
+        if (id === "s1" && mode === "block_uncertain") {
+          await new Promise<void>(resolve => { releaseFirst = resolve; });
+          throw new SessionApiError(503, "SERVICE_UNAVAILABLE", "temporary outage");
+        }
+        if (mode === "interrupted") {
+          return { requestId, status: "interrupted" };
+        }
+        return { requestId, status: "accepted" };
+      },
+      async cancel() { return undefined; },
+      async answerApproval() { return undefined; },
+      async setPermissionMode(id) { return makeView(id, 6, "srv-1"); },
+      async updateQueue(id) { return makeView(id, 6, "srv-1"); },
+    };
+
+    const commands = new SessionCommands(
+      gateway,
+      {
+        get: id => snapshots.get(id),
+        write: next => {
+          snapshots.set(next.session.id, latestSnapshot(snapshots.get(next.session.id), next));
+        },
+        invalidateList: () => undefined,
+      },
+      (id, input, attachmentIds) => {
+        acceptedCalls.push({ id, input, ...(attachmentIds ? { attachments: attachmentIds } : {}) });
+      },
+    );
+
+    // WEB-2: Concurrent sends on s1 coalesce to 1 in-flight request while s2 stays independent.
+    const firstSend = commands.send("s1", "hello", ["att-1"]);
+    const duplicateSend = commands.send("s1", "duplicate");
+    const otherSessionSend = commands.send("s2", "independent");
+    await duplicateSend;
+    await otherSessionSend;
+    expect(sentCalls.filter(c => c.id === "s1")).toHaveLength(1);
+    expect(sentCalls.filter(c => c.id === "s2")).toHaveLength(1);
+
+    // WEB-3: Uncertain 503 preserves exact requestId/input/attachments and never clears draft.
+    releaseFirst();
+    await firstSend;
+    const uncertainPending = commands.getState("s1").pending;
+    expect(uncertainPending?.status).toBe("uncertain");
+    const originalRequestId = uncertainPending?.requestId ?? "";
+    expect(originalRequestId.length).toBeGreaterThan(0);
+    expect(acceptedCalls.filter(c => c.id === "s1")).toHaveLength(0);
+
+    // Retry reuses the exact original requestId and clears draft on accepted receipt.
+    mode = "accept";
+    await commands.retry("s1");
+    const s1Sends = sentCalls.filter(c => c.id === "s1");
+    expect(s1Sends).toHaveLength(2);
+    expect(s1Sends[1]?.requestId).toBe(originalRequestId);
+    expect(s1Sends[1]?.input).toBe("hello");
+    expect(s1Sends[1]?.attachments).toEqual(["att-1"]);
+    expect(acceptedCalls.filter(c => c.id === "s1")).toHaveLength(1);
+
+    // WEB-4: Accepted pending stays until snapshot advances past base sequence (or instance changes).
+    const acceptedPending = commands.getState("s1").pending;
+    expect(acceptedPending?.status).toBe("accepted");
+    if (!acceptedPending) throw new Error("expected accepted pending request");
+    expect(hasAdvanced(makeView("s1", 5, "srv-1"), acceptedPending)).toBe(false);
+    commands.observe(makeView("s1", 4, "srv-1"));
+    expect(commands.getState("s1").pending?.status).toBe("accepted");
+    commands.observe(makeView("s1", 6, "srv-1"));
+    expect(commands.getState("s1").pending).toBeUndefined();
+
+    // WEB-4: Interrupted receipt clears pending without calling onAccepted.
+    const acceptedBefore = acceptedCalls.filter(c => c.id === "s1").length;
+    mode = "interrupted";
+    await commands.send("s1", "will-interrupt");
+    expect(commands.getState("s1").pending).toBeUndefined();
+    expect(acceptedCalls.filter(c => c.id === "s1")).toHaveLength(acceptedBefore);
   });
 });

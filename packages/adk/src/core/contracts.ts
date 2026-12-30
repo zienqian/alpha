@@ -233,8 +233,7 @@ export type AgentOptions<C = undefined> = AppOption<C> & {
   limits?: Partial<Limits>;
   onObserverError?: (error: AdkError) => void;
 };
-// Context is bound at creation; retain its parameter in the public Agent type.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Context is bound at creation; retain its parameter in the public Agent type.
 export interface Agent<C = undefined> {
   readonly id: string;
   readonly state: AgentState;
