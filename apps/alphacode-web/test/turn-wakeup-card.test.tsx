@@ -89,4 +89,26 @@ describe("TurnWakeupCard & WakeupTriggerDivider monitor support", () => {
     fireEvent.click(logButton);
     expect(onInspectTask).toHaveBeenCalledWith("bg_1");
   });
+
+  it("constrains long WakeupTriggerDivider labels inside the chat width without horizontal overflow", () => {
+    const longLabel = `后台任务 bg_1 (${"alphacode bg list; exit $LASTEXITCODE ".repeat(6)}) failed · exit 1`;
+    render(
+      <LanguageProvider initialPreference="zh-CN">
+        <WakeupTriggerDivider
+          trigger={{
+            kind: "background_task",
+            sourceIds: ["bg_1"],
+            label: longLabel,
+          }}
+        />
+      </LanguageProvider>,
+    );
+
+    const note = screen.getByRole("note", { name: longLabel });
+    expect(note.className).toContain("min-w-0");
+    expect(note.className).toContain("overflow-hidden");
+    const labelEl = screen.getByTitle(longLabel);
+    expect(labelEl.className).toContain("min-w-0");
+    expect(labelEl.className).toContain("truncate");
+  });
 });

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Clock, Pause, Play, Radio, RefreshCw, Repeat, Sparkles, Square, Terminal, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -42,7 +41,7 @@ export function WakeupTriggerDivider({
     ? <Repeat className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
     : trigger.kind === "monitor"
       ? <Radio className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-      : trigger.kind === "subagent"
+      : trigger.kind === "subagent" || trigger.kind === "swarm"
         ? <Sparkles className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         : <Terminal className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />;
   const firstTaskId = (trigger.kind === "background_task" || trigger.kind === "monitor")
@@ -50,22 +49,22 @@ export function WakeupTriggerDivider({
     : undefined;
 
   return (
-    <div className="my-2 flex items-center gap-2.5" role="note" aria-label={trigger.label}>
-      <div className="h-px flex-1 bg-border/80" aria-hidden="true" />
-      <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-muted/45 px-2.5 py-0.5 text-[0.6875rem] leading-5 text-muted-foreground dark:bg-card">
+    <div className="my-2 flex w-full min-w-0 items-center gap-2.5 overflow-hidden" role="note" aria-label={trigger.label}>
+      <div className="h-px min-w-3 flex-1 bg-separator" aria-hidden="true" />
+      <div className="flex min-w-0 max-w-[calc(100%-2.75rem)] items-center gap-1.5 overflow-hidden px-1 text-xs leading-[1.4] text-muted-foreground">
         {icon}
-        <span className="min-w-0 truncate text-foreground/85">{trigger.label}</span>
+        <span className="min-w-0 flex-1 truncate" title={trigger.label}>{trigger.label}</span>
         {firstTaskId && onInspectTask && (
           <button
             type="button"
-            className="shrink-0 font-medium text-primary hover:underline"
+            className="shrink-0 font-medium text-foreground underline decoration-foreground/35 underline-offset-3 transition-colors hover:decoration-foreground"
             onClick={() => onInspectTask(firstTaskId)}
           >
             {t("sessions:wakeup.viewLog")}
           </button>
         )}
       </div>
-      <div className="h-px flex-1 bg-border/80" aria-hidden="true" />
+      <div className="h-px min-w-3 flex-1 bg-separator" aria-hidden="true" />
     </div>
   );
 }
@@ -203,36 +202,37 @@ export function TurnWakeupCard({
       {totalCount > 0 && (
         <section
           aria-label={t("sessions:wakeup.regionLabel")}
-          className="mt-2.5 overflow-hidden rounded-2xl border border-border bg-background dark:bg-card"
+          data-slot="turn-wakeup-card"
+          className="overflow-hidden rounded-lg border border-border bg-surface-sunken dark:bg-card"
         >
           <button
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded(prev => !prev)}
-            className="flex min-h-10 w-full items-center gap-2 px-3 py-2 text-start text-xs outline-none transition-colors duration-100 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+            className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-start text-[0.8125rem] leading-[1.4] outline-none transition-colors duration-100 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
           >
             <span
               className={cn(
-                "size-2 shrink-0 rounded-full",
+                "size-1.5 shrink-0 rounded-full",
                 awaitingWakeup
                   ? "bg-status-warning motion-safe:animate-pulse"
                   : runningDaemonCount > 0
-                    ? "bg-status-success/80"
-                    : "bg-muted-foreground/50",
+                    ? "bg-status-success"
+                    : "bg-muted-foreground/60",
               )}
               aria-hidden="true"
             />
-            <span className="font-medium text-foreground">{headline}</span>
+            <span className="min-w-0 truncate font-medium text-foreground">{headline}</span>
             {nextActiveLoop && runningNonDaemonCount > 0 && nextLoopCountdown && (
-              <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 font-mono text-[0.6875rem] font-normal tabular-nums">
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
                 <Clock className="size-3" aria-hidden="true" />
                 {nextLoopCountdown}
-              </Badge>
+              </span>
             )}
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               {awaitingWakeup ? t("sessions:wakeup.autoResumeHint") : ""}
             </span>
-            <span className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {t("sessions:wakeup.itemCount", { count: totalCount })}
             </span>
             <ChevronDown
@@ -245,7 +245,7 @@ export function TurnWakeupCard({
           </button>
 
           {expanded && (
-            <div className="space-y-1.5 border-t border-border/70 bg-muted/20 px-2.5 py-2">
+            <div className="divide-y divide-separator border-t border-separator">
               {visibleTasks.map(task => {
                 const elapsed = formatElapsed(now - task.startedAt);
                 const isMonitor = task.kind === "monitor";
@@ -256,35 +256,29 @@ export function TurnWakeupCard({
                 return (
                   <div
                     key={task.taskId}
-                    className="flex items-center gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-1.5 text-xs dark:bg-card"
+                    className="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[0.8125rem]"
                   >
                     <span
                       className={cn(
                         "size-1.5 shrink-0 rounded-full",
-                        task.isDaemon ? "bg-status-success/80" : "bg-status-warning motion-safe:animate-pulse",
+                        task.isDaemon ? "bg-status-success" : "bg-status-warning motion-safe:animate-pulse",
                       )}
                       aria-hidden="true"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate font-mono text-[0.75rem] font-medium text-foreground" title={task.command}>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground" title={task.command}>
                           {task.label || task.command}
                         </span>
-                        <Badge
-                          variant="secondary"
-                          className={cn(
-                            "shrink-0 px-1.5 py-0 text-[0.625rem] font-normal",
-                            !task.isDaemon && "bg-status-warning-bg text-status-warning",
-                          )}
-                        >
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none text-muted-foreground">
                           {isMonitor
                             ? t("sessions:wakeup.monitorBadge")
                             : task.isDaemon
                               ? t("sessions:wakeup.daemonBadge")
                               : t("sessions:wakeup.autoWakeBadge")}
-                        </Badge>
+                        </span>
                       </div>
-                      <p className="truncate text-[0.6875rem] text-muted-foreground tabular-nums">
+                      <p className="truncate text-xs leading-[1.4] text-muted-foreground tabular-nums">
                         {t("sessions:wakeup.elapsed", { time: elapsed })}
                         {remainingDeadline ? ` · ${t("sessions:wakeup.expiresIn", { time: remainingDeadline })}` : ""}
                         {isMonitor && task.maxEvents !== undefined
@@ -293,25 +287,25 @@ export function TurnWakeupCard({
                         {` · ${task.taskId}`}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <Button
                         type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-6 px-2 text-[0.6875rem]"
+                        size="xs"
+                        variant="ghost"
+                        className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
                         onClick={() => setLogTaskId(task.taskId)}
                       >
                         {t("sessions:wakeup.viewLog")}
                       </Button>
                       <Button
                         type="button"
-                        size="sm"
-                        variant="outline"
+                        size="xs"
+                        variant="ghost"
                         disabled={isBusy}
-                        className="h-6 px-2 text-[0.6875rem] text-status-danger hover:text-status-danger"
+                        className="h-6 px-2 text-xs text-muted-foreground hover:text-status-danger"
                         onClick={() => { void handleStopTask(task.taskId); }}
                       >
-                        <Square className="me-1 size-2.5" aria-hidden="true" />
+                        <Square className="size-2.5" aria-hidden="true" />
                         {t("sessions:wakeup.stop")}
                       </Button>
                     </div>
@@ -329,7 +323,7 @@ export function TurnWakeupCard({
                 return (
                   <div
                     key={loop.id}
-                    className="flex items-center gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-1.5 text-xs dark:bg-card"
+                    className="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[0.8125rem]"
                   >
                     <span
                       className={cn(
@@ -338,42 +332,42 @@ export function TurnWakeupCard({
                       )}
                       aria-hidden="true"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate text-[0.75rem] font-medium text-foreground" title={loop.prompt}>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={loop.prompt}>
                           {loop.reason || loop.prompt}
                         </span>
-                        <Badge variant="secondary" className="shrink-0 bg-status-warning-bg px-1.5 py-0 text-[0.625rem] font-normal text-status-warning">
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-muted-foreground">
                           {badgeText}
-                        </Badge>
+                        </span>
                       </div>
-                      <p className="truncate text-[0.6875rem] text-muted-foreground tabular-nums">
+                      <p className="truncate text-xs leading-[1.4] text-muted-foreground tabular-nums">
                         {isPaused ? t("sessions:wakeup.paused") : t("sessions:wakeup.firesIn", { time: remaining })}
                         {loop.runCount > 0 ? ` · ${t("sessions:wakeup.runCount", { count: loop.runCount })}` : ""}
                         {` · #${loop.id}`}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <Button
                         type="button"
-                        size="sm"
-                        variant="outline"
+                        size="xs"
+                        variant="ghost"
                         disabled={isBusy}
-                        className="h-6 px-2 text-[0.6875rem]"
+                        className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
                         onClick={() => { void handleToggleLoop(loop); }}
                       >
-                        {isPaused ? <Play className="me-1 size-2.5" aria-hidden="true" /> : <Pause className="me-1 size-2.5" aria-hidden="true" />}
+                        {isPaused ? <Play className="size-2.5" aria-hidden="true" /> : <Pause className="size-2.5" aria-hidden="true" />}
                         {isPaused ? t("sessions:wakeup.resume") : t("sessions:wakeup.pause")}
                       </Button>
                       <Button
                         type="button"
-                        size="sm"
-                        variant="outline"
+                        size="xs"
+                        variant="ghost"
                         disabled={isBusy}
-                        className="h-6 px-2 text-[0.6875rem] text-status-danger hover:text-status-danger"
+                        className="h-6 px-2 text-xs text-muted-foreground hover:text-status-danger"
                         onClick={() => { void handleCancelLoop(loop.id); }}
                       >
-                        <X className="me-1 size-2.5" aria-hidden="true" />
+                        <X className="size-2.5" aria-hidden="true" />
                         {t("sessions:wakeup.cancel")}
                       </Button>
                     </div>
@@ -386,19 +380,19 @@ export function TurnWakeupCard({
       )}
 
       <Dialog open={Boolean(activeLogTaskId)} onOpenChange={open => { if (!open) closeLogDialog(); }}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 font-mono text-sm">
+        <DialogContent className="overflow-hidden sm:max-w-2xl">
+          <DialogHeader className="min-w-0 pe-6">
+            <DialogTitle className="flex min-w-0 items-center gap-2 font-mono text-sm">
               <Terminal className="size-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{logOutput?.label || logOutput?.command || activeLogTaskId}</span>
+              <span className="min-w-0 truncate">{logOutput?.label || logOutput?.command || activeLogTaskId}</span>
             </DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogDescription className="min-w-0 truncate text-xs">
               {logOutput
                 ? `${logOutput.taskId} · ${logOutput.status}${logOutput.exitCode !== undefined && logOutput.exitCode !== null ? ` (exit ${logOutput.exitCode})` : ""}`
                 : activeLogTaskId ?? ""}
             </DialogDescription>
           </DialogHeader>
-          <div className="max-h-[55vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          <div className="max-h-[55vh] min-w-0 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
             {logLoading && !logOutput ? t("sessions:wakeup.loadingLog") : logError ? logError : (
               [logOutput?.stdout, logOutput?.stderr ? `\n[stderr]\n${logOutput.stderr}` : ""].filter(Boolean).join("") || t("sessions:wakeup.emptyLog")
             )}

@@ -40,7 +40,7 @@
   --surface-selected: var(--accent);
   --surface-selected-foreground: var(--accent-foreground);
   --surface-border: var(--border);
-  --surface-shadow: var(--shadow-sm);
+  --surface-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.06));
   --floating-shadow: var(--overlay-shadow);
 
   /* The chat launcher is an overlay pinned to the dashboard's bottom-right
@@ -57,9 +57,9 @@
   /* Menus (dropdown/context/select/popover) hover just above their trigger,
        so they carry a lighter shadow than window-level overlays (dialogs,
        sheets), which keep --floating-shadow. */
-  --menu-shadow: var(--shadow-md);
+  --menu-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12));
   --tooltip: var(--foreground);
-  --tooltip-shadow: var(--shadow-sm);
+  --tooltip-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.08));
   --faint-foreground: var(--muted-foreground);
   --issue-row-height: 36px;
   --brand: var(--primary);
@@ -96,11 +96,11 @@
   --surface-selected: var(--accent);
   --surface-selected-foreground: var(--accent-foreground);
   --surface-border: var(--border);
-  --surface-shadow: var(--shadow-sm);
+  --surface-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.06));
   --floating-shadow: var(--overlay-shadow);
-  --menu-shadow: var(--shadow-md);
+  --menu-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12));
   --tooltip: var(--foreground);
-  --tooltip-shadow: var(--shadow-sm);
+  --tooltip-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.08));
   --faint-foreground: var(--muted-foreground);
   /* Brand also paints body-text links; keep it readable on dark surfaces. */
   --brand: var(--primary);

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Code2, ExternalLink, Eye, Maximize2, RotateCw, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Code2, ExternalLink, Eye, Maximize2, RotateCw, X } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { useTheme, type ColorMode } from "@/components/theme-provider";
 import { CopyButton } from "@/components/copy-button";
@@ -367,9 +367,9 @@ export const InlineHtmlPreview = memo(function InlineHtmlPreview({
 
   if (ephemeralError) {
     return (
-      <div role="alert" className={cn("flex items-center gap-2 rounded-xl border border-status-danger-border bg-status-danger-bg px-3 py-2 text-xs text-status-danger", className)}>
-        <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>{t("tools:preview.loadError")}</span>
+      <div role="alert" className={cn("flex items-center gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-[0.8125rem] leading-[1.45] text-foreground dark:bg-card", className)}>
+        <AlertCircle className="size-3.5 shrink-0 text-status-danger" aria-hidden="true" />
+        <span className="min-w-0 flex-1">{t("tools:preview.loadError")}</span>
       </div>
     );
   }
@@ -477,15 +477,15 @@ export const InlineHtmlPreview = memo(function InlineHtmlPreview({
           {runtimeError && (
             <div
               role="status"
-              className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-2.5 py-1.5 text-xs text-status-warning"
+              className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-1.5 text-xs text-muted-foreground dark:bg-card"
             >
               <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                <AlertTriangle className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
                 <span className="truncate">{t("tools:preview.scriptError", { message: runtimeError })}</span>
               </span>
               <button
                 type="button"
-                className="shrink-0 rounded p-0.5 text-status-warning/80 hover:text-status-warning"
+                className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
                 aria-label={t("common:close")}
                 onClick={() => setRuntimeError(null)}
               >

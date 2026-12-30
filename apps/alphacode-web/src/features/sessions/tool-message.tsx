@@ -448,7 +448,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
           </CodeBlock>
         )}
         {hasDiffLines && diff && (
-          <div role="region" aria-label={t("tools:diff.label")} className="max-h-64 overflow-auto overscroll-contain rounded-md border border-border/70 bg-muted/25 py-1 font-mono text-[0.75rem] leading-5">
+          <div role="region" aria-label={t("tools:diff.label")} className="max-h-64 overflow-auto overscroll-contain rounded-lg border border-border bg-surface-sunken py-1 font-mono text-[0.75rem] leading-5 dark:bg-card">
             {diff.lines.map((line, index) => (
               <div
                 key={`${message.id}-diff-${index}`}

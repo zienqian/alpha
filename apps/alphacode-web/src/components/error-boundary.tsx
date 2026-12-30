@@ -136,29 +136,29 @@ function DefaultFallback({
       <div
         role="alert"
         className={cn(
-          "flex flex-col gap-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg/60 p-3.5 text-xs text-foreground",
+          "flex flex-col gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-2.5 text-[0.8125rem] leading-[1.45] text-foreground dark:bg-card",
           className,
         )}
       >
-        <div className="flex items-start gap-2.5">
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-danger" />
-          <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-start gap-2">
+          <AlertTriangle aria-hidden="true" className="mt-[0.1875rem] size-3.5 shrink-0 text-status-danger" />
+          <div className="min-w-0 flex-1 space-y-0.5">
             <p className="font-medium text-foreground">{title}</p>
             <p className="text-muted-foreground">{description}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="xs" variant="outline" onClick={onReset}>
+        <div className="flex flex-wrap items-center gap-1.5 ps-5.5">
+          <Button type="button" size="sm" variant="outline" onClick={onReset}>
             <RotateCcw aria-hidden="true" className="size-3" />
             {copy.retry}
           </Button>
           {chunkError && (
-            <Button type="button" size="xs" variant="default" onClick={handleReload}>
+            <Button type="button" size="sm" variant="default" onClick={handleReload}>
               <RefreshCw aria-hidden="true" className="size-3" />
               {copy.reload}
             </Button>
           )}
-          <Button type="button" size="xs" variant="ghost" onClick={() => { void handleCopy(); }}>
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground" onClick={() => { void handleCopy(); }}>
             {copied ? <Check aria-hidden="true" className="size-3 text-status-success" /> : <Copy aria-hidden="true" className="size-3" />}
             {copied ? copy.copied : copy.copy}
           </Button>

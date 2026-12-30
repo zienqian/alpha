@@ -125,7 +125,7 @@ interface MentionOption {
 
 function detectMentionQuery(text: string, caret: number): { readonly start: number; readonly query: string } | null {
   const before = text.slice(0, caret);
-  const match = /(?:^|[\s(\[{"'，。！？,;:])@([a-zA-Z0-9_-]*)$/.exec(before);
+  const match = /(?:^|[\s([{"'，。！？,;:])@([a-zA-Z0-9_-]*)$/.exec(before);
   if (!match) return null;
   const query = match[1] ?? "";
   const start = caret - query.length - 1;
@@ -1267,12 +1267,13 @@ export function ChannelWorkspacePage() {
                 <div
                   key={ag.agentId}
                   role="alert"
-                  className="flex items-center justify-between gap-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-[0.8125rem] leading-[1.45] text-foreground dark:bg-card"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                    <AlertCircle className="size-3.5 shrink-0 text-status-danger" aria-hidden="true" />
                     <span className="truncate">
-                      <strong className="font-semibold">{ag.displayName ?? ag.handle}</strong> 执行遇到问题：{ag.errorText}
+                      <strong className="font-medium">{ag.displayName ?? ag.handle}</strong>
+                      <span className="text-muted-foreground"> 执行遇到问题：{ag.errorText}</span>
                     </span>
                   </span>
                   <Button
@@ -1280,7 +1281,6 @@ export function ChannelWorkspacePage() {
                     variant="outline"
                     disabled={retryingAgentId === ag.agentId}
                     onClick={() => void handleRetryAgent(ag.agentId)}
-                    className="h-6 shrink-0 border-status-danger-border bg-background/80 px-2.5 text-[11px] text-status-danger hover:bg-background"
                   >
                     {retryingAgentId === ag.agentId ? "重试中…" : "重试"}
                   </Button>
@@ -1295,15 +1295,15 @@ export function ChannelWorkspacePage() {
           <div
             role="status"
             aria-live="polite"
-            className={cn(
-              "mx-4 mb-1.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs",
-              statusNote.tone === "error"
-                ? "border-status-danger-border bg-status-danger-bg text-status-danger"
-                : "border-border bg-surface-sunken text-foreground",
-            )}
+            className="mx-4 mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-1.5 text-xs text-foreground dark:bg-card"
           >
-            <span>{statusNote.text}</span>
-            <button type="button" onClick={() => setStatusNote(null)} aria-label="关闭提示" className="opacity-70 hover:opacity-100">
+            <span className="flex min-w-0 items-center gap-2">
+              {statusNote.tone === "error" && (
+                <AlertCircle className="size-3.5 shrink-0 text-status-danger" aria-hidden="true" />
+              )}
+              <span className="min-w-0 truncate">{statusNote.text}</span>
+            </span>
+            <button type="button" onClick={() => setStatusNote(null)} aria-label="关闭提示" className="text-muted-foreground transition-colors hover:text-foreground">
               <X className="size-3" />
             </button>
           </div>

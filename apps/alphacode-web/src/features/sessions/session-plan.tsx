@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { CheckCircle2, ChevronDown, Circle, CircleDot, CircleSlash, LoaderCircle } from "lucide-react";
 import { AnimatedIconSwap, AnimatedToolIcon } from "@/components/ui/animated-tool-icon";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { PlanItem, SessionPlan } from "./api";
 import { useTranslation } from "@/i18n/react";
@@ -60,7 +59,8 @@ export function SessionPlanBar({ plan, busy = false }: {
   return (
     <section
       aria-label={t("sessions:taskPlan.regionLabel")}
-      className="mb-2.5 overflow-hidden rounded-2xl border border-border bg-background dark:bg-card"
+      data-slot="session-plan"
+      className="overflow-hidden rounded-lg border border-border bg-surface-sunken dark:bg-card"
     >
       <p role="status" className="sr-only">{announcement}</p>
       <button
@@ -69,36 +69,35 @@ export function SessionPlanBar({ plan, busy = false }: {
         aria-controls={listId}
         title={t(expanded ? "sessions:taskPlan.collapse" : "sessions:taskPlan.expand")}
         onClick={() => setUserExpanded(!expanded)}
-        className="flex min-h-10 w-full items-center gap-2 px-3 py-2 text-start text-xs outline-none transition-colors duration-100 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-start text-[0.8125rem] leading-[1.4] outline-none transition-colors duration-100 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
         <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
           <AnimatedIconSwap
             activeKey={summary.allCompleted ? "completed" : "active"}
             items={[
-              { key: "completed", node: <CheckCircle2 className="size-icon text-status-success" /> },
-              { key: "active", node: <AnimatedToolIcon kind="plan" active={busy && summary.hasActiveSteps} className="text-muted-foreground" /> },
+              { key: "completed", node: <CheckCircle2 className="size-3.5 text-status-success" /> },
+              { key: "active", node: <AnimatedToolIcon kind="plan" active={busy && summary.hasActiveSteps} className="size-3.5 text-muted-foreground" /> },
             ]}
           />
           <span>{t("sessions:taskPlan.title")}</span>
         </span>
-        <Badge
-          variant="secondary"
+        <span
           className={cn(
-            "shrink-0 px-1.5 py-0 font-mono text-[0.6875rem] font-normal tabular-nums",
-            summary.allCompleted && "bg-status-success-bg text-status-success",
+            "shrink-0 font-mono text-xs tabular-nums",
+            summary.allCompleted ? "text-status-success" : "text-muted-foreground",
           )}
         >
           {t("sessions:taskPlan.progress", { completed: summary.completed, total: summary.total })}
-        </Badge>
+        </span>
         {headerPreview && (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={headerPreview}>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={headerPreview}>
             {headerPreview}
           </span>
         )}
         {!headerPreview && <span className="flex-1" />}
         <ChevronDown
           className={cn(
-            "size-icon shrink-0 text-muted-foreground motion-safe:transition-transform duration-150 ease-out",
+            "size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform duration-150 ease-out",
             expanded && "rotate-180",
           )}
           aria-hidden="true"
@@ -110,7 +109,7 @@ export function SessionPlanBar({ plan, busy = false }: {
         aria-valuemin={0}
         aria-valuemax={summary.total}
         aria-valuenow={summary.completed}
-        className="h-0.5 w-full bg-muted"
+        className="h-[2px] w-full bg-separator"
       >
         <div
           className={cn(
@@ -121,11 +120,11 @@ export function SessionPlanBar({ plan, busy = false }: {
         />
       </div>
       {expanded && (
-        <div id={listId} className="max-h-56 overflow-y-auto overscroll-contain border-t border-border/70 px-3 py-2">
+        <div id={listId} className="max-h-56 overflow-y-auto overscroll-contain px-3 py-2">
           {plan?.explanation && (
-            <p className="mb-1.5 text-xs leading-relaxed text-muted-foreground">{plan.explanation}</p>
+            <p className="mb-1.5 text-xs leading-[1.5] text-muted-foreground">{plan.explanation}</p>
           )}
-          <ol className="space-y-1">
+          <ol className="space-y-0.5">
             {items.map(item => {
               const isRunningStep = item.status === "in_progress" && busy;
               const isPausedStep = item.status === "in_progress" && !busy;
@@ -136,15 +135,15 @@ export function SessionPlanBar({ plan, busy = false }: {
                 <li
                   key={item.id}
                   className={cn(
-                    "flex min-w-0 items-start gap-2 rounded-lg px-1.5 py-1 text-xs leading-5",
-                    isRunningStep && "bg-muted/50 font-medium text-foreground",
+                    "flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-[0.8125rem] leading-[1.45]",
+                    isRunningStep && "bg-muted/60 font-medium text-foreground",
                     isPausedStep && "text-foreground/90",
                     item.status === "completed" && "text-muted-foreground",
                     item.status === "cancelled" && "text-muted-foreground/80",
                     item.status === "pending" && "text-foreground/90",
                   )}
                 >
-                  <span className="mt-0.5 flex shrink-0 items-center" aria-hidden="true">
+                  <span className="mt-[0.1875rem] flex shrink-0 items-center" aria-hidden="true">
                     <AnimatedIconSwap
                       activeKey={
                         item.status === "in_progress"
@@ -163,27 +162,17 @@ export function SessionPlanBar({ plan, busy = false }: {
                   <span className="sr-only">{statusLabel}: </span>
                   <span
                     className={cn(
-                      "min-w-0 flex-1 break-words motion-reduce:shimmer-none",
+                      "min-w-0 flex-1 wrap-break-word motion-reduce:shimmer-none",
                       isRunningStep && "shimmer",
                       (item.status === "completed" || item.status === "cancelled") && "line-through decoration-muted-foreground/50",
                     )}
                   >
                     {item.step}
                   </span>
-                  {isRunningStep && (
-                    <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[0.6875rem] font-normal">
+                  {(isRunningStep || isPausedStep || item.status === "cancelled") && (
+                    <span className="shrink-0 text-xs font-normal text-muted-foreground">
                       {statusLabel}
-                    </Badge>
-                  )}
-                  {isPausedStep && (
-                    <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[0.6875rem] font-normal">
-                      {statusLabel}
-                    </Badge>
-                  )}
-                  {item.status === "cancelled" && (
-                    <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[0.6875rem] font-normal">
-                      {statusLabel}
-                    </Badge>
+                    </span>
                   )}
                 </li>
               );

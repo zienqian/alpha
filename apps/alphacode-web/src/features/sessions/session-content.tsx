@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -41,6 +41,7 @@ import { LocalFileLinks } from "@/components/local-file-links";
 import { InlineHtmlPreview } from "@/components/inline-html-preview";
 import { IntelligentUiHostProvider } from "@/components/intelligent-ui/intelligent-ui-context";
 import { SessionApproval } from "./session-approval";
+import { SessionInlineAlert } from "./session-inline-alert";
 import { SessionPlanBar } from "./session-plan";
 import { SessionRetry } from "./session-retry";
 import { TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
@@ -59,31 +60,14 @@ function TurnErrorBlock({
   className?: string;
 }) {
   return (
-    <div
-      role="alert"
-      data-slot="turn-error"
-      className={cn("group/turn-error flex items-start justify-between gap-3 py-0.5", className)}
-    >
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-2 text-[0.875rem] leading-[1.45] font-medium text-status-danger">
-          <AlertCircle className="size-4 shrink-0 stroke-[1.75]" aria-hidden="true" />
-          <span>{title}</span>
-        </div>
-        {description && (
-          <p className="ps-6 text-[0.8125rem] leading-[1.55] text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {time && completedAt !== undefined && (
-        <time
-          dateTime={new Date(completedAt).toISOString()}
-          className="mt-0.5 shrink-0 text-xs leading-[1.4] text-muted-foreground/75 tabular-nums opacity-0 transition-opacity duration-150 ease-out group-hover/turn-error:opacity-100 group-focus-within/turn-error:opacity-100 [@media(hover:none)]:opacity-100"
-        >
-          {time}
-        </time>
-      )}
-    </div>
+    <SessionInlineAlert
+      slot="turn-error"
+      title={title}
+      description={description}
+      time={time}
+      completedAt={completedAt}
+      className={className}
+    />
   );
 }
 
@@ -188,7 +172,11 @@ export const SessionContent = memo(function SessionContent({
   );
   const outlineEntries = useMemo(
     () => buildSessionOutline(items, finalReplyIds, {
-      messageText: message => message.localResult ? presentLocalResult(t, message.localResult) : message.content,
+      messageText: message => message.trigger
+        ? message.trigger.label
+        : message.localResult
+          ? presentLocalResult(t, message.localResult)
+          : message.content,
       userFallback: t("sessions:userMessage"),
       assistantFallback: t("sessions:assistantMessage"),
       attachmentSummary: count => t("sessions:attachmentCount", { count }),
@@ -308,7 +296,7 @@ export const SessionContent = memo(function SessionContent({
 
   const hasFooterByItemId = new Map<string, boolean>();
   for (const item of items) {
-    if (item.type !== "message" || (busy && item.message.streaming)) {
+    if (item.type !== "message" || (busy && item.message.streaming) || (item.message.role === "user" && item.message.trigger)) {
       hasFooterByItemId.set(item.id, false);
       continue;
     }
@@ -386,7 +374,7 @@ export const SessionContent = memo(function SessionContent({
 
               return (
                 <MessageScrollerItem key={item.id} messageId={item.id} role="listitem" className={spacingClass}>
-                  <article aria-label={item.type === "process" ? t("tools:activity") : item.type === "preview" ? item.preview.title : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
+                  <article className="min-w-0" aria-label={item.type === "process" ? t("tools:activity") : item.type === "preview" ? item.preview.title : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
                     {item.type === "process" ? (
                       <TurnProcess
                         sessionId={session.id}
@@ -502,9 +490,7 @@ export const SessionContent = memo(function SessionContent({
               </MessageScrollerItem>
             )}
             {mutateError && !rewindTarget && (
-              <div role="alert" className="mt-3 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2 text-xs text-status-danger">
-                {mutateError}
-              </div>
+              <SessionInlineAlert title={mutateError} className="mt-3" />
             )}
             {/* In-Turn Convergence: active Turn status modules live inside the turn flow rather than stacking above the composer. */}
             {plan && plan.items.length > 0 && (

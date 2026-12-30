@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { sessionErrorMessage, worktreeErrorMessage } from "./api";
 
+import { SessionInlineAlert } from "./session-inline-alert";
 import { SessionQueue } from "./session-queue";
 import { SlashCommandPalette, useSlashCommandPalette, type SlashPaletteAction } from "./slash-command-palette";
 import {
@@ -27,7 +28,7 @@ const SessionContent = lazy(() => import("./session-content").then(module => ({ 
 
 function HistoryColumn({ className, ...props }: ComponentProps<"div">) {
   return <div className="shrink-0 overflow-y-hidden">
-    <div className={cn("mx-auto w-full max-w-[744px] px-3 sm:px-8", className)} {...props} />
+    <div className={cn("mx-auto w-full max-w-[744px] px-4 sm:px-8", className)} {...props} />
   </div>;
 }
 
@@ -209,10 +210,22 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   const selectedProjectName = selectedFolder?.name ?? t("workspace:defaultWorkspace");
   const [welcomeBefore = "", welcomeAfter = ""] = t("workspace:welcome", { project: WELCOME_PROJECT_SLOT }).split(WELCOME_PROJECT_SLOT);
   const composer = <>
-    {(workspace.actionError || worktreeSlashError) && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs leading-[1.5] text-status-danger">
-      <p className="min-w-0 flex-1">{workspace.actionError ?? worktreeSlashError}</p>
-      {workspace.actions.pending?.status === "uncertain" && <Button size="sm" variant="outline" disabled={!workspace.connected} onClick={workspace.actions.retry}>{t("sessions:retrySend")}</Button>}
-    </div>}
+    {(workspace.actionError || worktreeSlashError) && (
+      <SessionInlineAlert
+        title={workspace.actionError ?? worktreeSlashError ?? ""}
+        className="mb-2"
+        action={workspace.actions.pending?.status === "uncertain" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!workspace.connected}
+            onClick={workspace.actions.retry}
+          >
+            {t("sessions:retrySend")}
+          </Button>
+        ) : undefined}
+      />
+    )}
     <SessionQueue key={selectedSessionId} requests={view?.state.queuedRequests} disabled={!workspace.connected || workspace.actions.controlling}
       canSteer={Boolean(view?.state.canSteer)} onRemove={workspace.actions.cancelQueued} onEdit={workspace.actions.editQueued}
       onMove={workspace.actions.moveQueued} onSteer={workspace.actions.steerQueued} />
@@ -300,12 +313,23 @@ export function SessionPane({ workspace, contentId = "session-content" }: { work
   ) : (
     <>
       <div id={contentId} key={selectedSessionId} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-        {workspace.history.isError && <HistoryColumn role="alert" className="pt-4">
-          <div className="space-y-2.5 rounded-xl border border-status-danger-border bg-status-danger-bg px-4 py-3 text-xs leading-[1.5]">
-            <p className="text-status-danger">{sessionErrorMessage(t, workspace.history.error, "history")}</p>
-            <Button variant="outline" size="sm" disabled={workspace.history.isFetching} onClick={() => void workspace.history.refetch()}>{t("sessions:retryHistory")}</Button>
-          </div>
-        </HistoryColumn>}
+        {workspace.history.isError && (
+          <HistoryColumn className="pt-3">
+            <SessionInlineAlert
+              title={sessionErrorMessage(t, workspace.history.error, "history")}
+              action={(
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={workspace.history.isFetching}
+                  onClick={() => void workspace.history.refetch()}
+                >
+                  {t("sessions:retryHistory")}
+                </Button>
+              )}
+            />
+          </HistoryColumn>
+        )}
 
         {workspace.history.isPending ? <HistoryLoading /> : selectedSession?.historyLoaded && (
           <ErrorBoundary variant="page" scope="session-content" resetKeys={[selectedSessionId]}>
