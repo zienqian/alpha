@@ -60,7 +60,7 @@ describe("live conversation", () => {
 
     replaceDraft(input(), "第一条消息");
     expect(screen.queryByRole("button", { name: /查看上下文用量/ })).toBeNull();
-    expect(within(navigation).getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBe("page");
+    expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
     expect(api.fetch.mock.calls.every(([, init]) => (init.method ?? "GET") === "GET")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     await waitFor(() => expect(sends()).toHaveLength(1));
@@ -85,16 +85,18 @@ describe("live conversation", () => {
     expect(api.fetch.mock.calls.every(([, init]) => (init.method ?? "GET") === "GET")).toBe(true);
   });
 
-  it("keeps typed /web drafts selectable across navigation without adding empty placeholders", async () => {
+  it("keeps typed /web drafts across navigation without adding sidebar placeholders", async () => {
     api.view(id).state.messages = [];
     api.infos.splice(api.infos.findIndex(info => info.id === id), 1);
     await open();
     expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     replaceDraft(input(), "尚未发送的草稿");
+    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "搭建前端工作区" }));
     await screen.findByRole("heading", { name: "一个简单、专注的工作区" });
-    fireEvent.click(screen.getByRole("button", { name: "新会话" }));
-    expect(input().textContent).toBe("尚未发送的草稿");
+    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
+    act(() => window.history.back());
+    await waitFor(() => expect(input().textContent).toBe("尚未发送的草稿"));
     expect(new URL(window.location.href).searchParams.get("session")).toBe(id);
     replaceDraft(input(), "");
     expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();

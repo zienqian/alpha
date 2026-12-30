@@ -13,6 +13,7 @@ beforeEach(() => {
   localStorage.removeItem("alphacode-session-canvas-v1");
   localStorage.removeItem("alphacode-session-canvas-v2");
   localStorage.removeItem("alphacode-language-v1");
+  localStorage.removeItem("alphacode-session-drafts-v1");
   HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
   HTMLElement.prototype.setPointerCapture = vi.fn();
   HTMLElement.prototype.releasePointerCapture = vi.fn();

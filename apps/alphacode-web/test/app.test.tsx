@@ -141,12 +141,12 @@ describe("Session workspace", () => {
 
   it("creates a new local draft without losing the previous text", async () => {
     await renderWorkspace();
+    const navigation = screen.getByRole("navigation", { name: "文件夹与会话" });
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "实现新的导航");
-    const originalDraft = screen.getByRole("button", { name: "新会话" });
-    expect(originalDraft.textContent).toBe("新会话");
+    expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "在 alphacode-web 中新建会话" }));
     expect((screen.getByRole("textbox", { name: "消息草稿" })).textContent).toBe("");
-    fireEvent.click(originalDraft);
+    fireEvent.click(screen.getByRole("button", { name: "新建对话" }));
     expect((screen.getByRole("textbox", { name: "消息草稿" })).textContent).toBe("实现新的导航");
   });
 
@@ -159,15 +159,16 @@ describe("Session workspace", () => {
     expect(api.fetch.mock.calls.every(([, init]) => (init.method ?? "GET") === "GET")).toBe(true);
   });
 
-  it("only lists a local draft while it has input, without creating a server session", async () => {
+  it("keeps a local draft out of the sidebar while typing, without creating a server session", async () => {
     await renderWorkspace();
+    const navigation = screen.getByRole("navigation", { name: "文件夹与会话" });
     const input = screen.getByRole("textbox", { name: "消息草稿" });
     replaceDraft(input, "   ");
-    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
+    expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
     replaceDraft(input, "开始新的任务");
-    expect(screen.getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBe("page");
+    expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
     replaceDraft(input, "");
-    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
+    expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
     expect(api.fetch.mock.calls.every(([, init]) => (init.method ?? "GET") === "GET")).toBe(true);
   });
 

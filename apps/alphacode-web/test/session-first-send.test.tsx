@@ -80,7 +80,10 @@ describe("first message preparation", () => {
     expect(api.fetch.mock.calls.filter(([url]) => url.endsWith("/requests"))).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
     await screen.findByRole("heading", { name: "项目说明与约定" });
-    fireEvent.click(screen.getByRole("button", { name: "保留标题" }));
+    expect(screen.queryByRole("button", { name: "保留标题" })).toBeNull();
+    const [newConversationButton] = screen.getAllByRole("button", { name: "新建对话" });
+    if (!newConversationButton) throw new Error("Missing new conversation button");
+    fireEvent.click(newConversationButton);
     await waitFor(() => expect(input().textContent).toBe("按我的设置执行"));
     replaceDraft(input(), "重试时更新了提示词");
     fireEvent.click(send());

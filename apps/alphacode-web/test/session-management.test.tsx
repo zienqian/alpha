@@ -135,21 +135,25 @@ it("deleting a background session preserves the active selection and message dra
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: original })));
 });
 
-it.each(["default", "project"])("keeps an unsent %s draft reachable and only creates its server session on send", async (workspace) => {
+it.each(["default", "project"])("keeps an unsent %s draft hidden from the sidebar until sent and restores it after switching", async (workspace) => {
   const api = mockSessionApi();
   window.history.replaceState(null, "", "/");
   render(<AppProviders><App /></AppProviders>);
   await screen.findByRole("button", { name: original });
   const navigation = screen.getByRole("navigation", { name: "文件夹与会话" });
+  const folderName = api.info(id).workspaceRoot.split(/[\\/]/).at(-1);
   if (workspace === "project") {
-    const folderName = api.info(id).workspaceRoot.split(/[\\/]/).at(-1);
     fireEvent.click(screen.getByRole("button", { name: `在 ${folderName} 中新建会话` }));
   }
   const draft = screen.getByRole("textbox", { name: "消息草稿" });
   expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
   replaceDraft(draft, "第一条消息");
-  expect(within(navigation).getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBe("page");
+  expect(within(navigation).queryByRole("button", { name: "新会话" })).toBeNull();
   expect(api.fetch.mock.calls.some(([path, init]) => path === "/api/sessions" && init.method === "POST")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: original }));
+  await screen.findByRole("heading", { name: original });
+  fireEvent.click(screen.getByRole("button", { name: workspace === "project" ? `在 ${folderName} 中新建会话` : "新建对话" }));
+  expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("第一条消息");
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
   await waitFor(() => expect(api.fetch.mock.calls.some(([path]) => path.endsWith("/requests"))).toBe(true));
   const createdId = new URL(window.location.href).searchParams.get("session");

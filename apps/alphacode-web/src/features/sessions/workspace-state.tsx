@@ -5,6 +5,16 @@ import type { SessionInfo, SessionView } from "./api";
 import type { Session } from "./types";
 import type { SessionDraft } from "./use-session-workspace";
 import { clearReloadDrafts, readReloadDrafts } from "./reload-drafts";
+import {
+  buildPersistedDraftsState,
+  defaultDraftScopeKey,
+  localSessionIdForScope,
+  readPersistedDrafts,
+  serializePersistedDrafts,
+  toSessionDraft,
+  writePersistedDrafts,
+  type PersistedDraftsState,
+} from "./draft-storage";
 import { SessionCommands } from "./application/session-commands";
 import { cacheSession, sessionKeys } from "./application/session-cache";
 import { useSessionGateway } from "./application/session-gateway-provider";
@@ -30,17 +40,102 @@ class DraftStore {
   };
 }
 
+function createInitialWorkspaceSeed(location: ReturnType<typeof useLocation>) {
+  const reload = readReloadDrafts();
+  const persisted = readPersistedDrafts();
+  const drafts: Record<string, SessionDraft> = {};
+  const localSessions: LocalSession[] = [];
+
+  if (persisted) {
+    for (const [sessionId, record] of Object.entries(persisted.sessions)) {
+      drafts[sessionId] = toSessionDraft(record);
+    }
+  }
+
+  if (reload) {
+    const reloadScopes = new Set<string>();
+    for (const item of reload.localSessions) {
+      const local = { ...createLocalSession(item.id, item.folderId), title: item.title ?? "" };
+      localSessions.push(local);
+      reloadScopes.add(item.folderId ?? defaultDraftScopeKey);
+    }
+    if (persisted) {
+      for (const [scope, record] of Object.entries(persisted.newConversations)) {
+        if (reloadScopes.has(scope)) continue;
+        const id = localSessionIdForScope(scope);
+        if (localSessions.some(item => item.id === id)) continue;
+        localSessions.push({
+          ...createLocalSession(id, scope === defaultDraftScopeKey ? undefined : scope),
+          title: record.title ?? "",
+        });
+        drafts[id] = toSessionDraft(record);
+      }
+    }
+    for (const [id, draft] of Object.entries(reload.drafts)) {
+      drafts[id] = draft;
+    }
+  } else {
+    const defaultRecord = persisted?.newConversations[defaultDraftScopeKey];
+    localSessions.push({
+      ...createLocalSession("local-initial"),
+      title: defaultRecord?.title ?? "",
+    });
+    if (defaultRecord) drafts["local-initial"] = toSessionDraft(defaultRecord);
+    if (persisted) {
+      for (const [scope, record] of Object.entries(persisted.newConversations)) {
+        if (scope === defaultDraftScopeKey) continue;
+        const id = localSessionIdForScope(scope);
+        localSessions.push({
+          ...createLocalSession(id, scope),
+          title: record.title ?? "",
+        });
+        drafts[id] = toSessionDraft(record);
+      }
+    }
+  }
+
+  const persistedSelectedLocalId = persisted?.activeNewConversationScope
+    ? localSessionIdForScope(persisted.activeNewConversationScope)
+    : undefined;
+  const selectedSessionId = new URLSearchParams(location.search).get("session")
+    || ((!location.state?.sessionLocal || localSessions.some(item => item.id === location.state?.sessionId)) ? location.state?.sessionId : undefined)
+    || reload?.selectedSessionId
+    || (persistedSelectedLocalId && localSessions.some(item => item.id === persistedSelectedLocalId) ? persistedSelectedLocalId : undefined)
+    || "local-initial";
+
+  return { persisted, drafts, localSessions, selectedSessionId };
+}
+
 function useWorkspaceState() {
   const location = useLocation();
   const client = useQueryClient();
   const gateway = useSessionGateway();
-  const [reload] = useState(readReloadDrafts);
+  const [seed] = useState(() => createInitialWorkspaceSeed(location));
   useEffect(clearReloadDrafts, []);
-  const [draftStore] = useState(() => new DraftStore(reload?.drafts ?? {}));
-  const [localSessions, setLocalSessions] = useState<LocalSession[]>(() => reload?.localSessions.map(item => ({ ...createLocalSession(item.id, item.folderId), title: item.title ?? "" })) ?? [createLocalSession("local-initial")]);
-  const [selectedSessionId, setSelectedSessionId] = useState<string>(() => new URLSearchParams(location.search).get("session")
-    || ((!location.state?.sessionLocal || localSessions.some(item => item.id === location.state?.sessionId)) ? location.state?.sessionId : undefined)
-    || reload?.selectedSessionId || "local-initial");
+  const [draftStore] = useState(() => new DraftStore(seed.drafts));
+  const [localSessions, setLocalSessions] = useState<LocalSession[]>(() => seed.localSessions);
+  const [selectedSessionId, setSelectedSessionId] = useState<string>(() => seed.selectedSessionId);
+  const persistedStateRef = useRef<PersistedDraftsState | undefined>(seed.persisted);
+  const lastSerializedRef = useRef<string | null>(seed.persisted ? serializePersistedDrafts(seed.persisted) : null);
+  const localSessionsRef = useRef(localSessions);
+  localSessionsRef.current = localSessions;
+  const selectedSessionIdRef = useRef(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
+  const syncPersistedDraftsRef = useRef(() => {
+    const nextState = buildPersistedDraftsState({
+      localSessions: localSessionsRef.current,
+      drafts: draftStore.get(),
+      selectedSessionId: selectedSessionIdRef.current,
+      previous: persistedStateRef.current,
+    });
+    const serialized = serializePersistedDrafts(nextState);
+    if (serialized === lastSerializedRef.current) return;
+    persistedStateRef.current = serialized ? nextState : undefined;
+    lastSerializedRef.current = serialized;
+    writePersistedDrafts(serialized);
+  });
+  useEffect(() => draftStore.subscribe(() => syncPersistedDraftsRef.current()), [draftStore]);
+  useEffect(() => { syncPersistedDraftsRef.current(); }, [localSessions, selectedSessionId]);
   const selection = useRef(selectedSessionId);
   const creating = useRef(new Set<string>());
   const worktreeCreations = useRef(new Map<string, string>());

@@ -176,17 +176,15 @@ describe("experimental session canvas", () => {
     expect(api.views.has("project-notes")).toBe(true);
   });
 
-  it("opens a fresh composer when the last tab closes and lets the sidebar restore its unsent draft", async () => {
+  it("preserves the unsent draft without adding a sidebar placeholder when the last tab closes", async () => {
     window.history.replaceState(null, "", "/");
     renderCanvas();
     await screen.findByRole("region", { name: "新会话" });
     replaceDraft(editor("新会话"), "关闭后仍然保留的草稿");
+    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     fireEvent.click(within(screen.getByRole("tab", { name: /新会话/ })).getByTitle("关闭面板"));
-    await waitFor(() => expect(editor("新会话").textContent?.trim()).toBe(""));
-    const savedDraft = screen.getByRole("button", { name: "新会话" });
-    expect(savedDraft.getAttribute("aria-current")).toBeNull();
-    fireEvent.click(savedDraft);
     await waitFor(() => expect(editor("新会话").textContent).toBe("关闭后仍然保留的草稿"));
+    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(api.fetch.mock.calls.filter(([url, init]) => url === "/api/sessions" && init.method === "POST")).toHaveLength(0);
   });
@@ -238,7 +236,9 @@ describe("experimental session canvas", () => {
     await waitFor(() => expect(getPanels(readCanvas())[0]?.sessionId).not.toContain("local-"));
     expect(document.getElementById(handleId)).toBeTruthy();
     expect(document.querySelectorAll(".session-canvas-panel")).toHaveLength(1);
-    fireEvent.click(await screen.findByRole("button", { name: "新建对话" }));
+    const [newConversationButton] = await screen.findAllByRole("button", { name: "新建对话" });
+    if (!newConversationButton) throw new Error("Missing new conversation button");
+    fireEvent.click(newConversationButton);
     await waitFor(() => expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent?.trim()).toBe(""));
     replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "第二条独立草稿");
     await addSecond();

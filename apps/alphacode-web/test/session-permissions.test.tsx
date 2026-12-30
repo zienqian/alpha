@@ -126,7 +126,7 @@ describe("composer approval modes", () => {
       ensureModelPickerOpen();
       expect(trigger()).toBeTruthy();
     });
-    expect(screen.getByRole("button", { name: "新会话" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
     act(() => window.history.back());
     await waitFor(() => {
       ensureModelPickerOpen();

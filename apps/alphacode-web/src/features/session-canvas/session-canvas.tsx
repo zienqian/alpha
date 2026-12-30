@@ -115,8 +115,8 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
 
   useLayoutEffect(() => {
     if (getPanels(model).length) return;
-    // Closing the last tab returns to the normal new-conversation composer.
-    // Reuse only an empty draft; keep unsent text in its original conversation.
+    // Closing the last tab returns to the default new-conversation composer,
+    // preserving any unsent default draft instead of creating a sidebar entry.
     const { workspace, t } = latest.current;
     const id = workspace.newSession();
     if (id) addPanel(model, id, t("sessions:new"));

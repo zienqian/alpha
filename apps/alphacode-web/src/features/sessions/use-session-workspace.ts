@@ -7,6 +7,7 @@ import { useSessionActions } from "@/features/sessions/use-session-actions";
 import { useProjectsQuery, useSessionQuery, useSessionsQuery } from "@/features/sessions/queries";
 import { groupSessions, sessionFromView, type Session } from "@/features/sessions/types";
 import { preserveReloadDrafts } from "./reload-drafts";
+import { localSessionIdForScope } from "./draft-storage";
 import { createLocalSession, emptyDraft, useSharedWorkspace, useWorkspaceDrafts } from "./workspace-state";
 import { useSessionGateway } from "./application/session-gateway-provider";
 import { sessionKeys } from "./application/session-cache";
@@ -84,12 +85,9 @@ export function useSessionWorkspace(paneId?: string) {
       ? previous : [...previous.filter(project => project.projectId !== projectId), { projectId, workspaceRoot, defaultContext }]);
   }, [projectId, workspaceRoot, defaultContext, removedProjects]);
   // A direct /web link can load its history even if the index request fails.
-  // Keep its project usable without inventing a session row for an empty draft.
+  // Keep its project usable without inventing a session row before the first send.
   const infos = (index.data ?? []).filter(info => !deletedIds.has(info.id));
-  const draftViews = Object.keys(drafts).filter(id => hasDraft(id) && !infos.some(info => info.id === id))
-    .map(id => client.getQueryData<SessionView>(["session", id]))
-    .filter((view): view is SessionView => Boolean(view) && view?.session.id !== history.data?.session.id);
-  const views = (history.data ? [...draftViews, history.data] : draftViews).filter(view => !deletedIds.has(view.session.id));
+  const views = history.data && !deletedIds.has(history.data.session.id) ? [history.data] : [];
   const emptyRemoteIds = new Set(views.filter(view => !view.state.messages.length && !infos.some(info => info.id === view.session.id))
     .map(view => view.session.id));
   const isWelcome = isLocal || (emptyRemoteIds.has(selectedSessionId) && !history.isError && history.connection !== "error");
@@ -103,21 +101,20 @@ export function useSessionWorkspace(paneId?: string) {
     if (!id) return;
     setFocusTarget(previous => ({ sessionId: id, count: previous.count + 1 }));
   }
-  const defaultFolderId = sourceFolders.find(folder => folder.isDefaultWorkspace)?.id ?? defaultDraftFolderId;
-  // Keep unsent default-workspace drafts reachable without registering a project.
-  const draftFolders = defaultFolderId === defaultDraftFolderId && localSessions.some(session => !session.folderId && (hasDraft(session.id) || session.title))
-    ? [{ id: defaultDraftFolderId, name: t("workspace:defaultWorkspace"), path: "", sessions: [], isDefaultWorkspace: true }, ...sourceFolders] : sourceFolders;
-  const folders = draftFolders.map((folder) => ({
+  const defaultServerFolderId = sourceFolders.find(folder => folder.isDefaultWorkspace)?.id;
+  const defaultFolderId = defaultServerFolderId ?? defaultDraftFolderId;
+  const normalizeDraftFolderId = (folderId?: string) => (
+    !folderId || folderId === defaultDraftFolderId || folderId === defaultServerFolderId ? undefined : folderId
+  );
+  const folders = sourceFolders.map((folder) => ({
     ...folder,
     name: folder.isDefaultWorkspace ? t("workspace:defaultWorkspace") : folder.name,
-    sessions: [
-      ...localSessions.filter((session) => (session.folderId ?? defaultFolderId) === folder.id && (hasDraft(session.id) || session.title)),
-      ...folder.sessions.filter(session => !emptyRemoteIds.has(session.id) || hasDraft(session.id))
-        .map(session => emptyRemoteIds.has(session.id) ? { ...session, title: "", local: true } : session),
-    ].map(session => displaySession(creatingIds[session.id] && (session.local || drafts[session.id]?.initialSetup) ? { ...session, titleStatus: "pending" } : session)),
+    sessions: folder.sessions
+      .filter(session => !emptyRemoteIds.has(session.id))
+      .map(session => displaySession(creatingIds[session.id] && (session.local || drafts[session.id]?.initialSetup) ? { ...session, titleStatus: "pending" } : session)),
   }));
   const localSession = localSessions.find(session => session.id === selectedSessionId);
-  const selectedFolderId = isLocal ? localSession?.folderId ?? defaultFolderId : history.data?.session.projectId;
+  const selectedFolderId = isLocal ? normalizeDraftFolderId(localSession?.folderId) ?? defaultFolderId : history.data?.session.projectId;
   const selectedFolder = folders.find(folder => folder.id === selectedFolderId)
     ?? folders.find(folder => folder.sessions.some(session => session.id === selectedSessionId));
   const loadedSession = useMemo(() => history.data ? sessionFromView(history.data) : undefined, [history.data]);
@@ -200,22 +197,38 @@ export function useSessionWorkspace(paneId?: string) {
     return added;
   }
 
+  function findReusableLocalSession(folderId?: string, excludeId?: string) {
+    const matching = localSessions.filter(
+      session => session.id !== excludeId
+        && normalizeDraftFolderId(session.folderId) === folderId
+        && !creating.current.has(session.id),
+    );
+    return matching.find(session => hasDraft(session.id) || Boolean(session.title)) ?? matching[0];
+  }
+
+  function nextLocalSessionId(folderId?: string, existing: readonly { id: string }[] = localSessions) {
+    const preferred = localSessionIdForScope(folderId ?? "");
+    return existing.some(session => session.id === preferred) ? `local-${crypto.randomUUID()}` : preferred;
+  }
+
   function newSession(requestedFolderId?: string) {
-    const folderId = requestedFolderId === defaultDraftFolderId ? undefined : requestedFolderId;
+    const folderId = normalizeDraftFolderId(requestedFolderId);
     if (folderId && !sourceFolders.some((folder) => folder.id === folderId)) return;
-    const reusable = localSessions.find((session) => session.folderId === folderId &&
-      !session.title && !drafts[session.id]?.text.trim() && !drafts[session.id]?.attachments.length);
+    const reusable = findReusableLocalSession(folderId);
     let id = reusable?.id;
     if (reusable) {
-      // A reused blank draft starts a new lifetime; its previous server binding
-      // must not remap this panel when another conversation receives focus.
+      // A reused draft starts or resumes its local workspace; its previous server
+      // binding must not remap this panel when another conversation receives focus.
       setReplacements(previous => {
         if (!previous[reusable.id]) return previous;
         const next = { ...previous }; delete next[reusable.id]; return next;
       });
-      selectSession(reusable.id);
+      if (reusable.folderId !== folderId) {
+        setLocalSessions(previous => previous.map(session => session.id === reusable.id ? { ...session, folderId } : session));
+      }
+      selectSession(reusable.id, true);
     } else {
-      const session = createLocalSession(`local-${crypto.randomUUID()}`, folderId);
+      const session = createLocalSession(nextLocalSessionId(folderId), folderId);
       id = session.id;
       setLocalSessions((previous) => [session, ...previous]);
       selectSession(session.id, true);
@@ -224,12 +237,35 @@ export function useSessionWorkspace(paneId?: string) {
     return id;
   }
 
-  function selectProject(folderId?: string) {
-    if (folderId === defaultDraftFolderId) folderId = undefined;
+  function selectProject(requestedFolderId?: string) {
+    const folderId = normalizeDraftFolderId(requestedFolderId);
     if (creating.current.has(selectedSessionId) || (folderId && !sourceFolders.some(folder => folder.id === folderId))) return;
     // Only unsent local drafts may move; archived/running sessions keep their cwd.
     if (isLocal) {
-      setLocalSessions(previous => previous.map(session => session.id === selectedSessionId ? { ...session, folderId } : session));
+      if (normalizeDraftFolderId(localSession?.folderId) === folderId) {
+        if (localSession && localSession.folderId !== folderId) {
+          setLocalSessions(previous => previous.map(session => session.id === selectedSessionId ? { ...session, folderId } : session));
+        }
+        selectSession(selectedSessionId, true);
+        requestFocus(selectedSessionId);
+        return;
+      }
+      const currentHasContent = hasDraft(selectedSessionId) || Boolean(localSession?.title);
+      const existingTarget = !currentHasContent ? findReusableLocalSession(folderId, selectedSessionId) : undefined;
+      if (existingTarget) {
+        setReplacements(previous => {
+          if (!previous[existingTarget.id]) return previous;
+          const next = { ...previous }; delete next[existingTarget.id]; return next;
+        });
+        selectSession(existingTarget.id, true);
+        requestFocus(existingTarget.id);
+        return;
+      }
+      setLocalSessions(previous => {
+        const moved = previous.find(session => session.id === selectedSessionId);
+        if (!moved) return previous;
+        return [{ ...moved, folderId }, ...previous.filter(session => session.id !== selectedSessionId)];
+      });
       setCreationErrors(previous => ({ ...previous, [selectedSessionId]: undefined }));
       selectSession(selectedSessionId, true);
       requestFocus(selectedSessionId);
@@ -260,14 +296,23 @@ export function useSessionWorkspace(paneId?: string) {
     setRemovedProjects(previous => ({ ...previous, [id]: [...ids] }));
     setDeletedIds(previous => new Set([...previous, ...ids]));
     setOpenedProjects(previous => previous.filter(project => project.projectId !== id));
+    const survivingLocals = localSessions.filter(session => !ids.has(session.id));
     setLocalSessions(previous => previous.filter(session => !ids.has(session.id)));
     setDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([sessionId]) => !ids.has(sessionId))));
     setReplacements(previous => Object.fromEntries(Object.entries(previous).filter(([from, to]) => !ids.has(from) && !ids.has(to))));
     if (ids.has(selection.current)) {
-      const next = createLocalSession(`local-${crypto.randomUUID()}`);
-      setLocalSessions(previous => [next, ...previous]);
-      selectSession(next.id, true, true, true);
-      requestFocus(next.id);
+      const reusable = survivingLocals.find(
+        session => normalizeDraftFolderId(session.folderId) === undefined && !creating.current.has(session.id),
+      );
+      if (reusable) {
+        selectSession(reusable.id, true, true, true);
+        requestFocus(reusable.id);
+      } else {
+        const next = createLocalSession(nextLocalSessionId(undefined, survivingLocals));
+        setLocalSessions(previous => [next, ...previous]);
+        selectSession(next.id, true, true, true);
+        requestFocus(next.id);
+      }
     }
     client.setQueryData<ProjectInfo[]>(["projects"], previous => previous?.filter(project => project.projectId !== id));
     client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => previous?.filter(session => session.projectId !== id));
@@ -278,19 +323,29 @@ export function useSessionWorkspace(paneId?: string) {
   }
 
   async function addProject(name: string, path: string) {
-    const project = await createProject(name, path, isLocal ? localSession?.folderId : selectedFolder?.id);
+    const project = await createProject(name, path, isLocal ? normalizeDraftFolderId(localSession?.folderId) : selectedFolder?.id);
     restoreProject(project.projectId);
     client.setQueryData<ProjectInfo[]>(["projects"], previous => [...(previous ?? []).filter(item => item.projectId !== project.projectId), project]);
     setOpenedProjects(previous => [...previous.filter(item => item.projectId !== project.projectId), project]);
     if (isLocal && !creating.current.has(selectedSessionId)) {
-      setLocalSessions(previous => previous.map(session => session.id === selectedSessionId ? { ...session, folderId: project.projectId } : session));
+      setLocalSessions(previous => {
+        const moved = previous.find(session => session.id === selectedSessionId);
+        if (!moved) return previous;
+        return [{ ...moved, folderId: project.projectId }, ...previous.filter(session => session.id !== selectedSessionId)];
+      });
       selectSession(selectedSessionId, true);
       requestFocus(selectedSessionId);
     } else {
-      const session = createLocalSession(`local-${crypto.randomUUID()}`, project.projectId);
-      setLocalSessions(previous => [session, ...previous]);
-      selectSession(session.id, true);
-      requestFocus(session.id);
+      const reusable = findReusableLocalSession(project.projectId);
+      if (reusable) {
+        selectSession(reusable.id, true);
+        requestFocus(reusable.id);
+      } else {
+        const session = createLocalSession(nextLocalSessionId(project.projectId), project.projectId);
+        setLocalSessions(previous => [session, ...previous]);
+        selectSession(session.id, true);
+        requestFocus(session.id);
+      }
     }
     void client.invalidateQueries({ queryKey: ["projects"] });
     void client.invalidateQueries({ queryKey: sessionKeys.list });
@@ -333,10 +388,17 @@ export function useSessionWorkspace(paneId?: string) {
     if (folder && folder.id !== defaultDraftFolderId) setOpenedProjects(previous => previous.some(project => project.projectId === folder.id) ? previous
       : [...previous, { projectId: folder.id, workspaceRoot: folder.path, defaultContext: folder.defaultContext }]);
     if (selection.current === id) {
-      const next = createLocalSession(`local-${crypto.randomUUID()}`, folder?.id === defaultDraftFolderId ? undefined : folder?.id);
-      setLocalSessions(previous => [next, ...previous]);
-      selectSession(next.id, true);
-      requestFocus(next.id);
+      const targetFolderId = normalizeDraftFolderId(folder?.id);
+      const reusable = findReusableLocalSession(targetFolderId, id);
+      if (reusable) {
+        selectSession(reusable.id, true);
+        requestFocus(reusable.id);
+      } else {
+        const next = createLocalSession(nextLocalSessionId(targetFolderId), targetFolderId);
+        setLocalSessions(previous => [next, ...previous]);
+        selectSession(next.id, true);
+        requestFocus(next.id);
+      }
     }
     client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => previous?.filter(info => info.id !== id));
     client.removeQueries({ queryKey: sessionKeys.detail(id) });
@@ -605,16 +667,17 @@ export function useSessionWorkspace(paneId?: string) {
     try {
       if (isLocal) {
         const localId = id;
+        const targetFolderId = normalizeDraftFolderId(localSession?.folderId);
         const requestId = draft.creationRequestId ?? crypto.randomUUID();
         setDrafts(previous => ({ ...previous, [localId]: { ...(previous[localId] ?? draft), creationRequestId: requestId } }));
-        const created = await createSession(localSession?.folderId, { requestId });
+        const created = await createSession(targetFolderId, { requestId });
         id = created.session.id;
         lockedIds.push(id);
         lock(id);
         restoreProject(created.session.projectId);
         client.setQueryData(sessionKeys.detail(id), created);
         client.setQueryData<SessionInfo[]>(sessionKeys.list, previous => [created.session, ...(previous ?? []).filter(info => info.id !== id)]);
-        if (!localSession?.folderId) client.setQueryData<ProjectInfo[]>(["projects"], previous => [
+        if (!targetFolderId) client.setQueryData<ProjectInfo[]>(["projects"], previous => [
           ...(previous ?? []).map(project => ({ ...project, isDefaultWorkspace: false })).filter(project => project.projectId !== created.session.projectId),
           { projectId: created.session.projectId, workspaceRoot: created.session.workspaceRoot, defaultContext: created.session.defaultContext, isDefaultWorkspace: true },
         ]);

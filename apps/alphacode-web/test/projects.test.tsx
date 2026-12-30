@@ -91,21 +91,18 @@ it("removes an empty workspace and keeps it removed after remounting", async () 
   expect(screen.queryByRole("button", { name: "文件夹 空项目" })).toBeNull();
 });
 
-it("removes a local default workspace draft via session deletion without calling a remote deletion", async () => {
+it("does not show an unsent default workspace draft in the sidebar before sending", async () => {
   const api = await setup();
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "未发送默认草稿");
-  const recent = await screen.findByRole("region", { name: "最近" });
-  expect(within(recent).getByRole("button", { name: "新会话" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "最近" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
   expect(screen.queryByRole("button", { name: "文件夹 默认工作区" })).toBeNull();
-  fireEvent.keyDown(within(recent).getByRole("button", { name: "新会话 的更多操作" }), { key: "Enter" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "删除会话" }));
-  const dialog = await screen.findByRole("alertdialog", { name: "删除这个会话？" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "删除会话" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(api.fetch.mock.calls.some(([, init]) => init.method === "POST" || init.method === "DELETE")).toBe(false);
+  replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "");
   expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("");
-  expect(api.fetch.mock.calls.some(([, init]) => init.method === "DELETE")).toBe(false);
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "新的默认草稿");
-  expect(within(await screen.findByRole("region", { name: "最近" })).getByRole("button", { name: "新会话" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "最近" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
 });
 
 it.each([false, true])("sends an unselected chat to the default workspace (empty installation: %s)", async empty => {
@@ -128,7 +125,9 @@ it.each([false, true])("sends an unselected chat to the default workspace (empty
   expect(await screen.findByRole("region", { name: "最近" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "文件夹 默认工作区" })).toBeNull();
   expect(screen.queryByRole("button", { name: "文件夹 workspace" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "新建对话" }));
+  const [newConversationButton] = screen.getAllByRole("button", { name: "新建对话" });
+  if (!newConversationButton) throw new Error("Missing new conversation button");
+  fireEvent.click(newConversationButton);
   fireEvent.keyDown(screen.getByRole("button", { name: "更改此聊天的项目" }), { key: "Enter" });
   expect(await screen.findByRole("menuitem", { name: /默认工作区/ })).toBeTruthy();
   expect(screen.getAllByRole("menuitem", { name: /默认工作区/ })).toHaveLength(1);
@@ -147,7 +146,10 @@ it("keeps default workspace drafts reachable after navigation and allows returni
   replaceDraft(screen.getByRole("textbox", { name: "消息草稿" }), "保留默认草稿");
   fireEvent.click(screen.getByRole("button", { name: "项目说明与约定" }));
   await screen.findByRole("heading", { name: "项目说明与约定" });
-  fireEvent.click(screen.getByRole("button", { name: "新会话" }));
+  expect(screen.queryByRole("button", { name: "新会话" })).toBeNull();
+  const [newConversationButton] = screen.getAllByRole("button", { name: "新建对话" });
+  if (!newConversationButton) throw new Error("Missing new conversation button");
+  fireEvent.click(newConversationButton);
   expect(screen.getByRole("textbox", { name: "消息草稿" }).textContent).toBe("保留默认草稿");
   fireEvent.keyDown(screen.getByRole("button", { name: "更改此聊天的项目" }), { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: /docs/ }));
