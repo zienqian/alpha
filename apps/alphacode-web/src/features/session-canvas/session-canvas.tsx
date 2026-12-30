@@ -247,7 +247,8 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
       values.buttons.push(
         <div
           key="inspector-switcher"
-          className="me-0.5 inline-flex items-center gap-0.5 rounded-lg border border-border/75 bg-surface-sunken/75 p-0.5 empty:hidden"
+          data-inspector-switcher="true"
+          className="inline-flex items-center gap-0.5 empty:hidden"
         >
           <WorkspaceContextControl sessionId={tabSessionId} />
           <WorkspaceBackgroundTasksControl sessionId={tabSessionId} />
