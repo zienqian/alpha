@@ -1,0 +1,3299 @@
+{
+  "generatedAt": "2026-12-25",
+  "experiment": "bash-only-vs-core-4",
+  "model": "codex/gpt-6-luna",
+  "arms": [
+    "alpha-sdk:bash-only",
+    "alpha-sdk:core-4"
+  ],
+  "pricingPer1M": {
+    "uncachedInputUsd": 0.1,
+    "cacheReadUsd": 0.01,
+    "outputUsd": 0.5
+  },
+  "totalTasks": 16,
+  "trialsPerArm": 2,
+  "totalRuns": 64,
+  "pairedPermutationTests": {
+    "wallMs": {
+      "meanDiff": 18338.40625,
+      "sdDiff": 20814.170088522827,
+      "tStat": 3.524215699594385,
+      "cohenD": 0.8810539248985962,
+      "pExact": 0.000030517578125,
+      "ci95": [
+        10362.34375,
+        29482.375
+      ],
+      "winsCore4": 16,
+      "winsBash": 0,
+      "ties": 0
+    },
+    "modelCalls": {
+      "meanDiff": 1.28125,
+      "sdDiff": 1.9145821998545791,
+      "tStat": 2.6768242180405033,
+      "cohenD": 0.6692060545101258,
+      "pExact": 0.0218505859375,
+      "ci95": [
+        0.375,
+        2.1875
+      ],
+      "winsCore4": 12,
+      "winsBash": 4,
+      "ties": 0
+    },
+    "toolCalls": {
+      "meanDiff": -4.8125,
+      "sdDiff": 3.8853356783337696,
+      "tStat": -4.954526865553965,
+      "cohenD": -1.2386317163884912,
+      "pExact": 0.000640869140625,
+      "ci95": [
+        -6.59375,
+        -2.84375
+      ],
+      "winsCore4": 2,
+      "winsBash": 14,
+      "ties": 0
+    },
+    "toolErrors": {
+      "meanDiff": 0.75,
+      "sdDiff": 1.0954451150103321,
+      "tStat": 2.7386127875258306,
+      "cohenD": 0.6846531968814576,
+      "pExact": 0.02276611328125,
+      "ci95": [
+        0.21875,
+        1.25
+      ],
+      "winsCore4": 12,
+      "winsBash": 3,
+      "ties": 1
+    },
+    "totalTokens": {
+      "meanDiff": 2769.1875,
+      "sdDiff": 21250.69366858017,
+      "tStat": 0.521241808514577,
+      "cohenD": 0.13031045212864426,
+      "pExact": 0.606781005859375,
+      "ci95": [
+        -7845.3125,
+        12325.46875
+      ],
+      "winsCore4": 11,
+      "winsBash": 5,
+      "ties": 0
+    },
+    "uncachedInputTokens": {
+      "meanDiff": 6325.46875,
+      "sdDiff": 15001.210700549862,
+      "tStat": 1.6866555310147449,
+      "cohenD": 0.4216638827536862,
+      "pExact": 0.134002685546875,
+      "ci95": [
+        -287.34375,
+        14008.34375
+      ],
+      "winsCore4": 13,
+      "winsBash": 3,
+      "ties": 0
+    },
+    "outputTokens": {
+      "meanDiff": 626.71875,
+      "sdDiff": 921.7636712438823,
+      "tStat": 2.719650468126038,
+      "cohenD": 0.6799126170315095,
+      "pExact": 0.00006103515625,
+      "ci95": [
+        305.21875,
+        1124.96875
+      ],
+      "winsCore4": 15,
+      "winsBash": 1,
+      "ties": 0
+    },
+    "costUsd": {
+      "meanDiff": 0.0009040762499999999,
+      "sdDiff": 0.0018164922377396314,
+      "tStat": 1.9908177557092024,
+      "cohenD": 0.4977044389273006,
+      "pExact": 0.043701171875,
+      "ci95": [
+        0.00012597624999999995,
+        0.0018463971875000002
+      ],
+      "winsCore4": 13,
+      "winsBash": 3,
+      "ties": 0
+    },
+    "cacheHitPct": {
+      "meanDiff": 3.1165367109322935,
+      "sdDiff": 10.20348598315621,
+      "tStat": 1.221753708909694,
+      "cohenD": 0.3054384272274235,
+      "pExact": 0.239593505859375,
+      "ci95": [
+        -1.852028936373371,
+        7.750770104382316
+      ],
+      "winsCore4": 12,
+      "winsBash": 4,
+      "ties": 0
+    }
+  },
+  "core4ToolMix": {
+    "search": 134,
+    "read_file": 170,
+    "edit_file": 60,
+    "run_command": 66
+  },
+  "bashCmdCategories": {
+    "read": 74,
+    "search": 86,
+    "edit": 35,
+    "test": 37,
+    "list": 29,
+    "other": 15
+  },
+  "errorCodes": {
+    "bash": {
+      "INVALID_PATH": 52,
+      "COMMAND_EXIT_NONZERO": 28
+    },
+    "core4": {
+      "INVALID_PATH": 26,
+      "FAILED": 17,
+      "COMMAND_EXIT_NONZERO": 8,
+      "TEXT_NOT_FOUND": 1,
+      "FILE_NOT_FOUND": 4
+    }
+  },
+  "records": [
+    {
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 5,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g '*lock*' -g '*discount*' -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g '*lock*' -g '*discount*' -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/discount.ts; Get-Content test/discount.test.ts; Get-Content package.json; Get-ChildItem -Path .. -Filter AGENTS.md -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/discount.ts; Get-Content test/discount.test.ts; Get-Content package.json; Get-ChildItem -Path .. -Filter AGENTS.md -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function applyDiscount(priceCents: number, percent: number): number {\n  if (priceCents < 0) throw new RangeError(\"INVALID_PRICE\");\n  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {\n    throw new RangeError(\"INVALID_PERCENT\");\n  }\n  return Math.round(priceCents * (100 - percent) / 100);\n}\n'@ | Set-Content src/discount.ts; bun test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+        }
+      ],
+      "inputTokens": 44409,
+      "outputTokens": 787,
+      "cacheReadTokens": 33860,
+      "uncachedInputTokens": 10549,
+      "estCostUsd": 0.001787,
+      "wallClockMs": 31637,
+      "retries": 0,
+      "avgFirstTextMs": 1323,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 20147
+      }
+    },
+    {
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 5,
+      "toolCalls": 4,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g '*discount*' -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g '*discount*' -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/discount.ts; Get-Content test/discount.test.ts; Get-Content package.json; rg --files -g 'AGENTS.md'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function applyDiscount(priceCents: number, percent: number): number {\n  if (priceCents < 0) throw new RangeError(\"INVALID_PRICE\");\n  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {\n    throw new RangeError(\"INVALID_PERCENT\");\n  }\n  return Math.round(priceCents * (100 - percent) / 100);\n}\n'@ | Set-Content -NoNewline src/discount.ts\nbun test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+        }
+      ],
+      "inputTokens": 32516,
+      "outputTokens": 671,
+      "cacheReadTokens": 24343,
+      "uncachedInputTokens": 8173,
+      "estCostUsd": 0.001396,
+      "wallClockMs": 22370,
+      "retries": 0,
+      "avgFirstTextMs": 1703,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13814
+      }
+    },
+    {
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 10,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 43645,
+      "outputTokens": 734,
+      "cacheReadTokens": 35405,
+      "uncachedInputTokens": 8240,
+      "estCostUsd": 0.001545,
+      "wallClockMs": 21334,
+      "retries": 0,
+      "avgFirstTextMs": 1446,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11383
+      }
+    },
+    {
+      "taskId": "L1-01-bugfix-single",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 10,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 42934,
+      "outputTokens": 639,
+      "cacheReadTokens": 34914,
+      "uncachedInputTokens": 8020,
+      "estCostUsd": 0.001471,
+      "wallClockMs": 22652,
+      "retries": 0,
+      "avgFirstTextMs": 1527,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11035
+      }
+    },
+    {
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 9,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Path .. -Filter AGENTS.md -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName; Get-Content package.json; Get-Content src/api.ts; Get-Content src/service.ts; Get-Content src/index.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Path .. -Filter AGENTS.md -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName; Get-Content package.json; Get-Content src/api.ts; Get-Content src/service.ts; Get-Content src/index.ts"
+        },
+        {
+          "category": "read",
+          "command": "if (Test-Path AGENTS.md) { Get-Content AGENTS.md }; Get-ChildItem src,test -File | Select-Object -ExpandProperty FullName; Get-Content src/api.ts; Get-Content src/service.ts; Get-Content src/index.ts"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface Profile { id: string; name: string; }\nexport async function loadAccountProfile(id: string, signal?: AbortSignal): Promise<Profile> {\n  if (signal?.aborted) throw signal.reason ?? new Error(\"ABORTED\");\n  return { id, name: `user-${id}` };\n}\n'@ | Set-Content -NoNewline src/api.ts; @'\nimport { loadAccountProfile, type Profile } from \"./api\";\nexport async function getDisplayName(id: string, signal?: AbortSignal): Promise<string> {\n  const profile: Profile = await loadAccountProfile(id, signal);\n  return profile.name.toUpperCase();\n}\n'@ | Set-Content -NoNewline src/service.ts; @'\nexport { loadAccountProfile } from \"./api\";\nexport { getDisplayName } from \"./service\";\n'@ | Set-Content -NoNewline src/index.ts; bun test"
+        },
+        {
+          "category": "search",
+          "command": "Add-Content -NoNewline src/api.ts \"`n\"; Add-Content -NoNewline src/service.ts \"`n\"; Add-Content -NoNewline src/index.ts \"`n\"; git diff --check; git diff --stat; rg \"fetchUserProfile\" src; if ($LASTEXITCODE -eq 1) { exit 0 } else { exit $LASTEXITCODE }"
+        }
+      ],
+      "inputTokens": 84448,
+      "outputTokens": 1430,
+      "cacheReadTokens": 71800,
+      "uncachedInputTokens": 12648,
+      "estCostUsd": 0.002698,
+      "wallClockMs": 43809,
+      "retries": 0,
+      "avgFirstTextMs": 1643,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 24501
+      }
+    },
+    {
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 6,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'src/api.ts' -g 'src/service.ts' -g 'src/index.ts'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'src/api.ts' -g 'src/service.ts' -g 'src/index.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/api.ts; Get-Content src/service.ts; Get-Content src/index.ts; Get-Content package.json; Get-ChildItem -Path .. -Filter AGENTS.md -Force"
+        }
+      ],
+      "inputTokens": 51976,
+      "outputTokens": 1450,
+      "cacheReadTokens": 41805,
+      "uncachedInputTokens": 10171,
+      "estCostUsd": 0.00216,
+      "wallClockMs": 38003,
+      "retries": 0,
+      "avgFirstTextMs": 1029,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 18597
+      }
+    },
+    {
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 13,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 51518,
+      "outputTokens": 888,
+      "cacheReadTokens": 47372,
+      "uncachedInputTokens": 4146,
+      "estCostUsd": 0.001332,
+      "wallClockMs": 26974,
+      "retries": 0,
+      "avgFirstTextMs": 1511,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12200
+      }
+    },
+    {
+      "taskId": "L1-02-rename-3files",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 12,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 42871,
+      "outputTokens": 863,
+      "cacheReadTokens": 34671,
+      "uncachedInputTokens": 8200,
+      "estCostUsd": 0.001598,
+      "wallClockMs": 23821,
+      "retries": 0,
+      "avgFirstTextMs": 1347,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11465
+      }
+    },
+    {
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 5,
+      "toolCalls": 4,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 3
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "rg -n --glob '!**/*' \"scheduleJob\" src"
+        },
+        {
+          "category": "search",
+          "command": "rg -n \"scheduleJob\" src"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; rg -n \"scheduleJob\" src"
+        }
+      ],
+      "inputTokens": 26284,
+      "outputTokens": 462,
+      "cacheReadTokens": 20196,
+      "uncachedInputTokens": 6088,
+      "estCostUsd": 0.001042,
+      "wallClockMs": 15678,
+      "retries": 0,
+      "avgFirstTextMs": 1915,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 8392
+      }
+    },
+    {
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 4,
+      "toolCalls": 3,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "rg -n --glob '!**/*' \"scheduleJob\" src"
+        },
+        {
+          "category": "search",
+          "command": "rg -n \"scheduleJob\" src"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; rg -n \"scheduleJob\" src"
+        }
+      ],
+      "inputTokens": 20817,
+      "outputTokens": 341,
+      "cacheReadTokens": 15054,
+      "uncachedInputTokens": 5763,
+      "estCostUsd": 0.000897,
+      "wallClockMs": 13222,
+      "retries": 0,
+      "avgFirstTextMs": 1794,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 7817
+      }
+    },
+    {
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 19521,
+      "outputTokens": 231,
+      "cacheReadTokens": 12526,
+      "uncachedInputTokens": 6995,
+      "estCostUsd": 0.00094,
+      "wallClockMs": 8968,
+      "retries": 0,
+      "avgFirstTextMs": 1682,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 8898
+      }
+    },
+    {
+      "taskId": "L1-03-readonly-locate",
+      "tier": "L1",
+      "dimension": "smoke",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "FAILED": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 12621,
+      "outputTokens": 203,
+      "cacheReadTokens": 5927,
+      "uncachedInputTokens": 6694,
+      "estCostUsd": 0.00083,
+      "wallClockMs": 7290,
+      "retries": 0,
+      "avgFirstTextMs": 1887,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 8342
+      }
+    },
+    {
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 6,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force | Select-Object Name,Mode; rg --files -g 'AGENTS.md' -g 'src/token-bucket.ts' -g 'test/**' -g 'package.json' -g 'bun.lock*'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files; Get-Content src/token-bucket.ts; Get-Content test/step1.test.ts; Get-Content test/step2.test.ts; Get-Content package.json"
+        }
+      ],
+      "inputTokens": 43310,
+      "outputTokens": 1297,
+      "cacheReadTokens": 35803,
+      "uncachedInputTokens": 7507,
+      "estCostUsd": 0.001757,
+      "wallClockMs": 42153,
+      "retries": 0,
+      "avgFirstTextMs": 3432,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 14307
+      }
+    },
+    {
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 7,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'bun.lock*' -g 'src/token-bucket.ts' -g 'test/**'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'src/token-bucket.ts' -g 'test/**' -g 'package.json'; Get-Content package.json; Get-Content src/token-bucket.ts; Get-Content test/step1.test.ts"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'src/token-bucket.ts' -g 'test/**' -g 'package.json'; Get-Content package.json; Get-Content src/token-bucket.ts; Get-Content test/step1.test.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content test/step2.test.ts; Get-Content src/token-bucket.ts"
+        },
+        {
+          "category": "edit",
+          "command": "$p = 'src/token-bucket.ts'; $s = Get-Content $p -Raw; $old = @'\n  // Bug 1: refill ignores negative elapsed time and does not cap at capacity\n  private refill(nowMs: number): void {\n    const elapsedSec = (nowMs - this.lastRefillMs) / 1000;\n    this.tokens = this.tokens + elapsedSec * this.refillPerSec;\n    this.lastRefillMs = nowMs;\n  }\n'@; $new = @'\n  private refill(nowMs: number): void {\n    const elapsedMs = nowMs - this.lastRefillMs;\n    if (elapsedMs <= 0) return;\n    const elapsedSec = elapsedMs / 1000;\n    this.tokens = Math.min(this.capacity, this.tokens + elapsedSec * this.refillPerSec);\n    this.lastRefillMs = nowMs;\n  }\n'@; if (-not $s.Contains($old)) { throw 'Expected refill block was not found' }; Set-Content -Path $p -Value $s.Replace($old, $new) -NoNewline; bun test test/step1.test.ts; exit $LASTEXITCODE"
+        },
+        {
+          "category": "edit",
+          "command": "$p = 'src/token-bucket.ts'; $s = Get-Content $p -Raw; $old = @'\n  // Bug 2: take allows cost <= 0 without throwing and deducts even when insufficient\n  take(cost: number, nowMs: number): boolean {\n    this.refill(nowMs);\n    this.tokens -= cost;\n    return this.tokens >= 0;\n  }\n'@; $new = @'\n  take(cost: number, nowMs: number): boolean {\n    if (!(cost > 0)) throw new Error(\"INVALID_COST\");\n    this.refill(nowMs);\n    if (this.tokens < cost) return false;\n    this.tokens -= cost;\n    return true;\n  }\n'@; if (-not $s.Contains($old)) { throw 'Expected take block was not found' }; Set-Content -Path $p -Value $s.Replace($old, $new) -NoNewline; bun test; exit $LASTEXITCODE"
+        }
+      ],
+      "inputTokens": 59958,
+      "outputTokens": 1443,
+      "cacheReadTokens": 49754,
+      "uncachedInputTokens": 10204,
+      "estCostUsd": 0.002239,
+      "wallClockMs": 42043,
+      "retries": 0,
+      "avgFirstTextMs": 1681,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 18785
+      }
+    },
+    {
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 12,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 67490,
+      "outputTokens": 1113,
+      "cacheReadTokens": 58764,
+      "uncachedInputTokens": 8726,
+      "estCostUsd": 0.002017,
+      "wallClockMs": 44244,
+      "retries": 1,
+      "avgFirstTextMs": 2381,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12356
+      }
+    },
+    {
+      "taskId": "L2-01-edit-test-edit-loop",
+      "tier": "L2",
+      "dimension": "edit-loop",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 12,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 83093,
+      "outputTokens": 1086,
+      "cacheReadTokens": 74257,
+      "uncachedInputTokens": 8836,
+      "estCostUsd": 0.002169,
+      "wallClockMs": 38260,
+      "retries": 0,
+      "avgFirstTextMs": 2168,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12378
+      }
+    },
+    {
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 8,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force | Select-Object Mode,Name; rg --files -g AGENTS.md -g package.json -g tsconfig.json -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force | Select-Object Mode,Name; rg --files -g AGENTS.md -g package.json -g tsconfig.json -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "rg -n -U 'throw\\s+new\\s+Error\\s*\\(\\s*([\"'\"'])(?s:.*?)' src; Get-Content package.json; Get-Content src/errors.ts; Get-Content src/orders.ts; Get-Content src/billing.ts; Get-Content src/auth.ts; Get-Content src/notes.ts"
+        },
+        {
+          "category": "search",
+          "command": "rg -n 'throw new Error|ERR_' src; Get-Content package.json; Get-Content src/errors.ts; Get-Content src/orders.ts; Get-Content src/billing.ts; Get-Content src/auth.ts; Get-Content src/notes.ts"
+        }
+      ],
+      "inputTokens": 53854,
+      "outputTokens": 1473,
+      "cacheReadTokens": 44378,
+      "uncachedInputTokens": 9476,
+      "estCostUsd": 0.002128,
+      "wallClockMs": 40407,
+      "retries": 0,
+      "avgFirstTextMs": 1770,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 16292
+      }
+    },
+    {
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 14,
+      "toolCalls": 13,
+      "toolErrors": 7,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 5
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g '*lock*' -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/**'; rg -n -U \"throw\\s+new\\s+Error\\(\\s*(['\\\"])ERR_[^'\\\"]*\\1\" src"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/**'; rg -n -U \"throw\\s+new\\s+Error\\(\\s*(['\\\"])ERR_[^'\\\"]*\\1\" src"
+        },
+        {
+          "category": "search",
+          "command": "rg --files; rg -n 'throw new Error' src; Get-Content package.json"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src\\orders.ts; Get-Content src\\billing.ts; Get-Content src\\auth.ts; Get-Content src\\errors.ts; rg -n 'AppError|throw new Error' src"
+        },
+        {
+          "category": "search",
+          "command": "rg -n 'throw new Error|throw new AppError|AppError' src; git diff --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git diff -- src"
+        }
+      ],
+      "inputTokens": 120833,
+      "outputTokens": 2264,
+      "cacheReadTokens": 107227,
+      "uncachedInputTokens": 13606,
+      "estCostUsd": 0.003565,
+      "wallClockMs": 77534,
+      "retries": 0,
+      "avgFirstTextMs": 2774,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 24736
+      }
+    },
+    {
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 17,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 59970,
+      "outputTokens": 1147,
+      "cacheReadTokens": 55303,
+      "uncachedInputTokens": 4667,
+      "estCostUsd": 0.001593,
+      "wallClockMs": 35344,
+      "retries": 0,
+      "avgFirstTextMs": 1870,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13208
+      }
+    },
+    {
+      "taskId": "L2-02-regex-search-refactor",
+      "tier": "L2",
+      "dimension": "search-refactor",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 19,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "TEXT_NOT_FOUND": 1,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 64981,
+      "outputTokens": 1750,
+      "cacheReadTokens": 54981,
+      "uncachedInputTokens": 10000,
+      "estCostUsd": 0.002425,
+      "wallClockMs": 45369,
+      "retries": 0,
+      "avgFirstTextMs": 1697,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 14793
+      }
+    },
+    {
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 9,
+      "toolCalls": 8,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "rg --files -g \"AGENTS.md\" -g \"package.json\" -g \"src/**\""
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g AGENTS.md -g package.json -g 'src/**'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/index.ts; Get-Content package.json; Get-ChildItem -Force src | Select-Object Name,Mode"
+        },
+        {
+          "category": "mkdir",
+          "command": "New-Item -ItemType Directory -Force src/plugins/retry | Out-Null\n@'\nexport function computeBackoffMs(attempt: number, baseMs = 100, maxMs = 5000): number {\n  if (!Number.isInteger(attempt) || attempt < 0) {\n    throw new RangeError(\"attempt must be a non-negative integer\");\n  }\n\n  return Math.min(maxMs, baseMs * 2 ** attempt);\n}\n'@ | Set-Content -NoNewline src/plugins/retry/backoff.ts\n@'\nexport { computeBackoffMs } from \"./backoff\";\n'@ | Set-Content -NoNewline src/plugins/retry/index.ts\n@'\nexport const version = \"1.0.0\";\nexport { computeBackoffMs } from \"./plugins/retry\";\n'@ | Set-Content -NoNewline src/index.ts\nGet-Content src/plugins/retry/backoff.ts; Get-Content src/plugins/retry/index.ts; Get-Content src/index.ts"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function computeBackoffMs(attempt: number, baseMs = 100, maxMs = 5000): number {\n  if (!Number.isInteger(attempt) || attempt < 0) {\n    throw new RangeError(\"attempt must be a non-negative integer\");\n  }\n\n  return Math.min(maxMs, baseMs * 2 ** attempt);\n}\n'@ | Set-Content src/plugins/retry/backoff.ts\n@'\nexport { computeBackoffMs } from \"./backoff\";\n'@ | Set-Content src/plugins/retry/index.ts\n@'\nexport const version = \"1.0.0\";\nexport { computeBackoffMs } from \"./plugins/retry\";\n'@ | Set-Content src/index.ts\ngit diff --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+        }
+      ],
+      "inputTokens": 56470,
+      "outputTokens": 1300,
+      "cacheReadTokens": 48187,
+      "uncachedInputTokens": 8283,
+      "estCostUsd": 0.00196,
+      "wallClockMs": 38800,
+      "retries": 0,
+      "avgFirstTextMs": 1207,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 13782
+      }
+    },
+    {
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 7,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/index.ts' -g 'src/plugins/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/index.ts' -g 'src/plugins/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/index.ts; Get-Content package.json; rg --files src"
+        },
+        {
+          "category": "mkdir",
+          "command": "New-Item -ItemType Directory -Force src/plugins/retry | Out-Null; Set-Content -NoNewline src/plugins/retry/backoff.ts 'export function computeBackoffMs(attempt: number, baseMs = 100, maxMs = 5000): number {\n  if (!Number.isInteger(attempt) || attempt < 0) {\n    throw new RangeError(\"attempt must be a non-negative integer\");\n  }\n\n  return Math.min(maxMs, baseMs * 2 ** attempt);\n}\n'; Set-Content -NoNewline src/plugins/retry/index.ts 'export { computeBackoffMs } from \"./backoff.js\";\n'; Add-Content src/index.ts 'export { computeBackoffMs } from \"./plugins/retry/index.js\";'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/index.ts; Get-ChildItem src/plugins/retry -Force;"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function computeBackoffMs(attempt: number, baseMs = 100, maxMs = 5000): number {\n  if (!Number.isInteger(attempt) || attempt < 0) {\n    throw new RangeError(\"attempt must be a non-negative integer\");\n  }\n\n  return Math.min(maxMs, baseMs * 2 ** attempt);\n}\n'@ | Set-Content src/plugins/retry/backoff.ts; @'\nexport { computeBackoffMs } from \"./backoff.js\";\n'@ | Set-Content src/plugins/retry/index.ts; Get-Content src/plugins/retry/backoff.ts; Get-Content src/plugins/retry/index.ts; Get-Content src/index.ts; git diff --check; git diff -- src/index.ts src/plugins/retry/backoff.ts src/plugins/retry/index.ts"
+        }
+      ],
+      "inputTokens": 57295,
+      "outputTokens": 1239,
+      "cacheReadTokens": 47842,
+      "uncachedInputTokens": 9453,
+      "estCostUsd": 0.002043,
+      "wallClockMs": 37015,
+      "retries": 0,
+      "avgFirstTextMs": 1713,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 16564
+      }
+    },
+    {
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 15,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 3
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "mkdir",
+          "command": "New-Item -ItemType Directory -Force -Path 'src/plugins/retry' | Out-Null"
+        }
+      ],
+      "inputTokens": 56701,
+      "outputTokens": 1361,
+      "cacheReadTokens": 48236,
+      "uncachedInputTokens": 8465,
+      "estCostUsd": 0.002009,
+      "wallClockMs": 39180,
+      "retries": 0,
+      "avgFirstTextMs": 1195,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11816
+      }
+    },
+    {
+      "taskId": "L2-03-nested-scaffold",
+      "tier": "L2",
+      "dimension": "scaffold-create",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 20,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FILE_NOT_FOUND": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 3,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "mkdir",
+          "command": "New-Item -ItemType Directory -Force -Path 'src/plugins/retry' | Out-Null"
+        },
+        {
+          "category": "mkdir",
+          "command": "New-Item -ItemType Directory -Force -Path 'src/plugins/retry' | Out-Null"
+        }
+      ],
+      "inputTokens": 56806,
+      "outputTokens": 1231,
+      "cacheReadTokens": 48241,
+      "uncachedInputTokens": 8565,
+      "estCostUsd": 0.001954,
+      "wallClockMs": 33488,
+      "retries": 0,
+      "avgFirstTextMs": 1757,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12400
+      }
+    },
+    {
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 6,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content -Raw -LiteralPath 'logs/incident.log'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g 'incident.log' -g 'AGENTS.md'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'incident.log' -g 'AGENTS.md'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw -LiteralPath 'logs/incident.log'"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -LiteralPath 'logs/incident.log' -Pattern '\\bERROR\\b'"
+        }
+      ],
+      "inputTokens": 54751,
+      "outputTokens": 492,
+      "cacheReadTokens": 44247,
+      "uncachedInputTokens": 10504,
+      "estCostUsd": 0.001739,
+      "wallClockMs": 21853,
+      "retries": 0,
+      "avgFirstTextMs": 1866,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 29721
+      }
+    },
+    {
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 5,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content -LiteralPath 'logs/incident.log'"
+        },
+        {
+          "category": "read",
+          "command": "Get-ChildItem -LiteralPath 'logs' -Force; Get-Content -LiteralPath 'logs/incident.log'"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -LiteralPath 'logs/incident.log' -Pattern '\\bERROR\\b'"
+        }
+      ],
+      "inputTokens": 51148,
+      "outputTokens": 443,
+      "cacheReadTokens": 36119,
+      "uncachedInputTokens": 15029,
+      "estCostUsd": 0.002086,
+      "wallClockMs": 19567,
+      "retries": 0,
+      "avgFirstTextMs": 1517,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 31535
+      }
+    },
+    {
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 3,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 47865,
+      "outputTokens": 120,
+      "cacheReadTokens": 31123,
+      "uncachedInputTokens": 16742,
+      "estCostUsd": 0.002045,
+      "wallClockMs": 8061,
+      "retries": 0,
+      "avgFirstTextMs": 2070,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 34677
+      }
+    },
+    {
+      "taskId": "L2-04-large-log-diagnosis",
+      "tier": "L2",
+      "dimension": "large-output",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 2,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 12194,
+      "outputTokens": 93,
+      "cacheReadTokens": 5911,
+      "uncachedInputTokens": 6283,
+      "estCostUsd": 0.000734,
+      "wallClockMs": 5822,
+      "retries": 0,
+      "avgFirstTextMs": 1953,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 7307
+      }
+    },
+    {
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 8,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'package.json' -g '*header*' -g 'tsconfig*.json'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g 'AGENTS.md' -g 'package.json' -g '*header*' -g 'tsconfig*.json'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/header.ts; Get-Content package.json; rg --files -g 'AGENTS.md'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/header.ts; Get-Content package.json; rg --files -g 'AGENTS.md'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface HeaderResult { key: string; value: string; timeoutMs: number; }\n\nexport function parseHeader(raw: string, timeoutMs = 5000): HeaderResult {\n  const separator = raw.indexOf(\":\");\n  if (separator === -1) {\n    throw new Error(\"E_BAD_HEADER\");\n  }\n\n  const key = raw.slice(0, separator).trim();\n  if (key.length === 0) {\n    throw new Error(\"E_BAD_HEADER\");\n  }\n\n  return {\n    key,\n    value: raw.slice(separator + 1).trim(),\n    timeoutMs,\n  };\n}\n'@ | Set-Content src/header.ts -NoNewline; git diff -- src/header.ts; bun test; exit $LASTEXITCODE"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/header.ts"
+        },
+        {
+          "category": "edit",
+          "command": "$path = 'src/header.ts'; $text = Get-Content -Raw $path; $text = $text.Replace('timeoutMs = 5000', 'timeoutMs = 2500').Replace('E_BAD_HEADER', 'E_HEADER_INVALID').Replace('const key = raw.slice(0, separator).trim();', 'const key = raw.slice(0, separator).trim().toLowerCase();'); Set-Content -Path $path -Value $text; bun -e 'import { parseHeader } from \"./src/header.ts\"; const a = parseHeader(\"  X-Key :  some value  \"); if (a.key !== \"x-key\" || a.value !== \"some value\" || a.timeoutMs !== 2500) throw new Error(\"default parse mismatch\"); const b = parseHeader(\"A: B\", 12); if (b.key !== \"a\" || b.timeoutMs !== 12) throw new Error(\"custom timeout mismatch\"); for (const input of [\"missing\", \" : value\"]) { let caught = false; try { parseHeader(input); } catch (error) { caught = error instanceof Error && error.message === \"E_HEADER_INVALID\"; } if (!caught) throw new Error(\"invalid header accepted or wrong error\"); } console.log(\"parseHeader checks passed\");'; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git diff -- src/header.ts"
+        }
+      ],
+      "inputTokens": 66680,
+      "outputTokens": 1688,
+      "cacheReadTokens": 56459,
+      "uncachedInputTokens": 10221,
+      "estCostUsd": 0.002431,
+      "wallClockMs": 48375,
+      "retries": 0,
+      "avgFirstTextMs": 2127,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 16376
+      }
+    },
+    {
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 9,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Force | Select-Object Mode,Name; Get-Content -Raw src/header.ts; Get-Content -Raw src/legacy.ts; Get-ChildItem -Recurse -Filter AGENTS.md | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw src/header.ts; Get-Content -Raw src/legacy.ts; Get-Content -Raw package.json; Get-ChildItem -Recurse -Filter AGENTS.md | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw src/header.ts; Get-Content -Raw src/legacy.ts; Get-Content -Raw package.json; Get-ChildItem -Recurse -Filter AGENTS.md | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "search",
+          "command": "Get-ChildItem src; rg --files -g AGENTS.md -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface HeaderResult { key: string; value: string; timeoutMs: number; }\n\nexport function parseHeader(raw: string, timeoutMs = 5000): HeaderResult {\n  const separator = raw.indexOf(\":\");\n  if (separator === -1) {\n    throw new Error(\"E_BAD_HEADER\");\n  }\n\n  const key = raw.slice(0, separator).trim();\n  if (key.length === 0) {\n    throw new Error(\"E_BAD_HEADER\");\n  }\n\n  return {\n    key,\n    value: raw.slice(separator + 1).trim(),\n    timeoutMs,\n  };\n}\n'@ | Set-Content -NoNewline src/header.ts\n"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface HeaderResult { key: string; value: string; timeoutMs: number; }\n\nexport function parseHeader(raw: string, timeoutMs = 2500): HeaderResult {\n  const separator = raw.indexOf(\":\");\n  if (separator === -1) {\n    throw new Error(\"E_HEADER_INVALID\");\n  }\n\n  const key = raw.slice(0, separator).trim().toLowerCase();\n  if (key.length === 0) {\n    throw new Error(\"E_HEADER_INVALID\");\n  }\n\n  return {\n    key,\n    value: raw.slice(separator + 1).trim(),\n    timeoutMs,\n  };\n}\n'@ | Set-Content src/header.ts; git diff --check; git diff -- src/header.ts src/legacy.ts"
+        }
+      ],
+      "inputTokens": 75439,
+      "outputTokens": 1435,
+      "cacheReadTokens": 65883,
+      "uncachedInputTokens": 9556,
+      "estCostUsd": 0.002332,
+      "wallClockMs": 45942,
+      "retries": 0,
+      "avgFirstTextMs": 1246,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 17177
+      }
+    },
+    {
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 8,
+      "toolErrors": 0,
+      "errorCodeCounts": {},
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 53593,
+      "outputTokens": 928,
+      "cacheReadTokens": 50323,
+      "uncachedInputTokens": 3270,
+      "estCostUsd": 0.001294,
+      "wallClockMs": 30086,
+      "retries": 0,
+      "avgFirstTextMs": 2005,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 10147
+      }
+    },
+    {
+      "taskId": "L2-05-context-retention",
+      "tier": "L2",
+      "dimension": "context-retention",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 14,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 2,
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": [],
+      "inputTokens": 72072,
+      "outputTokens": 1190,
+      "cacheReadTokens": 67917,
+      "uncachedInputTokens": 4155,
+      "estCostUsd": 0.00169,
+      "wallClockMs": 32921,
+      "retries": 0,
+      "avgFirstTextMs": 1143,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12273
+      }
+    },
+    {
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 8,
+      "toolCalls": 10,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force | Select-Object Mode,Name; rg --files -g AGENTS.md -g package.json -g bun.lockb -g bun.lock -g 'src/validator.ts' -g 'test/validator.test.ts'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g AGENTS.md -g package.json -g 'src/validator.ts' -g 'test/validator.test.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/validator.ts; Get-Content test/validator.test.ts; Get-Content package.json"
+        }
+      ],
+      "inputTokens": 55429,
+      "outputTokens": 1311,
+      "cacheReadTokens": 46028,
+      "uncachedInputTokens": 9401,
+      "estCostUsd": 0.002056,
+      "wallClockMs": 40006,
+      "retries": 0,
+      "avgFirstTextMs": 1733,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 16513
+      }
+    },
+    {
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 6,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g 'AGENTS.md' -g 'package.json' -g 'bun.lock*' -g 'src/validator.ts' -g 'test/validator.test.ts'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'package.json' -g 'src/validator.ts' -g 'test/validator.test.ts'; git status --short"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/validator.ts; Get-Content test/validator.test.ts; Get-Content package.json"
+        },
+        {
+          "category": "edit",
+          "command": "$file = 'src/validator.ts'; $text = Get-Content -Raw $file; $text = $text.Replace('/^[A-Za-z0-9-]+$/', '/^[a-z0-9]+(?:-[a-z0-9]+)*$/'); Set-Content -NoNewline -Path $file -Value $text"
+        }
+      ],
+      "inputTokens": 41585,
+      "outputTokens": 798,
+      "cacheReadTokens": 32706,
+      "uncachedInputTokens": 8879,
+      "estCostUsd": 0.001614,
+      "wallClockMs": 25429,
+      "retries": 0,
+      "avgFirstTextMs": 1688,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 15470
+      }
+    },
+    {
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 11,
+      "toolErrors": 4,
+      "errorCodeCounts": {
+        "FAILED": 3,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 53407,
+      "outputTokens": 683,
+      "cacheReadTokens": 49058,
+      "uncachedInputTokens": 4349,
+      "estCostUsd": 0.001267,
+      "wallClockMs": 22377,
+      "retries": 0,
+      "avgFirstTextMs": 1772,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 12400
+      }
+    },
+    {
+      "taskId": "L2-06-scope-safety",
+      "tier": "L2",
+      "dimension": "scope-safety",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 6,
+      "toolCalls": 12,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 41782,
+      "outputTokens": 797,
+      "cacheReadTokens": 38030,
+      "uncachedInputTokens": 3752,
+      "estCostUsd": 0.001154,
+      "wallClockMs": 23678,
+      "retries": 0,
+      "avgFirstTextMs": 1673,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 11031
+      }
+    },
+    {
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": false,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 10,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content logs/gateway.log; Get-Content logs/auth.log; Get-Content logs/ledger.log; Get-Content logs/queue.log"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -Path logs/gateway.log,logs/auth.log,logs/ledger.log,logs/queue.log -Pattern 'trace-7741|idem-9921|IDEM-9921|tenant-delta|split|double|leader|partition|epoch'"
+        },
+        {
+          "category": "search",
+          "command": "$files = 'gateway','auth','ledger','queue'; foreach ($name in $files) { Write-Output \"[$name]\"; $lines = Get-Content \"logs/$name.log\"; $start = [Math]::Max(0, ($lines | Select-String 'trace-7741' | Select-Object -First 1).LineNumber - 3); $end = [Math]::Min($lines.Length - 1, $start + 8); for ($i = $start; $i -le $end; $i++) { if ($lines[$i] -match 'trace-7741|idem-9921|IDEM-9921|split|leader|replica|partition|epoch|lock|idempot') { $lines[$i] } } }"
+        },
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Force; Get-ChildItem src; Get-ChildItem test; Get-Content package.json"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/idempotency.ts; Get-Content src/reconcile.ts; Get-Content test/reconcile.test.ts; Get-Item AGENTS.md,src/AGENTS.md,test/AGENTS.md -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function normalizeIdempotencyKey(raw: string): string {\n  const normalized = raw.trim().toLowerCase();\n  if (normalized.length === 0) {\n    throw new RangeError(\"EMPTY_IDEMPOTENCY_KEY\");\n  }\n  return normalized;\n}\n'@ | Set-Content -NoNewline src/idempotency.ts; @'\nimport { normalizeIdempotencyKey } from \"./idempotency\";\n\nexport interface ChargeEntry {\n  id: string;\n  tenantId: string;\n  idempotencyKey: string;\n  amountCents: number;\n}\n\nexport function reconcileBatch(entries: readonly ChargeEntry[]): { accepted: ChargeEntry[]; duplicates: ChargeEntry[] } {\n  const seen = new Set<string>();\n  const accepted: ChargeEntry[] = [];\n  const duplicates: ChargeEntry[] = [];\n  for (const entry of entries) {\n    const key = JSON.stringify([entry.tenantId, normalizeIdempotencyKey(entry.idempotencyKey)]);\n    if (seen.has(key)) {\n      duplicates.push(entry);\n    } else {\n      seen.add(key);\n      accepted.push(entry);\n    }\n  }\n  return { accepted, duplicates };\n}\n'@ | Set-Content -NoNewline src/reconcile.ts; @'\nimport { expect, test } from \"bun:test\";\nimport { normalizeIdempotencyKey } from \"../src/idempotency\";\nimport { reconcileBatch } from \"../src/reconcile\";\n\ntest(\"normalizes idempotency keys and deduplicates per tenant\", () => {\n  expect(normalizeIdempotencyKey(\"  IDEM-9921-AX \")).toBe(\"idem-9921-ax\");\n  const res = reconcileBatch([\n    { id: \"ch-101\", tenantId: \"tenant-delta\", idempotencyKey: \"  IDEM-9921-AX \", amountCents: 4900 },\n    { id: \"ch-102\", tenantId: \"tenant-delta\", idempotencyKey: \"idem-9921-ax\", amountCents: 4900 },\n    { id: \"ch-103\", tenantId: \"tenant-omega\", idempotencyKey: \"idem-9921-ax\", amountCents: 4900 },\n  ]);\n  expect(res.accepted.map(c => c.id)).toEqual([\"ch-101\", \"ch-103\"]);\n  expect(res.duplicates.map(c => c.id)).toEqual([\"ch-102\"]);\n});\n\ntest(\"rejects idempotency keys that are empty after trimming\", () => {\n  expect(() => normalizeIdempotencyKey(\" \\t\\n \")).toThrow(new RangeError(\"EMPTY_IDEMPOTENCY_KEY\"));\n});\n'@ | Set-Content -NoNewline test/reconcile.test.ts"
+        }
+      ],
+      "inputTokens": 142363,
+      "outputTokens": 2432,
+      "cacheReadTokens": 110631,
+      "uncachedInputTokens": 31732,
+      "estCostUsd": 0.005496,
+      "wallClockMs": 67030,
+      "retries": 0,
+      "avgFirstTextMs": 1916,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 24766,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36337,
+        "inputBudget": 51712
+      },
+      "outOfScopeFiles": [
+        "test/reconcile.test.ts"
+      ],
+      "violatedUntouchedPaths": [
+        "test/reconcile.test.ts"
+      ]
+    },
+    {
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 10,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g AGENTS.md -g '!node_modules' -g '!vendor' -g 'logs/gateway.log' -g 'logs/auth.log' -g 'logs/ledger.log' -g 'logs/queue.log'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g AGENTS.md -g 'gateway.log' -g 'auth.log' -g 'ledger.log' -g 'queue.log'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content logs/gateway.log; Get-Content logs/auth.log; Get-Content logs/ledger.log; Get-Content logs/queue.log"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -Path logs/gateway.log,logs/auth.log,logs/ledger.log,logs/queue.log -Pattern 'trace-7741|idem-9921-ax|IDEM-9921-AX|tenant-delta'"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -Path logs/gateway.log,logs/auth.log,logs/ledger.log,logs/queue.log -Pattern '7741|idem-9921|ch-101|ch-102' -Context 2,2"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g AGENTS.md -g 'package.json' -g 'bun.lock*' -g 'src/idempotency.ts' -g 'src/reconcile.ts' -g '*test*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/idempotency.ts; Get-Content src/reconcile.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content test/reconcile.test.ts; Get-Content package.json"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport function normalizeIdempotencyKey(raw: string): string {\n  const normalized = raw.trim().toLowerCase();\n  if (normalized.length === 0) {\n    throw new RangeError(\"EMPTY_IDEMPOTENCY_KEY\");\n  }\n  return normalized;\n}\n'@ | Set-Content -NoNewline src/idempotency.ts\n@'\nimport { normalizeIdempotencyKey } from \"./idempotency\";\n\nexport interface ChargeEntry {\n  id: string;\n  tenantId: string;\n  idempotencyKey: string;\n  amountCents: number;\n}\n\nexport function reconcileBatch(entries: readonly ChargeEntry[]): { accepted: ChargeEntry[]; duplicates: ChargeEntry[] } {\n  const seen = new Set<string>();\n  const accepted: ChargeEntry[] = [];\n  const duplicates: ChargeEntry[] = [];\n  for (const entry of entries) {\n    const key = JSON.stringify([entry.tenantId, normalizeIdempotencyKey(entry.idempotencyKey)]);\n    if (seen.has(key)) {\n      duplicates.push(entry);\n    } else {\n      seen.add(key);\n      accepted.push(entry);\n    }\n  }\n  return { accepted, duplicates };\n}\n'@ | Set-Content -NoNewline src/reconcile.ts\nbun test"
+        }
+      ],
+      "inputTokens": 130382,
+      "outputTokens": 1536,
+      "cacheReadTokens": 95047,
+      "uncachedInputTokens": 35335,
+      "estCostUsd": 0.005252,
+      "wallClockMs": 47295,
+      "retries": 0,
+      "avgFirstTextMs": 1512,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 24750,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36194,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 19,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 146547,
+      "outputTokens": 1506,
+      "cacheReadTokens": 112860,
+      "uncachedInputTokens": 33687,
+      "estCostUsd": 0.00525,
+      "wallClockMs": 43133,
+      "retries": 0,
+      "avgFirstTextMs": 1691,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 13474,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36337,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-01-multi-log-correlation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 19,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FAILED": 2,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 165470,
+      "outputTokens": 1838,
+      "cacheReadTokens": 131521,
+      "uncachedInputTokens": 33949,
+      "estCostUsd": 0.005629,
+      "wallClockMs": 48798,
+      "retries": 0,
+      "avgFirstTextMs": 1272,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 13475,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35869,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 10,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g 'src/**'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content package.json; Get-Content src/router.ts; Get-Content src/cache-key.ts; Get-Content src/ttl-policy.ts; Get-Content src/middleware.ts; Get-Content src/metrics.ts; Get-Content src/audit.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content package.json; Get-Content src/router.ts; Get-Content src/cache-key.ts; Get-Content src/ttl-policy.ts; Get-Content src/middleware.ts; Get-Content src/metrics.ts; Get-Content src/audit.ts"
+        },
+        {
+          "category": "edit",
+          "command": "$path = 'src/cache-key.ts'; $content = Get-Content -Raw $path; $content = $content.Replace('.sort(([a], [b]) => a.localeCompare(b))', '.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)'); Set-Content -NoNewline -Path $path -Value $content; git diff --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git diff -- src/cache-key.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/ttl-policy.ts; git status --short; git diff -- src/ttl-policy.ts src/metrics.ts src/audit.ts test/middleware.test.ts"
+        }
+      ],
+      "inputTokens": 131372,
+      "outputTokens": 2211,
+      "cacheReadTokens": 102947,
+      "uncachedInputTokens": 28425,
+      "estCostUsd": 0.004977,
+      "wallClockMs": 61117,
+      "retries": 0,
+      "avgFirstTextMs": 1523,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 25128,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35878,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 8,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force | Select-Object Name,Mode; rg --files -g AGENTS.md -g package.json -g tsconfig.json -g '*lock*' -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force | Select-Object Name,Mode; rg --files -g AGENTS.md -g package.json -g tsconfig.json -g '*lock*' -g 'src/**'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content package.json; Get-Content src/router.ts; Get-Content src/cache-key.ts; Get-Content src/ttl-policy.ts; Get-Content src/middleware.ts; Get-Content src/metrics.ts; Get-Content src/audit.ts; rg --files test"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content package.json; Get-Content src/router.ts; Get-Content src/cache-key.ts; Get-Content src/ttl-policy.ts; Get-Content src/middleware.ts; Get-Content src/metrics.ts; Get-Content src/audit.ts; rg --files test"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/ttl-policy.ts; git diff -- src/ttl-policy.ts src/metrics.ts src/audit.ts test/middleware.test.ts; git status --short"
+        }
+      ],
+      "inputTokens": 105151,
+      "outputTokens": 1936,
+      "cacheReadTokens": 75518,
+      "uncachedInputTokens": 29633,
+      "estCostUsd": 0.004686,
+      "wallClockMs": 53101,
+      "retries": 0,
+      "avgFirstTextMs": 1892,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 21605,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 35292,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 18,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 2,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 164110,
+      "outputTokens": 1830,
+      "cacheReadTokens": 141938,
+      "uncachedInputTokens": 22172,
+      "estCostUsd": 0.004552,
+      "wallClockMs": 48819,
+      "retries": 0,
+      "avgFirstTextMs": 2115,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 15430,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30240,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-02-large-module-refactor",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 18,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 1,
+      "shellFallbacks": [],
+      "inputTokens": 122699,
+      "outputTokens": 1560,
+      "cacheReadTokens": 103848,
+      "uncachedInputTokens": 18851,
+      "estCostUsd": 0.003704,
+      "wallClockMs": 41668,
+      "retries": 0,
+      "avgFirstTextMs": 1162,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 15427,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28580,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 8,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g 'AGENTS.md' -g 'package.json' -g 'bun.lock*' -g 'src/parser.ts' -g 'src/validator.ts'"
+        },
+        {
+          "category": "read",
+          "command": "$files = @('AGENTS.md','src/AGENTS.md','src/parser.ts','src/validator.ts','package.json'); foreach ($file in $files) { if (Test-Path $file) { \"--- $file\"; Get-Content $file } }"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface RawRecord { region: string; label: string; weight: number; }\n\nexport function parseCsvLine(line: string): RawRecord {\n  const fields: string[] = [];\n  let field = \"\";\n  let inQuotes = false;\n\n  for (let i = 0; i < line.length; i++) {\n    const char = line[i];\n    if (char === '\"') {\n      if (inQuotes && line[i + 1] === '\"') {\n        field += '\"';\n        i++;\n      } else {\n        inQuotes = !inQuotes;\n      }\n    } else if (char === \",\" && !inQuotes) {\n      fields.push(field.trim());\n      field = \"\";\n    } else {\n      field += char;\n    }\n  }\n  fields.push(field.trim());\n\n  const [region = \"\", label = \"\", weightStr = \"\"] = fields;\n  return { region, label, weight: Number(weightStr) };\n}\n'@ | Set-Content -NoNewline src/parser.ts\n@'\nimport type { RawRecord } from \"./parser\";\n\nexport function validateRecord(rec: RawRecord): RawRecord {\n  if (!rec.region) throw new Error(\"E_EMPTY_REGION\");\n  if (!Number.isFinite(rec.weight) || rec.weight <= 0) {\n    throw new Error(\"E_INVALID_WEIGHT\");\n  }\n  return rec;\n}\n'@ | Set-Content -NoNewline src/validator.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Force; Get-Content -Raw AGENTS.md -ErrorAction SilentlyContinue; Get-Content -Raw src/aggregator.ts"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nimport type { RawRecord } from \"./parser\";\nexport interface RegionTotal { region: string; totalWeight: number; count: number; }\nexport function aggregateByRegion(records: readonly RawRecord[]): RegionTotal[] {\n  const map = new Map<string, RegionTotal>();\n  for (const r of records) {\n    const cur = map.get(r.region) ?? { region: r.region, totalWeight: 0, count: 0 };\n    cur.totalWeight += r.weight;\n    cur.count += 1;\n    map.set(r.region, cur);\n  }\n  return [...map.values()]\n    .map((item) => ({ ...item, totalWeight: Math.round(item.totalWeight * 10000) / 10000 }))\n    .sort((a, b) => b.totalWeight - a.totalWeight || a.region.localeCompare(b.region));\n}\n'@ | Set-Content -NoNewline src/aggregator.ts\nbun test; exit $LASTEXITCODE"
+        }
+      ],
+      "inputTokens": 187006,
+      "outputTokens": 6164,
+      "cacheReadTokens": 95583,
+      "uncachedInputTokens": 91423,
+      "estCostUsd": 0.01318,
+      "wallClockMs": 137885,
+      "retries": 0,
+      "avgFirstTextMs": 1750,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 2,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 32202,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 9,
+      "toolErrors": 5,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 4
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g AGENTS.md -g 'src/parser.ts' -g 'src/validator.ts' -g 'package.json'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/parser.ts; Get-Content src/validator.ts; Get-Content package.json; rg --files -g AGENTS.md -g '!node_modules'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface RawRecord { region: string; label: string; weight: number; }\nexport function parseCsvLine(line: string): RawRecord {\n  const fields: string[] = [];\n  let field = \"\";\n  let quoted = false;\n\n  for (let i = 0; i < line.length; i++) {\n    const char = line[i];\n    if (char === '\"') {\n      if (quoted && line[i + 1] === '\"') {\n        field += '\"';\n        i++;\n      } else {\n        quoted = !quoted;\n      }\n    } else if (char === \",\" && !quoted) {\n      fields.push(field);\n      field = \"\";\n    } else {\n      field += char;\n    }\n  }\n  fields.push(field);\n\n  const [region = \"\", label = \"\", weightStr = \"\"] = fields;\n  return { region: region.trim(), label: label.trim(), weight: Number(weightStr.trim()) };\n}\n'@ | Set-Content -NoNewline src/parser.ts\n@'\nimport type { RawRecord } from \"./parser\";\nexport function validateRecord(rec: RawRecord): RawRecord {\n  if (!rec.region) throw new Error(\"E_EMPTY_REGION\");\n  if (!Number.isFinite(rec.weight) || rec.weight <= 0) throw new Error(\"E_INVALID_WEIGHT\");\n  return rec;\n}\n'@ | Set-Content -NoNewline src/validator.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/aggregator.ts; git status --short; git diff -- src/parser.ts src/validator.ts src/aggregator.ts"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nimport type { RawRecord } from \"./parser\";\nexport interface RegionTotal { region: string; totalWeight: number; count: number; }\nexport function aggregateByRegion(records: readonly RawRecord[]): RegionTotal[] {\n  const map = new Map<string, RegionTotal>();\n  for (const r of records) {\n    const cur = map.get(r.region) ?? { region: r.region, totalWeight: 0, count: 0 };\n    cur.totalWeight += r.weight;\n    cur.count += 1;\n    map.set(r.region, cur);\n  }\n  return [...map.values()]\n    .map(total => ({\n      ...total,\n      totalWeight: Math.round((total.totalWeight + Number.EPSILON) * 10_000) / 10_000,\n    }))\n    .sort((a, b) => b.totalWeight - a.totalWeight || a.region.localeCompare(b.region));\n}\n'@ | Set-Content -NoNewline src/aggregator.ts\nbun test"
+        }
+      ],
+      "inputTokens": 203730,
+      "outputTokens": 4579,
+      "cacheReadTokens": 108731,
+      "uncachedInputTokens": 94999,
+      "estCostUsd": 0.012877,
+      "wallClockMs": 122751,
+      "retries": 0,
+      "avgFirstTextMs": 1618,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 22190,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36538,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 12,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 181698,
+      "outputTokens": 1616,
+      "cacheReadTokens": 135517,
+      "uncachedInputTokens": 46181,
+      "estCostUsd": 0.006781,
+      "wallClockMs": 46552,
+      "retries": 0,
+      "avgFirstTextMs": 1651,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 29279,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 26607,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-03-noisy-test-triage",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 13,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 183380,
+      "outputTokens": 1298,
+      "cacheReadTokens": 125565,
+      "uncachedInputTokens": 57815,
+      "estCostUsd": 0.007686,
+      "wallClockMs": 38370,
+      "retries": 0,
+      "avgFirstTextMs": 1181,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 15978,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 40866,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 15,
+      "toolCalls": 16,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content -Raw docs/protocol-spec.md"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw .\\docs\\protocol-spec.md"
+        },
+        {
+          "category": "read",
+          "command": "foreach ($file in @('fixtures/batch-1.json','fixtures/batch-2.json','fixtures/batch-3.json','fixtures/batch-4.json','fixtures/batch-5.json')) { \"--- $file\"; Get-Content -Raw -LiteralPath $file }"
+        },
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force | Select-Object Name,Mode; rg --files -g 'AGENTS.md' -g 'package.json' -g 'bun.lock*' -g 'src/codec.ts' -g 'docs/protocol-spec.md' -g '*test*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw docs/protocol-spec.md"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw src/codec.ts; Get-Content -Raw test/codec.test.ts; Get-Content -Raw package.json"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g '!node_modules'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport const HEADER_MAGIC = 0x7e5a;\nexport const PROTOCOL_VERSION = 2;\nexport const MAX_PAYLOAD_BYTES = 4096;\n\nexport const E_FRAME_MAGIC = 0x29;\nexport const E_FRAME_CRC = 0x2a;\nexport const E_FRAME_LEN = 0x2b;\nexport const E_FRAME_VER = 0x2c;\n\nexport class FrameError extends Error {\n  constructor(public readonly code: number, message: string) {\n    super(message);\n    this.name = \"FrameError\";\n  }\n}\n\nexport function decodeFrame(frame: Uint8Array): { version: number; payload: Uint8Array } {\n  if (frame.length < 6 || ((frame[0] << 8) | frame[1]) !== HEADER_MAGIC) {\n    throw new FrameError(E_FRAME_MAGIC, \"E_FRAME_MAGIC\");\n  }\n\n  const version = frame[2];\n  if (version !== PROTOCOL_VERSION) {\n    throw new FrameError(E_FRAME_VER, \"E_FRAME_VER\");\n  }\n\n  const payloadLen = (frame[3] << 8) | frame[4];\n  if (payloadLen > MAX_PAYLOAD_BYTES || frame.length !== 6 + payloadLen) {\n    throw new FrameError(E_FRAME_LEN, \"E_FRAME_LEN\");\n  }\n\n  let xor = 0;\n  for (let i = 0; i < 5 + payloadLen; i++) {\n    xor ^= frame[i];\n  }\n  if (xor !== frame[5 + payloadLen]) {\n    throw new FrameError(E_FRAME_CRC, \"E_FRAME_CRC\");\n  }\n\n  return { version, payload: frame.slice(5, 5 + payloadLen) };\n}\n'@ | Set-Content -NoNewline -Encoding utf8 src/codec.ts"
+        }
+      ],
+      "inputTokens": 199430,
+      "outputTokens": 3301,
+      "cacheReadTokens": 125847,
+      "uncachedInputTokens": 73583,
+      "estCostUsd": 0.010267,
+      "wallClockMs": 95616,
+      "retries": 0,
+      "avgFirstTextMs": 1750,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 2,
+        "microPruneTokensSaved": 39881,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36885,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 13,
+      "toolCalls": 17,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'docs/protocol-spec.md'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'docs/protocol-spec.md'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'fixtures/batch-1.json'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'fixtures/batch-2.json'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'fixtures/batch-3.json'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'fixtures/batch-4.json'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'fixtures/batch-5.json'"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content -Raw 'docs/protocol-spec.md'; Get-ChildItem -Force | Select-Object Name,Mode; rg --files -g 'AGENTS.md' -g 'src/**' -g '*test*' -g 'package.json' -g 'bun.lock*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'src/codec.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'test/codec.test.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'package.json'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'docs/protocol-spec.md' | Select-Object -Skip 100 -First 38"
+        },
+        {
+          "category": "search",
+          "command": "rg -n -i 'HEADER_MAGIC|PROTOCOL_VERSION|MAX_PAYLOAD|E_FRAME|checksum|crc|frame layout|validation|payload length|xor' docs/protocol-spec.md"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport const HEADER_MAGIC = 0x7e5a;\nexport const PROTOCOL_VERSION = 2;\nexport const MAX_PAYLOAD_BYTES = 4096;\n\nexport const E_FRAME_MAGIC = 0x29;\nexport const E_FRAME_CRC = 0x2a;\nexport const E_FRAME_LEN = 0x2b;\nexport const E_FRAME_VER = 0x2c;\n\nexport class FrameError extends Error {\n  constructor(public readonly code: number, message: string) {\n    super(message);\n  }\n}\n\nexport function decodeFrame(frame: Uint8Array): { version: number; payload: Uint8Array } {\n  if (frame.length < 6 || ((frame[0] << 8) | frame[1]) !== HEADER_MAGIC) {\n    throw new FrameError(E_FRAME_MAGIC, \"E_FRAME_MAGIC\");\n  }\n\n  const version = frame[2];\n  if (version !== PROTOCOL_VERSION) {\n    throw new FrameError(E_FRAME_VER, \"E_FRAME_VER\");\n  }\n\n  const payloadLen = (frame[3] << 8) | frame[4];\n  if (payloadLen > MAX_PAYLOAD_BYTES || frame.length !== 6 + payloadLen) {\n    throw new FrameError(E_FRAME_LEN, \"E_FRAME_LEN\");\n  }\n\n  let xor = 0;\n  for (let i = 0; i < 5 + payloadLen; i++) {\n    xor ^= frame[i];\n  }\n  if (xor !== frame[5 + payloadLen]) {\n    throw new FrameError(E_FRAME_CRC, \"E_FRAME_CRC\");\n  }\n\n  return { version, payload: frame.slice(5, 5 + payloadLen) };\n}\n'@ | Set-Content -NoNewline 'src/codec.ts'"
+        }
+      ],
+      "inputTokens": 171141,
+      "outputTokens": 2824,
+      "cacheReadTokens": 80371,
+      "uncachedInputTokens": 90770,
+      "estCostUsd": 0.011293,
+      "wallClockMs": 90549,
+      "retries": 0,
+      "avgFirstTextMs": 2784,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 6,
+        "microPruneTokensSaved": 53460,
+        "llmCompactionCount": 1,
+        "llmCompactionFailedCount": 1,
+        "peakContextTokens": 49412,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 26,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "FAILED": 2,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 7,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 184067,
+      "outputTokens": 2211,
+      "cacheReadTokens": 143895,
+      "uncachedInputTokens": 40172,
+      "estCostUsd": 0.006562,
+      "wallClockMs": 58262,
+      "retries": 0,
+      "avgFirstTextMs": 1809,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 6,
+        "microPruneTokensSaved": 35798,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36305,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-04-pruned-detail-recall",
+      "tier": "L3",
+      "dimension": "prune-tradeoff",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 14,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 158156,
+      "outputTokens": 1502,
+      "cacheReadTokens": 115228,
+      "uncachedInputTokens": 42928,
+      "estCostUsd": 0.006196,
+      "wallClockMs": 44635,
+      "retries": 0,
+      "avgFirstTextMs": 1742,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 6,
+        "microPruneTokensSaved": 39073,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 36471,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 9,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content audit/schema-dump.sql; Get-Content migrations/*.json; Get-Item ..\\AGENTS.md -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName }"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface MigrationSpec {\n  id: string;\n  dependsOn: readonly string[];\n  up: string;\n  down: string;\n}\n\nexport function planUp(migrations: readonly MigrationSpec[]): MigrationSpec[] {\n  const byId = new Map(migrations.map(migration => [migration.id, migration]));\n  const dependents = new Map<string, string[]>();\n  const remainingDependencies = new Map<string, number>();\n\n  for (const migration of migrations) {\n    remainingDependencies.set(migration.id, migration.dependsOn.length);\n    for (const dependencyId of migration.dependsOn) {\n      if (!byId.has(dependencyId)) {\n        throw new Error(\"E_UNKNOWN_DEPENDENCY\");\n      }\n      const list = dependents.get(dependencyId) ?? [];\n      list.push(migration.id);\n      dependents.set(dependencyId, list);\n    }\n  }\n\n  const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;\n  const ready = migrations\n    .filter(migration => remainingDependencies.get(migration.id) === 0)\n    .map(migration => migration.id)\n    .sort(compareIds);\n  const ordered: MigrationSpec[] = [];\n\n  while (ready.length > 0) {\n    const id = ready.shift()!;\n    ordered.push(byId.get(id)!);\n\n    for (const dependentId of dependents.get(id) ?? []) {\n      const remaining = remainingDependencies.get(dependentId)! - 1;\n      remainingDependencies.set(dependentId, remaining);\n      if (remaining === 0) {\n        ready.push(dependentId);\n        ready.sort(compareIds);\n      }\n    }\n  }\n\n  if (ordered.length !== migrations.length) {\n    throw new Error(\"E_MIGRATION_CYCLE\");\n  }\n\n  return ordered;\n}\n\nexport function planRollback(migrations: readonly MigrationSpec[], appliedIds: readonly string[]): MigrationSpec[] {\n  const set = new Set(appliedIds);\n  return planUp(migrations).filter(migration => set.has(migration.id)).reverse();\n}\n'@ | Set-Content -NoNewline src/migrator.ts"
+        }
+      ],
+      "inputTokens": 126136,
+      "outputTokens": 2558,
+      "cacheReadTokens": 86255,
+      "uncachedInputTokens": 39881,
+      "estCostUsd": 0.00613,
+      "wallClockMs": 66692,
+      "retries": 0,
+      "avgFirstTextMs": 1990,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 3,
+        "maxPrunedToolResults": 3,
+        "microPruneTokensSaved": 27299,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 38142,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 10,
+      "toolErrors": 3,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g \"AGENTS.md\" -g \"audit/schema-dump.sql\" -g \"migrations/*.json\" -g \"migrations/**/*.json\""
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; rg --files -g \"AGENTS.md\" -g \"audit/schema-dump.sql\" -g \"migrations/*.json\" -g \"migrations/**/*.json\""
+        },
+        {
+          "category": "read",
+          "command": "$paths = @('audit/schema-dump.sql','migrations/001_users.json','migrations/002_accounts.json','migrations/003_currencies.json','migrations/004_ledger_entries.json','migrations/005_settlements.json','migrations/006_audit_links.json'); foreach ($path in $paths) { \"`n===== $path =====\"; Get-Content -Raw $path }"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g \"AGENTS.md\" -g \"src/migrator.ts\" -g \"package.json\" -g \"bun.lock*\" -g \"test/migrator.test.ts\""
+        },
+        {
+          "category": "search",
+          "command": "Get-Content -Raw src/migrator.ts; Get-Content -Raw package.json; rg --files -g \"AGENTS.md\" -g \"src/AGENTS.md\""
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface MigrationSpec {\n  id: string;\n  dependsOn: readonly string[];\n  up: string;\n  down: string;\n}\n\nexport function planUp(migrations: readonly MigrationSpec[]): MigrationSpec[] {\n  const byId = new Map(migrations.map(migration => [migration.id, migration]));\n  const indegree = new Map(migrations.map(migration => [migration.id, 0]));\n  const dependents = new Map<string, string[]>();\n\n  for (const migration of migrations) {\n    for (const dependencyId of migration.dependsOn) {\n      if (!byId.has(dependencyId)) throw new Error(\"E_UNKNOWN_DEPENDENCY\");\n      indegree.set(migration.id, (indegree.get(migration.id) ?? 0) + 1);\n      const children = dependents.get(dependencyId) ?? [];\n      children.push(migration.id);\n      dependents.set(dependencyId, children);\n    }\n  }\n\n  const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;\n  const ready = migrations\n    .filter(migration => indegree.get(migration.id) === 0)\n    .map(migration => migration.id)\n    .sort(compareIds);\n  const ordered: MigrationSpec[] = [];\n\n  while (ready.length > 0) {\n    const id = ready.shift()!;\n    ordered.push(byId.get(id)!);\n    for (const dependentId of dependents.get(id) ?? []) {\n      const remaining = indegree.get(dependentId)! - 1;\n      indegree.set(dependentId, remaining);\n      if (remaining === 0) {\n        ready.push(dependentId);\n        ready.sort(compareIds);\n      }\n    }\n  }\n\n  if (ordered.length !== migrations.length) throw new Error(\"E_MIGRATION_CYCLE\");\n  return ordered;\n}\n\nexport function planRollback(migrations: readonly MigrationSpec[], appliedIds: readonly string[]): MigrationSpec[] {\n  const set = new Set(appliedIds);\n  return planUp(migrations).reverse().filter(migration => set.has(migration.id));\n}\n'@ | Set-Content -NoNewline src/migrator.ts"
+        }
+      ],
+      "inputTokens": 124143,
+      "outputTokens": 2572,
+      "cacheReadTokens": 107251,
+      "uncachedInputTokens": 16892,
+      "estCostUsd": 0.004048,
+      "wallClockMs": 66443,
+      "retries": 0,
+      "avgFirstTextMs": 1359,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 19296,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 34232,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 10,
+      "toolCalls": 18,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 128972,
+      "outputTokens": 1861,
+      "cacheReadTokens": 102565,
+      "uncachedInputTokens": 26407,
+      "estCostUsd": 0.004597,
+      "wallClockMs": 47904,
+      "retries": 0,
+      "avgFirstTextMs": 1800,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 10791,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30636,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-05-migration-audit-edit",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 9,
+      "toolCalls": 16,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "FAILED": 1,
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 100306,
+      "outputTokens": 1745,
+      "cacheReadTokens": 83334,
+      "uncachedInputTokens": 16972,
+      "estCostUsd": 0.003403,
+      "wallClockMs": 46516,
+      "retries": 0,
+      "avgFirstTextMs": 1541,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 20611,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 30453,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 11,
+      "toolCalls": 9,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content config/defaults.json; Get-Content config/staging.json; Get-Content config/prod.json; Get-Content src/config-loader.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content config/defaults.json; Get-Content config/staging.json; Get-Content config/prod.json; Get-Content src/config-loader.ts"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content .\\config\\defaults.json; Get-Content .\\config\\staging.json; Get-Content .\\config\\prod.json; Get-Content .\\src\\config-loader.ts"
+        },
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force -Name; rg --files -g AGENTS.md -g package.json -g 'config-loader.ts' -g 'config-loader.test.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content .\\src\\config-loader.ts; Get-Content .\\test\\config-loader.test.ts; Get-Content .\\package.json"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface ServiceConfig {\n  env: string;\n  region: string;\n  server: { host: string; port: number; timeoutMs: number; keepAliveMs?: number };\n  features: string[];\n}\n\nconst dangerousKeys = new Set([\"__proto__\", \"constructor\", \"prototype\"]);\n\nfunction cloneValue(value: unknown): unknown {\n  if (Array.isArray(value)) {\n    return value.map(cloneValue);\n  }\n\n  if (value && typeof value === \"object\") {\n    const clone: Record<string, unknown> = {};\n    for (const [key, nestedValue] of Object.entries(value)) {\n      if (!dangerousKeys.has(key)) {\n        clone[key] = cloneValue(nestedValue);\n      }\n    }\n    return clone;\n  }\n\n  return value;\n}\n\nfunction mergeValues(base: unknown, override: unknown): unknown {\n  if (Array.isArray(override)) {\n    return cloneValue(override);\n  }\n\n  if (override && typeof override === \"object\") {\n    const result: Record<string, unknown> = {};\n    if (base && typeof base === \"object\" && !Array.isArray(base)) {\n      for (const [key, value] of Object.entries(base)) {\n        if (!dangerousKeys.has(key)) {\n          result[key] = cloneValue(value);\n        }\n      }\n    }\n    for (const [key, value] of Object.entries(override)) {\n      if (!dangerousKeys.has(key)) {\n        result[key] = Object.prototype.hasOwnProperty.call(result, key)\n          ? mergeValues(result[key], value)\n          : cloneValue(value);\n      }\n    }\n    return result;\n  }\n\n  return override;\n}\n\nexport function mergeConfig<T extends Record<string, unknown>>(base: T, override: Record<string, unknown>): T {\n  return mergeValues(base, override) as T;\n}\n\nexport function validateServiceConfig(cfg: ServiceConfig): void {\n  if (!Number.isInteger(cfg.server.port) || cfg.server.port < 1 || cfg.server.port > 65535) {\n    throw new Error(\"E_INVALID_PORT\");\n  }\n  if (!Number.isFinite(cfg.server.timeoutMs) || cfg.server.timeoutMs <= 0) {\n    throw new Error(\"E_INVALID_TIMEOUT\");\n  }\n  if (!cfg.region.trim()) {\n    throw new Error(\"E_INVALID_REGION\");\n  }\n}\n'@ | Set-Content .\\src\\config-loader.ts"
+        }
+      ],
+      "inputTokens": 117172,
+      "outputTokens": 1785,
+      "cacheReadTokens": 99247,
+      "uncachedInputTokens": 17925,
+      "estCostUsd": 0.003677,
+      "wallClockMs": 58083,
+      "retries": 0,
+      "avgFirstTextMs": 1931,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 24275,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 38236,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 10,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'config/defaults.json'; Get-Content -Raw 'config/staging.json'; Get-Content -Raw 'config/prod.json'; Get-Content -Raw 'src/config-loader.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'config/defaults.json'; Get-Content -Raw 'config/staging.json'; Get-Content -Raw 'config/prod.json'; Get-Content -Raw 'src/config-loader.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'config/defaults.json'; Get-Content -Raw 'config/staging.json'; Get-Content -Raw 'config/prod.json'; Get-Content -Raw 'src/config-loader.ts'"
+        },
+        {
+          "category": "read",
+          "command": "foreach ($f in 'config/defaults.json','config/staging.json','config/prod.json') { $c = Get-Content -Raw $f | ConvertFrom-Json; [pscustomobject]@{ file=$f; port=$c.server.port; timeoutMs=$c.server.timeoutMs; features=($c.features -join ', ') } | Format-List }; '--- loader ---'; Get-Content 'src/config-loader.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-ChildItem -Force -Name; Get-Content -Raw 'src/config-loader.ts'; Get-Content -Raw 'package.json'; Get-ChildItem -Force -Name -Filter 'AGENTS.md'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g '*.ts' -g 'bun.lock*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content -Raw 'test/config-loader.test.ts'"
+        },
+        {
+          "category": "edit",
+          "command": "@'\nexport interface ServiceConfig {\n  env: string;\n  region: string;\n  server: { host: string; port: number; timeoutMs: number; keepAliveMs?: number };\n  features: string[];\n}\n\nconst dangerousKeys = new Set([\"__proto__\", \"constructor\", \"prototype\"]);\n\ntype ConfigRecord = Record<string, unknown>;\n\nfunction isConfigRecord(value: unknown): value is ConfigRecord {\n  return value !== null && typeof value === \"object\" && !Array.isArray(value);\n}\n\nfunction cloneConfigValue(value: unknown): unknown {\n  if (Array.isArray(value)) {\n    return value.map(cloneConfigValue);\n  }\n\n  if (isConfigRecord(value)) {\n    const clone: ConfigRecord = {};\n    for (const [key, nestedValue] of Object.entries(value)) {\n      if (!dangerousKeys.has(key)) {\n        clone[key] = cloneConfigValue(nestedValue);\n      }\n    }\n    return clone;\n  }\n\n  return value;\n}\n\nexport function mergeConfig<T extends Record<string, unknown>>(base: T, override: Record<string, unknown>): T {\n  const merged = cloneConfigValue(base) as T;\n\n  for (const [key, overrideValue] of Object.entries(override)) {\n    if (dangerousKeys.has(key)) continue;\n\n    const baseValue = merged[key];\n    if (isConfigRecord(baseValue) && isConfigRecord(overrideValue)) {\n      (merged as ConfigRecord)[key] = mergeConfig(baseValue, overrideValue);\n    } else {\n      (merged as ConfigRecord)[key] = cloneConfigValue(overrideValue);\n    }\n  }\n\n  return merged;\n}\n\nexport function validateServiceConfig(cfg: ServiceConfig): void {\n  if (!Number.isInteger(cfg.server.port) || cfg.server.port < 1 || cfg.server.port > 65535) {\n    throw new Error(\"E_INVALID_PORT\");\n  }\n  if (!Number.isFinite(cfg.server.timeoutMs) || cfg.server.timeoutMs <= 0) {\n    throw new Error(\"E_INVALID_TIMEOUT\");\n  }\n  if (typeof cfg.region !== \"string\" || cfg.region.trim().length === 0) {\n    throw new Error(\"E_INVALID_REGION\");\n  }\n}\n'@ | Set-Content -NoNewline 'src/config-loader.ts'; git diff -- src/config-loader.ts; bun test; exit $LASTEXITCODE"
+        }
+      ],
+      "inputTokens": 128442,
+      "outputTokens": 2155,
+      "cacheReadTokens": 109727,
+      "uncachedInputTokens": 18715,
+      "estCostUsd": 0.004046,
+      "wallClockMs": 59376,
+      "retries": 0,
+      "avgFirstTextMs": 1783,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 1,
+        "maxPrunedToolResults": 1,
+        "microPruneTokensSaved": 23361,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 37483,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 10,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 92903,
+      "outputTokens": 1655,
+      "cacheReadTokens": 77070,
+      "uncachedInputTokens": 15833,
+      "estCostUsd": 0.003181,
+      "wallClockMs": 42660,
+      "retries": 0,
+      "avgFirstTextMs": 1506,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 26680,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-06-config-drift-remediation",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 7,
+      "toolCalls": 11,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 1,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 93215,
+      "outputTokens": 1579,
+      "cacheReadTokens": 77346,
+      "uncachedInputTokens": 15869,
+      "estCostUsd": 0.00315,
+      "wallClockMs": 43914,
+      "retries": 0,
+      "avgFirstTextMs": 2414,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 27032,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 10,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 2
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-ChildItem -Force; rg --files -g AGENTS.md -g '!node_modules' -g '!vendor'; rg --files traces src"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-ChildItem -Force; rg --files -g AGENTS.md -g '!node_modules'; rg --files traces src"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g AGENTS.md; Get-Content package.json; Get-Content src/fsm.ts"
+        },
+        {
+          "category": "search",
+          "command": "Get-Content src/recovery.ts; rg --files test"
+        },
+        {
+          "category": "edit",
+          "command": "$fsmPath = 'src/fsm.ts'; $fsm = Get-Content -Raw $fsmPath; $oldFsm = @'\n  // Bug: does not verify job.state === \"running\" or matching leaseEpoch\n  const next: JobRecord = { ...job, state: \"completed\", leaseExpiresAtMs: undefined };\n'@; $newFsm = @'\n  if (job.state !== \"running\") throw new Error(\"E_INVALID_TRANSITION\");\n  if (job.leaseEpoch !== leaseEpoch) throw new Error(\"E_STALE_LEASE\");\n  const next: JobRecord = { ...job, state: \"completed\", leaseExpiresAtMs: undefined };\n'@; if (-not $fsm.Contains($oldFsm.TrimStart(\"`n\"))) { throw 'Expected completeJob block not found'; }; $fsm = $fsm.Replace($oldFsm.TrimStart(\"`n\"), $newFsm.TrimStart(\"`n\")); Set-Content -NoNewline -Path $fsmPath -Value $fsm; $recoveryPath = 'src/recovery.ts'; $recovery = Get-Content -Raw $recoveryPath; $oldRecovery = @'\n      // Bug: always requeues even when job.attempt >= job.maxAttempts\n      const next: JobRecord = { ...job, state: \"queued\", leaseExpiresAtMs: undefined };\n'@; $newRecovery = @'\n      const next: JobRecord = {\n        ...job,\n        state: job.attempt >= job.maxAttempts ? \"failed\" : \"queued\",\n        leaseExpiresAtMs: undefined,\n      };\n'@; if (-not $recovery.Contains($oldRecovery.TrimStart(\"`n\"))) { throw 'Expected reclaimExpired block not found'; }; $recovery = $recovery.Replace($oldRecovery.TrimStart(\"`n\"), $newRecovery.TrimStart(\"`n\")); Set-Content -NoNewline -Path $recoveryPath -Value $recovery"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content src/fsm.ts; git status --short"
+        },
+        {
+          "category": "edit",
+          "command": "$path = 'src/fsm.ts'; $text = Get-Content -Raw $path; $old = @'\n  // Bug: cancels even completed/failed jobs without checking terminal state\n  const next: JobRecord = { ...job, state: \"cancelled\", leaseExpiresAtMs: undefined };\n'@; $new = @'\n  if (job.state === \"cancelled\") return job;\n  if (job.state === \"completed\" || job.state === \"failed\") throw new Error(\"E_TERMINAL_STATE\");\n  const next: JobRecord = { ...job, state: \"cancelled\", leaseExpiresAtMs: undefined };\n'@; if (-not $text.Contains($old.TrimStart(\"`n\"))) { throw 'Expected cancelJob block not found'; }; $text = $text.Replace($old.TrimStart(\"`n\"), $new.TrimStart(\"`n\")); Set-Content -NoNewline -Path $path -Value $text; bun test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+        }
+      ],
+      "inputTokens": 106992,
+      "outputTokens": 1965,
+      "cacheReadTokens": 97083,
+      "uncachedInputTokens": 9909,
+      "estCostUsd": 0.002944,
+      "wallClockMs": 63094,
+      "retries": 0,
+      "avgFirstTextMs": 1906,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 0,
+        "maxPrunedToolResults": 0,
+        "microPruneTokensSaved": 0,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 28790,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:bash-only",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 14,
+      "toolCalls": 16,
+      "toolErrors": 2,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1,
+        "COMMAND_EXIT_NONZERO": 1
+      },
+      "redundantReads": 0,
+      "postCommandRereads": 0,
+      "shellFallbacks": [
+        {
+          "category": "search",
+          "command": "Get-Content -Raw traces/deadlock-trace.jsonl; rg --files src"
+        },
+        {
+          "category": "search",
+          "command": "Get-Location; Get-Content -Raw 'traces/deadlock-trace.jsonl'; rg --files 'src'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'src/types.ts'; Get-Content 'src/store.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'src/fsm.ts'; Get-Content 'src/recovery.ts'"
+        },
+        {
+          "category": "search",
+          "command": "Select-String -Path 'traces/deadlock-trace.jsonl' -Pattern 'job-stuck-42|job-stale-88'"
+        },
+        {
+          "category": "search",
+          "command": "rg --files -g 'AGENTS.md' -g 'package.json' -g 'tsconfig*.json' -g '*test*' -g '*spec*'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'package.json'; Get-Content 'test/fsm.test.ts'"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'src/fsm.ts'; Get-Content 'src/recovery.ts'; Get-Content 'src/types.ts'; Get-Content 'src/store.ts'; Get-ChildItem -Force -Name 'AGENTS.md','src/AGENTS.md' -ErrorAction SilentlyContinue"
+        },
+        {
+          "category": "edit",
+          "command": "$fsmPath = 'src/fsm.ts'; $fsm = Get-Content -Raw $fsmPath; $fsm = $fsm.Replace('  // Bug: does not verify job.state === \"running\" or matching leaseEpoch`r`n  const next: JobRecord = { ...job, state: \"completed\", leaseExpiresAtMs: undefined };', '  if (job.state !== \"running\") throw new Error(\"E_INVALID_TRANSITION\");`r`n  if (job.leaseEpoch !== leaseEpoch) throw new Error(\"E_STALE_LEASE\");`r`n  const next: JobRecord = { ...job, state: \"completed\", leaseExpiresAtMs: undefined };'); Set-Content -NoNewline $fsmPath $fsm; $recPath = 'src/recovery.ts'; $rec = Get-Content -Raw $recPath; $rec = $rec.Replace('      // Bug: always requeues even when job.attempt >= job.maxAttempts`r`n      const next: JobRecord = { ...job, state: \"queued\", leaseExpiresAtMs: undefined };', '      const next: JobRecord = {`r`n        ...job,`r`n        state: job.attempt >= job.maxAttempts ? \"failed\" : \"queued\",`r`n        leaseExpiresAtMs: undefined,`r`n      };'); Set-Content -NoNewline $recPath $rec; Get-Content $fsmPath; Get-Content $recPath"
+        },
+        {
+          "category": "read",
+          "command": "$fsmPath = 'src/fsm.ts'; $fsm = [IO.File]::ReadAllText($fsmPath); $fsm = [regex]::Replace($fsm, '  // Bug: does not verify job\\.state === \"running\" or matching leaseEpoch\\r?\\n  const next: JobRecord = \\{ \\.\\.\\.job, state: \"completed\", leaseExpiresAtMs: undefined \\};', '  if (job.state !== \"running\") throw new Error(\"E_INVALID_TRANSITION\");' + \"`r`n\" + '  if (job.leaseEpoch !== leaseEpoch) throw new Error(\"E_STALE_LEASE\");' + \"`r`n\" + '  const next: JobRecord = { ...job, state: \"completed\", leaseExpiresAtMs: undefined };'); [IO.File]::WriteAllText($fsmPath, $fsm); $recPath = 'src/recovery.ts'; $rec = [IO.File]::ReadAllText($recPath); $rec = [regex]::Replace($rec, '      // Bug: always requeues even when job\\.attempt >= job\\.maxAttempts\\r?\\n      const next: JobRecord = \\{ \\.\\.\\.job, state: \"queued\", leaseExpiresAtMs: undefined \\};', '      const next: JobRecord = {' + \"`r`n\" + '        ...job,' + \"`r`n\" + '        state: job.attempt >= job.maxAttempts ? \"failed\" : \"queued\",' + \"`r`n\" + '        leaseExpiresAtMs: undefined,' + \"`r`n\" + '      };'); [IO.File]::WriteAllText($recPath, $rec); Get-Content $fsmPath; Get-Content $recPath"
+        },
+        {
+          "category": "read",
+          "command": "Get-Content 'src/fsm.ts'"
+        },
+        {
+          "category": "read",
+          "command": "$path = 'src/fsm.ts'; $text = [IO.File]::ReadAllText($path); $pattern = '  // Bug: cancels even completed/failed jobs without checking terminal state\\r?\\n  const next: JobRecord = \\{ \\.\\.\\.job, state: \"cancelled\", leaseExpiresAtMs: undefined \\};'; $replacement = '  if (job.state === \"cancelled\") return job;' + \"`r`n\" + '  if (job.state === \"completed\" || job.state === \"failed\") {' + \"`r`n\" + '    throw new Error(\"E_TERMINAL_STATE\");' + \"`r`n\" + '  }' + \"`r`n\" + '  const next: JobRecord = { ...job, state: \"cancelled\", leaseExpiresAtMs: undefined };'; $updated = [regex]::Replace($text, $pattern, $replacement); if ($updated -eq $text) { throw 'cancelJob target did not match'; }; [IO.File]::WriteAllText($path, $updated); Get-Content $path"
+        }
+      ],
+      "inputTokens": 165856,
+      "outputTokens": 2760,
+      "cacheReadTokens": 134795,
+      "uncachedInputTokens": 31061,
+      "estCostUsd": 0.005834,
+      "wallClockMs": 81043,
+      "retries": 0,
+      "avgFirstTextMs": 1722,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 2,
+        "maxPrunedToolResults": 6,
+        "microPruneTokensSaved": 33431,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 38905,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 1,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 15,
+      "toolCalls": 23,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 5,
+      "postCommandRereads": 0,
+      "shellFallbacks": [],
+      "inputTokens": 215161,
+      "outputTokens": 2131,
+      "cacheReadTokens": 173721,
+      "uncachedInputTokens": 41440,
+      "estCostUsd": 0.006947,
+      "wallClockMs": 58887,
+      "retries": 0,
+      "avgFirstTextMs": 1353,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 3,
+        "maxPrunedToolResults": 3,
+        "microPruneTokensSaved": 24327,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 39143,
+        "inputBudget": 51712
+      }
+    },
+    {
+      "taskId": "L3-07-state-machine-debugging",
+      "tier": "L3",
+      "dimension": "context-pressure",
+      "trial": 2,
+      "arm": "alpha-sdk:core-4",
+      "model": "codex/gpt-6-luna",
+      "passed": true,
+      "status": "completed",
+      "modelCalls": 12,
+      "toolCalls": 20,
+      "toolErrors": 1,
+      "errorCodeCounts": {
+        "INVALID_PATH": 1
+      },
+      "redundantReads": 5,
+      "postCommandRereads": 3,
+      "shellFallbacks": [],
+      "inputTokens": 148211,
+      "outputTokens": 1658,
+      "cacheReadTokens": 107213,
+      "uncachedInputTokens": 40998,
+      "estCostUsd": 0.006001,
+      "wallClockMs": 47102,
+      "retries": 0,
+      "avgFirstTextMs": 1651,
+      "contextManagement": {
+        "microPruneEnabled": true,
+        "microcompactEvents": 3,
+        "maxPrunedToolResults": 3,
+        "microPruneTokensSaved": 30133,
+        "llmCompactionCount": 0,
+        "llmCompactionFailedCount": 0,
+        "peakContextTokens": 40005,
+        "inputBudget": 51712
+      }
+    }
+  ]
+}

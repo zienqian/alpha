@@ -93,3 +93,12 @@ bun run --cwd packages/harness-eval eval swebench run --sample 8 --seed 42 --har
 # 实际小预算执行（例如随机抽 5 题，带 Token 熔断与断点缓存）
 bun run --cwd packages/harness-eval eval swebench run --sample 5 --seed 42 --harnesses alpha-sdk,codex --model gpt-6-astra --alpha-model codex/gpt-6-astra --alpha-adapter openai-responses --alpha-base-url http://127.0.0.1:3425/v1 --alpha-no-auth --codex-keep-config --effort low --max-tokens 600000 --out ../../.eval-results --execute
 ```
+
+## 7. 已归档实证论文与数据集
+
+- **Bash-Only vs. Dedicated Multi-Tool (`core-4`) 64 组受控配对实证研究（2026-12）**：
+  - 官网研究文章（Astro MDX + 交互图表）：[`site/src/content/blog/bash-only-vs-multi-tool-eval.mdx`](../site/src/content/blog/bash-only-vs-multi-tool-eval.mdx)
+  - 脱敏 64 组原始数据集：[`docs/eval-reports/bash-only-vs-core4-eval-2026-12.json`](./eval-reports/bash-only-vs-core4-eval-2026-12.json)
+- **Context Micro-Prune 72 组对照实验（2026-12）**：
+  - 官网研究文章：[`site/src/content/blog/micro-prune-harness-eval.mdx`](../site/src/content/blog/micro-prune-harness-eval.mdx)
+  - 数据集：[`docs/eval-reports/micro-prune-eval-2026-12.json`](./eval-reports/micro-prune-eval-2026-12.json)

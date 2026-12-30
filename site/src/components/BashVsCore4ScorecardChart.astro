@@ -1,0 +1,233 @@
+---
+// Interactive editorial chart comparing bash-only (1 tool) vs core-4 (4 tools) across 16 tasks (64 runs)
+const tierCards = [
+  {
+    tier: 'L1 · 冒烟基准',
+    sub: '3 题 · 6 次/组',
+    latencyDelta: '-32.6%',
+    pass: '6/6 vs 6/6',
+    latency: '27.5s → 18.5s',
+    outTok: '857 → 593 (-30.8%)',
+    cache: '79.5% → 80.2%',
+    cmp: '0 vs 0',
+    cost: '-22.7%',
+  },
+  {
+    tier: 'L2 · 工程摩擦',
+    sub: '6 题 · 12 次/组',
+    latencyDelta: '-25.1%',
+    pass: '12/12 vs 12/12',
+    latency: '39.9s → 29.9s',
+    outTok: '1,265 → 958 (-24.3%)',
+    cache: '83.4% → 86.9%',
+    cmp: '0 vs 0',
+    cost: '-21.6%',
+  },
+  {
+    tier: 'L3 · 长上下文压力',
+    sub: '7 题 · 14 次/组',
+    latencyDelta: '-38.6%',
+    pass: '13/14 vs 14/14',
+    latency: '76.4s → 46.9s',
+    outTok: '2,770 → 1,714 (-38.1%)',
+    cache: '70.1% → 78.3%',
+    cmp: '5 vs 0',
+    cost: '-22.2%',
+  },
+];
+
+const kpis = [
+  { label: '端到端平均耗时', value: '-34.2%', detail: '53.6s → 35.2s · 16/16 题全胜 · p = 0.00003' },
+  { label: '累计输出 Token', value: '-33.9%', detail: '59.1K → 39.0K · 15/16 题胜出 · p = 0.00006' },
+  { label: 'LLM 摘要压缩', value: '0 vs 5 次', detail: '前缀缓存命中 80.3% vs 74.1%（+6.2 pp）' },
+  { label: '通过率 / 真实成本', value: '100% / -22.1%', detail: '32/32 vs 31/32 · $0.1017 vs $0.1306 · p = 0.0437' },
+];
+---
+
+<figure class="not-prose my-10" data-bash-core4-chart>
+  <div class="rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    {/* Headline KPIs */}
+    <div class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {kpis.map((kpi) => (
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5">
+          <p class="text-[0.6875rem] font-medium tracking-wide text-[var(--fg-subtle)]">{kpi.label}</p>
+          <p class="mt-1 text-[1.25rem] font-semibold tracking-tight tabular-nums text-[#2563eb] dark:text-[#60a5fa]">{kpi.value}</p>
+          <p class="mt-1 text-[0.6875rem] leading-snug tabular-nums text-[var(--fg-muted)]">{kpi.detail}</p>
+        </div>
+      ))}
+    </div>
+
+    {/* Interactive Per-Task Bar Chart */}
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4 sm:p-5">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="text-[0.875rem] font-medium text-[var(--fg)]" data-chart-title>
+            16 题配对平均耗时对比（秒，每题 2 次试跑均值）
+          </p>
+          <p class="text-[0.75rem] text-[var(--fg-subtle)]">
+            同一模型 codex/gpt-6-luna · 同一 @alpha/adk 内核与 @alpha/context · 仅通过 @alpha/plugin-host 切换工具插件
+          </p>
+        </div>
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[0.75rem]" role="tablist">
+          <button type="button" data-metric="latency" class="bc4-tab rounded-md bg-[var(--bg)] px-2.5 py-1 font-medium text-[var(--fg)] shadow-xs">耗时 (s)</button>
+          <button type="button" data-metric="output" class="bc4-tab rounded-md px-2.5 py-1 font-medium text-[var(--fg-muted)]">输出 Token</button>
+          <button type="button" data-metric="uncached" class="bc4-tab rounded-md px-2.5 py-1 font-medium text-[var(--fg-muted)]">非缓存输入</button>
+          <button type="button" data-metric="errors" class="bc4-tab rounded-md px-2.5 py-1 font-medium text-[var(--fg-muted)]">工具报错</button>
+        </div>
+      </div>
+
+      <div class="mb-3 flex flex-wrap items-center gap-4 text-[0.75rem] text-[var(--fg-muted)]">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-xs bg-[#e11d48]"></span>
+          <code>alpha-sdk:bash-only</code>（1 工具：<code>run_command</code>）
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-2.5 w-2.5 rounded-xs bg-[#2563eb]"></span>
+          <code>alpha-sdk:core-4</code>（4 工具：<code>read_file</code> / <code>search</code> / <code>edit_file</code> / <code>run_command</code>）
+        </span>
+      </div>
+
+      <div class="w-full overflow-x-auto">
+        <svg data-chart-svg class="block h-[300px] w-full min-w-[600px]" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <p class="mt-2.5 text-[0.75rem] text-[var(--fg-subtle)]" data-chart-note></p>
+    </div>
+
+    {/* Tier Stratification Cards */}
+    <div class="mt-5 grid grid-cols-1 gap-3 md:grid-cols-3">
+      {tierCards.map((card) => (
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4">
+          <div class="mb-2.5 flex items-baseline justify-between gap-2">
+            <div>
+              <p class="text-[0.8125rem] font-semibold text-[var(--fg)]">{card.tier}</p>
+              <p class="text-[0.6875rem] text-[var(--fg-subtle)]">{card.sub}</p>
+            </div>
+            <span class="rounded-full bg-[#2563eb]/10 px-2 py-0.5 text-[0.6875rem] font-semibold tabular-nums text-[#2563eb] dark:text-[#60a5fa]">
+              耗时 {card.latencyDelta}
+            </span>
+          </div>
+          <div class="divide-y divide-[var(--border)] text-[0.75rem] tabular-nums">
+            <div class="flex justify-between py-1.5"><span class="text-[var(--fg-muted)]">通过率</span><span class="font-mono text-[var(--fg)]">{card.pass}</span></div>
+            <div class="flex justify-between py-1.5"><span class="text-[var(--fg-muted)]">平均耗时</span><span class="font-mono text-[var(--fg)]">{card.latency}</span></div>
+            <div class="flex justify-between py-1.5"><span class="text-[var(--fg-muted)]">输出 Token</span><span class="font-mono text-[var(--fg)]">{card.outTok}</span></div>
+            <div class="flex justify-between py-1.5"><span class="text-[var(--fg-muted)]">缓存命中</span><span class="font-mono text-[var(--fg)]">{card.cache}</span></div>
+            <div class="flex justify-between py-1.5"><span class="text-[var(--fg-muted)]">LLM 摘要 / 成本</span><span class="font-mono text-[var(--fg)]">{card.cmp} · {card.cost}</span></div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 1 · 64 次配对实测全景：点击右上角切换 4 个核心维度。<code>core-4</code> 在全部 16 题的耗时对比中以 16–0 全胜，且优势在 L3 长上下文压力带进一步放大至 -38.6%（<code>L3-03</code> 单题提速 3.07×）。
+  </figcaption>
+</figure>
+
+<script>
+  const TASKS = [
+    { id: 'L1-01', latency: [27.0, 22.0], output: [729, 687], uncached: [9361, 8130], errors: [2.0, 1.0] },
+    { id: 'L1-02', latency: [40.9, 25.4], output: [1440, 876], uncached: [11410, 6173], errors: [2.0, 1.5] },
+    { id: 'L1-03', latency: [14.4, 8.1], output: [402, 217], uncached: [5926, 6845], errors: [2.5, 0.5] },
+    { id: 'L2-01', latency: [42.1, 41.3], output: [1370, 1100], uncached: [8856, 8781], errors: [2.0, 1.5] },
+    { id: 'L2-02', latency: [59.0, 40.4], output: [1869, 1449], uncached: [11541, 7334], errors: [5.0, 2.5] },
+    { id: 'L2-03', latency: [37.9, 36.3], output: [1270, 1296], uncached: [8868, 8515], errors: [1.5, 2.5] },
+    { id: 'L2-04', latency: [20.7, 6.9], output: [468, 107], uncached: [12767, 11513], errors: [2.0, 0.0] },
+    { id: 'L2-05', latency: [47.2, 31.5], output: [1562, 1059], uncached: [9889, 3713], errors: [4.0, 2.0] },
+    { id: 'L2-06', latency: [32.7, 23.0], output: [1055, 740], uncached: [9140, 4051], errors: [2.0, 3.0] },
+    { id: 'L3-01*', latency: [57.2, 46.0], output: [1984, 1672], uncached: [33534, 33818], errors: [1.5, 2.5] },
+    { id: 'L3-02', latency: [57.1, 45.2], output: [2074, 1695], uncached: [29029, 20512], errors: [2.0, 2.0] },
+    { id: 'L3-03!', latency: [130.3, 42.5], output: [5372, 1457], uncached: [93211, 51998], errors: [4.0, 3.0] },
+    { id: 'L3-04!', latency: [93.1, 51.4], output: [3063, 1857], uncached: [82177, 41550], errors: [2.5, 2.0] },
+    { id: 'L3-05', latency: [66.6, 47.2], output: [2565, 1803], uncached: [28387, 21690], errors: [3.0, 2.0] },
+    { id: 'L3-06', latency: [58.7, 43.3], output: [1970, 1617], uncached: [18320, 15851], errors: [2.0, 1.0] },
+    { id: 'L3-07', latency: [72.1, 53.0], output: [2363, 1895], uncached: [20485, 41219], errors: [2.0, 1.0] },
+  ];
+
+  const META: Record<string, { title: string; fmt: (v: number) => string; note: string }> = {
+    latency: {
+      title: '16 题配对平均耗时对比（秒，每题 2 次试跑均值）',
+      fmt: (v) => `${v.toFixed(0)}s`,
+      note: '* L3-01 bash-only Trial 1 因越界改保护测试文件失败；! L3-03/L3-04 在 bash-only 下触发 5 次 LLM 摘要压缩（core-4 为 0 次）。core-4 在耗时上 16–0 全胜（精确置换检验 p = 0.00003，Cohen\'s d = 0.88）。',
+    },
+    output: {
+      title: '16 题平均输出 Token 对比（每题 2 次试跑均值）',
+      fmt: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}K` : `${Math.round(v)}`),
+      note: 'bash-only 缺少局部 diff 工具，被迫用整文件 PowerShell heredoc 写代码，输出 Token 高出 +51.4%（core-4 在 15/16 题更省，p = 0.00006）。',
+    },
+    uncached: {
+      title: '16 题平均非缓存输入 Token 对比（反映真实计费压力）',
+      fmt: (v) => `${Math.round(v / 1000)}K`,
+      note: '总原始输入几乎持平（3.04M vs 2.97M），但 bash-only 在 L3 撞上摘要墙后前缀缓存崩塌（L3-03 跌至 52%），导致非缓存输入高出 +34.7%（core-4 整体减少 -25.8%）。',
+    },
+    errors: {
+      title: '16 题平均工具报错次数对比（每题 2 次试跑均值）',
+      fmt: (v) => v.toFixed(1),
+      note: '按单次工具调用口径，bash-only 报错率达 29.0%（80/276），是 core-4（13.0%，56/430）的 2.23 倍（p = 0.0228）。',
+    },
+  };
+
+  document.querySelectorAll<HTMLElement>('[data-bash-core4-chart]').forEach((root) => {
+    const svg = root.querySelector<SVGSVGElement>('[data-chart-svg]');
+    const titleEl = root.querySelector<HTMLElement>('[data-chart-title]');
+    const noteEl = root.querySelector<HTMLElement>('[data-chart-note]');
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('.bc4-tab'));
+    if (!svg || !titleEl || !noteEl) return;
+
+    const render = (metric: 'latency' | 'output' | 'uncached' | 'errors') => {
+      const m = META[metric]!;
+      titleEl.textContent = m.title;
+      noteEl.textContent = m.note;
+
+      const W = 760, H = 300, padL = 48, padR = 14, padT = 14, padB = 44;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const maxVal = Math.max(...TASKS.flatMap((t) => t[metric])) * 1.12;
+      const step = plotW / TASKS.length;
+      const barW = Math.max(8, Math.floor((step - 12) / 2));
+
+      let html = '';
+      for (let i = 0; i <= 4; i++) {
+        const val = (maxVal * i) / 4;
+        const y = padT + plotH - (plotH * i) / 4;
+        html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="${i === 0 ? '' : '3,3'}" />`;
+        html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="var(--fg-subtle)" font-family="ui-monospace, monospace">${m.fmt(val)}</text>`;
+      }
+      for (const cut of [3, 9]) {
+        const x = padL + cut * step;
+        html += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="var(--border)" stroke-dasharray="2,3" />`;
+      }
+      TASKS.forEach((t, idx) => {
+        const [bVal, cVal] = t[metric];
+        const gx = padL + idx * step + (step - barW * 2 - 2) / 2;
+        const bH = Math.max(1.5, (bVal / maxVal) * plotH);
+        const cH = Math.max(1.5, (cVal / maxVal) * plotH);
+        html += `<rect x="${gx}" y="${padT + plotH - bH}" width="${barW}" height="${bH}" rx="2.5" fill="#e11d48"><title>${t.id} bash-only: ${bVal}</title></rect>`;
+        html += `<rect x="${gx + barW + 2}" y="${padT + plotH - cH}" width="${barW}" height="${cH}" rx="2.5" fill="#2563eb"><title>${t.id} core-4: ${cVal}</title></rect>`;
+        const cx = padL + idx * step + step / 2;
+        html += `<text x="${cx}" y="${padT + plotH + 14}" text-anchor="middle" font-size="9.5" fill="var(--fg-muted)" font-family="ui-monospace, monospace">${t.id}</text>`;
+      });
+      const tiers = [
+        { text: 'L1 Smoke', x: padL + 1.5 * step },
+        { text: 'L2 Friction', x: padL + 6.0 * step },
+        { text: 'L3 Long-Context Pressure', x: padL + 12.5 * step },
+      ];
+      for (const tl of tiers) {
+        html += `<text x="${tl.x}" y="${H - 8}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--fg)">${tl.text}</text>`;
+      }
+      svg.innerHTML = html;
+    };
+
+    tabs.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tabs.forEach((b) => {
+          b.classList.remove('bg-[var(--bg)]', 'text-[var(--fg)]', 'shadow-xs');
+          b.classList.add('text-[var(--fg-muted)]');
+        });
+        btn.classList.add('bg-[var(--bg)]', 'text-[var(--fg)]', 'shadow-xs');
+        btn.classList.remove('text-[var(--fg-muted)]');
+        render(btn.dataset.metric as 'latency' | 'output' | 'uncached' | 'errors');
+      });
+    });
+
+    render('latency');
+  });
+</script>

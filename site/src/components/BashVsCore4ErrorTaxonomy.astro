@@ -1,0 +1,75 @@
+---
+// Error attribution breakdown comparing bash-only (80 errors / 29.0% rate) vs core-4 (56 errors / 13.0% rate)
+const bashErrors = [
+  { label: 'INVALID_PATH（run_command 拒绝对路径 cwd）', count: 52, pct: 65.0, color: '#e11d48' },
+  { label: 'COMMAND_EXIT_NONZERO（rg 无匹配返回 1 / 管道失败）', count: 28, pct: 35.0, color: '#f97316' },
+];
+
+const core4Errors = [
+  { label: 'INVALID_PATH（run_command 拒绝对路径 cwd）', count: 26, pct: 46.4, color: '#e11d48' },
+  { label: 'FAILED（search 空 query / 不存在子目录）', count: 17, pct: 30.4, color: '#f97316' },
+  { label: 'COMMAND_EXIT_NONZERO（测试预期失败）', count: 8, pct: 14.3, color: '#2563eb' },
+  { label: 'FILE_NOT_FOUND（探测性读取 AGENTS.md 等）', count: 4, pct: 7.1, color: '#64748b' },
+  { label: 'TEXT_NOT_FOUND（60 次 edit_file 仅 1 次未命中）', count: 1, pct: 1.8, color: '#10b981' },
+];
+---
+
+<figure class="not-prose my-10">
+  <div class="rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <div class="mb-5 flex flex-wrap items-baseline justify-between gap-2">
+      <div>
+        <p class="text-[0.875rem] font-medium text-[var(--fg)]">工具报错根因拆解：bash-only (29.0%) vs core-4 (13.0%)</p>
+        <p class="text-[0.75rem] text-[var(--fg-subtle)]">单次调用报错率相差 2.23×（80/276 vs 56/430，p = 0.0228）；同时也暴露出两组共有的 cwd 路径契约缺陷</p>
+      </div>
+    </div>
+
+    <div class="space-y-5">
+      <div>
+        <div class="mb-1.5 flex items-baseline justify-between text-[0.75rem]">
+          <span class="font-semibold text-[var(--fg)]">bash-only · 80 次报错 / 276 次调用（报错率 29.0%）</span>
+        </div>
+        <div class="mb-2.5 flex h-3.5 w-full overflow-hidden rounded-full border border-[var(--border)] bg-[var(--bg)]">
+          {bashErrors.map((e) => (
+            <div title={`${e.label}: ${e.count} (${e.pct}%)`} style={`width: ${e.pct}%; background-color: ${e.color};`} class="h-full border-r border-[var(--bg)] last:border-r-0" />
+          ))}
+        </div>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {bashErrors.map((e) => (
+            <div class="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[0.75rem]">
+              <span class="flex items-center gap-2 text-[var(--fg-muted)]">
+                <span class="h-2.5 w-2.5 shrink-0 rounded-xs" style={`background-color: ${e.color};`} />
+                <span>{e.label}</span>
+              </span>
+              <span class="shrink-0 font-mono font-medium tabular-nums text-[var(--fg)]">{e.count} ({e.pct}%)</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div class="mb-1.5 flex items-baseline justify-between text-[0.75rem]">
+          <span class="font-semibold text-[var(--fg)]">core-4 · 56 次报错 / 430 次调用（报错率 13.0%）</span>
+        </div>
+        <div class="mb-2.5 flex h-3.5 w-full overflow-hidden rounded-full border border-[var(--border)] bg-[var(--bg)]">
+          {core4Errors.map((e) => (
+            <div title={`${e.label}: ${e.count} (${e.pct}%)`} style={`width: ${e.pct}%; background-color: ${e.color};`} class="h-full border-r border-[var(--bg)] last:border-r-0" />
+          ))}
+        </div>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {core4Errors.map((e) => (
+            <div class="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[0.75rem]">
+              <span class="flex items-center gap-2 text-[var(--fg-muted)]">
+                <span class="h-2.5 w-2.5 shrink-0 rounded-xs" style={`background-color: ${e.color};`} />
+                <span>{e.label}</span>
+              </span>
+              <span class="shrink-0 font-mono font-medium tabular-nums text-[var(--fg)]">{e.count} ({e.pct}%)</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 3 · 工具错误根因分布：<code>edit_file</code> 全程 60 次编辑仅 1 次文本未命中（一次命中率 98.3%）；而 <code>bash-only</code> 因高频调用 <code>run_command</code>，被 <code>INVALID_PATH</code> 与 <code>rg</code> 退出码 1 双重放大。
+  </figcaption>
+</figure>
