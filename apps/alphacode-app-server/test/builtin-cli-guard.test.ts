@@ -182,7 +182,27 @@ describe("historical wakeup event trigger restoration", () => {
     expect(bgTrigger).toEqual({
       kind: "background_task",
       sourceIds: ["bg_1"],
-      label: "后台任务 bg_1 (bun test ./test/app.test.ts) failed · exit 1 · 2m11s",
+      label: "后台任务 bg_1 (bun test ./test/app.test.ts) 已失败 · exit 1 · 2m11s",
+      title: "bun test ./test/app.test.ts",
+      status: "failed",
+      exitCode: 1,
+      elapsed: "2m11s",
+    });
+
+    const labeledBgPrompt = [
+      "[Background Task Finished: bg_2 — Set up the browser helper]",
+      "Command: bun run setup-browser",
+      "Status: completed (exitCode=0, elapsed=2s)",
+      "Output tail:\nReady",
+    ].join("\n");
+    expect(inferWakeupTrigger(labeledBgPrompt)).toEqual({
+      kind: "background_task",
+      sourceIds: ["bg_2"],
+      label: "后台任务 bg_2 (Set up the browser helper) 已完成 · exit 0 · 2s",
+      title: "Set up the browser helper",
+      status: "completed",
+      exitCode: 0,
+      elapsed: "2s",
     });
 
     const monitorPrompt = [
@@ -196,6 +216,9 @@ describe("historical wakeup event trigger restoration", () => {
       kind: "monitor",
       sourceIds: ["bg_2"],
       label: "监听事件 bg_2 (watch deploy) · 3/30",
+      title: "watch deploy",
+      status: "event",
+      detail: "3/30",
     });
 
     const coalesced = `${monitorPrompt}\n\n---\n\n${monitorPrompt.replace("bg_2", "bg_3")}`;
@@ -203,6 +226,8 @@ describe("historical wakeup event trigger restoration", () => {
       kind: "monitor",
       sourceIds: ["bg_2", "bg_3"],
       label: "2 条监听事件 (bg_2, bg_3)",
+      count: 2,
+      status: "event",
     });
 
     const loopPrompt = "[Session Loop #abcd1234 · Run 4 (*/5 * * * *)]\n\nCheck CI status";
@@ -210,6 +235,7 @@ describe("historical wakeup event trigger restoration", () => {
       kind: "loop",
       sourceIds: ["abcd1234"],
       label: "自动循环 #4 · Check CI status",
+      title: "Check CI status",
       runNumber: 4,
     });
 
@@ -218,6 +244,8 @@ describe("historical wakeup event trigger restoration", () => {
       kind: "swarm",
       sourceIds: ["explorer"],
       label: "[Swarm:explorer] completed",
+      title: "explorer",
+      status: "completed",
     });
 
     // Regular user messages must never be mistaken for automated wakeup triggers.

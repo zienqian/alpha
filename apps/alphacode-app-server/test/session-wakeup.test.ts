@@ -69,6 +69,10 @@ test("wakeup clamps delay, replaces duplicate self-paced wakeups, and honors Tim
     assert.equal(delivered.length, 1);
     assert.equal(delivered[0]?.wakeup.trigger.kind, "background_task");
     assert.deepEqual(delivered[0]?.wakeup.trigger.sourceIds, ["bg_1"]);
+    assert.equal(delivered[0]?.wakeup.trigger.title, "bun test");
+    assert.equal(delivered[0]?.wakeup.trigger.status, "completed");
+    assert.equal(delivered[0]?.wakeup.trigger.exitCode, 0);
+    assert.equal(delivered[0]?.wakeup.trigger.elapsed, "1s");
   } finally {
     manager.close();
   }

@@ -309,11 +309,27 @@ export interface SessionBackgroundTaskView {
   readonly maxEvents?: number;
 }
 
+export type ChatMessageTriggerStatus =
+  | "completed"
+  | "failed"
+  | "killed"
+  | "timed_out"
+  | "running"
+  | "stopped"
+  | "exited"
+  | "event";
+
 export interface ChatMessageTrigger {
   readonly kind: "background_task" | "monitor" | "loop" | "subagent" | "swarm";
   readonly sourceIds: readonly string[];
   readonly label: string;
   readonly runNumber?: number;
+  readonly title?: string;
+  readonly status?: ChatMessageTriggerStatus;
+  readonly exitCode?: number | null;
+  readonly elapsed?: string;
+  readonly detail?: string;
+  readonly count?: number;
 }
 
 export interface ChatMessage {

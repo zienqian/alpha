@@ -428,8 +428,12 @@ export function WorkspaceBrowserControl({ sessionId }: { sessionId?: string }) {
           aria-label={t("sessions:browser.toggleSidebar")}
           onClick={() => shared.setBrowserSheetOpen(previous => {
             const next = !previous;
-            if (next) shared.setDiffSheetOpen(false);
-            else shared.dismissBrowserAutoOpen(activeSessionId);
+            if (next) {
+              shared.setDiffSheetOpen(false);
+              shared.setBackgroundTasksSheetOpen(false);
+            } else {
+              shared.dismissBrowserAutoOpen(activeSessionId);
+            }
             return next;
           })}
           className={cn(

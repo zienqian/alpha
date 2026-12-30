@@ -152,6 +152,8 @@ function useWorkspaceState() {
   const [diffSheetOpen, setDiffSheetOpen] = useState(false);
   const [diffSelectedPath, setDiffSelectedPath] = useState<string | null>(null);
   const [browserSheetOpen, setBrowserSheetOpen] = useState(false);
+  const [backgroundTasksSheetOpen, setBackgroundTasksSheetOpen] = useState(false);
+  const [selectedBackgroundTaskId, setSelectedBackgroundTaskId] = useState<string | null>(null);
   const dismissedBrowserSessions = useRef(new Set<string>());
   const dismissBrowserAutoOpen = (sessionId: string) => { dismissedBrowserSessions.current.add(sessionId); };
   const isBrowserAutoOpenDismissed = (sessionId: string) => dismissedBrowserSessions.current.has(sessionId);
@@ -184,7 +186,7 @@ function useWorkspaceState() {
   return { localSessions, setLocalSessions, selectedSessionId, setSelectedSessionId, selection, creating, worktreeCreations,
     creatingIds, setCreatingIds, creationErrors, setCreationErrors, creationErrorCodes, setCreationErrorCodes, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
-    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements,
+    openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, backgroundTasksSheetOpen, setBackgroundTasksSheetOpen, selectedBackgroundTaskId, setSelectedBackgroundTaskId, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements,
     focusTarget, setFocusTarget, draftStore, commands };
 }
 

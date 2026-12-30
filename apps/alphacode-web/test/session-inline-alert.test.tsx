@@ -85,7 +85,7 @@ describe("SessionInlineAlert & unified chat surfaces", () => {
       </AppProviders>,
     );
 
-    for (const slot of ["session-retry", "session-approval", "session-plan", "turn-wakeup-card"]) {
+    for (const slot of ["session-retry", "session-approval", "session-plan"]) {
       const el = container.querySelector(`[data-slot="${slot}"]`);
       expect(el, `missing data-slot=${slot}`).toBeTruthy();
       expect(el?.className).toContain("rounded-lg");
@@ -94,5 +94,10 @@ describe("SessionInlineAlert & unified chat surfaces", () => {
       expect(el?.className).not.toContain("rounded-2xl");
       expect(el?.className).not.toContain("rounded-xl");
     }
+
+    const wakeup = container.querySelector(`[data-slot="turn-wakeup-card"]`);
+    expect(wakeup).toBeTruthy();
+    expect(wakeup?.className).not.toContain("border-border");
+    expect(wakeup?.className).not.toContain("bg-surface-sunken");
   });
 });
