@@ -77,6 +77,6 @@ typography:
 
 ## Typography, Motion & Accessibility
 
-- **字体与排版**：全站默认使用用户系统字体（不加载额外 Web Font，零字体网络请求），全 `rem` 尺度、无单位行高、动态数字 `tabular-nums`、移动端输入框 `16px` 下限；Markdown 链接采用克制交互蓝（`--link` / `--link-hover`），常态无下划线、悬停与键盘聚焦呈现细下划线，长裸外链自动折叠为单行可读胶囊（悬停保留完整 URL）。
+- **字体与排版**：全站默认使用用户系统字体（不加载额外 Web Font，零字体网络请求），全 `rem` 尺度、无单位行高、动态数字 `tabular-nums`、移动端输入框 `16px` 下限；Markdown 链接对齐 Codex 风格，采用克制深海交互蓝（`--link` / `--link-hover`）、常态无下划线、悬停与键盘聚焦呈现 1px 细下划线，并在外链前内联展示站点/品牌图标，保留完整 URL 文本并支持行尾平滑折行。
 - **克制动效**：`Button` 统一 `0.96` 按压缩放；`ThemeProvider` 切换主题时瞬时禁用过渡以消除拖影；`bounce: 0` 弹簧与不对称进退场；复制按钮采用 `300ms` 缩放+模糊交叉淡入；全面尊重 `prefers-reduced-motion`。
 - **无障碍与交互安全**：同步动态 `document.title`、常驻 `aria-live="polite"` 播报区、全弹层 `overscroll-behavior: contain`、纯 CSS `:hover` 统一受 `@media (hover: hover)` 保护。
