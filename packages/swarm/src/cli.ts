@@ -387,6 +387,99 @@ export async function executeSwarmCli(
   return { exitCode: 1, stdout: "", stderr: `Unknown swarm subcommand "${sub}". Run "alphacode swarm help".\n` };
 }
 
+const ALPHACODE_BIN_TOKEN = /^(?:.*[/\\])?alphacode(?:\.exe)?$/i;
+
+function containsSwarmCliInvocation(rawCommand: string): boolean {
+  const trimmed = rawCommand.trim();
+  if (!trimmed || trimmed.length > 32_768) return false;
+  const segments: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === undefined) continue;
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      current += ch;
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        current += trimmed[i + 1] ?? "";
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      current += ch + (trimmed[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (ch === ";" || ch === "|" || ch === "&" || ch === "\r" || ch === "\n") {
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      if ((ch === "&" || ch === "|") && trimmed[i + 1] === ch) i++;
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) segments.push(current.trim());
+
+  for (const segment of segments) {
+    const tokens: string[] = [];
+    let token = "";
+    let inToken = false;
+    let tQuote: "'" | '"' | null = null;
+    for (let i = 0; i < segment.length && tokens.length < 2; i++) {
+      const ch = segment[i];
+      if (ch === undefined) continue;
+      if (tQuote === "'") {
+        if (ch === "'") tQuote = null;
+        else token += ch;
+        continue;
+      }
+      if (tQuote === '"') {
+        if (ch === '"') tQuote = null;
+        else if (ch === "\\" && i + 1 < segment.length) {
+          token += segment[i + 1] ?? "";
+          i++;
+        } else token += ch;
+        continue;
+      }
+      if (/\s/.test(ch)) {
+        if (inToken) {
+          tokens.push(token);
+          token = "";
+          inToken = false;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        tQuote = ch;
+        inToken = true;
+        continue;
+      }
+      if (ch === "<" || ch === ">") break;
+      token += ch;
+      inToken = true;
+    }
+    if (inToken && tokens.length < 2) tokens.push(token);
+    const [first, second] = tokens;
+    if (first !== undefined && second !== undefined && ALPHACODE_BIN_TOKEN.test(first) && second.toLowerCase() === "swarm") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * In-process command interceptor for `alphacode swarm ...` via `run_command`.
  * Matches AlphaCode's CommandInterceptor signature without depending on `@alpha/coding-agent`.
@@ -394,7 +487,21 @@ export async function executeSwarmCli(
 export function createSwarmCommandInterceptor(coordinator: SwarmCoordinator) {
   return async (input: { readonly command: string }) => {
     const argv = parseSwarmCliCommand(input.command);
-    if (!argv) return undefined;
+    if (!argv) {
+      if (containsSwarmCliInvocation(input.command)) {
+        return {
+          status: "exited" as const,
+          exitCode: 1,
+          stdout: "",
+          stderr: "Built-in `alphacode swarm` commands must be invoked directly as a single standalone command without shell operators (`;`, `&&`, `|`, redirections, newlines, or `; exit $LASTEXITCODE`). Call `alphacode swarm ...` directly.\n",
+          truncated: false,
+          outputIncomplete: false,
+          durationMs: 0,
+          shell: "builtin",
+        };
+      }
+      return undefined;
+    }
     const startedAt = Date.now();
     const res = await executeSwarmCli(argv, coordinator);
     return {

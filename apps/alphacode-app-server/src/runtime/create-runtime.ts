@@ -65,6 +65,11 @@ import {
   type SessionWorktree,
 } from "./session-worktree";
 import { createRuntimeBgCommandInterceptor } from "../bg-cli";
+import {
+  detectBuiltinCliNamespaceInCommand,
+  malformedBuiltinCliOutcome,
+  VIRTUAL_ONLY_BUILTIN_CLI_NAMESPACES,
+} from "../builtin-cli-parse";
 import { createRuntimeLoopCommandInterceptor } from "../loop-cli";
 import { createRuntimeScheduleCommandInterceptor, type RuntimeScheduleOptions } from "../schedule-cli";
 import { createRuntimePlanCommandInterceptor } from "../plan-cli";
@@ -519,6 +524,12 @@ export async function createRuntime(config: AppConfig, options: {
           shell: spawnOpts.readOnly ? false : undefined,
           fileAccess: "host",
           backgroundCommands: false,
+          commandEnv: { ALPHACODE_SUBPROCESS: "1" },
+          commandInterceptor: async cmdInput => {
+            const leakedBuiltinNs = detectBuiltinCliNamespaceInCommand(cmdInput.command, VIRTUAL_ONLY_BUILTIN_CLI_NAMESPACES);
+            if (leakedBuiltinNs) return malformedBuiltinCliOutcome(leakedBuiltinNs);
+            return undefined;
+          },
           tools: childTools,
           extraTools: spawnOpts.extraTools,
           plugins: spawnOpts.extraAdkPlugins ?? [],
@@ -907,12 +918,20 @@ export async function createRuntime(config: AppConfig, options: {
             const outcome = await intercept(cmdInput, cmdOptions);
             if (outcome) return outcome;
           }
+          const leakedBuiltinNs = detectBuiltinCliNamespaceInCommand(cmdInput.command, VIRTUAL_ONLY_BUILTIN_CLI_NAMESPACES);
+          if (leakedBuiltinNs) {
+            return malformedBuiltinCliOutcome(leakedBuiltinNs);
+          }
           if (options.browser) {
             void Promise.resolve(options.browser.notifyCommand(sessionId, cmdInput.command)).catch(() => undefined);
           }
           return undefined;
         }
         : undefined;
+      const runtimeCommandEnv: Record<string, string> = {
+        ALPHACODE_SUBPROCESS: "1",
+        ...(browserCommandEnv ?? {}),
+      };
       const pluginTools = [...(pluginHost?.tools ?? [])];
       const mergedExtraTools = [
         ...(mcpSession ? mcpSession.tools : []),
@@ -930,7 +949,7 @@ export async function createRuntime(config: AppConfig, options: {
         skills: loadedSkills.skills,
         ...(mergedExtraTools.length > 0 ? { extraTools: mergedExtraTools } : {}),
         ...(commandInterceptor ? { commandInterceptor } : {}),
-        ...(browserCommandEnv ? { commandEnv: browserCommandEnv } : {}),
+        commandEnv: runtimeCommandEnv,
         projectInstructions: {
           onSnapshot: snapshot => {
             instructionsSnapshot = snapshot;

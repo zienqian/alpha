@@ -1,5 +1,5 @@
 import type { BackgroundCommandManager, CommandInterceptor, CommandOutcome } from "@alpha/coding-agent";
-import { parseBuiltinCliCommand } from "./builtin-cli-parse";
+import { detectBuiltinCliNamespaceInCommand, malformedBuiltinCliOutcome, parseBuiltinCliCommand } from "./builtin-cli-parse";
 
 export interface BgCliContext {
   readonly getManager: () => BackgroundCommandManager | undefined;
@@ -162,7 +162,12 @@ export async function executeBgCli(
 export function createRuntimeBgCommandInterceptor(ctx: BgCliContext): CommandInterceptor {
   return async (input, options): Promise<CommandOutcome | undefined> => {
     const args = parseBgCliCommand(input.command);
-    if (!args) return undefined;
+    if (!args) {
+      if (detectBuiltinCliNamespaceInCommand(input.command, ["bg"])) {
+        return malformedBuiltinCliOutcome("bg");
+      }
+      return undefined;
+    }
     const res = await executeBgCli(args, ctx, options.signal);
     return {
       status: "exited",

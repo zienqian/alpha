@@ -1,5 +1,5 @@
 import type { CommandInterceptor, CommandOutcome } from "@alpha/coding-agent";
-import { parseBuiltinCliCommand } from "./builtin-cli-parse";
+import { detectBuiltinCliNamespaceInCommand, malformedBuiltinCliOutcome, parseBuiltinCliCommand } from "./builtin-cli-parse";
 import type { TeamChannelMode } from "./teams/contracts";
 
 export interface TeamEmployeeCliHandlers {
@@ -170,7 +170,12 @@ export async function executeTeamEmployeeCli(
 export function createTeamEmployeeCommandInterceptor(handlers: TeamEmployeeCliHandlers): CommandInterceptor {
   return async (input): Promise<CommandOutcome | undefined> => {
     const args = parseTeamCliCommand(input.command);
-    if (!args) return undefined;
+    if (!args) {
+      if (detectBuiltinCliNamespaceInCommand(input.command, ["team"])) {
+        return malformedBuiltinCliOutcome("team");
+      }
+      return undefined;
+    }
     try {
       const res = await executeTeamEmployeeCli(args, handlers);
       return {

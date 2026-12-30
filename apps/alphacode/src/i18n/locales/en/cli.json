@@ -17,6 +17,8 @@
   "reviewTargetConflict": "Specify at most one review target flag (--base, --commit, or --staged).",
   "execContinueConflict": "Specify either --continue or --session, not both.",
   "worktreeConflict": "--worktree starts a new isolated session and cannot be combined with --session, --continue, resume, or doctor.",
+  "sessionOnlySubcommand": "\"alphacode {{subcommand}}\" is an in-session built-in command and cannot be run from an external shell. Invoke it standalone inside an AlphaCode session without shell operators.",
+  "nestedTuiForbidden": "Interactive AlphaCode TUI cannot be launched inside an AlphaCode agent subprocess. Use \"alphacode exec\" for non-interactive runs.",
   "resumeNoSession": "No previous session found for this workspace; started a new session.",
   "invalidConfig": "{{file}}: Invalid {{field}} configuration. Check field names, types, and allowed values.",
   "invalidYaml": "{{file}}: Invalid YAML. Check indentation, duplicate keys, or unsupported tags and aliases.",

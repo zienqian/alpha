@@ -17,6 +17,8 @@
   "reviewTargetConflict": "--base、--commit 和 --staged 最多只能指定一个审查目标。",
   "execContinueConflict": "--continue 和 --session 不能同时指定。",
   "worktreeConflict": "--worktree 用于在独立分支新建会话，不能与 --session、--continue、resume 或 doctor 同时使用。",
+  "sessionOnlySubcommand": "“alphacode {{subcommand}}” 是会话内置命令，不能在外部终端直接运行；请在 AlphaCode 会话内作为单独命令调用，不要拼接其他 Shell 操作符。",
+  "nestedTuiForbidden": "不能在 AlphaCode 智能体子进程内启动交互式 TUI；如需非交互式执行，请使用 “alphacode exec”。",
   "resumeNoSession": "当前工作区没有可恢复的历史会话，已为你新建会话。",
   "invalidConfig": "{{file}}：{{field}} 配置无效，请检查字段名、类型和允许值。",
   "invalidYaml": "{{file}}：YAML 无效，请检查缩进、重复键、不支持的标签和别名。",

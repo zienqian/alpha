@@ -8,6 +8,13 @@ import { isLanguagePreference, type LanguagePreference } from "./i18n/locale";
 export type CliCommand = "chat" | "resume" | "exec" | "review" | "doctor";
 export type ExecOutputFormat = "text" | "json" | "stream-json";
 
+/**
+ * In-session built-in CLI namespaces that only run inside an agent runtime's
+ * command interceptor, never as standalone terminal commands. Rejecting them
+ * prevents accidental recursive TUI sessions if an agent's command leaks to the OS shell.
+ */
+export const RESERVED_SESSION_SUBCOMMANDS = new Set(["bg", "loop", "plan", "ch", "team", "swarm"]);
+
 export interface ParsedCliArgs {
   readonly command: CliCommand;
   readonly help: boolean;
@@ -388,6 +395,12 @@ export function parseCliArgs(args: readonly string[]): ParsedCliArgs {
       if (arg === "exec" || arg === "e") { command = "exec"; sawSubcommandOrPositional = true; continue; }
       if (arg === "review") { command = "review"; sawSubcommandOrPositional = true; continue; }
       if (arg === "doctor") { command = "doctor"; sawSubcommandOrPositional = true; continue; }
+      if (RESERVED_SESSION_SUBCOMMANDS.has(arg.toLowerCase())) {
+        throw new ConfigurationError(
+          `"alphacode ${arg}" is an in-session built-in command and cannot be run from an external shell. Invoke it standalone inside an AlphaCode session without shell operators.`,
+          { code: "SESSION_ONLY_SUBCOMMAND", params: { subcommand: arg } },
+        );
+      }
     }
 
     sawSubcommandOrPositional = true;

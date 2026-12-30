@@ -2258,7 +2258,10 @@ export async function startServer(options: ServerOptions) {
         }
         return Response.json({ ok: true });
       }
-      if (saved.data.pending) fail(409, "SESSION_BUSY");
+      // Active runtimes were already rejected above via `entry` busy checks and closed if idle.
+      // Any remaining `saved.data.pending` marker on disk is an orphaned crash/interruption marker
+      // (the same state create-runtime self-heals on open) and must not trap the user from deleting
+      // the session; revision CAS still guards against unexpected concurrent writes.
       const archiveWorktree = worktreeToClean ?? parseSessionWorktree(saved.data.metadata.alphacodeWorktree);
       const result = await registry.store.compareAndSet(key, saved.revision, null);
       if (!result.applied) fail(409, "SESSION_CONFLICT");

@@ -98,6 +98,12 @@ try {
         await activeChat.close();
       }
     } else {
+      if (process.env.ALPHACODE_SUBPROCESS === "1") {
+        throw new ConfigurationError(
+          'Interactive AlphaCode TUI cannot be launched inside an AlphaCode agent subprocess. Use "alphacode exec" for non-interactive runs.',
+          { code: "NESTED_TUI_FORBIDDEN" },
+        );
+      }
       const { config, initialPrompt } = await loadCliContext(process.env, rawArgs);
       locale = resolveCliLocale(process.env, rawArgs, config.language);
       const [{ connectWorkspace }, { exportSessionTranscript }, { runTerminal }] = await Promise.all([

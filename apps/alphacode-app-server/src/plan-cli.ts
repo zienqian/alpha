@@ -1,5 +1,5 @@
 import type { CommandInterceptor, CommandOutcome } from "@alpha/coding-agent";
-import { parseBuiltinCliCommand } from "./builtin-cli-parse";
+import { detectBuiltinCliNamespaceInCommand, malformedBuiltinCliOutcome, parseBuiltinCliCommand } from "./builtin-cli-parse";
 import type { PlanItem, PlanItemStatus, SessionPlan } from "./chat/contracts";
 import { isPlanItemStatus, restoreSessionPlan } from "./runtime/session-plan";
 
@@ -170,7 +170,12 @@ export function executePlanCli(args: readonly string[], ctx: PlanCliContext): Pl
 export function createRuntimePlanCommandInterceptor(ctx: PlanCliContext): CommandInterceptor {
   return async (input): Promise<CommandOutcome | undefined> => {
     const args = parsePlanCliCommand(input.command);
-    if (!args) return undefined;
+    if (!args) {
+      if (detectBuiltinCliNamespaceInCommand(input.command, ["plan"])) {
+        return malformedBuiltinCliOutcome("plan");
+      }
+      return undefined;
+    }
     const res = executePlanCli(args, ctx);
     return {
       status: "exited",

@@ -106,6 +106,30 @@ test("CLI argument parser supports Codex-style flags, initial prompts, and resum
     expect(() => parseCliArgs(["--model"])).toThrow("requires a value");
     expect(() => parseCliArgs(["--full-auto", "--yolo"])).toThrow("permission");
     expect(() => parseCliArgs(["--base-url", "file:///etc/passwd"])).toThrow("--base-url");
+    for (const sub of ["bg", "loop", "plan", "ch", "team", "swarm"]) {
+      expect(() => parseCliArgs([sub, "list"])).toThrow(`"alphacode ${sub}"`);
+    }
+    expect(resolveInitialPrompt(parseCliArgs(["--", "bg", "list"]))).toEqual({ initialPrompt: "bg list" });
+    expect(resolveInitialPrompt(parseCliArgs(["bg list"]))).toEqual({ initialPrompt: "bg list" });
+
+    // Running interactive CLI inside an agent subprocess must fail fast instead of launching nested TUI.
+    const cliEntry = resolve(import.meta.dir, "../src/index.tsx");
+    const nested = Bun.spawnSync([process.execPath, cliEntry, "hello"], {
+      env: { ...process.env, ALPHACODE_SUBPROCESS: "1", ALPHACODE_LANG: "en" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(nested.exitCode).toBe(1);
+    expect(nested.stderr.toString()).toContain("agent subprocess");
+
+    // Running `alphacode bg list` directly against the CLI binary must fail fast instead of spawning a chat session.
+    const bgDirect = Bun.spawnSync([process.execPath, cliEntry, "bg", "list"], {
+      env: { ...process.env, ALPHACODE_LANG: "en" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(bgDirect.exitCode).toBe(1);
+    expect(bgDirect.stderr.toString()).toContain("alphacode bg");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

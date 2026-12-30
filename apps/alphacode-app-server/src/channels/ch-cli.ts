@@ -1,5 +1,5 @@
 import type { CommandInterceptor, CommandOutcome } from "@alpha/coding-agent";
-import { parseBuiltinCliCommand } from "../builtin-cli-parse";
+import { detectBuiltinCliNamespaceInCommand, parseBuiltinCliCommand } from "../builtin-cli-parse";
 import type {
   ChannelActionCardKind,
   ChannelAgentPermissionMode,
@@ -805,7 +805,7 @@ export function createChannelCommandInterceptor(ctx: ChannelCliContext): Command
     if (!steps) {
       // Never let a malformed `alphacode ch ...` (e.g. with pipes/redirections) fall through
       // to the OS shell, where the global `alphacode` binary would open an interactive TUI and hang.
-      if (/(?:^|[;&\r\n]\s*)alphacode\s+ch(?:\s|$)/.test(input.command.trim())) {
+      if (detectBuiltinCliNamespaceInCommand(input.command, ["ch"])) {
         return {
           status: "exited",
           exitCode: 1,

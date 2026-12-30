@@ -238,6 +238,10 @@ describe("@alpha/swarm plugin", () => {
 
       // Shell chaining is strictly rejected by parser.
       expect(parseSwarmCliCommand("alphacode swarm status && echo pwn")).toBeUndefined();
+      const chainedSwarm = await intercept({ command: "alphacode swarm status; exit $LASTEXITCODE" });
+      expect(chainedSwarm?.exitCode).toBe(1);
+      expect(chainedSwarm?.stderr).toContain("alphacode swarm");
+      expect(await intercept({ command: 'rg "alphacode swarm status" packages/' })).toBeUndefined();
       expect(isReadOnlySwarmCommand("alphacode swarm status")).toBe(true);
       expect(isReadOnlySwarmCommand('alphacode swarm spawn --name a --brief "x"')).toBe(false);
 

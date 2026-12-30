@@ -1,5 +1,5 @@
 import type { CommandInterceptor, CommandOutcome } from "@alpha/coding-agent";
-import { parseBuiltinCliCommand } from "./builtin-cli-parse";
+import { detectBuiltinCliNamespaceInCommand, malformedBuiltinCliOutcome, parseBuiltinCliCommand } from "./builtin-cli-parse";
 import type { TimerCancelCondition } from "./chat/contracts";
 import type { RuntimeLoopBridge } from "./runtime/loop-tools";
 
@@ -241,7 +241,12 @@ export function executeLoopCli(args: readonly string[], ctx: LoopCliContext): Lo
 export function createRuntimeLoopCommandInterceptor(ctx: LoopCliContext): CommandInterceptor {
   return async (input): Promise<CommandOutcome | undefined> => {
     const args = parseLoopCliCommand(input.command);
-    if (!args) return undefined;
+    if (!args) {
+      if (detectBuiltinCliNamespaceInCommand(input.command, ["loop"])) {
+        return malformedBuiltinCliOutcome("loop");
+      }
+      return undefined;
+    }
     const res = executeLoopCli(args, ctx);
     return {
       status: "exited",
