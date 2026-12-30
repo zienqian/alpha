@@ -146,10 +146,13 @@ export interface InstructionsSettingsView {
 export interface McpServerView {
   name: string;
   transport: "stdio" | "http";
-  scope: "user" | "project";
+  scope: "user" | "project" | "plugin";
   sourcePath: string;
+  pluginId?: string;
   disabled: boolean;
   trusted: boolean;
+  hasOAuthToken?: boolean;
+  hasStoredSecrets?: boolean;
   timeoutMs?: number;
   command?: string;
   args?: string[];
@@ -160,8 +163,9 @@ export interface McpServerView {
 }
 
 export interface McpSourceView {
-  scope: "user" | "project";
+  scope: "user" | "project" | "plugin";
   path: string;
+  pluginId?: string;
   exists: boolean;
   trusted: boolean;
   loaded: number;
@@ -201,10 +205,11 @@ export interface McpDiscoveredToolView {
 export interface McpTestStatusView {
   name: string;
   transport: "stdio" | "http";
-  scope: "user" | "project";
+  scope: "user" | "project" | "plugin";
   sourcePath: string;
+  pluginId?: string;
   disabled: boolean;
-  status: "connected" | "disabled" | "error" | "untrusted";
+  status: "connected" | "disabled" | "error" | "untrusted" | "auth_required";
   tools: McpDiscoveredToolView[];
   serverInfo?: { name?: string; version?: string };
   protocolVersion?: string;
@@ -369,14 +374,42 @@ export function saveUserMcpServer(input: {
   name: string;
   transport: "http" | "stdio";
   url?: string;
+  headers?: Record<string, string>;
   command?: string;
   args?: string[];
+  env?: Record<string, string>;
   disabled?: boolean;
 }): Promise<McpSettingsView> {
   return requestJson<McpSettingsView>(
     "/api/settings/mcp/servers",
     AbortSignal.timeout(15_000),
     { ...input, scope: "global" },
+    "POST",
+  );
+}
+
+export function startMcpServerOAuth(input: {
+  serverName: string;
+  projectId?: string;
+  scope?: "global";
+}): Promise<{ ok: boolean; flowId: string; authorizationUrl: string; serverName: string }> {
+  return requestJson(
+    "/api/settings/mcp/oauth/start",
+    AbortSignal.timeout(20_000),
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
+    "POST",
+  );
+}
+
+export function disconnectMcpServerOAuth(input: {
+  serverName: string;
+  projectId?: string;
+  scope?: "global";
+}): Promise<McpSettingsView> {
+  return requestJson<McpSettingsView>(
+    "/api/settings/mcp/oauth/disconnect",
+    AbortSignal.timeout(15_000),
+    input.projectId ? input : { ...input, scope: input.scope ?? "global" },
     "POST",
   );
 }

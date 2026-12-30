@@ -88,6 +88,7 @@ function validateHttpUrl(raw: string): string | undefined {
 export interface ParseMcpConfigOptions {
   readonly scope: McpServerScope;
   readonly path: string;
+  readonly pluginId?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -312,6 +313,7 @@ export function parseMcpConfig(raw: string, options: ParseMcpConfigOptions): Par
         transport: 'stdio',
         scope: options.scope,
         sourcePath: options.path,
+        ...(options.pluginId ? { pluginId: options.pluginId } : {}),
         disabled,
         timeoutMs,
         command,
@@ -370,6 +372,7 @@ export function parseMcpConfig(raw: string, options: ParseMcpConfigOptions): Par
         transport: 'http',
         scope: options.scope,
         sourcePath: options.path,
+        ...(options.pluginId ? { pluginId: options.pluginId } : {}),
         disabled,
         timeoutMs,
         url: validUrl,
@@ -403,6 +406,69 @@ export async function loadMcpConfig(options: LoadMcpConfigOptions): Promise<McpC
   const diagnostics: McpDiagnostic[] = [];
   const byName = new Map<string, McpServerConfig>();
   const untrustedServers: McpServerConfig[] = [];
+
+  for (const pluginSource of options.pluginConfigPaths ?? []) {
+    const trusted = pluginSource.trusted !== false;
+    const file = await readOptionalFile(pluginSource.path);
+    if (!file.exists) {
+      sources.push(Object.freeze({
+        scope: 'plugin',
+        path: pluginSource.path,
+        pluginId: pluginSource.pluginId,
+        exists: false,
+        trusted,
+        loaded: 0,
+      }));
+      continue;
+    }
+    if (file.error !== undefined) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'MCP_CONFIG_READ_ERROR',
+        path: pluginSource.path,
+        detail: file.error,
+      });
+      sources.push(Object.freeze({
+        scope: 'plugin',
+        path: pluginSource.path,
+        pluginId: pluginSource.pluginId,
+        exists: true,
+        trusted,
+        loaded: 0,
+      }));
+      continue;
+    }
+    const parsed = parseMcpConfig(file.content ?? '', {
+      scope: 'plugin',
+      path: pluginSource.path,
+      pluginId: pluginSource.pluginId,
+      env: options.env,
+    });
+    diagnostics.push(...parsed.diagnostics);
+    if (!trusted) {
+      untrustedServers.push(...parsed.servers);
+      sources.push(Object.freeze({
+        scope: 'plugin',
+        path: pluginSource.path,
+        pluginId: pluginSource.pluginId,
+        exists: true,
+        trusted: false,
+        loaded: 0,
+      }));
+      continue;
+    }
+    for (const server of parsed.servers) {
+      byName.set(server.name, server);
+    }
+    sources.push(Object.freeze({
+      scope: 'plugin',
+      path: pluginSource.path,
+      pluginId: pluginSource.pluginId,
+      exists: true,
+      trusted: true,
+      loaded: parsed.servers.length,
+    }));
+  }
 
   if (options.userConfigPath) {
     const file = await readOptionalFile(options.userConfigPath);

@@ -1,15 +1,17 @@
 import type { JsonObject, Tool } from '@alpha/adk/core';
 import type { CodingContext } from '../contracts';
+import type { McpOAuthAuthProvider } from './oauth';
 
 export type McpTransport = 'stdio' | 'http';
-export type McpServerScope = 'user' | 'project';
-export type McpServerStatusState = 'connected' | 'disabled' | 'error' | 'untrusted';
+export type McpServerScope = 'user' | 'project' | 'plugin';
+export type McpServerStatusState = 'connected' | 'disabled' | 'error' | 'untrusted' | 'auth_required';
 
 export interface McpServerBaseConfig {
   readonly name: string;
   readonly transport: McpTransport;
   readonly scope: McpServerScope;
   readonly sourcePath: string;
+  readonly pluginId?: string;
   readonly disabled?: boolean;
   readonly timeoutMs?: number;
 }
@@ -43,6 +45,7 @@ export interface McpDiagnostic {
 export interface McpSourceStatus {
   readonly scope: McpServerScope;
   readonly path: string;
+  readonly pluginId?: string;
   readonly exists: boolean;
   readonly trusted: boolean;
   readonly loaded: number;
@@ -55,9 +58,16 @@ export interface McpConfigLoadResult {
   readonly diagnostics: readonly McpDiagnostic[];
 }
 
+export interface McpPluginConfigPath {
+  readonly pluginId: string;
+  readonly path: string;
+  readonly trusted?: boolean;
+}
+
 export interface LoadMcpConfigOptions {
   readonly userConfigPath?: string;
   readonly projectConfigPaths?: readonly string[];
+  readonly pluginConfigPaths?: readonly McpPluginConfigPath[];
   readonly projectTrusted?: boolean;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
@@ -84,6 +94,7 @@ export interface McpServerRuntimeStatus {
   readonly transport: McpTransport;
   readonly scope: McpServerScope;
   readonly sourcePath: string;
+  readonly pluginId?: string;
   readonly disabled: boolean;
   readonly status: McpServerStatusState;
   readonly tools: readonly McpToolDefinition[];
@@ -118,6 +129,7 @@ export interface McpConnectOptions {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
+  readonly authProvider?: McpOAuthAuthProvider;
   readonly onImage?: (
     image: McpToolImage,
     context: { readonly serverName: string; readonly toolName: string },

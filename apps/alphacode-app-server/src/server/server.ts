@@ -31,6 +31,7 @@ import { diagnoseSessionCreation } from "./session-creation-recovery";
 import { createSecurity, fail, jsonBody, requiredString, secret } from "./security";
 import { createSkillRoutes } from "./skills";
 import { createPluginRoutes } from "./plugins";
+import { McpOAuthFlowManager } from "../runtime/mcp-auth";
 import { createProjectRoutes, ensureDefaultProject } from "./projects";
 import { createFilesystemRoutes } from "./filesystem";
 import { sessionFile } from "./files";
@@ -186,10 +187,13 @@ export async function startServer(options: ServerOptions) {
     onChanged: changed,
     onSkillsSettingsChanged: registry.updateSkills,
   });
+  const mcpOAuthFlows = new McpOAuthFlowManager();
   const pluginRoutes = createPluginRoutes({
     configs: registry.configs,
     configDirectory: options.configDirectory,
     onChanged: changed,
+    oauthFlows: mcpOAuthFlows,
+    origin: () => origin,
   });
   const projectRoutes = createProjectRoutes(registry, options.databasePath, changed, options.configDirectory);
   const filesystemRoutes = createFilesystemRoutes();
@@ -212,6 +216,8 @@ export async function startServer(options: ServerOptions) {
     configs: registry.configs,
     configDirectory: options.configDirectory,
     onChanged: changed,
+    oauthFlows: mcpOAuthFlows,
+    origin: () => origin,
     onPermissionsChanged: async permissions => {
       await registry.updatePermissions(permissions);
       applyGlobalPermissionRulesToLiveSessions(permissions);
@@ -1043,13 +1049,40 @@ export async function startServer(options: ServerOptions) {
   }
 
   async function route(request: Request, server: Bun.Server<undefined>): Promise<Response> {
-    security.checkHost(request);
-    if (stopping) fail(503, "SERVER_STOPPING");
-    if (updating) fail(503, "SERVER_UPDATING");
     const url = new URL(request.url);
     const path = url.pathname;
+    const isOAuthCallback = path === "/api/mcp/oauth/callback" && request.method === "GET";
+    security.checkHost(request, { allowCrossSiteGet: isOAuthCallback });
+    if (stopping) fail(503, "SERVER_STOPPING");
+    if (updating) fail(503, "SERVER_UPDATING");
     if (path.startsWith("/api/")) {
       security.checkAccess(request, path === "/api/connect" || path === "/api/web");
+      if (isOAuthCallback) {
+        const result = await mcpOAuthFlows.completeCallback({
+          configDirectory: options.configDirectory ?? globalConfigDirectory(),
+          state: url.searchParams.get("state"),
+          code: url.searchParams.get("code"),
+          error: url.searchParams.get("error"),
+          errorDescription: url.searchParams.get("error_description"),
+          signal: request.signal,
+        });
+        if (result.ok) {
+          changed("plugins");
+        }
+        const safeTitle = result.ok ? "Connected to AlphaCode" : "Authorization Failed";
+        const safeBody = result.ok
+          ? "Your account is connected. You can close this window and return to AlphaCode."
+          : "Authorization could not be completed. Please return to AlphaCode and try again.";
+        const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f1115;color:#eef1f6}main{max-width:420px;padding:32px;border-radius:16px;background:#171a21;border:1px solid #2a303c;text-align:center}h1{font-size:18px;margin:0 0 10px}p{font-size:14px;line-height:1.6;color:#9aa4b2;margin:0}</style></head><body><main><h1>${safeTitle}</h1><p>${safeBody}</p></main></body></html>`;
+        return new Response(html, {
+          status: result.ok ? 200 : 400,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "Cache-Control": "no-store",
+          },
+        });
+      }
       if (path === "/api/projects") {
         await syncGlobalConfig();
         return projectRoutes(request);
@@ -1680,7 +1713,7 @@ export async function startServer(options: ServerOptions) {
     if (request.method !== "GET" || !webDirectory) return fail(404, "WEB_NOT_STARTED");
     const directory = resolve(await webDirectory);
     const decodedPath = decodeURIComponent(path);
-    const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|channels(?:\/[^/]+(?:\/[^/]+)?)?\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
+    const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|plugins(?:\/[^/]+)?\/?|projects\/[^/]+\/settings\/?|channels(?:\/[^/]+(?:\/[^/]+)?)?\/?|teams(?:\/(?:channels|employees)\/[^/]+)?\/?)?$/.test(decodedPath);
     const filePath = resolve(directory, appRoute ? "index.html" : `.${decodedPath}`);
     if (!filePath.startsWith(`${directory}${sep}`)) fail(404, "NOT_FOUND");
     let file = Bun.file(filePath);

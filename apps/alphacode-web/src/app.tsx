@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,20 +42,64 @@ const EmployeeDmPage = lazy(() => import("@/features/teams/employee-dm-page").th
 const TasksKanbanPage = lazy(() => import("@/features/channels/tasks-kanban-page").then(module => ({ default: module.TasksKanbanPage })));
 const ChannelsActivityPage = lazy(() => import("@/features/channels/activity-page").then(module => ({ default: module.ChannelsActivityPage })));
 const ChannelWorkspacePage = lazy(() => import("@/features/channels/channel-workspace-page").then(module => ({ default: module.ChannelWorkspacePage })));
-const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(module => ({ default: module.SkillsMarket })));
+const PluginsHub = lazy(() => import("@/features/plugins/plugins-hub").then(module => ({ default: module.PluginsHub })));
+const PluginDetailViewPage = lazy(() => import("@/features/plugins/plugin-detail").then(module => ({ default: module.PluginDetailPage })));
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 const ProjectSettingsPage = lazy(() => import("@/features/settings/project-settings-page").then(module => ({ default: module.ProjectSettingsPage })));
 const UsageDialog = lazy(() => import("@/features/usage/usage-dialog").then(module => ({ default: module.UsageDialog })));
 
-function SkillsPage() {
+function PluginsPage({ defaultTab = "marketplace" }: { defaultTab?: "marketplace" | "skills" | "mcp" }) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const workspace = useOutletContext<SessionWorkspace>();
+  const rawTab = searchParams.get("tab");
+  const activeTab: "marketplace" | "skills" | "mcp" = rawTab === "skills" || rawTab === "mcp" || rawTab === "marketplace"
+    ? rawTab
+    : defaultTab;
+
   return (
-    <SkillsMarket
-      initialProjectId={workspace.selectedFolder?.id}
-      showHeader={false}
+    <PluginsHub
+      activeTab={activeTab}
+      onTabChange={next => {
+        if (next === "marketplace") {
+          setSearchParams({}, { replace: true });
+        } else {
+          setSearchParams({ tab: next }, { replace: true });
+        }
+      }}
+      projectId={workspace.selectedFolder?.id}
+      onOpenPlugin={pluginId => void navigate(`/plugins/${encodeURIComponent(pluginId)}`)}
       onUseSkill={(skillName, projectId) => {
         const sessionId = workspace.newSession(projectId) ?? workspace.newSession(workspace.selectedFolder?.id) ?? workspace.newSession();
         if (sessionId) workspace.updateDraft({ text: `/${skillName} ` }, sessionId);
+      }}
+    />
+  );
+}
+
+function PluginDetailRoute() {
+  const navigate = useNavigate();
+  const { pluginId } = useParams();
+  const workspace = useOutletContext<SessionWorkspace>();
+  const decodedId = pluginId ? decodeURIComponent(pluginId) : "";
+  return (
+    <PluginDetailViewPage
+      pluginId={decodedId}
+      projectId={workspace.selectedFolder?.id}
+      onBack={() => void navigate("/plugins")}
+      onUsePrompt={prompt => {
+        const sessionId = workspace.newSession(workspace.selectedFolder?.id) ?? workspace.newSession();
+        if (sessionId) {
+          if (prompt) workspace.updateDraft({ text: prompt }, sessionId);
+          void navigate("/");
+        }
+      }}
+      onUseSkill={skillName => {
+        const sessionId = workspace.newSession(workspace.selectedFolder?.id) ?? workspace.newSession();
+        if (sessionId) {
+          workspace.updateDraft({ text: `/${skillName} ` }, sessionId);
+          void navigate("/");
+        }
       }}
     />
   );
@@ -149,9 +193,15 @@ function WorkspaceLayout() {
     : undefined;
   const projectSettingsOpen = Boolean(activeProjectSettingsId);
   const skillsOpen = Boolean(useMatch("/skills"));
-  const sessionOpen = !alfiOpen && !schedulesOpen && !teamOpen && !settingsOpen && !projectSettingsOpen && !skillsOpen;
+  const pluginsRootOpen = Boolean(useMatch("/plugins"));
+  const pluginDetailMatch = useMatch("/plugins/:pluginId");
+  const activePluginDetailId = pluginDetailMatch?.params.pluginId
+    ? decodeURIComponent(pluginDetailMatch.params.pluginId)
+    : undefined;
+  const pluginsOpen = Boolean(pluginsRootOpen || activePluginDetailId || skillsOpen);
+  const sessionOpen = !alfiOpen && !schedulesOpen && !teamOpen && !settingsOpen && !projectSettingsOpen && !pluginsOpen;
   const canvasOpen = sessionOpen;
-  const contentId = alfiOpen ? "alfi-content" : schedulesOpen ? "schedules-content" : channelsTasksOpen ? "channels-tasks-content" : channelsActivityOpen ? "channels-activity-content" : activeRaftChannelId ? "channel-workspace-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : projectSettingsOpen ? "project-settings-content" : skillsOpen ? "skills-content" : "session-content";
+  const contentId = alfiOpen ? "alfi-content" : schedulesOpen ? "schedules-content" : channelsTasksOpen ? "channels-tasks-content" : channelsActivityOpen ? "channels-activity-content" : activeRaftChannelId ? "channel-workspace-content" : activeChannelId ? "channel-content" : activeEmployeeId ? "dm-content" : settingsOpen ? "settings-content" : projectSettingsOpen ? "project-settings-content" : pluginsOpen ? "plugins-content" : "session-content";
   const { folders, selectedFolder, selectedSession, selectedSessionId } = workspace;
   const activeProjectSettingsFolder = activeProjectSettingsId
     ? folders.find(item => item.id === activeProjectSettingsId)
@@ -262,15 +312,17 @@ function WorkspaceLayout() {
       ? t("settings:title")
       : projectSettingsOpen
         ? `${activeProjectSettingsFolder?.name ?? activeProjectSettingsId} · ${t("settings:projectPage.title")}`
-      : skillsOpen
-        ? t("skills:market.title")
+      : activePluginDetailId
+        ? `${activePluginDetailId} · ${t("skills:plugins.navTitle")}`
+      : pluginsOpen
+        ? t("skills:plugins.navTitle")
         : workspace.isWelcome
           ? t("workspace:title")
           : selectedSession?.title?.trim() || t("sessions:new");
     document.title = `${viewTitle} · AlphaCode`;
-  }, [alfiOpen, schedulesOpen, teamOpen, settingsOpen, projectSettingsOpen, activeProjectSettingsFolder?.name, activeProjectSettingsId, skillsOpen, workspace.isWelcome, selectedSession?.title, t]);
+  }, [alfiOpen, schedulesOpen, teamOpen, settingsOpen, projectSettingsOpen, activeProjectSettingsFolder?.name, activeProjectSettingsId, activePluginDetailId, pluginsOpen, workspace.isWelcome, selectedSession?.title, t]);
 
-  const openPage = useCallback((pathname: "/alfi" | "/schedules" | "/settings" | "/skills" | `/settings?section=${string}` | `/projects/${string}/settings`) => {
+  const openPage = useCallback((pathname: "/alfi" | "/schedules" | "/settings" | "/skills" | "/plugins" | `/plugins/${string}` | `/settings?section=${string}` | `/projects/${string}/settings`) => {
     if (`${location.pathname}${location.search}` !== pathname) {
       void navigate(pathname, { state: { sessionId: selectedSessionId, sessionLocal: workspace.isLocal } });
     }
@@ -355,7 +407,7 @@ function WorkspaceLayout() {
       case "open-skills":
         setSearchOpen(false);
         setShortcutsOpen(false);
-        openPage("/skills");
+        openPage("/plugins");
         break;
       case "open-alfi":
         setSearchOpen(false);
@@ -443,7 +495,7 @@ function WorkspaceLayout() {
         onOpenChannelsTasks={() => void navigate("/channels/tasks")}
         onOpenChannelsActivity={() => void navigate("/channels/activity")}
         onChannelsStateChange={setChannelsState}
-        onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
+        onOpenSkills={() => openPage("/plugins")} skillsActive={pluginsOpen}
         onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
         onToggleDesktopMode={toggleDesktopMode}
         desktopModeActive={desktopModeOpen}
@@ -514,7 +566,7 @@ function WorkspaceLayout() {
       <header className="workspace-toolbar flex h-11 shrink-0 items-center gap-2 overflow-hidden px-3.5 sm:px-4">
         <SidebarTrigger mobileOnly aria-label={t("workspace:toggleSidebar")} title={t("workspace:toggleSidebarHint")} className="text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" />
         <HistoryNavigation />
-        {(settingsOpen || projectSettingsOpen || skillsOpen || schedulesOpen || alfiOpen) ? <>
+        {(settingsOpen || projectSettingsOpen || pluginsOpen || schedulesOpen || alfiOpen) ? <>
           <span aria-hidden="true" className="select-none text-xs text-(--sidebar-muted)/50">/</span>
           <div className="flex min-w-0 flex-1 items-center gap-2 text-[0.8125rem] leading-[1.4]">
             {projectSettingsOpen ? (
@@ -527,12 +579,34 @@ function WorkspaceLayout() {
                   {t("settings:projectPage.title")}
                 </span>
               </>
+            ) : activePluginDetailId ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openPage("/plugins")}
+                  className="truncate text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {t("skills:plugins.navTitle")}
+                </button>
+                <span aria-hidden="true" className="select-none text-xs text-(--sidebar-muted)/50">/</span>
+                <span className="truncate font-medium tracking-[-0.008em] text-foreground">
+                  {({
+                    figma: "Figma",
+                    github: "GitHub",
+                    linear: "Linear",
+                    notion: "Notion",
+                    playwright: "Playwright",
+                    context7: "Context7",
+                    sentry: "Sentry",
+                  }[activePluginDetailId.toLowerCase()] ?? activePluginDetailId)}
+                </span>
+              </>
             ) : (
               <span className="truncate font-medium tracking-[-0.008em] text-foreground">
                 {settingsOpen
                   ? t("settings:title")
-                  : skillsOpen
-                    ? t("skills:market.title")
+                  : pluginsOpen
+                    ? t("skills:plugins.navTitle")
                     : schedulesOpen
                       ? t("workspace:schedulesTitle")
                       : t("workspace:alfi")}
@@ -667,7 +741,9 @@ export function App() {
             <Route path="teams/employees/:employeeId" element={<EmployeeDmPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="projects/:projectId/settings" element={<ProjectSettingsPage />} />
-            <Route path="skills" element={<SkillsPage />} />
+            <Route path="plugins" element={<PluginsPage />} />
+            <Route path="plugins/:pluginId" element={<PluginDetailRoute />} />
+            <Route path="skills" element={<PluginsPage defaultTab="skills" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

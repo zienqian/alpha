@@ -130,5 +130,102 @@
     "cacheSavings": "Prompt cache savings: {{saved}}",
     "unavailable": "Pricing is not available for this model. Configure models[].cost in ~/.alphacode/config.yaml to track USD spend.",
     "budgetCap": "Budget cap: {{limit}}"
+  },
+  "plugins": {
+    "navTitle": "Plugins",
+    "subtitle": "Connect Figma, GitHub, Linear, Notion, and MCP tools in one click — with bundled skills ready to use.",
+    "tabs": {
+      "marketplace": "Marketplace",
+      "skills": "Skills",
+      "mcp": "Custom MCP"
+    },
+    "categories": {
+      "all": "All",
+      "installed": "Installed",
+      "creativity": "Design & creativity",
+      "developer": "Developer tools",
+      "productivity": "Productivity",
+      "extension": "Extensions"
+    },
+    "searchPlaceholder": "Search plugins, MCP apps, or publishers…",
+    "importButton": "Import plugin",
+    "importTitle": "Import plugin or Codex bundle",
+    "importDescription": "Install a Codex-compatible plugin from a GitHub link (.codex-plugin/plugin.json) or an AlphaCode npm/local package.",
+    "importPlaceholder": "https://github.com/openai/plugins/tree/main/plugins/figma",
+    "importSubmit": "Install",
+    "importInstalling": "Installing…",
+    "importErrorRequired": "Enter a GitHub plugin link, npm package, or local path.",
+    "importSuccess": "Installed {{name}}.",
+    "importFailed": "Could not install plugin. Check the link or manifest and try again.",
+    "status": {
+      "connected": "Connected",
+      "ready": "Installed",
+      "authRequired": "Sign in required",
+      "disabled": "Disabled",
+      "notInstalled": "Available"
+    },
+    "actions": {
+      "install": "Install",
+      "installAndConnect": "Install & connect",
+      "installing": "Installing…",
+      "connectAccount": "Connect account",
+      "connecting": "Opening browser…",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "useInChat": "Open in session",
+      "settings": "Settings",
+      "testConnection": "Test connection",
+      "testing": "Testing…",
+      "uninstall": "Uninstall",
+      "uninstalling": "Uninstalling…",
+      "enable": "Enable plugin",
+      "disable": "Disable plugin",
+      "backToPlugins": "Back to plugins",
+      "saveCredentials": "Save credentials",
+      "saving": "Saving…"
+    },
+    "badges": {
+      "oauth": "OAuth",
+      "mcp": "MCP",
+      "codexCompatible": "Codex format",
+      "skillsCount_one": "{{count}} skill",
+      "skillsCount_other": "{{count}} skills",
+      "mcpCount_one": "{{count}} app",
+      "mcpCount_other": "{{count}} apps"
+    },
+    "detail": {
+      "publishedBy": "Published by {{developer}}",
+      "oauthPendingTitle": "Finish signing in with your browser",
+      "oauthPendingDescription": "Complete authorization in the opened browser window. This page updates automatically when you return.",
+      "oauthCheckNow": "Refresh status",
+      "appsHeading": "Apps & MCP",
+      "skillsHeading": "Skills",
+      "infoHeading": "Information",
+      "credentialsHeading": "Credentials",
+      "credentialsSaved": "Credentials saved securely.",
+      "developer": "Developer",
+      "category": "Category",
+      "version": "Version",
+      "format": "Package format",
+      "website": "Website",
+      "privacyPolicy": "Privacy policy",
+      "termsOfService": "Terms of service",
+      "openLink": "Open link",
+      "toolsDiscovered_one": "{{count}} tool discovered · {{ms}} ms",
+      "toolsDiscovered_other": "{{count}} tools discovered · {{ms}} ms",
+      "authRequiredHint": "Connect your account so AlphaCode can discover and call tools from this MCP server.",
+      "notFoundTitle": "Plugin not found",
+      "notFoundDescription": "This plugin could not be found in the marketplace or your installed extensions.",
+      "disclaimer": "After connecting, AlphaCode calls this plugin's MCP server only under your active approval policy. Credentials are stored locally with restricted file permissions and are never sent to model prompts."
+    },
+    "builtins": {
+      "title": "Built-in runtime plugins",
+      "subtitle": "Core AlphaCode microkernel capabilities managed by the plugin host.",
+      "count_one": "{{count}} built-in",
+      "count_other": "{{count}} built-in"
+    },
+    "emptySearch": "No plugins match your search.",
+    "loadError": "Unable to load plugin marketplace.",
+    "retry": "Retry"
   }
 }

@@ -17,6 +17,11 @@ import type {
 } from './contracts';
 import { encode } from '../internal';
 import { formatMcpQualifiedToolName } from './config';
+import {
+  McpAuthRequiredError,
+  isMcpAuthRequiredError,
+  type McpOAuthAuthProvider,
+} from './oauth';
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
@@ -364,16 +369,34 @@ function extractRpcFromSse(sseText: string, expectedId: number): JsonRpcResponse
   return fallback;
 }
 
-function createHttpTransport(server: McpHttpServerConfig, fetchImpl: typeof fetch = fetch): RpcTransport {
+function hasAuthorizationHeader(headers?: Readonly<Record<string, string>>): boolean {
+  if (!headers) return false;
+  return Object.keys(headers).some(key => key.toLowerCase() === 'authorization');
+}
+
+function createHttpTransport(
+  server: McpHttpServerConfig,
+  fetchImpl: typeof fetch = fetch,
+  authProvider?: McpOAuthAuthProvider,
+): RpcTransport {
   let nextId = 1;
   let sessionId: string | undefined;
 
-  const baseHeaders = (): Record<string, string> => ({
-    ...(server.headers ?? {}),
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream',
-    ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-  });
+  const buildHeaders = async (tokenOverride?: string): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {
+      ...(server.headers ?? {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+    };
+    if (tokenOverride) {
+      headers.Authorization = `Bearer ${tokenOverride}`;
+    } else if (authProvider && !hasAuthorizationHeader(server.headers)) {
+      const token = await authProvider.getAccessToken(server).catch(() => undefined);
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  };
 
   return {
     async request(method, params, timeoutMs, signal) {
@@ -381,22 +404,42 @@ function createHttpTransport(server: McpHttpServerConfig, fetchImpl: typeof fetc
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`MCP request "${method}" timed out after ${timeoutMs}ms.`)), timeoutMs);
       const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      const body = JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method,
+        ...(params !== undefined ? { params } : {}),
+      });
       try {
-        const response = await fetchImpl(server.url, {
+        let response = await fetchImpl(server.url, {
           method: 'POST',
-          headers: baseHeaders(),
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id,
-            method,
-            ...(params !== undefined ? { params } : {}),
-          }),
+          headers: await buildHeaders(),
+          body,
           signal: combinedSignal,
         });
+        if (response.status === 401 && authProvider?.onUnauthorized && !hasAuthorizationHeader(server.headers)) {
+          const wwwAuth = response.headers.get('www-authenticate') ?? undefined;
+          const refreshedToken = await authProvider.onUnauthorized(server, wwwAuth).catch(() => undefined);
+          if (refreshedToken) {
+            response = await fetchImpl(server.url, {
+              method: 'POST',
+              headers: await buildHeaders(refreshedToken),
+              body,
+              signal: combinedSignal,
+            });
+          }
+        }
         const newSessionId = response.headers.get('mcp-session-id');
         if (newSessionId) sessionId = newSessionId;
 
         const text = await response.text();
+        if (response.status === 401) {
+          const wwwAuth = response.headers.get('www-authenticate') ?? undefined;
+          throw new McpAuthRequiredError(
+            `MCP server "${server.name}" requires OAuth authentication.`,
+            wwwAuth,
+          );
+        }
         if (!response.ok) {
           throw new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim() + (text ? `: ${text.slice(0, 200)}` : ''));
         }
@@ -436,7 +479,7 @@ function createHttpTransport(server: McpHttpServerConfig, fetchImpl: typeof fetc
       try {
         await fetchImpl(server.url, {
           method: 'POST',
-          headers: baseHeaders(),
+          headers: await buildHeaders(),
           body: JSON.stringify({
             jsonrpc: '2.0',
             method,
@@ -457,7 +500,7 @@ function createHttpTransport(server: McpHttpServerConfig, fetchImpl: typeof fetc
       try {
         await fetchImpl(server.url, {
           method: 'DELETE',
-          headers: baseHeaders(),
+          headers: await buildHeaders(),
           signal: controller.signal,
         });
       } catch {
@@ -477,7 +520,7 @@ export async function connectMcpServer(
   const timeoutMs = options.timeoutMs ?? server.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const transport = server.transport === 'stdio'
     ? createStdioTransport(server, options.cwd)
-    : createHttpTransport(server, options.fetchImpl);
+    : createHttpTransport(server, options.fetchImpl, options.authProvider);
 
   try {
     const initRaw = await transport.request(
@@ -541,6 +584,7 @@ export async function connectMcpServer(
       transport: server.transport,
       scope: server.scope,
       sourcePath: server.sourcePath,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       disabled: false,
       status: 'connected',
       tools: Object.freeze(tools),
@@ -582,6 +626,7 @@ export async function testMcpServer(
       transport: server.transport,
       scope: server.scope,
       sourcePath: server.sourcePath,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       disabled: true,
       status: 'disabled',
       tools: Object.freeze([]),
@@ -594,13 +639,15 @@ export async function testMcpServer(
     await handle.close().catch(() => undefined);
     return status;
   } catch (error) {
+    const authRequired = isMcpAuthRequiredError(error);
     return Object.freeze({
       name: server.name,
       transport: server.transport,
       scope: server.scope,
       sourcePath: server.sourcePath,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       disabled: false,
-      status: 'error',
+      status: authRequired ? 'auth_required' : 'error',
       tools: Object.freeze([]),
       latencyMs: Math.max(0, Date.now() - startedAt),
       error: error instanceof Error ? error.message : 'Unable to connect to MCP server.',
@@ -747,6 +794,7 @@ export async function connectMcpServers<C = unknown>(
       } catch (error) {
         return {
           server,
+          authRequired: isMcpAuthRequiredError(error),
           error: error instanceof Error ? error.message : 'Unable to connect to MCP server.',
           latencyMs: Math.max(0, Date.now() - startedAt),
         };
@@ -776,20 +824,22 @@ export async function connectMcpServers<C = unknown>(
         tools.push(createMcpAdkTool<C>(def, item.handle, options.onImage));
       }
     } else {
+      const authRequired = 'authRequired' in item && item.authRequired === true;
       statuses.push(Object.freeze({
         name: item.server.name,
         transport: item.server.transport,
         scope: item.server.scope,
         sourcePath: item.server.sourcePath,
+        ...(item.server.pluginId ? { pluginId: item.server.pluginId } : {}),
         disabled: false,
-        status: 'error',
+        status: authRequired ? 'auth_required' : 'error',
         tools: Object.freeze([]),
         latencyMs: item.latencyMs,
         error: item.error,
       }));
       diagnostics.push({
-        severity: 'error',
-        code: 'MCP_CONNECT_FAILED',
+        severity: authRequired ? 'warning' : 'error',
+        code: authRequired ? 'MCP_AUTH_REQUIRED' : 'MCP_CONNECT_FAILED',
         path: item.server.sourcePath,
         server: item.server.name,
         detail: item.error,

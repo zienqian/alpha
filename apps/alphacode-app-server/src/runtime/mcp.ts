@@ -3,6 +3,7 @@ import {
   loadMcpConfig,
   type McpConfigLoadResult,
   type McpDiagnostic,
+  type McpPluginConfigPath,
   type McpServerConfig,
   type McpServerRuntimeStatus,
   type McpSourceStatus,
@@ -10,6 +11,7 @@ import {
 } from "@alpha/coding-agent";
 import type { AppConfig } from "../config";
 import { defaultSkillsSettings, globalConfigDirectory } from "../global-config";
+import { applyStoredSecretsToMcpServer } from "./mcp-auth";
 import { isProjectTrusted } from "./skills";
 
 export function userMcpConfigPath(configDirectory?: string): string {
@@ -27,25 +29,39 @@ export async function loadRuntimeMcpConfig(
   config: Pick<AppConfig, "configDirectory" | "skills" | "projectRoot">,
   cwd?: string,
   env?: Readonly<Record<string, string | undefined>>,
+  options?: { readonly pluginConfigPaths?: readonly McpPluginConfigPath[] },
 ): Promise<McpConfigLoadResult> {
   const settings = config.skills ?? defaultSkillsSettings;
   const projectRoot = config.projectRoot ?? cwd;
   const projectTrusted = projectRoot ? await isProjectTrusted(settings, projectRoot) : false;
-  return loadMcpConfig({
-    userConfigPath: userMcpConfigPath(config.configDirectory),
+  const configDir = config.configDirectory ?? globalConfigDirectory();
+  const loaded = await loadMcpConfig({
+    userConfigPath: userMcpConfigPath(configDir),
     ...(projectRoot ? { projectConfigPaths: projectMcpConfigPaths(projectRoot) } : {}),
+    ...(options?.pluginConfigPaths?.length ? { pluginConfigPaths: options.pluginConfigPaths } : {}),
     projectTrusted,
     ...(env ? { env } : {}),
+  });
+  if (loaded.servers.length === 0) return loaded;
+  const hydratedServers = await Promise.all(
+    loaded.servers.map(server => applyStoredSecretsToMcpServer(configDir, server)),
+  );
+  return Object.freeze({
+    ...loaded,
+    servers: Object.freeze(hydratedServers),
   });
 }
 
 export interface SanitizedMcpServerView {
   readonly name: string;
   readonly transport: "stdio" | "http";
-  readonly scope: "user" | "project";
+  readonly scope: "user" | "project" | "plugin";
   readonly sourcePath: string;
+  readonly pluginId?: string;
   readonly disabled: boolean;
   readonly trusted: boolean;
+  readonly hasOAuthToken?: boolean;
+  readonly hasStoredSecrets?: boolean;
   readonly timeoutMs?: number;
   readonly command?: string;
   readonly args?: readonly string[];
@@ -56,15 +72,21 @@ export interface SanitizedMcpServerView {
 }
 
 /** Strips resolved env/header secret values so API responses never expose credentials. */
-export function sanitizeMcpServerForView(server: McpServerConfig, trusted: boolean): SanitizedMcpServerView {
+export function sanitizeMcpServerForView(
+  server: McpServerConfig,
+  trusted: boolean,
+  authMeta?: { readonly hasOAuthToken?: boolean; readonly hasStoredSecrets?: boolean },
+): SanitizedMcpServerView {
   if (server.transport === "stdio") {
     return {
       name: server.name,
       transport: "stdio",
       scope: server.scope,
       sourcePath: server.sourcePath,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       disabled: Boolean(server.disabled),
       trusted,
+      ...(authMeta?.hasStoredSecrets ? { hasStoredSecrets: true } : {}),
       ...(server.timeoutMs !== undefined ? { timeoutMs: server.timeoutMs } : {}),
       command: server.command,
       args: server.args,
@@ -77,8 +99,11 @@ export function sanitizeMcpServerForView(server: McpServerConfig, trusted: boole
     transport: "http",
     scope: server.scope,
     sourcePath: server.sourcePath,
+    ...(server.pluginId ? { pluginId: server.pluginId } : {}),
     disabled: Boolean(server.disabled),
     trusted,
+    ...(authMeta?.hasOAuthToken ? { hasOAuthToken: true } : {}),
+    ...(authMeta?.hasStoredSecrets ? { hasStoredSecrets: true } : {}),
     ...(server.timeoutMs !== undefined ? { timeoutMs: server.timeoutMs } : {}),
     url: server.url,
     ...(server.headerKeys.length > 0 ? { headerKeys: server.headerKeys } : {}),
@@ -114,7 +139,9 @@ export function formatMcpStatus(options: FormatMcpStatusOptions): string {
           ? "disabled"
           : server.status === "untrusted"
             ? "untrusted project (skipped)"
-            : `error: ${server.error ?? "connection failed"}`;
+            : server.status === "auth_required"
+              ? "authentication required (connect in Plugins)"
+              : `error: ${server.error ?? "connection failed"}`;
       lines.push(`- ${server.name} [${server.transport}, ${server.scope}] — ${stateLabel}`);
       if (showTools && server.tools.length > 0) {
         for (const tool of server.tools) {

@@ -30,11 +30,13 @@ export function createSecurity(token: string, origin: () => string) {
     return equals(request.headers.get("authorization") ?? "", `Bearer ${token}`);
   }
   return {
-    checkHost(request: Request) {
+    checkHost(request: Request, options?: { allowCrossSiteGet?: boolean }) {
       if (request.headers.get("host") !== new URL(origin()).host) fail(403, "INVALID_HOST");
       const source = request.headers.get("origin");
       if (source && source !== origin()) fail(403, "INVALID_ORIGIN");
-      if (request.headers.get("sec-fetch-site") === "cross-site") fail(403, "CROSS_SITE_REQUEST");
+      if (!options?.allowCrossSiteGet && request.headers.get("sec-fetch-site") === "cross-site") {
+        fail(403, "CROSS_SITE_REQUEST");
+      }
     },
     checkAccess(request: Request, nativeOnly = false) {
       if (native(request)) return;

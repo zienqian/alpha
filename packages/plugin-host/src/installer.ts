@@ -11,6 +11,7 @@ import {
 import {
   deriveManifestFromDefinition,
   diagnosticFromError,
+  hasPluginManifestInDir,
   importRuntimePluginModule,
   isSingleFilePluginCandidate,
   readPackageManifestFromDir,
@@ -20,7 +21,7 @@ import type { RuntimePluginEntry } from "./runtime-host";
 export interface PluginLockEntry {
   readonly id: string;
   readonly sourceSpec: string;
-  readonly sourceKind: "npm" | "git" | "local-dir" | "local-file";
+  readonly sourceKind: "npm" | "git" | "local-dir" | "local-file" | "bundle";
   readonly version: string;
   readonly resolvedPath?: string;
   readonly integrity?: string;
@@ -223,8 +224,8 @@ export async function addPlugin(options: AddPluginOptions): Promise<AddPluginRes
       manifest = loaded.manifest;
       canonicalTarget = loaded.rootDir;
       sourceKind = "local-dir";
-      const pkgBytes = await readFile(join(canonicalTarget, "package.json"));
-      integrity = createHash("sha256").update(pkgBytes).digest("hex");
+      const manifestBytes = await readFile(loaded.manifestPath);
+      integrity = createHash("sha256").update(manifestBytes).digest("hex");
     } else if (stat.isFile() && isSingleFilePluginCandidate(absPath)) {
       canonicalTarget = await realpath(absPath);
       const def = await importRuntimePluginModule(canonicalTarget, String(Date.now()));
@@ -359,8 +360,43 @@ export async function removePlugin(options: {
     }
     const modDir = join(envDir, "node_modules", ...options.pluginId.split("/"));
     await rm(modDir, { recursive: true, force: true }).catch(() => undefined);
+  } else if (existing.sourceKind === "bundle" && existing.resolvedPath) {
+    const bundlesRoot = resolve(envDir, "bundles");
+    const targetPath = resolve(existing.resolvedPath);
+    if (targetPath.startsWith(bundlesRoot + "/") || targetPath.startsWith(bundlesRoot + "\\")) {
+      await rm(targetPath, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
   return { removed: true };
+}
+
+export async function registerInstalledBundle(options: {
+  readonly homeDir: string;
+  readonly bundleDir: string;
+  readonly sourceSpec: string;
+  readonly profile?: string;
+}): Promise<AddPluginResult> {
+  const envDir = pluginsEnvironmentDir(options.homeDir, options.profile);
+  const scopeSource: PluginSourceKind = options.profile ? "profile" : "user";
+  const loaded = await readPackageManifestFromDir(options.bundleDir, scopeSource);
+  const manifestBytes = await readFile(loaded.manifestPath);
+  const lockEntry: PluginLockEntry = Object.freeze({
+    id: loaded.manifest.id,
+    sourceSpec: options.sourceSpec,
+    sourceKind: "bundle",
+    version: loaded.manifest.version,
+    resolvedPath: loaded.rootDir,
+    integrity: createHash("sha256").update(manifestBytes).digest("hex"),
+    installedAt: new Date().toISOString(),
+    capabilities: [...loaded.manifest.capabilities],
+  });
+  const lock = await readPluginLockFile(envDir);
+  const lockPath = join(envDir, "lock.json");
+  await atomicWriteJson(lockPath, {
+    version: 1,
+    plugins: { ...lock.plugins, [loaded.manifest.id]: lockEntry },
+  });
+  return { entry: lockEntry, manifest: loaded.manifest, targetFile: lockPath };
 }
 
 export interface DiscoverPluginsOptions {
@@ -405,8 +441,8 @@ async function scanLocalDirectory(
         const manifest = deriveManifestFromDefinition(def, source);
         entries.push({ manifest, source, entryPath: canonical, definition: def });
       } else if (item.isDirectory()) {
-        const pkgExists = await lstat(join(full, "package.json")).then(s => s.isFile(), () => false);
-        if (pkgExists) {
+        const hasManifest = await hasPluginManifestInDir(full);
+        if (hasManifest) {
           const loaded = await readPackageManifestFromDir(full, source);
           entries.push({ manifest: loaded.manifest, source, rootDir: loaded.rootDir });
         } else {
