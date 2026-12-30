@@ -65,8 +65,10 @@ export function useSessionWorkspace(paneId?: string) {
     retry: false,
     staleTime: 60_000,
   });
-  const globalDefaultPermissionMode: PermissionMode = providerCatalog.data?.defaultPermissionMode ?? "ask";
-  const globalDefaultReasoningEffort: ReasoningEffort = providerCatalog.data?.defaultReasoningEffort ?? "off";
+  const loadedDefaultPermissionMode = providerCatalog.data?.defaultPermissionMode;
+  const loadedDefaultReasoningEffort = providerCatalog.data?.defaultReasoningEffort;
+  const globalDefaultPermissionMode: PermissionMode = loadedDefaultPermissionMode ?? "ask";
+  const globalDefaultReasoningEffort: ReasoningEffort = loadedDefaultReasoningEffort ?? "off";
   const shared = useSharedWorkspace();
   const { localSessions, setLocalSessions, setSelectedSessionId, selection, creating, creatingIds, setCreatingIds,
     creationErrors, setCreationErrors, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
@@ -692,10 +694,12 @@ export function useSessionWorkspace(paneId?: string) {
         if (preparedDraft.initialSetup.title) await saveSessionTitle(id, preparedDraft.initialSetup.title);
         // Retry preparation on this same remote session. A partial failure must
         // never turn the next click into a send with server defaults.
-        if (!await actions.setPermissionMode(id, preparedDraft.permissionMode ?? globalDefaultPermissionMode)) return;
+        const targetPermissionMode = preparedDraft.permissionMode ?? loadedDefaultPermissionMode;
+        if (targetPermissionMode && !await actions.setPermissionMode(id, targetPermissionMode)) return;
         if (!await actions.setInteractionMode(id, preparedDraft.interactionMode ?? "default")) return;
         if (preparedDraft.modelId && !await actions.setModel(id, preparedDraft.modelId, preparedDraft.providerId ?? "")) return;
-        if (!await actions.setReasoningEffort(id, preparedDraft.reasoningEffort ?? globalDefaultReasoningEffort)) return;
+        const targetReasoningEffort = preparedDraft.reasoningEffort ?? loadedDefaultReasoningEffort;
+        if (targetReasoningEffort && !await actions.setReasoningEffort(id, targetReasoningEffort)) return;
         setDrafts(previous => {
           const current = previous[id];
           return current ? { ...previous, [id]: { ...current, initialSetup: undefined } } : previous;

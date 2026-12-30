@@ -275,6 +275,26 @@ export function mockSessionApi() {
         ...(body.reasoningEffort !== undefined ? { defaultReasoningEffort: body.reasoningEffort } : {}),
         ...(body.permissionMode !== undefined ? { defaultPermissionMode: body.permissionMode } : {}),
       };
+      if (body.permissionMode !== undefined) {
+        for (const current of views.values()) {
+          if (current.state.closing) continue;
+          if (current.state.busy || current.state.approval) {
+            const nextPending = { ...current.state.pendingSettings };
+            if (body.permissionMode === current.state.permissionMode) delete nextPending.permissionMode;
+            else nextPending.permissionMode = body.permissionMode;
+            current.state = { ...current.state, pendingSettings: Object.keys(nextPending).length ? nextPending : undefined };
+          } else {
+            const nextPending = { ...current.state.pendingSettings };
+            delete nextPending.permissionMode;
+            current.state = {
+              ...current.state,
+              permissionMode: body.permissionMode,
+              pendingSettings: Object.keys(nextPending).length ? nextPending : undefined,
+            };
+          }
+          publish(current.session.id);
+        }
+      }
       return Response.json(providerCatalog);
     }
     if (pathname === "/api/settings/default-model" && init.method === "POST") {
@@ -670,11 +690,12 @@ export function mockSessionApi() {
       const { projectId } = JSON.parse(String(init.body));
       const template = projectId === undefined ? undefined : infos.find(item => item.projectId === projectId);
       if (projectId !== undefined && !template) throw new Error("Missing project fixture");
+      const defaultPermission = providerCatalog.defaultPermissionMode ?? "ask";
       const created: SessionView = template
         ? { ...view(template.id), session: { ...template, id: crypto.randomUUID(), title: "" }, state: { ...view(template.id).state, messages: [] } }
         : { instanceId: "test-server", sequence: 1, modelId: "offline-model",
           session: { id: crypto.randomUUID(), projectId: "default-project", workspaceRoot: "/home/test/.alphacode/workspace", title: "", updatedAt: "2026-11-14T01:00:00.000Z", status: "ready" },
-          state: { busy: false, canSend: true, closing: false, settingsSaving: false, phase: "idle", permissionMode: "ask", status: "Ready", messages: [] } };
+          state: { busy: false, canSend: true, closing: false, settingsSaving: false, phase: "idle", permissionMode: defaultPermission, status: "Ready", messages: [] } };
       infos.push(created.session); views.set(created.session.id, created);
       if (projectId === undefined && !projects.some(project => project.projectId === created.session.projectId)) projects.push({
         projectId: created.session.projectId, workspaceRoot: created.session.workspaceRoot, name: "workspace", isDefaultWorkspace: true,

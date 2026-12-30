@@ -434,6 +434,7 @@ export interface Chat {
   cancel(): void;
   answerApproval(allow: boolean, options?: ApprovalAnswerOptions): void;
   setPermissionMode(mode: PermissionMode): Promise<boolean>;
+  setUserPermissionRules?(permissions: { readonly allow: readonly string[]; readonly ask: readonly string[]; readonly deny: readonly string[] }): void;
   setInteractionMode?(mode: InteractionMode): Promise<boolean>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<boolean>;
   setModelId?(modelId: string, providerId?: string): Promise<boolean>;
@@ -576,6 +577,7 @@ export interface ChatRuntime {
   readonly unsaved: boolean;
   readonly blocked: boolean;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  setUserPermissionRules?(permissions: { readonly allow: readonly string[]; readonly ask: readonly string[]; readonly deny: readonly string[] }): void;
   rememberApprovalRule?(rule: string, scope: "session" | "always"): Promise<void> | void;
   setInteractionMode?(mode: InteractionMode): Promise<void>;
   setReasoningEffort?(effort: ReasoningEffort): Promise<void>;

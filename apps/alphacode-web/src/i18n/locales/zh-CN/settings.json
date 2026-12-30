@@ -73,7 +73,7 @@
     "effortHigh": "高 (high)",
     "effortXhigh": "极高 (xhigh)",
     "defaultPermissionModeLabel": "默认审批模式",
-    "defaultPermissionModeDescription": "决定新建会话默认采用安全审批模式还是完全访问模式；显式拒绝规则始终生效。",
+    "defaultPermissionModeDescription": "决定新建会话与当前活跃会话默认采用的审批模式（运行中的会话将在下一轮生效）；显式拒绝规则始终生效。",
     "addProvider": "添加服务商",
     "connectFirst": "接入自定义服务商",
     "empty": "尚未配置自定义服务商。支持 DeepSeek、OpenRouter、Ollama 本地模型、Anthropic、OpenAI 及任意兼容中转站。",

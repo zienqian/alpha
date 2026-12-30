@@ -1119,7 +1119,7 @@ export default interface Resources {
       "createTitle": "Connect custom provider",
       "defaultBadgeShort": "Default",
       "defaultModelLabel": "Global default model",
-      "defaultPermissionModeDescription": "Choose whether new sessions ask for approval or run with full access by default. Explicit deny rules always apply.",
+      "defaultPermissionModeDescription": "Choose the default approval mode for new and active sessions (running sessions apply it on the next turn). Explicit deny rules always apply.",
       "defaultPermissionModeLabel": "Default approval mode",
       "defaultReasoningEffortDescription": "Default thinking depth for new sessions. You can still override it per session.",
       "defaultReasoningEffortLabel": "Default reasoning effort",

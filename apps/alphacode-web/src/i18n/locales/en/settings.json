@@ -74,7 +74,7 @@
     "effortHigh": "High",
     "effortXhigh": "Extra high",
     "defaultPermissionModeLabel": "Default approval mode",
-    "defaultPermissionModeDescription": "Choose whether new sessions ask for approval or run with full access by default. Explicit deny rules always apply.",
+    "defaultPermissionModeDescription": "Choose the default approval mode for new and active sessions (running sessions apply it on the next turn). Explicit deny rules always apply.",
     "addProvider": "Add provider",
     "connectFirst": "Connect custom provider",
     "empty": "No custom providers configured yet. Add DeepSeek, OpenRouter, Ollama, Anthropic, OpenAI, or any compatible endpoint.",

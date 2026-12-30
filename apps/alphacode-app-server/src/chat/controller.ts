@@ -137,6 +137,9 @@ export function createChat(runtime: ChatRuntime, approvals: Approvals, restored?
         update({ settingsSaving: false, canSend: !state.closing && !runtime.unsaved && !runtime.blocked });
       }
     },
+    setUserPermissionRules(permissions) {
+      runtime.setUserPermissionRules?.(permissions);
+    },
     async setInteractionMode(mode) {
       if (!runtime.setInteractionMode || state.busy || state.closing || state.settingsSaving || !state.canSend || state.approval || !["default", "plan"].includes(mode)) return false;
       update({ settingsSaving: true, canSend: false, error: undefined, notice: undefined });

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings } from "../chat/contracts";
+import type { Chat, ApprovalRequest, ChatMessageTrigger, PendingSessionSettings, PermissionMode } from "../chat/contracts";
 import { protocolVersion, type SessionView, type RequestReceipt } from "./protocol";
 import { createApplication } from "../application";
 import type { AppConfig } from "../config";
@@ -72,7 +72,7 @@ import { createChannelsService } from "../channels/service";
 import type { GhBridge } from "../teams/gh-bridge";
 import type { CreateProviderOptions } from "@alpha/provider";
 import { getProviderApiKey } from "../auth-store";
-import { defaultSkillsSettings, globalConfigDirectory, parseGlobalConfig, type GlobalDefaults } from "../global-config";
+import { defaultPermissionsSettings, defaultSkillsSettings, globalConfigDirectory, parseGlobalConfig, type GlobalDefaults, type PermissionsSettings } from "../global-config";
 import { createMemoryService } from "../memory/service";
 import { displayText } from "../runtime/tool-records";
 import { loadLoopFile } from "../runtime/loop-file";
@@ -209,7 +209,10 @@ export async function startServer(options: ServerOptions) {
     configs: registry.configs,
     configDirectory: options.configDirectory,
     onChanged: changed,
-    onPermissionsChanged: registry.updatePermissions,
+    onPermissionsChanged: async permissions => {
+      await registry.updatePermissions(permissions);
+      applyGlobalPermissionRulesToLiveSessions(permissions);
+    },
   });
   const personalService = createPersonalService({
     instanceId,
@@ -384,6 +387,48 @@ export async function startServer(options: ServerOptions) {
     }
   }
 
+  function applyGlobalPermissionRulesToLiveSessions(permissions: PermissionsSettings): void {
+    for (const entry of entries.values()) {
+      if (stopping || removingProjects.has(entry.projectId) || entry.chat.state.closing) continue;
+      entry.chat.setUserPermissionRules?.(permissions);
+    }
+  }
+
+  async function applyGlobalPermissionModeToLiveSessions(mode: PermissionMode): Promise<void> {
+    const tasks: Promise<unknown>[] = [];
+    for (const entry of entries.values()) {
+      const id = entry.chat.sessionId;
+      if (stopping || removingProjects.has(entry.projectId) || managing.has(id) || entry.chat.state.closing) {
+        continue;
+      }
+      if (entry.chat.state.permissionMode === mode) {
+        if (entry.pendingSettings?.permissionMode !== undefined) {
+          stagePendingSettings(entry, { permissionMode: mode });
+        }
+        continue;
+      }
+      if (canMutateSettingsNow(entry) && !entry.chat.state.approval) {
+        if (entry.pendingSettings?.permissionMode !== undefined) {
+          stagePendingSettings(entry, { permissionMode: entry.chat.state.permissionMode });
+        }
+        tasks.push(
+          entry.chat.setPermissionMode(mode).then(ok => {
+            if (!ok && (canStageSettings(entry) || entry.chat.state.settingsSaving)) {
+              stagePendingSettings(entry, { permissionMode: mode });
+            }
+          }).catch(() => undefined),
+        );
+        continue;
+      }
+      if (canStageSettings(entry) || entry.chat.state.settingsSaving) {
+        stagePendingSettings(entry, { permissionMode: mode });
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
   async function syncGlobalConfig(opts?: { readonly force?: boolean; readonly notify?: boolean }): Promise<boolean> {
     const run = async (): Promise<boolean> => {
       const raw = await readGlobalConfigRaw();
@@ -406,19 +451,29 @@ export async function startServer(options: ServerOptions) {
       const permissionChanged = isExternalUpdate
         && defaults.permissionMode !== undefined
         && defaults.permissionMode !== previousDefaults.permissionMode;
+      const permissionsRulesChanged = isExternalUpdate
+        && JSON.stringify(defaults.permissions ?? defaultPermissionsSettings)
+          !== JSON.stringify(previousDefaults.permissions ?? defaultPermissionsSettings);
       const reasoningRemoved = isExternalUpdate
         && previousDefaults.reasoningEffort !== undefined
         && defaults.reasoningEffort === undefined;
       const updated = await registry.syncGlobalDefaults(defaults, {
         configDirectory: effectiveConfigDir,
-        syncPermissionMode: permissionChanged,
+        syncPermissionMode: defaults.permissionMode !== undefined && (Boolean(opts?.force) || permissionChanged),
+        syncPermissions: Boolean(opts?.force) || permissionsRulesChanged,
         clearRemovedReasoningEffort: reasoningRemoved,
       });
-      if (updated) {
+      if (permissionChanged && defaults.permissionMode !== undefined) {
+        await applyGlobalPermissionModeToLiveSessions(defaults.permissionMode);
+      }
+      if (permissionsRulesChanged) {
+        applyGlobalPermissionRulesToLiveSessions(defaults.permissions ?? defaultPermissionsSettings);
+      }
+      if (updated || permissionChanged || permissionsRulesChanged) {
         personalService.invalidateModel();
         if (opts?.notify !== false) changed();
       }
-      return updated;
+      return updated || permissionChanged || permissionsRulesChanged;
     };
     const next = (syncingGlobalConfig ?? Promise.resolve(false)).then(run, run);
     syncingGlobalConfig = next;
@@ -438,6 +493,9 @@ export async function startServer(options: ServerOptions) {
     },
     onDefaultsChanged: async patch => {
       await registry.updateGlobalDefaults(patch);
+      if (patch.permissionMode !== undefined) {
+        await applyGlobalPermissionModeToLiveSessions(patch.permissionMode);
+      }
       if (patch.modelId !== undefined || patch.providerId !== undefined) {
         await syncGlobalConfig({ force: true, notify: false });
       } else {

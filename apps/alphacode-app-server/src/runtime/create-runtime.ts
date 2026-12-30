@@ -1498,6 +1498,16 @@ export async function createRuntime(config: AppConfig, options: {
       changing = work.finally(() => { changing = undefined; void persistTitle(); });
       return changing;
     },
+    setUserPermissionRules(permissions) {
+      loadedPermissions = {
+        ...loadedPermissions,
+        user: {
+          allow: [...permissions.allow],
+          ask: [...permissions.ask],
+          deny: [...permissions.deny],
+        },
+      };
+    },
     async rememberApprovalRule(rule, scope) {
       const parsed = parsePermissionRule(rule);
       if (!parsed) return;
