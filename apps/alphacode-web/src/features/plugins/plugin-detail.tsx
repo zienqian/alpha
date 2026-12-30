@@ -10,10 +10,8 @@ import {
   KeyRound,
   LoaderCircle,
   Play,
-  Plug,
   RefreshCw,
   Settings2,
-  Sparkles,
   Terminal,
   Trash2,
   Unplug,
@@ -38,42 +36,81 @@ import {
   togglePluginEnabled,
   uninstallPlugin,
   type PluginDetailView,
+  type PluginIconKey,
 } from "./api";
-import { PluginBrandIcon } from "./plugin-icon";
+import { PluginBrandGlyph, PluginBrandIcon, PluginSkillRowIcon } from "./plugin-icon";
 
 function openExternalUrl(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function heroBannerStyle(iconKey?: PluginIconKey, brandColor?: string): React.CSSProperties {
+  if (iconKey === "figma") {
+    return {
+      background:
+        "radial-gradient(60% 120% at 12% 15%, rgba(126, 152, 255, 0.30) 0%, rgba(126, 152, 255, 0) 68%), radial-gradient(58% 120% at 88% 20%, rgba(182, 134, 255, 0.28) 0%, rgba(182, 134, 255, 0) 68%), radial-gradient(70% 100% at 50% 105%, rgba(110, 214, 255, 0.20) 0%, rgba(110, 214, 255, 0) 70%), linear-gradient(135deg, rgba(145, 165, 255, 0.14) 0%, rgba(196, 174, 255, 0.12) 100%)",
+    };
+  }
+  if (iconKey === "linear") {
+    return {
+      background:
+        "radial-gradient(60% 120% at 15% 20%, rgba(94, 106, 210, 0.28) 0%, rgba(94, 106, 210, 0) 70%), radial-gradient(60% 110% at 85% 85%, rgba(139, 92, 246, 0.22) 0%, rgba(139, 92, 246, 0) 70%)",
+    };
+  }
+  if (iconKey === "playwright") {
+    return {
+      background:
+        "radial-gradient(58% 120% at 15% 20%, rgba(46, 173, 51, 0.22) 0%, rgba(46, 173, 51, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(226, 87, 76, 0.18) 0%, rgba(226, 87, 76, 0) 70%)",
+    };
+  }
+  if (iconKey === "context7") {
+    return {
+      background:
+        "radial-gradient(60% 120% at 18% 20%, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0) 70%), radial-gradient(55% 110% at 84% 80%, rgba(56, 189, 248, 0.20) 0%, rgba(56, 189, 248, 0) 70%)",
+    };
+  }
+  if (iconKey === "sentry") {
+    return {
+      background:
+        "radial-gradient(60% 120% at 18% 20%, rgba(117, 83, 255, 0.26) 0%, rgba(117, 83, 255, 0) 70%), radial-gradient(55% 110% at 85% 85%, rgba(251, 113, 133, 0.18) 0%, rgba(251, 113, 133, 0) 70%)",
+    };
+  }
+  const accent = brandColor ?? "#6366F1";
+  return {
+    background: `radial-gradient(65% 120% at 15% 15%, ${accent}24 0%, transparent 70%), radial-gradient(60% 110% at 85% 90%, ${accent}18 0%, transparent 70%)`,
+  };
 }
 
 function StatusPill({ state }: { state: PluginDetailView["connectionState"] }) {
   const { t } = useTranslation();
   if (state === "connected") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2.5 py-0.5 text-[0.6875rem] font-medium text-status-success">
-        <CheckCircle2 className="size-3" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-status-success/10 px-2.5 py-0.5 text-xs font-medium text-status-success">
+        <span className="size-1.5 rounded-full bg-status-success" aria-hidden="true" />
         {t("skills:plugins.status.connected")}
       </span>
     );
   }
   if (state === "ready") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2.5 py-0.5 text-[0.6875rem] font-medium text-status-success">
-        <CheckCircle2 className="size-3" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-status-success/10 px-2.5 py-0.5 text-xs font-medium text-status-success">
+        <span className="size-1.5 rounded-full bg-status-success" aria-hidden="true" />
         {t("skills:plugins.status.ready")}
       </span>
     );
   }
   if (state === "auth_required") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-status-warning/35 bg-status-warning/10 px-2.5 py-0.5 text-[0.6875rem] font-medium text-status-warning">
-        <KeyRound className="size-3" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-status-warning/12 px-2.5 py-0.5 text-xs font-medium text-status-warning">
+        <span className="size-1.5 rounded-full bg-status-warning" aria-hidden="true" />
         {t("skills:plugins.status.authRequired")}
       </span>
     );
   }
   if (state === "disabled") {
     return (
-      <span className="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+        <span className="size-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />
         {t("skills:plugins.status.disabled")}
       </span>
     );
@@ -113,7 +150,6 @@ export function PluginDetailPage({
 
   const plugin = detailQuery.data;
 
-  // Poll and refetch on focus while waiting for browser OAuth completion.
   useEffect(() => {
     if (!oauthPending) return;
     const refresh = () => {
@@ -270,16 +306,16 @@ export function PluginDetailPage({
 
   if (detailQuery.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-[820px] space-y-6 px-5 py-7 sm:px-8">
+      <div className="mx-auto w-full max-w-[780px] space-y-7 px-6 py-8 sm:px-8">
         <div className="flex items-center gap-4">
-          <Skeleton className="size-13 rounded-2xl" />
+          <Skeleton className="size-14 rounded-[16px]" />
           <div className="flex-1 space-y-2">
-            <Skeleton className="h-6 w-40 rounded-md" />
+            <Skeleton className="h-6 w-36 rounded-md" />
             <Skeleton className="h-4 w-72 rounded-md" />
           </div>
           <Skeleton className="h-9 w-28 rounded-full" />
         </div>
-        <Skeleton className="h-36 w-full rounded-2xl" />
+        <Skeleton className="h-44 w-full rounded-[22px]" />
         <Skeleton className="h-24 w-full rounded-xl" />
       </div>
     );
@@ -287,7 +323,7 @@ export function PluginDetailPage({
 
   if (detailQuery.isError || !plugin) {
     return (
-      <div className="mx-auto flex w-full max-w-[820px] flex-col items-start gap-3 px-5 py-10 sm:px-8">
+      <div className="mx-auto flex w-full max-w-[780px] flex-col items-start gap-3 px-6 py-10 sm:px-8">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="-ms-2 text-muted-foreground">
           <ArrowLeft className="size-3.5" aria-hidden="true" />
           {t("skills:plugins.actions.backToPlugins")}
@@ -303,23 +339,22 @@ export function PluginDetailPage({
   const prompts = isZh && plugin.defaultPromptsZh.length > 0 ? plugin.defaultPromptsZh : plugin.defaultPrompts;
   const categoryLabel = t(`skills:plugins.categories.${plugin.category}` as const);
   const credentialFields = plugin.auth?.credentialFields ?? [];
-  const accent = plugin.brandColor ?? "#6366F1";
 
   return (
     <section className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[820px] space-y-7 px-5 py-7 sm:px-8">
+      <div className="mx-auto w-full max-w-[780px] space-y-8 px-6 py-8 sm:px-8 sm:py-9">
         {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-3.5">
+          <div className="flex min-w-0 items-center gap-4">
             <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="lg" />
             <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl leading-7 font-semibold tracking-[-0.02em] text-foreground">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-[1.375rem] leading-7 font-semibold tracking-[-0.025em] text-foreground">
                   {plugin.displayName}
                 </h1>
                 <StatusPill state={plugin.connectionState} />
               </div>
-              <p className="text-xs leading-5 text-muted-foreground">
+              <p className="text-[0.8125rem] leading-5 text-muted-foreground">
                 {t("skills:plugins.detail.publishedBy", { developer: plugin.developerName })}
                 {tagline ? ` · ${tagline}` : ""}
               </p>
@@ -340,7 +375,7 @@ export function PluginDetailPage({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 rounded-full px-3 text-xs"
+                    className="h-8.5 rounded-full border-border/80 bg-background px-3.5 text-xs font-medium"
                     onClick={() => setShowCredentials(v => !v)}
                   >
                     <Settings2 className="size-3.5" aria-hidden="true" />
@@ -356,7 +391,7 @@ export function PluginDetailPage({
                     aria-label={t("skills:plugins.actions.uninstall")}
                     title={t("skills:plugins.actions.uninstall")}
                     onClick={() => void handleUninstall()}
-                    className="size-8 rounded-full text-muted-foreground hover:text-status-danger"
+                    className="size-8.5 rounded-full text-muted-foreground hover:text-status-danger"
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                   </Button>
@@ -370,7 +405,7 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={Boolean(busyAction)}
                 onClick={() => void handleInstallAndConnect()}
-                className="h-8.5 rounded-full px-4 text-xs font-medium"
+                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
               >
                 {busyAction === "install" || busyAction === "oauth"
                   ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -387,7 +422,7 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={Boolean(busyAction)}
                 onClick={() => void handleStartOAuth(plugin.id)}
-                className="h-8.5 rounded-full px-4 text-xs font-medium"
+                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
               >
                 {busyAction === "oauth"
                   ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -402,7 +437,7 @@ export function PluginDetailPage({
                 size="sm"
                 disabled={!plugin.enabled}
                 onClick={() => onUsePrompt(prompts[0] ?? "")}
-                className="h-8.5 rounded-full px-4 text-xs font-medium"
+                className="h-9 rounded-full px-5 text-xs font-medium shadow-xs"
               >
                 {t("skills:plugins.actions.useInChat")}
                 <ArrowRight className="size-3.5" aria-hidden="true" />
@@ -452,25 +487,23 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Starter Prompts Hero Banner (mirrors Codex Figma detail experience) */}
+        {/* Luminous Aurora Starter Prompts Hero Banner */}
         {prompts.length > 0 && (
           <div
-            className="relative overflow-hidden rounded-2xl border border-border/75 px-5 py-7 sm:px-8"
-            style={{
-              background: `linear-gradient(135deg, ${accent}18 0%, ${accent}0a 50%, transparent 100%)`,
-            }}
+            className="relative overflow-hidden rounded-[22px] px-5 py-8 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.08] sm:px-8 sm:py-9"
+            style={heroBannerStyle(plugin.iconKey, plugin.brandColor)}
           >
-            <div className="flex flex-col items-center gap-2.5">
+            <div className="relative z-10 flex flex-col items-center gap-3">
               {prompts.slice(0, 3).map(prompt => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => onUsePrompt(prompt)}
-                  className="group inline-flex max-w-full items-center gap-2.5 rounded-full border border-border/80 bg-background/92 px-4 py-2 text-left text-xs text-foreground shadow-xs backdrop-blur-xs transition-all hover:border-foreground/25 hover:bg-background"
+                  className="group inline-flex max-w-full items-center gap-2.5 rounded-full bg-background/90 px-4 py-2.5 text-left text-[0.8125rem] text-foreground shadow-[0_2px_12px_rgba(0,0,0,0.06)] ring-1 ring-inset ring-black/[0.06] backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 hover:bg-background hover:shadow-[0_6px_18px_rgba(0,0,0,0.09)] dark:bg-card/88 dark:ring-white/[0.1]"
                 >
-                  <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="xs" />
-                  <span className="truncate">{prompt}</span>
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors group-hover:bg-foreground group-hover:text-background">
+                  <PluginBrandGlyph iconKey={plugin.iconKey} brandColor={plugin.brandColor} className="size-4 shrink-0" />
+                  <span className="truncate font-medium">{prompt}</span>
+                  <span className="flex size-5.5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-foreground/70 transition-colors group-hover:bg-foreground group-hover:text-background">
                     <ArrowRight className="size-3" aria-hidden="true" />
                   </span>
                 </button>
@@ -479,16 +512,16 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Long Description */}
+        {/* Editorial Description */}
         {longDescription && (
-          <p className="text-[0.875rem] leading-6.5 text-foreground/88">
+          <p className="text-[0.875rem] leading-7 text-foreground/85">
             {longDescription}
           </p>
         )}
 
         {/* Optional / Required Credential Form */}
         {showCredentials && credentialFields.length > 0 && (
-          <form onSubmit={handleSaveCredentials} className="space-y-3 rounded-2xl border border-border/80 bg-card p-4 sm:p-5">
+          <form onSubmit={handleSaveCredentials} className="space-y-3 rounded-2xl border border-border/75 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             <h2 className="text-sm font-semibold text-foreground">{t("skills:plugins.detail.credentialsHeading")}</h2>
             {credentialFields.map(field => (
               <div key={field.key} className="space-y-1">
@@ -517,8 +550,8 @@ export function PluginDetailPage({
         {/* Apps & MCP Section */}
         {plugin.mcpServers.length > 0 && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
                 {t("skills:plugins.detail.appsHeading")}
               </h2>
               <span className="text-xs font-medium text-muted-foreground tabular-nums">
@@ -526,7 +559,7 @@ export function PluginDetailPage({
               </span>
             </div>
 
-            <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border/80 bg-card">
+            <div className="divide-y divide-border/50">
               {plugin.mcpServers.map(server => {
                 const testResult = testStatuses[server.name];
                 const endpoint = server.transport === "stdio"
@@ -535,29 +568,29 @@ export function PluginDetailPage({
                 const serverDesc = isZh ? (server.descriptionZh ?? server.description) : server.description;
 
                 return (
-                  <div key={server.name} className="space-y-3 p-4 sm:p-5">
+                  <div key={server.name} className="space-y-3 py-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3.5">
                         <PluginBrandIcon iconKey={plugin.iconKey} brandColor={plugin.brandColor} size="sm" className="mt-0.5" />
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[0.875rem] font-medium text-foreground">
                               {server.displayName ?? server.name}
                             </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-muted/80 px-2 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
                               {server.transport === "stdio"
                                 ? <Terminal className="size-2.5" aria-hidden="true" />
                                 : <Globe className="size-2.5" aria-hidden="true" />}
                               {server.transport.toUpperCase()}
                             </span>
                             {server.hasOAuthToken && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success">
                                 <CheckCircle2 className="size-2.5" aria-hidden="true" />
                                 {t("settings:mcp.oauthConnectedBadge")}
                               </span>
                             )}
                             {testResult?.status === "connected" && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success tabular-nums">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-status-success/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-success tabular-nums">
                                 <CheckCircle2 className="size-2.5" aria-hidden="true" />
                                 {t("skills:plugins.detail.toolsDiscovered", {
                                   count: testResult.tools.length,
@@ -566,17 +599,17 @@ export function PluginDetailPage({
                               </span>
                             )}
                             {testResult?.status === "auth_required" && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-status-warning/35 bg-status-warning/10 px-2 py-0.5 text-[0.625rem] font-medium text-status-warning">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-status-warning/12 px-2 py-0.5 text-[0.625rem] font-medium text-status-warning">
                                 <KeyRound className="size-2.5" aria-hidden="true" />
                                 {t("settings:mcp.authRequiredBadge")}
                               </span>
                             )}
                           </div>
                           {serverDesc && (
-                            <p className="text-xs leading-5 text-muted-foreground">{serverDesc}</p>
+                            <p className="text-[0.8125rem] leading-5 text-muted-foreground">{serverDesc}</p>
                           )}
                           {endpoint && (
-                            <p className="truncate font-mono text-[0.6875rem] text-muted-foreground/85" title={endpoint}>
+                            <p className="truncate font-mono text-[0.75rem] text-muted-foreground/75" title={endpoint}>
                               {endpoint}
                             </p>
                           )}
@@ -634,29 +667,29 @@ export function PluginDetailPage({
                     </div>
 
                     {testResult?.status === "error" && testResult.error && (
-                      <p role="alert" className="rounded-lg border border-status-danger/30 bg-status-danger/8 px-3 py-2 text-xs text-status-danger">
+                      <p role="alert" className="rounded-xl border border-status-danger/30 bg-status-danger/8 px-3 py-2 text-xs text-status-danger">
                         {testResult.error}
                       </p>
                     )}
 
                     {testResult?.status === "auth_required" && (
-                      <p className="rounded-lg border border-status-warning/35 bg-status-warning/8 px-3 py-2 text-xs text-status-warning">
+                      <p className="rounded-xl border border-status-warning/35 bg-status-warning/8 px-3 py-2 text-xs text-status-warning">
                         {t("skills:plugins.detail.authRequiredHint")}
                       </p>
                     )}
 
                     {testResult?.status === "connected" && testResult.tools.length > 0 && (
-                      <ul className="max-h-48 space-y-1 overflow-y-auto border-t border-separator pt-2.5">
+                      <ul className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-muted/35 p-2.5">
                         {testResult.tools.map(tool => (
                           <li
                             key={tool.qualifiedName}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[0.75rem]"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <Wrench className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                               <code className="truncate font-mono text-foreground">{tool.name}</code>
                             </span>
-                            <span className="shrink-0 rounded-full bg-background px-2 py-0.5 text-[0.625rem] text-muted-foreground">
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[0.625rem] text-muted-foreground">
                               {tool.annotations?.readOnlyHint
                                 ? t("settings:mcp.toolReadOnly")
                                 : t("settings:mcp.toolRequiresApproval")}
@@ -672,11 +705,11 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Bundled Skills Section */}
+        {/* Bundled Skills Section (Airy Codex-style list) */}
         {plugin.skills.length > 0 && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground">
+          <div className="space-y-2.5">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
                 {t("skills:plugins.detail.skillsHeading")}
               </h2>
               <span className="text-xs font-medium text-muted-foreground tabular-nums">
@@ -684,19 +717,21 @@ export function PluginDetailPage({
               </span>
             </div>
 
-            <div className="divide-y divide-separator overflow-hidden rounded-2xl border border-border/80 bg-card">
+            <div className="divide-y divide-border/50">
               {plugin.skills.map(skill => (
                 <div
                   key={skill.name}
-                  className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5"
+                  className="group flex items-center justify-between gap-3 py-3"
                 >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted/75 text-muted-foreground">
-                      <Sparkles className="size-3.5" aria-hidden="true" />
-                    </span>
+                  <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                    <PluginSkillRowIcon
+                      skillName={skill.name}
+                      iconKey={plugin.iconKey}
+                      brandColor={plugin.brandColor}
+                    />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[0.8125rem] font-medium text-foreground">{skill.title}</p>
-                      <p className="line-clamp-1 text-xs text-muted-foreground">
+                      <p className="truncate text-[0.875rem] font-medium text-foreground">{skill.title}</p>
+                      <p className="line-clamp-1 text-[0.8125rem] text-muted-foreground">
                         {isZh && skill.descriptionZh ? skill.descriptionZh : skill.description}
                       </p>
                     </div>
@@ -707,7 +742,7 @@ export function PluginDetailPage({
                       variant="ghost"
                       size="sm"
                       onClick={() => onUseSkill(skill.name)}
-                      className="h-7 shrink-0 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="h-7.5 shrink-0 rounded-full px-3 text-xs text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover:opacity-100"
                     >
                       {t("skills:market.useInChat")}
                     </Button>
@@ -718,52 +753,51 @@ export function PluginDetailPage({
           </div>
         )}
 
-        {/* Information & Metadata Table */}
-        <div className="space-y-3">
-          <h2 className="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground">
+        {/* Information & Metadata Section (Clean open-canvas rows) */}
+        <div className="space-y-3 border-t border-border/60 pt-6">
+          <h2 className="text-[0.9375rem] font-semibold tracking-[-0.012em] text-foreground">
             {t("skills:plugins.detail.infoHeading")}
           </h2>
 
-          <dl className="divide-y divide-separator overflow-hidden rounded-2xl border border-border/80 bg-card text-xs">
-            <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-              <dt className="text-muted-foreground">{t("skills:plugins.detail.developer")}</dt>
+          <dl className="grid grid-cols-1 gap-y-2.5 text-[0.8125rem]">
+            <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.developer")}</dt>
               <dd className="font-medium text-foreground">{plugin.developerName}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-              <dt className="text-muted-foreground">{t("skills:plugins.detail.category")}</dt>
+            <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.category")}</dt>
               <dd className="font-medium text-foreground">{categoryLabel}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-              <dt className="text-muted-foreground">{t("skills:plugins.detail.version")}</dt>
-              <dd className="font-mono font-medium text-foreground">{plugin.version}</dd>
+            <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.version")}</dt>
+              <dd className="font-mono text-xs font-medium text-foreground">{plugin.version}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-              <dt className="text-muted-foreground">{t("skills:plugins.detail.format")}</dt>
-              <dd className="inline-flex items-center gap-1 font-medium text-foreground">
-                <Plug className="size-3 text-muted-foreground" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-4 sm:justify-start">
+              <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.format")}</dt>
+              <dd className="font-medium text-foreground">
                 {plugin.format === "codex" ? t("skills:plugins.badges.codexCompatible") : "AlphaCode"}
               </dd>
             </div>
             {plugin.websiteUrl && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-                <dt className="text-muted-foreground">{t("skills:plugins.detail.website")}</dt>
+              <div className="flex items-center justify-between gap-4 sm:justify-start">
+                <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.website")}</dt>
                 <dd>
                   <a
                     href={plugin.websiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-foreground hover:underline"
+                    className="inline-flex items-center gap-1.5 text-foreground hover:underline"
                     aria-label={t("skills:plugins.detail.website")}
                   >
                     {new URL(plugin.websiteUrl).hostname}
-                    <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
+                    <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   </a>
                 </dd>
               </div>
             )}
             {plugin.privacyPolicyUrl && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-                <dt className="text-muted-foreground">{t("skills:plugins.detail.privacyPolicy")}</dt>
+              <div className="flex items-center justify-between gap-4 sm:justify-start">
+                <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.privacyPolicy")}</dt>
                 <dd>
                   <a
                     href={plugin.privacyPolicyUrl}
@@ -771,15 +805,14 @@ export function PluginDetailPage({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
                   >
-                    {t("skills:plugins.detail.openLink")}
-                    <ExternalLink className="size-3" aria-hidden="true" />
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
                   </a>
                 </dd>
               </div>
             )}
             {plugin.termsOfServiceUrl && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-                <dt className="text-muted-foreground">{t("skills:plugins.detail.termsOfService")}</dt>
+              <div className="flex items-center justify-between gap-4 sm:justify-start">
+                <dt className="w-28 shrink-0 text-muted-foreground">{t("skills:plugins.detail.termsOfService")}</dt>
                 <dd>
                   <a
                     href={plugin.termsOfServiceUrl}
@@ -787,15 +820,14 @@ export function PluginDetailPage({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
                   >
-                    {t("skills:plugins.detail.openLink")}
-                    <ExternalLink className="size-3" aria-hidden="true" />
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
                   </a>
                 </dd>
               </div>
             )}
           </dl>
 
-          <p className="text-[0.6875rem] leading-5 text-muted-foreground">
+          <p className="pt-2 text-xs leading-5.5 text-muted-foreground/85">
             {t("skills:plugins.detail.disclaimer")}
           </p>
         </div>
