@@ -5,6 +5,7 @@ import { Markdown } from "@/components/markdown";
 import { ChatMessage } from "@/components/ai-elements/message";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocalFileLinks } from "@/components/local-file-links";
+import { isBareExternalUrl, resolveExternalLinkIcon } from "@/lib/file-links";
 import { SessionContent } from "@/features/sessions/session-content";
 
 const render = (ui: ReactElement) => renderUI(ui, { wrapper: TooltipProvider });
@@ -105,8 +106,60 @@ describe("Markdown", () => {
     const link = screen.getByRole("link", { name: "文档" });
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("title")).toBe("https://ui.shadcn.com");
+    expect(link.getAttribute("data-link-icon")).toBeNull();
+    expect(link.getAttribute("data-bare-url")).toBeNull();
     expect(screen.getByRole("table").parentElement?.classList.contains("overflow-x-auto")).toBe(true);
     expect(container.querySelector("pre")?.tabIndex).toBe(0);
+  });
+
+  it("preserves full URL text with brand/site icons for bare URLs and known platforms", () => {
+    const figmaUrl = "https://www.figma.com/design/qwb7fIw4lSvbvrXwwx2KPS/%F0%9F%94%A5-Forge2?node-id=6458-130061&sublayer-id=I6458-130061%3B10-70330&t=DUg0mVH4x4C0V1To-4";
+    const localUrl = "http://localhost:5173";
+    const { container } = render(
+      <ChatMessage
+        role="user"
+        content={`${figmaUrl} 试试 ${localUrl} [查看设计稿](${figmaUrl})`}
+      />,
+    );
+
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links).toHaveLength(3);
+
+    const [figmaBare, localBare, figmaNamed] = links;
+    expect(figmaBare?.getAttribute("href")).toBe(figmaUrl);
+    expect(figmaBare?.getAttribute("title")).toBe(figmaUrl);
+    expect(figmaBare?.getAttribute("target")).toBe("_blank");
+    expect(figmaBare?.getAttribute("rel")).toContain("noopener");
+    expect(figmaBare?.getAttribute("data-link-icon")).toBe("figma");
+    expect(figmaBare?.getAttribute("data-bare-url")).toBe("true");
+    expect(figmaBare?.textContent).toBe(figmaUrl);
+
+    expect(localBare?.getAttribute("href")).toBe(localUrl);
+    expect(localBare?.getAttribute("data-link-icon")).toBe("web");
+    expect(localBare?.getAttribute("data-bare-url")).toBe("true");
+    expect(localBare?.textContent).toBe(localUrl);
+
+    expect(figmaNamed?.getAttribute("href")).toBe(figmaUrl);
+    expect(figmaNamed?.getAttribute("data-link-icon")).toBe("figma");
+    expect(figmaNamed?.getAttribute("data-bare-url")).toBeNull();
+    expect(figmaNamed?.textContent).toBe("查看设计稿");
+  });
+
+  it("classifies external link icons across domains and ignores local or unsafe schemes", () => {
+    expect(resolveExternalLinkIcon("https://www.figma.com/design/abc/Forge2")).toBe("figma");
+    expect(resolveExternalLinkIcon("https://github.com/zienqian/alpha/pull/16")).toBe("github");
+    expect(resolveExternalLinkIcon("https://linear.app/alpha/issue/ALPH-9")).toBe("linear");
+    expect(resolveExternalLinkIcon("https://team.notion.site/Spec")).toBe("notion");
+    expect(resolveExternalLinkIcon("https://docs.google.com/document/d/123")).toBe("google");
+    expect(resolveExternalLinkIcon("https://example.feishu.cn/docx/abc")).toBe("feishu");
+    expect(resolveExternalLinkIcon("https://example.com/docs")).toBe("web");
+    expect(resolveExternalLinkIcon("mailto:test@example.com")).toBeNull();
+    expect(resolveExternalLinkIcon("C:/Users/test/doc.html")).toBeNull();
+    expect(resolveExternalLinkIcon("#section")).toBeNull();
+
+    expect(isBareExternalUrl("https://example.com/", "https://example.com")).toBe(true);
+    expect(isBareExternalUrl("https://example.com/docs", "Docs")).toBe(false);
   });
 
   it("renders inline image pills in document order inside user bubbles, hover-links previews, and opens preview on click", () => {

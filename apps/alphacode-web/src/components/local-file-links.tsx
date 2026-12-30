@@ -1,7 +1,15 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { isLocalFileLink, isArtifactLink, sessionDocumentURL } from "@/lib/file-links";
+import { isArtifactLink, isBareExternalUrl, isLocalFileLink, resolveExternalLinkIcon, sessionDocumentURL } from "@/lib/file-links";
 
 const FileContext = createContext<{ sessionId: string; replyId?: string; resolveUrl?: (href: string) => string } | undefined>(undefined);
+
+function extractPlainLinkText(children: ReactNode): string | null {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children) && children.every(item => typeof item === "string")) {
+    return children.join("");
+  }
+  return null;
+}
 
 export function LocalFileLinks({
   sessionId,
@@ -26,5 +34,22 @@ export function MarkdownLink({ href, children }: { href?: string; children?: Rea
     const url = files.resolveUrl ? files.resolveUrl(href) : sessionDocumentURL(files.sessionId, href, "open", files.replyId);
     return <a href={url} title={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   }
-  return <a href={href} target={/^(https?:)?\/\//i.test(href) ? "_blank" : undefined} rel="noreferrer noopener">{children}</a>;
+  const external = /^(https?:)?\/\//i.test(href);
+  const plainLabel = extractPlainLinkText(children);
+  const bareUrl = plainLabel ? isBareExternalUrl(href, plainLabel) : false;
+  const iconKind = resolveExternalLinkIcon(href);
+  const linkIcon = iconKind && (bareUrl || iconKind !== "web") ? iconKind : undefined;
+
+  return (
+    <a
+      href={href}
+      title={external ? href : undefined}
+      target={external ? "_blank" : undefined}
+      rel="noreferrer noopener"
+      data-link-icon={linkIcon}
+      data-bare-url={bareUrl ? "true" : undefined}
+    >
+      {children}
+    </a>
+  );
 }

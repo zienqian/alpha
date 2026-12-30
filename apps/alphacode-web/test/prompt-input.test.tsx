@@ -47,6 +47,18 @@ describe("Markdown rich-text composer", () => {
     expect(input().querySelector('a[href^="javascript:"]')).toBeNull();
   });
 
+  it("annotates pasted external links with brand icons while preserving the full URL", () => {
+    const figmaUrl = "https://www.figma.com/design/qwb7fIw4lSvbvrXwwx2KPS/%F0%9F%94%A5-Forge2?node-id=6458-130061";
+    const changed = vi.fn();
+    render(<Composer onChange={changed} />);
+    replaceDraft(input(), `${figmaUrl} 试试`);
+    const link = input().querySelector("a");
+    expect(link?.getAttribute("href")).toBe(figmaUrl);
+    expect(link?.getAttribute("data-link-icon")).toBe("figma");
+    expect(link?.textContent).toBe(figmaUrl);
+    expect(changed.mock.lastCall?.[0].text).toContain(figmaUrl);
+  });
+
   it("sends on Enter while Shift+Enter continues a list and IME confirmation does not send", () => {
     const send = vi.fn();
     render(<Composer onSend={send} />);
