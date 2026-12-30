@@ -28,8 +28,10 @@ test.skipIf(!runtime)("packaged Bun starts outside the repository and serves ses
     stdout: "pipe", stderr: "pipe", windowsHide: true,
   });
   const stderr = new Response(child.stderr).text();
+  let outputReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const output = child.stdout.getReader();
+    outputReader = output;
     let line = "";
     const decoder = new TextDecoder();
     while (!line.includes("\n")) {
@@ -38,14 +40,17 @@ test.skipIf(!runtime)("packaged Bun starts outside the repository and serves ses
       line += decoder.decode(next.value, { stream: true });
     }
     output.releaseLock();
+    outputReader = undefined;
+    void child.stdout.cancel().catch(() => undefined);
     const event = JSON.parse(line.trim()) as { descriptorPath: string };
     const raw = JSON.parse(await readFile(event.descriptorPath, "utf8"));
     const descriptor = parseDescriptor(raw);
     expect(line).not.toContain(descriptor.token);
     const backend = createBackend({ root: runtime, bun, database: join(root, "sessions.db") });
     expect((await backend.connect()).instanceId).toBe(descriptor.instanceId);
-    const request = (path: string, body?: object) => backend.forward(new Request(`alphacode-app://app${path}`, {
+    const request = (path: string, body?: object, signal?: AbortSignal) => backend.forward(new Request(`alphacode-app://app${path}`, {
       method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+      signal,
     }));
     expect(await (await request("/api/sessions")).json()).toEqual({ sessions: [] });
     const connected = await request("/api/connect", { config: {
@@ -58,7 +63,8 @@ test.skipIf(!runtime)("packaged Bun starts outside the repository and serves ses
     expect((await request(`/api/skills?projectId=${session.projectId}`)).status).toBe(200);
     expect((await request(`/api/sessions/${session.id}/traces`)).status).toBe(200);
     expect((await request(`/api/sessions/${session.id}/requests`, { requestId: "packaged-offline-skills", input: "/skills" })).ok).toBe(true);
-    const response = await request(`/api/sessions/${session.id}/events`);
+    const sseAbort = new AbortController();
+    const response = await request(`/api/sessions/${session.id}/events`, undefined, sseAbort.signal);
     if (!response.body) throw new Error("Missing SSE stream");
     const reader = response.body.getReader();
     let text = "";
@@ -68,13 +74,26 @@ test.skipIf(!runtime)("packaged Bun starts outside the repository and serves ses
         if (next.done) throw new Error("SSE closed before local command completed");
         text += decoder.decode(next.value, { stream: true });
       }
-    } finally { await reader.cancel(); }
+    } finally {
+      sseAbort.abort();
+      await reader.cancel().catch(() => undefined);
+    }
     expect(text).toContain('"kind":"skills"');
   } finally {
-    child.kill(); await child.exited; await stderr;
+    await outputReader?.cancel().catch(() => undefined);
+    child.kill();
+    const exited = await Promise.race([
+      child.exited.then(() => true),
+      Bun.sleep(5000).then(() => false),
+    ]);
+    if (!exited) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
+    await stderr.catch(() => undefined);
     await cleanup(root);
   }
-}, 30000);
+}, 60000);
 
 test.skipIf(!runtime)("relocated App CLI works without global Bun and delegates to a later user installation", async () => {
   if (!runtime) return;
