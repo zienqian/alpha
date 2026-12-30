@@ -56,13 +56,17 @@ export function ThemeProvider({ children }: PropsWithChildren) {
     const applyTheme = (suppress: boolean) => {
       const resolved: ColorMode = theme === "system" ? (media.matches ? "dark" : "light") : theme;
       const root = document.documentElement;
+      const isDesktopWidget = root.dataset.desktopWidget === "true"
+        || (typeof window !== "undefined" && window.location.pathname.startsWith("/desktop-widget"));
       const changed = !root.classList.contains(resolved);
       if (suppress && changed) suppressTransitionsBriefly();
       root.classList.remove("light", "dark");
       root.classList.add(resolved);
-      root.style.colorScheme = resolved;
+      if (!isDesktopWidget) {
+        root.style.colorScheme = resolved;
+        syncDesktopAppearance(theme);
+      }
       setResolvedTheme(resolved);
-      syncDesktopAppearance(theme);
     };
     applyTheme(mounted.current);
     mounted.current = true;

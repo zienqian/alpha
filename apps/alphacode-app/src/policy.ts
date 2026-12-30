@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-export { DESKTOP_COMMANDS, isDesktopCommand, type DesktopCommand } from "./commands";
+export { DESKTOP_COMMANDS, DESKTOP_WIDGET_EVENTS, isDesktopCommand, isDesktopWidgetEvent, type DesktopCommand, type DesktopWidgetEvent } from "./commands";
 
 export const applicationURL = "alphacode-app://app/";
 
@@ -85,7 +85,7 @@ export function assetPath(directory: string, pathname: string) {
   if (decoded.includes("\0") || decoded.includes("\\")) throw new Error("INVALID_ASSET_PATH");
   const segments = decoded.split("/").filter(Boolean);
   if (segments.some(segment => segment === "." || segment === "..")) throw new Error("INVALID_ASSET_PATH");
-  const appRoute = /^\/(?:alfi\/?|schedules\/?|settings\/?|skills\/?|teams\/(?:channels|employees)\/[^/]+\/?)?$/.test(decoded);
+  const appRoute = /^\/(?:alfi\/?|desktop-widget\/?|schedules\/?|settings\/?|skills\/?|teams\/(?:channels|employees)\/[^/]+\/?)?$/.test(decoded);
   const file = resolve(directory, appRoute ? "index.html" : `.${decoded}`);
   const within = relative(directory, file);
   if (!within || within.startsWith("..") || isAbsolute(within)) throw new Error("INVALID_ASSET_PATH");
@@ -131,5 +131,71 @@ export function createRendererCrashGuard(maxAutoReloads = 2, windowMs = 30_000) 
       return "reload";
     }
     return "prompt";
+  };
+}
+
+export const DESKTOP_WIDGET_WIDTH = 440;
+export const DESKTOP_WIDGET_HEIGHT = 280;
+export const DESKTOP_WIDGET_TOP_MARGIN = 10;
+const DESKTOP_WIDGET_ORB_HALF = 28;
+
+export interface WorkAreaRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Platform-safe global shortcut to summon/toggle Desktop Mode (avoids Windows Ctrl+Space IME conflict). */
+export function desktopModeGlobalShortcut(platform: string): string {
+  return platform === "darwin" ? "Option+Space" : "Alt+Shift+Space";
+}
+
+/**
+ * Computes initial bounds for the floating Desktop Mode overlay window.
+ * Defaults to top-center of the primary work area and restores saved coordinates
+ * only when the centered orb remains comfortably visible on an active display.
+ */
+export function resolveDesktopWidgetBounds(
+  primaryWorkArea: WorkAreaRect,
+  allWorkAreas: readonly WorkAreaRect[],
+  saved?: { readonly x?: unknown; readonly y?: unknown },
+): { x: number; y: number; width: number; height: number } {
+  const defaultX = Math.round(primaryWorkArea.x + (primaryWorkArea.width - DESKTOP_WIDGET_WIDTH) / 2);
+  const defaultY = Math.round(primaryWorkArea.y + DESKTOP_WIDGET_TOP_MARGIN);
+  const rawX = saved?.x;
+  const rawY = saved?.y;
+  if (typeof rawX === "number" && typeof rawY === "number" && Number.isFinite(rawX) && Number.isFinite(rawY)) {
+    const orbCenterX = rawX + DESKTOP_WIDGET_WIDTH / 2;
+    const orbCenterY = rawY + 36;
+    const visible = allWorkAreas.some(area =>
+      orbCenterX >= area.x + DESKTOP_WIDGET_ORB_HALF
+      && orbCenterX <= area.x + area.width - DESKTOP_WIDGET_ORB_HALF
+      && orbCenterY >= area.y + DESKTOP_WIDGET_ORB_HALF
+      && orbCenterY <= area.y + area.height - DESKTOP_WIDGET_ORB_HALF,
+    );
+    if (visible) {
+      return { x: Math.round(rawX), y: Math.round(rawY), width: DESKTOP_WIDGET_WIDTH, height: DESKTOP_WIDGET_HEIGHT };
+    }
+  }
+  return { x: defaultX, y: defaultY, width: DESKTOP_WIDGET_WIDTH, height: DESKTOP_WIDGET_HEIGHT };
+}
+
+/**
+ * Clamps a dragged overlay position so the centered floating orb stays reachable
+ * inside the target display's work area.
+ */
+export function clampDesktopWidgetPosition(
+  x: number,
+  y: number,
+  workArea: WorkAreaRect,
+): { x: number; y: number } {
+  const minX = Math.round(workArea.x + DESKTOP_WIDGET_ORB_HALF - DESKTOP_WIDGET_WIDTH / 2);
+  const maxX = Math.round(workArea.x + workArea.width - DESKTOP_WIDGET_ORB_HALF - DESKTOP_WIDGET_WIDTH / 2);
+  const minY = Math.round(workArea.y - 8);
+  const maxY = Math.round(workArea.y + workArea.height - 64);
+  return {
+    x: Math.min(maxX, Math.max(minX, Math.round(x))),
+    y: Math.min(maxY, Math.max(minY, Math.round(y))),
   };
 }

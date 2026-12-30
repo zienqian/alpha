@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, nativeTheme, net, Notification, protocol, screen, session, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { registerNotificationIdentity } from "./notification-identity";
 import { readFile } from "node:fs/promises";
@@ -7,16 +7,19 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createBackend, type BackendStatus } from "./backend";
 import { withBundledCommands } from "./cli-command";
-import type { DesktopCommand } from "./commands";
+import type { DesktopCommand, DesktopWidgetEvent } from "./commands";
 import { installCliCommand } from "./install-cli";
 import { buildApplicationMenuTemplate } from "./menu";
-import { applicationContentSecurityPolicy, applicationURL, assetPath, createRendererCrashGuard, databaseArgument, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, shouldShowNotification, supportsNativeGlass, userDataDirectoryName } from "./policy";
+import { applicationContentSecurityPolicy, applicationURL, assetPath, clampDesktopWidgetPosition, createRendererCrashGuard, databaseArgument, desktopModeGlobalShortcut, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, resolveDesktopWidgetBounds, shouldShowNotification, supportsNativeGlass, userDataDirectoryName } from "./policy";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 const rendererURL = developmentURL(process.env.VITE_DEV_SERVER_URL, app.isPackaged);
 const trustedRenderer = (url: string) => isRendererURL(url, rendererURL);
 app.setName(applicationName);
+// Allow Desktop Mode's overlay window to start voice capture & TTS immediately upon opening
+// (including via main-window toggle or global shortcut without a prior click inside the overlay).
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const userData = join(app.getPath("appData"), userDataDirectoryName(rendererURL));
 mkdirSync(userData, { recursive: true });
 app.setPath("userData", userData);
@@ -26,6 +29,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: "alphacode-app", privileges: {
 } }]);
 
 let window: BrowserWindow | undefined;
+let widgetWindow: BrowserWindow | undefined;
+let widgetOpening: Promise<BrowserWindow> | undefined;
+let tray: Tray | undefined;
+let desktopModeActive = false;
+let isQuitting = false;
+let widgetDragOrigin: { cursorX: number; cursorY: number; winX: number; winY: number } | undefined;
 let opening: Promise<void> | undefined;
 let backend: ReturnType<typeof createBackend> | undefined;
 let backendStatus: BackendStatus = rendererURL ? { state: "ready" } : { state: "starting" };
@@ -34,6 +43,263 @@ let savedTheme: "light" | "dark" | "system" | undefined;
 const chinese = () => app.getLocale().startsWith("zh");
 const label = (zh: string, en: string) => chinese() ? zh : en;
 const focus = () => { if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); };
+
+function sendWidgetEvent(event: DesktopWidgetEvent) {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.send("desktop-widget:event", event);
+  }
+}
+
+function notifyMainDesktopMode(active: boolean) {
+  if (window && !window.isDestroyed()) {
+    window.webContents.send("desktop-mode:change", active);
+  }
+}
+
+function persistWidgetPosition(target: BrowserWindow) {
+  if (target.isDestroyed()) return;
+  const [x = 0, y = 0] = target.getPosition();
+  const stateFile = join(app.getPath("userData"), "desktop-widget.json");
+  try {
+    mkdirSync(app.getPath("userData"), { recursive: true });
+    writeFileSync(stateFile, JSON.stringify({ x, y }));
+  } catch { /* Position persistence is best-effort. */ }
+}
+
+function updateTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: label("展开 / 收起悬浮光球", "Toggle Floating Orb"),
+      click: () => {
+        if (desktopModeActive) sendWidgetEvent("toggle");
+        else void enterDesktopMode();
+      },
+    },
+    {
+      label: label("返回 AlphaCode 主窗口", "Return to AlphaCode"),
+      click: () => { void exitDesktopMode(); },
+    },
+    { type: "separator" },
+    {
+      label: label("退出 AlphaCode", "Quit AlphaCode"),
+      click: () => { app.quit(); },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function ensureTray() {
+  if (tray && !tray.isDestroyed()) {
+    updateTrayMenu();
+    return;
+  }
+  try {
+    const rawIcon = nativeImage.createFromPath(applicationIcon);
+    const trayIcon = process.platform === "darwin" ? rawIcon.resize({ width: 18, height: 18 }) : rawIcon;
+    tray = new Tray(trayIcon);
+    tray.setToolTip(applicationName);
+    tray.on("click", () => {
+      if (desktopModeActive) sendWidgetEvent("toggle");
+      else focus();
+    });
+    tray.on("double-click", () => { void exitDesktopMode(); });
+    updateTrayMenu();
+  } catch (error) {
+    console.warn("[alphacode-app] Could not create system tray icon:", error);
+  }
+}
+
+function destroyTray() {
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+  }
+  tray = undefined;
+}
+
+async function createDesktopWidgetWindow(): Promise<BrowserWindow> {
+  if (widgetWindow && !widgetWindow.isDestroyed()) return widgetWindow;
+  if (widgetOpening) return widgetOpening;
+
+  widgetOpening = (async () => {
+    const stateFile = join(app.getPath("userData"), "desktop-widget.json");
+    let saved: { x?: unknown; y?: unknown } = {};
+    try { saved = JSON.parse(await readFile(stateFile, "utf8")) ?? {}; } catch { /* Default top-center placement. */ }
+
+    const primary = screen.getPrimaryDisplay().workArea;
+    const allWorkAreas = screen.getAllDisplays().map(display => display.workArea);
+    const bounds = resolveDesktopWidgetBounds(primary, allWorkAreas, saved);
+
+    const created = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      frame: false,
+      transparent: true,
+      hasShadow: false,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: true,
+      show: false,
+      title: `${applicationName} Desktop`,
+      icon: applicationIcon,
+      ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
+      webPreferences: {
+        preload: join(__dirname, "preload.cjs"),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        spellcheck: true,
+      },
+    });
+
+    created.setAlwaysOnTop(true, "screen-saver");
+    created.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    created.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+      if (errorCode !== -3) {
+        console.error(`[alphacode-app] Desktop widget failed to load (${errorCode}): ${errorDescription} [${validatedURL}]`);
+      }
+    });
+    created.webContents.on("render-process-gone", (_event, details) => {
+      console.error(`[alphacode-app] Desktop widget renderer exited: ${details.reason} (exitCode=${details.exitCode})`);
+    });
+
+    widgetWindow = created;
+
+    const verifyWidgetSender = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
+      event.senderFrame === created.webContents.mainFrame && trustedRenderer(event.senderFrame.url);
+
+    created.webContents.ipc.handle("desktop-mode:exit", async event => {
+      if (!verifyWidgetSender(event)) throw new Error("UNTRUSTED_RENDERER");
+      return exitDesktopMode();
+    });
+
+    created.webContents.ipc.on("desktop-widget:set-interactive", (event, interactive: unknown) => {
+      if (!verifyWidgetSender(event) || typeof interactive !== "boolean" || created.isDestroyed()) return;
+      if (interactive) created.setIgnoreMouseEvents(false);
+      else created.setIgnoreMouseEvents(true, { forward: true });
+    });
+
+    created.webContents.ipc.on("desktop-widget:set-focusable", (event, focusable: unknown) => {
+      if (!verifyWidgetSender(event) || typeof focusable !== "boolean" || created.isDestroyed()) return;
+      try {
+        if (focusable) {
+          created.setFocusable(true);
+          if (created.isVisible()) created.focus();
+        } else {
+          if (created.isFocused()) created.blur();
+          created.setFocusable(false);
+        }
+      } catch { /* Focus toggling is best-effort across window managers. */ }
+    });
+
+    created.webContents.ipc.on("desktop-widget:drag-start", event => {
+      if (!verifyWidgetSender(event) || created.isDestroyed()) return;
+      const cursor = screen.getCursorScreenPoint();
+      const [winX = 0, winY = 0] = created.getPosition();
+      widgetDragOrigin = { cursorX: cursor.x, cursorY: cursor.y, winX, winY };
+      created.setIgnoreMouseEvents(false);
+    });
+
+    created.webContents.ipc.on("desktop-widget:drag-move", event => {
+      if (!verifyWidgetSender(event) || !widgetDragOrigin || created.isDestroyed()) return;
+      const cursor = screen.getCursorScreenPoint();
+      const rawX = widgetDragOrigin.winX + (cursor.x - widgetDragOrigin.cursorX);
+      const rawY = widgetDragOrigin.winY + (cursor.y - widgetDragOrigin.cursorY);
+      const display = screen.getDisplayNearestPoint(cursor);
+      const clamped = clampDesktopWidgetPosition(rawX, rawY, display.workArea);
+      created.setPosition(clamped.x, clamped.y, false);
+    });
+
+    created.webContents.ipc.on("desktop-widget:drag-end", event => {
+      if (!verifyWidgetSender(event) || created.isDestroyed()) return;
+      widgetDragOrigin = undefined;
+      persistWidgetPosition(created);
+    });
+
+    created.webContents.setWindowOpenHandler(({ url }) => {
+      const safe = externalURL(url);
+      if (safe) void shell.openExternal(safe).catch(() => undefined);
+      return { action: "deny" };
+    });
+    created.webContents.on("will-navigate", (event, url) => {
+      if (!trustedRenderer(url)) event.preventDefault();
+    });
+    created.webContents.on("will-redirect", (event, url) => {
+      if (!trustedRenderer(url)) event.preventDefault();
+    });
+    created.webContents.on("will-attach-webview", event => event.preventDefault());
+
+    created.on("close", event => {
+      persistWidgetPosition(created);
+      if (!isQuitting) {
+        event.preventDefault();
+        void exitDesktopMode();
+      }
+    });
+    created.on("closed", () => {
+      if (widgetWindow === created) widgetWindow = undefined;
+      widgetDragOrigin = undefined;
+    });
+
+    const widgetURL = new URL("desktop-widget", rendererURL ?? applicationURL).href;
+    await created.loadURL(widgetURL);
+    return created;
+  })().finally(() => { widgetOpening = undefined; });
+
+  return widgetOpening;
+}
+
+async function enterDesktopMode(): Promise<boolean> {
+  const widget = await createDesktopWidgetWindow();
+  desktopModeActive = true;
+  ensureTray();
+  notifyMainDesktopMode(true);
+  if (!widget.isDestroyed()) {
+    // Show and raise the floating widget BEFORE hiding the main window so Windows
+    // keeps the overlay above other apps instead of deactivating the process first.
+    widget.setIgnoreMouseEvents(false);
+    try { widget.setFocusable(true); } catch { /* Best-effort. */ }
+    widget.setAlwaysOnTop(true, "screen-saver");
+    widget.show();
+    widget.moveTop();
+    widget.focus();
+    sendWidgetEvent("activate");
+  }
+  if (window && !window.isDestroyed() && window.isVisible()) {
+    window.hide();
+  }
+  if (!widget.isDestroyed()) {
+    widget.setAlwaysOnTop(true, "screen-saver");
+    widget.moveTop();
+  }
+  return true;
+}
+
+async function exitDesktopMode(): Promise<boolean> {
+  desktopModeActive = false;
+  widgetDragOrigin = undefined;
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    sendWidgetEvent("deactivate");
+    persistWidgetPosition(widgetWindow);
+    widgetWindow.hide();
+  }
+  destroyTray();
+  if (window && !window.isDestroyed()) {
+    focus();
+    notifyMainDesktopMode(false);
+  } else if (!isQuitting && !opening) {
+    opening = createWindow().finally(() => { opening = undefined; });
+    await opening;
+  }
+  return false;
+}
 
 function setBackendStatus(next: BackendStatus) {
   backendStatus = next;
@@ -166,6 +432,14 @@ async function createWindow() {
     await ensureBackend();
     return backendStatus;
   });
+  created.webContents.ipc.handle("desktop-mode:enter", async event => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) throw new Error("UNTRUSTED_RENDERER");
+    return enterDesktopMode();
+  });
+  created.webContents.ipc.handle("desktop-mode:exit", async event => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) throw new Error("UNTRUSTED_RENDERER");
+    return exitDesktopMode();
+  });
   created.webContents.ipc.on("app:quit", event => {
     if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) return;
     app.quit();
@@ -227,7 +501,15 @@ async function createWindow() {
     const state = { ...created.getNormalBounds(), maximized: created.isMaximized(), ...(savedTheme ? { theme: savedTheme } : {}) };
     try { mkdirSync(app.getPath("userData"), { recursive: true }); writeFileSync(stateFile, JSON.stringify(state)); } catch { /* Closing must not depend on preference storage. */ }
   });
-  created.on("closed", () => { if (window === created) window = undefined; });
+  created.on("closed", () => {
+    if (window === created) window = undefined;
+    if (!desktopModeActive && widgetWindow && !widgetWindow.isDestroyed()) {
+      isQuitting = true;
+      widgetWindow.destroy();
+      widgetWindow = undefined;
+      isQuitting = false;
+    }
+  });
   const openExternal = (value: string) => {
     const path = documentPath(value, rendererURL);
     if (path && backend) {
@@ -363,6 +645,14 @@ async function start() {
   });
   installMenu();
   if (process.platform === "darwin") app.dock?.setIcon(applicationIcon);
+  try {
+    globalShortcut.register(desktopModeGlobalShortcut(process.platform), () => {
+      if (desktopModeActive) sendWidgetEvent("toggle");
+      else void enterDesktopMode();
+    });
+  } catch (error) {
+    console.warn("[alphacode-app] Could not register Desktop Mode global shortcut:", error);
+  }
   // Window-first startup: kick off local daemon discovery/boot in parallel
   // while the window paints its lightweight splash frame immediately.
   if (!rendererURL) void ensureBackend();
@@ -371,10 +661,25 @@ async function start() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", focus);
+  app.on("before-quit", () => {
+    isQuitting = true;
+    destroyTray();
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.destroy();
+      widgetWindow = undefined;
+    }
+  });
+  app.on("will-quit", () => {
+    globalShortcut.unregisterAll();
+  });
+  app.on("second-instance", () => {
+    if (desktopModeActive) void exitDesktopMode();
+    else focus();
+  });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   app.on("activate", () => {
-    if (window) focus();
+    if (desktopModeActive) void exitDesktopMode();
+    else if (window) focus();
     else if (!opening) {
       if (!rendererURL && backendStatus.state === "error") void ensureBackend();
       opening = createWindow().finally(() => { opening = undefined; });

@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DesktopTitlebar, type DesktopCommand } from "@/components/desktop-titlebar";
-import { BootSplashGate } from "@/components/boot-splash";
+import { BootSplashGate, dismissBootSplash } from "@/components/boot-splash";
+import { DesktopModeOrb } from "@/features/desktop/desktop-mode-orb";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { HistoryNavigation } from "@/components/history-navigation";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
@@ -42,7 +43,6 @@ const SkillsMarket = lazy(() => import("@/features/skills/skills-market").then(m
 const SettingsPage = lazy(() => import("@/features/settings/settings-page").then(module => ({ default: module.SettingsPage })));
 const ProjectSettingsPage = lazy(() => import("@/features/settings/project-settings-page").then(module => ({ default: module.ProjectSettingsPage })));
 const UsageDialog = lazy(() => import("@/features/usage/usage-dialog").then(module => ({ default: module.UsageDialog })));
-const DesktopModeOrb = lazy(() => import("@/features/desktop/desktop-mode-orb").then(module => ({ default: module.DesktopModeOrb })));
 
 function SkillsPage() {
   const workspace = useOutletContext<SessionWorkspace>();
@@ -162,6 +162,26 @@ function WorkspaceLayout() {
   const [usageOpen, setUsageOpen] = useState(false);
   const [desktopModeOpen, setDesktopModeOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
+
+  useEffect(() => {
+    const unsubscribe = window.alphacodeDesktop?.onDesktopModeChange?.(active => {
+      setDesktopModeOpen(active);
+    });
+    return () => { unsubscribe?.(); };
+  }, []);
+
+  const toggleDesktopMode = useCallback(() => {
+    const desktop = window.alphacodeDesktop;
+    if (desktop?.enterDesktopMode && desktop?.exitDesktopMode) {
+      if (desktopModeOpen) {
+        void desktop.exitDesktopMode().then(active => setDesktopModeOpen(active)).catch(() => undefined);
+      } else {
+        void desktop.enterDesktopMode().then(active => setDesktopModeOpen(active)).catch(() => undefined);
+      }
+      return;
+    }
+    setDesktopModeOpen(prev => !prev);
+  }, [desktopModeOpen]);
   const providerCatalogQuery = useQuery({
     queryKey: providerCatalogQueryKey,
     queryFn: ({ signal }) => getProviderCatalog(signal),
@@ -411,7 +431,7 @@ function WorkspaceLayout() {
         onChannelsStateChange={setChannelsState}
         onOpenSkills={() => openPage("/skills")} skillsActive={skillsOpen}
         onOpenSettings={() => openPage("/settings")} settingsActive={settingsOpen}
-        onToggleDesktopMode={() => setDesktopModeOpen(prev => !prev)}
+        onToggleDesktopMode={toggleDesktopMode}
         desktopModeActive={desktopModeOpen}
         onOpenUsage={() => { setSearchOpen(false); setShortcutsOpen(false); setUsageOpen(true); }}
         usageOpen={usageOpen}
@@ -448,14 +468,12 @@ function WorkspaceLayout() {
         </Suspense>
       </ErrorBoundary>
     )}
-    {desktopModeOpen && (
-      <ErrorBoundary variant="panel" scope="desktop-mode-orb" resetKeys={[desktopModeOpen]} onReset={() => setDesktopModeOpen(false)} className="fixed right-6 bottom-6 z-50 max-w-sm shadow-lg">
-        <Suspense fallback={null}>
-          <DesktopModeOrb
-            open={desktopModeOpen}
-            onClose={() => setDesktopModeOpen(false)}
-          />
-        </Suspense>
+    {desktopModeOpen && !window.alphacodeDesktop?.enterDesktopMode && (
+      <ErrorBoundary variant="panel" scope="desktop-mode-orb" resetKeys={[desktopModeOpen]} onReset={() => setDesktopModeOpen(false)} className="fixed top-4 left-1/2 z-50 max-w-sm -translate-x-1/2 shadow-lg">
+        <DesktopModeOrb
+          open={desktopModeOpen}
+          onClose={() => setDesktopModeOpen(false)}
+        />
       </ErrorBoundary>
     )}
     <ErrorBoundary variant="panel" scope="export-dialog" resetKeys={[workspace.exportSessionId]} onReset={() => workspace.setExportSessionId(undefined)} className="fixed right-4 bottom-4 z-50 max-w-sm shadow-lg">
@@ -567,13 +585,35 @@ function WorkspaceLayout() {
   </SidebarProvider>;
 }
 
+function DesktopWidgetRoute() {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.desktopWidget = "true";
+    root.style.colorScheme = "";
+    dismissBootSplash();
+    return () => {
+      delete root.dataset.desktopWidget;
+    };
+  }, []);
+
+  return (
+    <ErrorBoundary variant="panel" scope="desktop-widget-route" onReset={() => { void window.alphacodeDesktop?.exitDesktopMode?.(); }}>
+      <DesktopModeOrb
+        open
+        standalone
+        onClose={() => { void window.alphacodeDesktop?.exitDesktopMode?.(); }}
+      />
+    </ErrorBoundary>
+  );
+}
+
 export function App() {
   return (
     <ErrorBoundary variant="app" scope="app">
       <BrowserRouter useTransitions={false}>
-        <DesktopTitlebar />
         <Routes>
-          <Route element={<ErrorBoundary variant="app" scope="workspace"><SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider></ErrorBoundary>}>
+          <Route path="/desktop-widget" element={<DesktopWidgetRoute />} />
+          <Route element={<><DesktopTitlebar /><ErrorBoundary variant="app" scope="workspace"><SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider></ErrorBoundary></>}>
             <Route index element={<SessionPage />} />
             <Route path="alfi" element={<AlfiPage />} />
             <Route path="schedules" element={<SchedulesRoute />} />

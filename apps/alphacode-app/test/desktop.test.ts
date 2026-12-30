@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createBackend, forwardRequest, parseDescriptor, resolveFastPathDescriptor, tryDiscoverBackend } from "../src/backend";
 import { buildApplicationMenuTemplate } from "../src/menu";
-import { applicationContentSecurityPolicy, assetPath, createRendererCrashGuard, databaseArgument, DESKTOP_COMMANDS, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isDesktopCommand, isRendererURL, shouldShowNotification, supportsNativeGlass, userDataDirectoryName, type DesktopCommand } from "../src/policy";
+import { applicationContentSecurityPolicy, assetPath, clampDesktopWidgetPosition, createRendererCrashGuard, databaseArgument, DESKTOP_COMMANDS, DESKTOP_WIDGET_EVENTS, DESKTOP_WIDGET_HEIGHT, DESKTOP_WIDGET_WIDTH, desktopModeGlobalShortcut, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isDesktopCommand, isDesktopWidgetEvent, isRendererURL, resolveDesktopWidgetBounds, shouldShowNotification, supportsNativeGlass, userDataDirectoryName, type DesktopCommand } from "../src/policy";
 
 test('document links map from the trusted desktop origin to a browser route without exposing credentials', () => {
   const path = '/api/sessions/s/files?path=C%3A%2Fdoc.html&mode=open&replyId=reply#section';
@@ -52,7 +52,7 @@ test("only the application's scheme and host can reach the desktop bridge", () =
 test("local assets cannot escape the Web build directory", () => {
   const root = resolve("web");
   expect(assetPath(root, "/")).toBe(resolve(root, "index.html"));
-  for (const route of ["/alfi", "/alfi/", "/schedules", "/schedules/", "/settings", "/settings/", "/skills", "/skills/", "/teams/channels/room-1", "/teams/channels/room-1/", "/teams/employees/emp-1"]) {
+  for (const route of ["/alfi", "/alfi/", "/desktop-widget", "/desktop-widget/", "/schedules", "/schedules/", "/settings", "/settings/", "/skills", "/skills/", "/teams/channels/room-1", "/teams/channels/room-1/", "/teams/employees/emp-1"]) {
     expect(assetPath(root, route)).toBe(resolve(root, "index.html"));
     expect(isApplicationURL(`alphacode-app://app${route}`)).toBe(true);
   }
@@ -182,6 +182,48 @@ test("desktop command allowlist validates only known commands", () => {
   for (const invalid of ["", "eval", "exec", "open-devtools", null, undefined, 42, {}]) {
     expect(isDesktopCommand(invalid)).toBe(false);
   }
+  for (const event of DESKTOP_WIDGET_EVENTS) {
+    expect(isDesktopWidgetEvent(event)).toBe(true);
+  }
+  for (const invalid of ["", "eval", "close", null, undefined, 1]) {
+    expect(isDesktopWidgetEvent(invalid)).toBe(false);
+  }
+});
+
+test("desktop widget bounds default to top-center, restore valid coordinates, and clamp drags inside work area", () => {
+  const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+  const secondary = { x: 1920, y: 0, width: 1440, height: 900 };
+
+  expect(desktopModeGlobalShortcut("darwin")).toBe("Option+Space");
+  expect(desktopModeGlobalShortcut("win32")).toBe("Alt+Shift+Space");
+  expect(desktopModeGlobalShortcut("linux")).toBe("Alt+Shift+Space");
+
+  const defaultBounds = resolveDesktopWidgetBounds(primary, [primary]);
+  expect(defaultBounds).toEqual({
+    x: Math.round((1920 - DESKTOP_WIDGET_WIDTH) / 2),
+    y: 10,
+    width: DESKTOP_WIDGET_WIDTH,
+    height: DESKTOP_WIDGET_HEIGHT,
+  });
+
+  // Saved coordinate on secondary display stays preserved.
+  const restored = resolveDesktopWidgetBounds(primary, [primary, secondary], { x: 2100, y: 80 });
+  expect(restored.x).toBe(2100);
+  expect(restored.y).toBe(80);
+
+  // Off-screen saved coordinate falls back to top-center of primary work area.
+  const fallback = resolveDesktopWidgetBounds(primary, [primary], { x: 5000, y: 2000 });
+  expect(fallback).toEqual(defaultBounds);
+
+  // Drag clamping keeps the centered orb reachable within the display work area.
+  expect(clampDesktopWidgetPosition(-999, -999, primary)).toEqual({
+    x: Math.round(28 - DESKTOP_WIDGET_WIDTH / 2),
+    y: -8,
+  });
+  expect(clampDesktopWidgetPosition(9999, 9999, primary)).toEqual({
+    x: Math.round(1920 - 28 - DESKTOP_WIDGET_WIDTH / 2),
+    y: 1040 - 64,
+  });
 });
 
 test("application menu builds platform-appropriate accelerators, localized labels, and dispatches commands", () => {

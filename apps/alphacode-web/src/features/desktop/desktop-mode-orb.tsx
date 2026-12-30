@@ -1,52 +1,43 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { AnimatePresence, useReducedMotion } from "motion/react";
-import * as m from "motion/react-m";
-import {
-  ArrowUp,
-  Brain,
-  Mic,
-  MicOff,
-  Minimize2,
-  Monitor,
-  RotateCcw,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowUp, Mic, MicOff, Square } from "lucide-react";
 import { useTranslation } from "@/i18n/react";
 import { SessionApiError } from "@/features/sessions/api";
 import { fetchVoiceState, runVoiceTurnStream, type VoiceSettings } from "@/features/personal/voice/api";
 import { AudioCallEngine } from "@/features/personal/voice/audio-call-engine";
-import { cn } from "@/lib/utils";
 import {
   cancelDesktopTurn,
   resetDesktopSession,
   steerDesktopTurn,
   streamDesktopTurn,
 } from "./api";
+import { LiquidOrbCanvas, type LiquidOrbPhase } from "./liquid-orb-canvas";
+import "./desktop-mode-orb.css";
 
 export interface DesktopModeOrbProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  /** True when rendered inside the dedicated transparent Electron overlay window (/desktop-widget). */
+  readonly standalone?: boolean;
 }
 
-type OrbPhase = "idle" | "listening" | "working" | "speaking";
+type VisualMode = "orb" | "command" | "working" | "voice" | "reply";
 
-const ORB_SIZE = 52;
+const AUTO_COLLAPSE_MS = 420;
+const ORB_SIZE = 48;
 const VIEWPORT_MARGIN = 16;
 
-function clampOffset(dx: number, dy: number): { x: number; y: number } {
+function clampBrowserOffset(dx: number, dy: number): { x: number; y: number } {
   if (typeof window === "undefined") return { x: dx, y: dy };
-  const maxLeft = -(window.innerWidth - ORB_SIZE - VIEWPORT_MARGIN * 2);
-  const maxUp = -(window.innerHeight - ORB_SIZE - VIEWPORT_MARGIN * 2);
+  const halfWidth = Math.max(0, window.innerWidth / 2 - ORB_SIZE / 2 - VIEWPORT_MARGIN);
+  const maxDown = Math.max(0, window.innerHeight - ORB_SIZE - VIEWPORT_MARGIN * 2);
   return {
-    x: Math.min(0, Math.max(maxLeft, dx)),
-    y: Math.min(0, Math.max(maxUp, dy)),
+    x: Math.min(halfWidth, Math.max(-halfWidth, dx)),
+    y: Math.min(maxDown, Math.max(0, dy)),
   };
 }
 
-export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
+export function DesktopModeOrb({ open, onClose, standalone = false }: DesktopModeOrbProps) {
   const { t } = useTranslation();
-  const reducedMotion = useReducedMotion();
 
   const [expanded, setExpanded] = useState(true);
   const [deepThinking, setDeepThinking] = useState(false);
@@ -62,7 +53,7 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const [userSpeaking, setUserSpeaking] = useState(false);
 
-  // Draggable offset relative to bottom-6 right-6
+  // Browser fallback drag offset relative to top-center
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragRef = useRef<{
     pointerId: number;
@@ -77,21 +68,40 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
   const turnAbortRef = useRef<AbortController | null>(null);
   const voiceEngineRef = useRef<AudioCallEngine | null>(null);
   const voiceSettingsRef = useRef<VoiceSettings | null>(null);
-  const voiceRingRef = useRef<HTMLDivElement | null>(null);
+  const voiceActiveRef = useRef(false);
+  const voiceStartingRef = useRef(false);
+  const voiceSessionTokenRef = useRef(0);
+  const manualVoiceRequestedRef = useRef(false);
+  const userToggledExpandedRef = useRef(false);
+  const startVoiceLoopRef = useRef<(options?: { readonly auto?: boolean }) => Promise<void>>(async () => undefined);
+  const audioLevelRef = useRef(0);
+  const autoCollapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInteractiveRef = useRef<boolean | null>(null);
   const busyRef = useRef(false);
   busyRef.current = busy;
+  const draftRef = useRef("");
+  draftRef.current = draft;
   const deepThinkingRef = useRef(false);
   deepThinkingRef.current = deepThinking;
 
+  const clearAutoCollapseTimer = useCallback(() => {
+    if (autoCollapseTimerRef.current !== null) {
+      clearTimeout(autoCollapseTimerRef.current);
+      autoCollapseTimerRef.current = null;
+    }
+  }, []);
+
   const stopVoiceLoop = useCallback(() => {
+    voiceSessionTokenRef.current += 1;
+    voiceStartingRef.current = false;
+    voiceActiveRef.current = false;
+    manualVoiceRequestedRef.current = false;
     voiceEngineRef.current?.close();
     voiceEngineRef.current = null;
+    audioLevelRef.current = 0;
     setVoiceActive(false);
     setVoiceSpeaking(false);
     setUserSpeaking(false);
-    if (voiceRingRef.current) {
-      voiceRingRef.current.style.transform = "scale(1)";
-    }
   }, []);
 
   const formatDesktopError = useCallback((error: unknown): string => {
@@ -113,15 +123,17 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
   }, [t]);
 
   const stopCurrentTurn = useCallback(() => {
+    clearAutoCollapseTimer();
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
     voiceEngineRef.current?.stopPlayback();
     setBusy(false);
     setActivityHint(null);
     void cancelDesktopTurn().catch(() => undefined);
-  }, []);
+  }, [clearAutoCollapseTimer]);
 
   const handleReset = useCallback(() => {
+    clearAutoCollapseTimer();
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
     voiceEngineRef.current?.stopPlayback();
@@ -131,49 +143,156 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     setReplyText("");
     setErrorText(null);
     void resetDesktopSession().catch(() => undefined);
-  }, []);
+  }, [clearAutoCollapseTimer]);
 
-  const handleExit = useCallback(() => {
+  const cleanupRuntime = useCallback(() => {
+    clearAutoCollapseTimer();
     stopVoiceLoop();
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
     setBusy(false);
     setActivityHint(null);
+    setErrorText(null);
+  }, [clearAutoCollapseTimer, stopVoiceLoop]);
+
+  const handleExit = useCallback(() => {
+    cleanupRuntime();
     setLastPrompt("");
     setReplyText("");
-    setErrorText(null);
     void resetDesktopSession().catch(() => undefined);
     onClose();
-  }, [onClose, stopVoiceLoop]);
+  }, [cleanupRuntime, onClose]);
 
-  // Clean up everything when closed or unmounted.
+  // Determine the single morphing visual mode for the Liquid Glass shell.
+  const hasDrawerContent = Boolean(replyText || errorText);
+  const visualMode: VisualMode = expanded
+    ? (hasDrawerContent ? "reply" : "command")
+    : busy
+      ? "working"
+      : voiceActive
+        ? "voice"
+        : "orb";
+
+  const orbPhase: LiquidOrbPhase = busy
+    ? "working"
+    : voiceSpeaking
+      ? "speaking"
+      : voiceActive
+        ? "listening"
+        : "idle";
+
+  const statusText = busy
+    ? (activityHint || t("workspace:desktopModeWorking"))
+    : voiceSpeaking
+      ? t("workspace:desktopModeSpeaking")
+      : userSpeaking
+        ? t("workspace:desktopModeListeningUser")
+        : voiceActive
+          ? t("workspace:desktopModeListening")
+          : t("workspace:desktopModeReady");
+
+  // Sync Electron standalone window focusability: only focusable when accepting text input.
+  useEffect(() => {
+    if (!standalone || !open) return;
+    const wantsFocus = visualMode === "command" || visualMode === "reply";
+    window.alphacodeDesktop?.setWidgetFocusable?.(wantsFocus);
+    if (wantsFocus) {
+      const raf = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [open, standalone, visualMode]);
+
+  // Sync Electron standalone transparent click-through so empty canvas clicks pass through.
+  useEffect(() => {
+    if (!standalone || !open) return;
+    const desktop = window.alphacodeDesktop;
+    if (!desktop?.setWidgetInteractive) return;
+
+    const setInteractive = (next: boolean) => {
+      if (lastInteractiveRef.current === next) return;
+      lastInteractiveRef.current = next;
+      desktop.setWidgetInteractive?.(next);
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (dragRef.current) {
+        setInteractive(true);
+        return;
+      }
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const hit = Boolean(target?.closest("[data-widget-interactive='true']"));
+      setInteractive(hit);
+    };
+
+    const onPointerLeave = () => {
+      if (!dragRef.current) setInteractive(false);
+    };
+
+    // Start interactive when freshly opened in command mode; transparent regions release on first move.
+    setInteractive(true);
+    window.addEventListener("pointermove", onPointerMove);
+    document.documentElement.addEventListener("pointerleave", onPointerLeave);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      document.documentElement.removeEventListener("pointerleave", onPointerLeave);
+      lastInteractiveRef.current = null;
+    };
+  }, [open, standalone]);
+
+  // Listen to Electron host lifecycle events (global shortcut toggle, tray activate/deactivate).
+  useEffect(() => {
+    if (!standalone) return;
+    const unsubscribe = window.alphacodeDesktop?.onWidgetEvent?.(event => {
+      if (event === "activate") {
+        userToggledExpandedRef.current = false;
+        if (voiceActiveRef.current) {
+          setExpanded(false);
+        } else {
+          setExpanded(true);
+          requestAnimationFrame(() => inputRef.current?.focus());
+          void startVoiceLoopRef.current({ auto: true });
+        }
+      } else if (event === "toggle") {
+        userToggledExpandedRef.current = true;
+        setExpanded(prev => !prev);
+      } else if (event === "deactivate") {
+        cleanupRuntime();
+      }
+    });
+    return () => { unsubscribe?.(); };
+  }, [cleanupRuntime, standalone]);
+
+  // Auto-start voice listening when opened and clean up everything when closed.
   useEffect(() => {
     if (!open) {
-      stopVoiceLoop();
-      turnAbortRef.current?.abort();
-      turnAbortRef.current = null;
-      setBusy(false);
-      setActivityHint(null);
-      setErrorText(null);
+      cleanupRuntime();
       return;
     }
+    userToggledExpandedRef.current = false;
     setExpanded(true);
     const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    void startVoiceLoopRef.current({ auto: true });
     return () => cancelAnimationFrame(raf);
-  }, [open, stopVoiceLoop]);
+  }, [cleanupRuntime, open]);
 
   useEffect(() => () => {
+    clearAutoCollapseTimer();
+    voiceSessionTokenRef.current += 1;
+    voiceStartingRef.current = false;
+    voiceActiveRef.current = false;
     voiceEngineRef.current?.close();
     voiceEngineRef.current = null;
     turnAbortRef.current?.abort();
-  }, []);
+  }, [clearAutoCollapseTimer]);
 
-  // Re-clamp drag position on window resize.
+  // Re-clamp browser fallback drag position on resize.
   useEffect(() => {
-    const onResize = () => setOffset(prev => clampOffset(prev.x, prev.y));
+    if (standalone) return;
+    const onResize = () => setOffset(prev => clampBrowserOffset(prev.x, prev.y));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [standalone]);
 
   const runTextTurn = useCallback(async (rawInput: string) => {
     const text = rawInput.trim();
@@ -186,6 +305,7 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
         await steerDesktopTurn(text);
       } catch (error) {
         setErrorText(formatDesktopError(error));
+        setExpanded(true);
       }
       return;
     }
@@ -197,6 +317,18 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     setLastPrompt(text);
     setReplyText("");
     setActivityHint(t("workspace:desktopModeWorking"));
+
+    // Auto-collapse smoothly into the compact working shimmer pill so the desktop stays unobstructed.
+    clearAutoCollapseTimer();
+    autoCollapseTimerRef.current = setTimeout(() => {
+      autoCollapseTimerRef.current = null;
+      if (!controller.signal.aborted && busyRef.current) {
+        setExpanded(false);
+      }
+    }, AUTO_COLLAPSE_MS);
+
+    let receivedReply = "";
+    let receivedError = false;
 
     try {
       await streamDesktopTurn(
@@ -210,27 +342,39 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
           if (event.type === "activity") {
             setActivityHint(event.text);
           } else if (event.type === "text-delta") {
+            receivedReply += event.text;
             setReplyText(prev => prev + event.text);
           } else if (event.type === "done") {
-            if (event.text) setReplyText(event.text);
+            if (event.text) {
+              receivedReply = event.text;
+              setReplyText(event.text);
+            }
             setActivityHint(null);
           } else if (event.type === "error") {
+            receivedError = true;
             setErrorText(event.message || t("workspace:desktopModeError", { code: event.code }));
+            setExpanded(true);
           }
         },
       );
     } catch (error) {
       if (!controller.signal.aborted) {
+        receivedError = true;
         setErrorText(formatDesktopError(error));
+        setExpanded(true);
       }
     } finally {
+      clearAutoCollapseTimer();
       if (turnAbortRef.current === controller) {
         turnAbortRef.current = null;
       }
       setBusy(false);
       setActivityHint(null);
+      if (!controller.signal.aborted && (receivedReply.trim() || receivedError)) {
+        setExpanded(true);
+      }
     }
-  }, [formatDesktopError, t]);
+  }, [clearAutoCollapseTimer, formatDesktopError, t]);
 
   const dispatchVoiceUtterance = useCallback((input: { readonly utteranceId: string } | { readonly wavBytes: Uint8Array }) => {
     const engine = voiceEngineRef.current;
@@ -300,6 +444,7 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
             setActivityHint(null);
           } else if (event.type === "error") {
             setErrorText(t("workspace:desktopModeError", { code: event.code }));
+            setExpanded(true);
           }
         },
         async onAudio(chunk) {
@@ -311,6 +456,7 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     ).catch(error => {
       if (!controller.signal.aborted) {
         setErrorText(formatDesktopError(error));
+        setExpanded(true);
       }
     }).finally(() => {
       if (playbackGen !== null) {
@@ -324,27 +470,41 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     });
   }, [formatDesktopError, t]);
 
-  const toggleVoiceLoop = useCallback(async () => {
-    if (voiceActive) {
-      stopVoiceLoop();
-      return;
+  const startVoiceLoop = useCallback(async ({ auto = false }: { readonly auto?: boolean } = {}) => {
+    if (voiceActiveRef.current || voiceStartingRef.current) return;
+
+    const token = ++voiceSessionTokenRef.current;
+    voiceStartingRef.current = true;
+    manualVoiceRequestedRef.current = !auto;
+    if (!auto) {
+      setErrorText(null);
     }
 
-    setErrorText(null);
+    let preUnlockedCtx: AudioContext | null = null;
     try {
       const voiceState = await fetchVoiceState();
+      if (voiceSessionTokenRef.current !== token) return;
       voiceSettingsRef.current = voiceState.settings;
       const hasInstalledAsr = voiceState.available
         && voiceState.models.some(model => model.kind === "asr" && model.status === "installed");
       if (!hasInstalledAsr) {
-        setErrorText(t("workspace:alfiVoiceErrorModelMissing"));
+        if (!auto || manualVoiceRequestedRef.current) {
+          setErrorText(t("workspace:alfiVoiceErrorModelMissing"));
+          setExpanded(true);
+        }
         return;
       }
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      const preUnlockedCtx = AudioCtx ? new AudioCtx() : null;
-      if (preUnlockedCtx?.state === "suspended") {
-        void preUnlockedCtx.resume().catch(() => undefined);
+      if (AudioCtx) {
+        try {
+          preUnlockedCtx = new AudioCtx();
+          if (preUnlockedCtx.state === "suspended") {
+            void preUnlockedCtx.resume().catch(() => undefined);
+          }
+        } catch {
+          preUnlockedCtx = null;
+        }
       }
 
       const engine = new AudioCallEngine({
@@ -371,23 +531,67 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
           setVoiceSpeaking(speaking);
         },
         onLevels(inputLevel, outputLevel) {
-          if (!voiceRingRef.current || reducedMotion) return;
-          const level = Math.max(inputLevel, outputLevel);
-          const scale = 1 + Math.min(0.18, level * 0.45);
-          voiceRingRef.current.style.transform = `scale(${scale.toFixed(3)})`;
+          audioLevelRef.current = Math.max(inputLevel, outputLevel);
         },
         onError(code) {
           setErrorText(t("workspace:desktopModeError", { code }));
+          setExpanded(true);
         },
       });
+
+      if (voiceSessionTokenRef.current !== token) {
+        void preUnlockedCtx?.close().catch(() => undefined);
+        return;
+      }
+
       voiceEngineRef.current = engine;
       await engine.start(preUnlockedCtx);
+      if (voiceSessionTokenRef.current !== token) {
+        engine.close();
+        if (voiceEngineRef.current === engine) {
+          voiceEngineRef.current = null;
+        }
+        void preUnlockedCtx?.close().catch(() => undefined);
+        return;
+      }
+
+      voiceActiveRef.current = true;
       setVoiceActive(true);
+      // Collapse into the compact voice fluid pill so the user can speak while watching the desktop.
+      if (!auto || manualVoiceRequestedRef.current || (!userToggledExpandedRef.current && !draftRef.current.trim() && !busyRef.current)) {
+        setExpanded(false);
+      }
     } catch (error) {
-      stopVoiceLoop();
-      setErrorText(formatDesktopError(error));
+      void preUnlockedCtx?.close().catch(() => undefined);
+      if (voiceSessionTokenRef.current === token) {
+        const shouldShowError = !auto || manualVoiceRequestedRef.current;
+        stopVoiceLoop();
+        if (shouldShowError) {
+          setErrorText(formatDesktopError(error));
+          setExpanded(true);
+        }
+      }
+    } finally {
+      if (voiceSessionTokenRef.current === token) {
+        voiceStartingRef.current = false;
+        manualVoiceRequestedRef.current = false;
+      }
     }
-  }, [dispatchVoiceUtterance, formatDesktopError, reducedMotion, stopVoiceLoop, t, voiceActive]);
+  }, [dispatchVoiceUtterance, formatDesktopError, stopVoiceLoop, t]);
+
+  startVoiceLoopRef.current = startVoiceLoop;
+
+  const toggleVoiceLoop = useCallback(async () => {
+    if (voiceActiveRef.current) {
+      stopVoiceLoop();
+      return;
+    }
+    if (voiceStartingRef.current) {
+      manualVoiceRequestedRef.current = true;
+      return;
+    }
+    await startVoiceLoop({ auto: false });
+  }, [startVoiceLoop, stopVoiceLoop]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -400,13 +604,16 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
+      userToggledExpandedRef.current = true;
       setExpanded(false);
     }
   }
 
+  const suppressNextClickRef = useRef(false);
+
   function handleOrbPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
     if (event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -415,6 +622,9 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
       originY: offset.y,
       moved: false,
     };
+    if (standalone) {
+      window.alphacodeDesktop?.startWidgetDrag?.();
+    }
   }
 
   function handleOrbPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -422,11 +632,14 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 5) {
+    if (!drag.moved && Math.hypot(dx, dy) > 4) {
       drag.moved = true;
     }
-    if (drag.moved) {
-      setOffset(clampOffset(drag.originX + dx, drag.originY + dy));
+    if (!drag.moved) return;
+    if (standalone) {
+      window.alphacodeDesktop?.moveWidgetDrag?.();
+    } else {
+      setOffset(clampBrowserOffset(drag.originX + dx, drag.originY + dy));
     }
   }
 
@@ -434,311 +647,259 @@ export function DesktopModeOrb({ open, onClose }: DesktopModeOrbProps) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
     }
-    if (!drag.moved) {
-      setExpanded(prev => !prev);
+    if (standalone) {
+      window.alphacodeDesktop?.endWidgetDrag?.();
+    }
+    if (drag.moved) {
+      suppressNextClickRef.current = true;
     }
   }
 
-  const phase: OrbPhase = busy
-    ? "working"
-    : voiceSpeaking
-      ? "speaking"
-      : voiceActive
-        ? "listening"
-        : "idle";
+  function handleOrbClick() {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    userToggledExpandedRef.current = true;
+    setExpanded(prev => !prev);
+  }
 
-  const statusText = busy
-    ? (activityHint || t("workspace:desktopModeWorking"))
-    : voiceSpeaking
-      ? t("workspace:desktopModeSpeaking")
-      : userSpeaking
-        ? t("workspace:desktopModeListeningUser")
-        : voiceActive
-          ? t("workspace:desktopModeListening")
-          : t("workspace:desktopModeReady");
+  const showInputBar = visualMode === "command" || visualMode === "reply";
+  const showLiveStatus = visualMode === "working" || visualMode === "voice";
 
-  return (
-    <AnimatePresence>
-      {open && (
-        <div
-          role="region"
-          aria-label={t("workspace:desktopModeTitle")}
-          style={{ transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` }}
-          className="pointer-events-none fixed right-6 bottom-6 z-50 flex flex-col items-end gap-2.5 select-none"
-        >
-          <AnimatePresence>
-            {expanded && (
-              <m.div
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.96 }}
-                animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.96 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-auto w-[328px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border/80 bg-card/95 text-card-foreground shadow-[0_18px_48px_rgba(0,0,0,0.22)] backdrop-blur-xl"
-              >
-                {/* Header */}
-                <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
-                  <span
-                    className={cn(
-                      "inline-flex size-2 shrink-0 rounded-full",
-                      phase === "working"
-                        ? "bg-foreground motion-safe:animate-pulse"
-                        : phase === "listening" || phase === "speaking"
-                          ? "bg-emerald-500 motion-safe:animate-pulse"
-                          : "bg-muted-foreground/60",
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs font-medium text-foreground">
-                    {t("workspace:desktopModeTitle")}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-                    {statusText}
-                  </span>
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      aria-pressed={deepThinking}
-                      onClick={() => setDeepThinking(prev => !prev)}
-                      title={deepThinking ? t("workspace:desktopModeDeepThinkingDisable") : t("workspace:desktopModeDeepThinkingEnable")}
-                      aria-label={deepThinking ? t("workspace:desktopModeDeepThinkingDisable") : t("workspace:desktopModeDeepThinkingEnable")}
-                      className={cn(
-                        "inline-flex size-6 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        deepThinking
-                          ? "bg-foreground/10 text-foreground hover:bg-foreground/15"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                      )}
-                    >
-                      <Brain className="size-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      title={t("workspace:desktopModeReset")}
-                      aria-label={t("workspace:desktopModeReset")}
-                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <RotateCcw className="size-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(false)}
-                      title={t("workspace:desktopModeMinimize")}
-                      aria-label={t("workspace:desktopModeMinimize")}
-                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Minimize2 className="size-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExit}
-                      title={t("workspace:desktopModeExit")}
-                      aria-label={t("workspace:desktopModeExit")}
-                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+  const content = (
+    <div
+      className="sky-widget-anchor"
+      data-widget-interactive="true"
+    >
+      {/* Single Continuous Morphing Liquid Glass Shell */}
+      <div
+        role={showInputBar ? "dialog" : "region"}
+        aria-label={t("workspace:desktopModeTitle")}
+        data-visual={visualMode}
+        data-widget-interactive="true"
+        className="sky-glass-shell"
+      >
+        <div className="sky-glass-bar">
+          {/* Living Fluid Sky Orb — click toggles morph, drag moves window */}
+          <button
+            type="button"
+            onPointerDown={handleOrbPointerDown}
+            onPointerMove={handleOrbPointerMove}
+            onPointerUp={handleOrbPointerUp}
+            onClick={handleOrbClick}
+            aria-expanded={expanded}
+            aria-label={expanded ? t("workspace:desktopModeMinimize") : t("workspace:desktopModeExpand")}
+            title={t("workspace:desktopModeOrbHint")}
+            data-phase={orbPhase}
+            className="sky-orb-trigger"
+          >
+            <LiquidOrbCanvas
+              phase={orbPhase}
+              audioLevelRef={audioLevelRef}
+              size={38}
+              className="sky-orb-canvas"
+            />
+          </button>
 
-                {/* Live single-turn output (ephemeral — no history list) */}
-                {(lastPrompt || replyText || errorText) && (
-                  <div className="max-h-36 space-y-1.5 overflow-y-auto px-3 py-2.5 text-xs select-text">
-                    {lastPrompt && (
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        “{lastPrompt}”
-                      </p>
-                    )}
-                    {replyText && (
-                      <p className="whitespace-pre-wrap leading-relaxed text-foreground">
-                        {replyText}
-                      </p>
-                    )}
-                    {errorText && (
-                      <p role="alert" className="text-[11px] text-status-danger">
-                        {errorText}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Input bar */}
-                <form
-                  onSubmit={handleSubmit}
-                  className="flex items-center gap-1.5 border-t border-border/50 px-2.5 py-2"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={voiceActive}
-                    onClick={() => void toggleVoiceLoop()}
-                    title={voiceActive ? t("workspace:desktopModeVoiceStop") : t("workspace:desktopModeVoiceStart")}
-                    aria-label={voiceActive ? t("workspace:desktopModeVoiceStop") : t("workspace:desktopModeVoiceStart")}
-                    className={cn(
-                      "inline-flex size-7 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      voiceActive
-                        ? "bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    {voiceActive ? <Mic className="size-3.5" aria-hidden="true" /> : <MicOff className="size-3.5" aria-hidden="true" />}
-                  </button>
-
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={draft}
-                    onChange={event => {
-                      setDraft(event.target.value);
-                      if (errorText) setErrorText(null);
-                    }}
-                    onKeyDown={handleInputKeyDown}
-                    placeholder={busy ? t("workspace:desktopModeSteerPlaceholder") : t("workspace:desktopModePlaceholder")}
-                    aria-label={t("workspace:desktopModePlaceholder")}
-                    className="min-w-0 flex-1 bg-transparent px-1 py-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/75"
-                  />
-
-                  {busy && !draft.trim() ? (
-                    <button
-                      type="button"
-                      onClick={stopCurrentTurn}
-                      title={t("workspace:desktopModeStop")}
-                      aria-label={t("workspace:desktopModeStop")}
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-transform hover:bg-foreground/90 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Square className="size-3 fill-current" aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={!draft.trim()}
-                      aria-label={t("workspace:desktopModeSend")}
-                      className={cn(
-                        "inline-flex size-7 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.95]",
-                        draft.trim()
-                          ? "bg-primary text-primary-foreground hover:bg-primary-hover"
-                          : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      <ArrowUp className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
-                    </button>
-                  )}
-                </form>
-              </m.div>
-            )}
-          </AnimatePresence>
-
-          {/* Compact floating pill when collapsed & active + Codex-style spinning orb */}
-          <div className="pointer-events-auto flex items-center gap-2">
-            {!expanded && (busy || voiceActive) && (
+          {/* Fluid Center Slot: Input OR Shimmering Live Status / Voice Wave */}
+          <div className="sky-glass-mid">
+            {showInputBar ? (
+              <form onSubmit={handleSubmit} className="flex w-full items-center">
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={draft}
+                  onChange={event => {
+                    setDraft(event.target.value);
+                    if (errorText) setErrorText(null);
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder={busy ? t("workspace:desktopModeSteerPlaceholder") : t("workspace:desktopModePlaceholder")}
+                  aria-label={t("workspace:desktopModePlaceholder")}
+                  className="sky-glass-input"
+                />
+              </form>
+            ) : showLiveStatus ? (
               <button
                 type="button"
-                onClick={() => setExpanded(true)}
-                className="max-w-[200px] truncate rounded-full border border-border/80 bg-card/95 px-3 py-1.5 text-xs text-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-accent"
+                onClick={() => {
+                  userToggledExpandedRef.current = true;
+                  setExpanded(true);
+                }}
+                aria-label={t("workspace:desktopModeExpand")}
+                className="sky-live-status"
               >
-                {statusText}
+                {visualMode === "voice" && (
+                  <span className="sky-fluid-wave" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                )}
+                <span className="sky-shimmer-label">{statusText}</span>
               </button>
-            )}
+            ) : null}
+          </div>
 
-            <m.button
-              type="button"
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
-              animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              onPointerDown={handleOrbPointerDown}
-              onPointerMove={handleOrbPointerMove}
-              onPointerUp={handleOrbPointerUp}
-              aria-expanded={expanded}
-              aria-label={expanded ? t("workspace:desktopModeMinimize") : t("workspace:desktopModeExpand")}
-              title={t("workspace:desktopModeOrbHint")}
-              className="group relative inline-flex size-[52px] cursor-grab items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground shadow-[0_10px_28px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-shadow hover:shadow-[0_14px_34px_rgba(0,0,0,0.28)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {/* Audio-reactive outer halo when voice is active */}
-              <div
-                ref={voiceRingRef}
-                aria-hidden="true"
-                className={cn(
-                  "pointer-events-none absolute -inset-1 rounded-full transition-opacity duration-200",
-                  voiceActive ? "bg-emerald-500/18 opacity-100" : "opacity-0",
-                )}
-              />
-
-              {/* Codex-style spinning orbital arc ring */}
-              <svg
-                viewBox="0 0 52 52"
-                aria-hidden="true"
-                className={cn(
-                  "pointer-events-none absolute inset-0 size-full",
-                  phase === "working"
-                    ? "motion-safe:animate-[spin_1.1s_linear_infinite] text-foreground"
-                    : phase === "listening" || phase === "speaking"
-                      ? "motion-safe:animate-[spin_2.4s_linear_infinite] text-emerald-500"
-                      : "motion-safe:animate-[spin_7s_linear_infinite] text-foreground/45",
-                )}
-              >
-                <circle
-                  cx="26"
-                  cy="26"
-                  r="22.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeOpacity="0.16"
-                />
-                <circle
-                  cx="26"
-                  cy="26"
-                  r="22.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeDasharray={phase === "working" ? "44 98" : "28 114"}
-                />
-              </svg>
-
-              {/* Inner spinning counter-ring when actively operating desktop */}
-              {phase === "working" && (
-                <svg
-                  viewBox="0 0 52 52"
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 size-full text-foreground/35 motion-safe:animate-[spin_2.2s_linear_infinite_reverse]"
+          {/* Minimal Right Controls */}
+          <div className="sky-glass-right">
+            {showInputBar ? (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={voiceActive}
+                  onClick={() => void toggleVoiceLoop()}
+                  title={voiceActive ? t("workspace:desktopModeVoiceStop") : t("workspace:desktopModeVoiceStart")}
+                  aria-label={voiceActive ? t("workspace:desktopModeVoiceStop") : t("workspace:desktopModeVoiceStart")}
+                  data-variant={voiceActive ? "voice-live" : undefined}
+                  className="sky-glass-btn"
                 >
-                  <circle
-                    cx="26"
-                    cy="26"
-                    r="17"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                    strokeDasharray="18 90"
-                  />
-                </svg>
-              )}
+                  {voiceActive ? <Mic className="size-3.5" aria-hidden="true" /> : <MicOff className="size-3.5" aria-hidden="true" />}
+                </button>
 
-              {/* Center emblem */}
-              <Monitor
-                className={cn(
-                  "relative size-[18px] transition-transform duration-200 group-hover:scale-105",
-                  phase === "listening" || phase === "speaking" ? "text-emerald-600 dark:text-emerald-400" : "text-foreground",
+                {busy && !draft.trim() ? (
+                  <button
+                    type="button"
+                    onClick={stopCurrentTurn}
+                    title={t("workspace:desktopModeStop")}
+                    aria-label={t("workspace:desktopModeStop")}
+                    data-variant="stop"
+                    className="sky-glass-btn"
+                  >
+                    <Square className="size-3 fill-current" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!draft.trim()}
+                    onClick={() => {
+                      const text = draft.trim();
+                      if (!text) return;
+                      setDraft("");
+                      void runTextTurn(text);
+                    }}
+                    aria-label={t("workspace:desktopModeSend")}
+                    title={t("workspace:desktopModeSend")}
+                    data-variant="solid"
+                    className="sky-glass-btn"
+                  >
+                    <ArrowUp className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  </button>
                 )}
-                aria-hidden="true"
-              />
-
-              {/* Subtle status dot */}
-              {voiceActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1.5 bottom-1.5 size-2 rounded-full border border-card bg-emerald-500"
-                />
-              )}
-            </m.button>
+              </>
+            ) : showLiveStatus ? (
+              <button
+                type="button"
+                onClick={busy ? stopCurrentTurn : stopVoiceLoop}
+                title={busy ? t("workspace:desktopModeStop") : t("workspace:desktopModeVoiceStop")}
+                aria-label={busy ? t("workspace:desktopModeStop") : t("workspace:desktopModeVoiceStop")}
+                data-variant="stop"
+                className="sky-glass-btn"
+              >
+                <Square className="size-2.5 fill-current" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
         </div>
-      )}
-    </AnimatePresence>
+
+        {/* Ephemeral Reply / Error Drawer — seamlessly unfurls from the same Liquid Glass shell */}
+        <div className="sky-glass-drawer" aria-live="polite">
+          {hasDrawerContent && (
+            <>
+              <div className="sky-drawer-sep" />
+              <div className="sky-drawer-scroll space-y-1.5 text-xs">
+                {lastPrompt && (
+                  <p className="truncate text-[11px] text-white/55">
+                    “{lastPrompt}”
+                  </p>
+                )}
+                {replyText && (
+                  <p className="whitespace-pre-wrap leading-relaxed text-white/92">
+                    {replyText}
+                  </p>
+                )}
+                {errorText && (
+                  <p role="alert" className="text-[11.5px] text-rose-300">
+                    {errorText}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Whisper-quiet Hover Micro-Bar — stays invisible until hovered so the pill stays 100% pure */}
+      <div className="sky-hover-bridge" data-widget-interactive="true">
+        <div className="sky-hover-ghost" data-widget-interactive="true">
+          <button
+            type="button"
+            aria-pressed={deepThinking}
+            onClick={() => setDeepThinking(prev => !prev)}
+            title={deepThinking ? t("workspace:desktopModeDeepThinkingDisable") : t("workspace:desktopModeDeepThinkingEnable")}
+            className="sky-ghost-action"
+          >
+            {t("workspace:desktopModeDeepThinkingShort")}
+          </button>
+
+          {(lastPrompt || replyText || errorText) && (
+            <button
+              type="button"
+              onClick={handleReset}
+              title={t("workspace:desktopModeReset")}
+              className="sky-ghost-action"
+            >
+              {t("workspace:desktopModeResetShort")}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              userToggledExpandedRef.current = true;
+              setExpanded(prev => !prev);
+            }}
+            title={expanded ? t("workspace:desktopModeMinimize") : t("workspace:desktopModeExpand")}
+            className="sky-ghost-action"
+          >
+            {expanded ? t("workspace:desktopModeCollapseOrb") : t("workspace:desktopModeExpandShort")}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExit}
+            title={standalone ? t("workspace:desktopModeReturnMain") : t("workspace:desktopModeExit")}
+            className="sky-ghost-action"
+          >
+            {standalone ? t("workspace:desktopModeReturnMain") : t("workspace:desktopModeExitShort")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (!open) return null;
+
+  if (standalone) {
+    return (
+      <div className="sky-widget-root" data-standalone="true">
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{ transform: `translate3d(calc(-50% + ${offset.x}px), ${offset.y}px, 0)` }}
+      className="sky-widget-root pointer-events-none fixed top-4 left-1/2 z-50"
+    >
+      {content}
+    </div>
   );
 }

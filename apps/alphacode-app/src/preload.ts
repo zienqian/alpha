@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { BackendStatus } from "./backend";
-import { isDesktopCommand, type DesktopCommand } from "./commands";
+import { isDesktopCommand, isDesktopWidgetEvent, type DesktopCommand, type DesktopWidgetEvent } from "./commands";
 
 function isBackendStatus(value: unknown): value is BackendStatus {
   if (!value || typeof value !== "object" || !("state" in value)) return false;
@@ -17,6 +17,9 @@ function applyDesktopDataset() {
   root.dataset.desktop = platform;
   if (translucent) root.dataset.translucent = "true";
   else delete root.dataset.translucent;
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/desktop-widget")) {
+    root.dataset.desktopWidget = "true";
+  }
 }
 
 if (typeof document !== "undefined") {
@@ -65,6 +68,37 @@ contextBridge.exposeInMainWorld("alphacodeDesktop", {
     return () => ipcRenderer.removeListener("backend:status", receive);
   },
   retryBackend: (): Promise<BackendStatus> => ipcRenderer.invoke("backend:retry"),
+  enterDesktopMode: (): Promise<boolean> => ipcRenderer.invoke("desktop-mode:enter"),
+  exitDesktopMode: (): Promise<boolean> => ipcRenderer.invoke("desktop-mode:exit"),
+  onDesktopModeChange: (listener: (active: boolean) => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, active: unknown) => {
+      if (typeof active === "boolean") listener(active);
+    };
+    ipcRenderer.on("desktop-mode:change", receive);
+    return () => ipcRenderer.removeListener("desktop-mode:change", receive);
+  },
+  setWidgetInteractive: (interactive: boolean) => {
+    ipcRenderer.send("desktop-widget:set-interactive", interactive);
+  },
+  setWidgetFocusable: (focusable: boolean) => {
+    ipcRenderer.send("desktop-widget:set-focusable", focusable);
+  },
+  startWidgetDrag: () => {
+    ipcRenderer.send("desktop-widget:drag-start");
+  },
+  moveWidgetDrag: () => {
+    ipcRenderer.send("desktop-widget:drag-move");
+  },
+  endWidgetDrag: () => {
+    ipcRenderer.send("desktop-widget:drag-end");
+  },
+  onWidgetEvent: (listener: (event: DesktopWidgetEvent) => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (isDesktopWidgetEvent(value)) listener(value);
+    };
+    ipcRenderer.on("desktop-widget:event", receive);
+    return () => ipcRenderer.removeListener("desktop-widget:event", receive);
+  },
   quit: () => {
     ipcRenderer.send("app:quit");
   },

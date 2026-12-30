@@ -19,6 +19,8 @@ export type DesktopBackendStatus =
   | { state: "ready" }
   | { state: "error"; code?: string };
 
+export type DesktopWidgetEvent = "activate" | "deactivate" | "toggle";
+
 declare global {
   interface Window {
     alphacodeDesktop?: {
@@ -32,6 +34,15 @@ declare global {
       getBackendStatus?: () => Promise<DesktopBackendStatus>;
       onBackendStatus?: (listener: (status: DesktopBackendStatus) => void) => () => void;
       retryBackend?: () => Promise<DesktopBackendStatus>;
+      enterDesktopMode?: () => Promise<boolean>;
+      exitDesktopMode?: () => Promise<boolean>;
+      onDesktopModeChange?: (listener: (active: boolean) => void) => () => void;
+      setWidgetInteractive?: (interactive: boolean) => void;
+      setWidgetFocusable?: (focusable: boolean) => void;
+      startWidgetDrag?: () => void;
+      moveWidgetDrag?: () => void;
+      endWidgetDrag?: () => void;
+      onWidgetEvent?: (listener: (event: DesktopWidgetEvent) => void) => () => void;
       quit?: () => void;
     };
   }

@@ -859,7 +859,10 @@ export function AlfiPage() {
         </form>
       </div>
 
-      <AlfiCallExpandedOverlay call={call} activeTasks={view?.activeTasks ?? []} />
+      <AlfiCallExpandedOverlay
+        call={call}
+        activeTasks={view?.activeTasks ?? []}
+      />
 
       <AlfiVoiceSetupDialog call={call} />
 

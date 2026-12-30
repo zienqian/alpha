@@ -149,7 +149,9 @@ export class AudioCallEngine {
 
     const ctx = preUnlockedCtx && preUnlockedCtx.state !== "closed" ? preUnlockedCtx : new AudioCtx();
     if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => undefined);
+      // Kick off resume without blocking getUserMedia — Chromium may keep resume() pending
+      // until audio capture is granted or a user gesture occurs.
+      void ctx.resume().catch(() => undefined);
     }
 
     // Create server-side Silero VAD session concurrently with mic permission acquisition.
@@ -185,7 +187,10 @@ export class AudioCallEngine {
     this.vadSessionId = vadInfo?.sessionId ?? null;
 
     if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => undefined);
+      await Promise.race([
+        ctx.resume().catch(() => undefined),
+        new Promise<void>(resolve => window.setTimeout(resolve, 400)),
+      ]);
     }
 
     const outputGain = ctx.createGain();
