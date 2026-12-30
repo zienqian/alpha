@@ -51,6 +51,7 @@ jobs:
   build:
     name: Build CLI and App (${{ matrix.target }})
     needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.needed == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -74,7 +75,7 @@ jobs:
             runtime: AlphaCode.app/Contents/Resources/runtime
             ripgrep-target: x86_64-apple-darwin
             ripgrep-sha256: af7825fcc69a2afc7a7aea55fc9af90e26421d8f20fe59df32e233c0b8a231c1
-          - os: macos-15
+          - os: macos-26
             target: darwin-arm64
             runtime: AlphaCode.app/Contents/Resources/runtime
             ripgrep-target: aarch64-apple-darwin
