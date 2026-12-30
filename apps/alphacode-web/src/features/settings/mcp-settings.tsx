@@ -523,7 +523,7 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                   id={nameId}
                   value={name}
                   onChange={event => { setName(event.target.value); setFormError(null); }}
-                  placeholder="docs"
+                  placeholder={t("settings:mcp.fieldNamePlaceholder")}
                   className="h-8 rounded-lg font-mono text-xs"
                 />
               </div>
@@ -537,8 +537,8 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="http">HTTP</SelectItem>
-                    <SelectItem value="stdio">Stdio</SelectItem>
+                    <SelectItem value="http">{t("settings:mcp.transportHttp")}</SelectItem>
+                    <SelectItem value="stdio">{t("settings:mcp.transportStdio")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -582,7 +582,7 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                       id={commandId}
                       value={command}
                       onChange={event => { setCommand(event.target.value); setFormError(null); }}
-                      placeholder="npx"
+                      placeholder={t("settings:mcp.fieldCommandPlaceholder")}
                       className="h-8 rounded-lg font-mono text-xs"
                     />
                   </div>
@@ -594,7 +594,7 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
                       id={argsId}
                       value={argsText}
                       onChange={event => setArgsText(event.target.value)}
-                      placeholder="-y @modelcontextprotocol/server-filesystem ."
+                      placeholder={t("settings:mcp.fieldArgsPlaceholder")}
                       className="h-8 rounded-lg font-mono text-xs"
                     />
                   </div>

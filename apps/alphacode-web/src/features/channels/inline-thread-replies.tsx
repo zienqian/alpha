@@ -1,4 +1,5 @@
 import { MessageSquare } from "lucide-react";
+import { useTranslation } from "@/i18n/react";
 import type { ChannelThreadReplyPreview } from "./api";
 import { ChannelAvatar } from "./agent-avatar";
 
@@ -8,7 +9,7 @@ function formatShortTime(iso: string): string {
 
 /**
  * Raft-style inline thread reply preview surface ("Feishu, no card" form):
- * one clean muted clickable surface showing `N 条回复` and up to 3 latest
+ * one clean muted clickable surface showing reply count and up to 3 latest
  * reply previews with mini avatars, sender names, snippets, and timestamps.
  */
 export function InlineThreadReplies({
@@ -22,6 +23,7 @@ export function InlineThreadReplies({
   readonly replyPreviews?: readonly ChannelThreadReplyPreview[];
   readonly onOpenThread: () => void;
 }) {
+  const { t } = useTranslation();
   if (replyCount <= 0) return null;
 
   const previews = (replyPreviews ?? []).slice(0, 3);
@@ -33,7 +35,7 @@ export function InlineThreadReplies({
       className="group/thread mt-1.5 flex w-full max-w-[560px] flex-col gap-1.5 rounded-lg bg-muted/65 px-3 py-2 text-left transition-colors duration-150 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
     >
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground tabular-nums">
-        <span>{replyCount} 条回复</span>
+        <span>{t("channels:thread.replyCount", { count: replyCount })}</span>
         {previews.length === 0 && latestReplyAt && (
           <>
             <span className="opacity-50">·</span>

@@ -37,6 +37,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { Translate } from "@/i18n/instance";
+import { useTranslation } from "@/i18n/react";
 import type {
   ChannelAgentRecord,
   ChannelSummaryView,
@@ -45,8 +47,8 @@ import type {
   ChannelTaskStatus,
 } from "../api";
 import {
-  SORT_FIELD_LABELS,
-  TASK_PRIORITY_LABEL,
+  SORT_FIELD_LABEL_KEYS,
+  TASK_PRIORITY_LABEL_KEY,
   TASK_STATUSES,
   descriptionPreview,
   formatChannelLabel,
@@ -95,19 +97,20 @@ function buildBoardGroups(
   agents: readonly ChannelAgentRecord[],
   channels: readonly ChannelSummaryView[],
   tasks: readonly ChannelTaskRecord[],
+  t: Translate,
 ): BoardGroup[] {
   if (grouping === "status") {
     const visibleSet = new Set(visibleStatuses);
     return TASK_STATUSES.filter(s => visibleSet.has(s.status)).map(s => ({
       id: `status:${s.status}`,
-      title: s.label,
+      title: t(s.labelKey),
       status: s.status,
       parked: s.parked,
     }));
   }
   if (grouping === "assignee") {
     const groups: BoardGroup[] = [
-      { id: "assignee:none", title: "未指派", assignee: null },
+      { id: "assignee:none", title: t("channels:tasks.unassigned"), assignee: null },
       ...agents.map(ag => ({
         id: `assignee:${ag.id}`,
         title: `@${ag.handle}`,
@@ -181,6 +184,7 @@ const TaskCardContent = memo(function TaskCardContent({
   readonly onPriorityChange?: (priority: ChannelTaskPriority) => void;
   readonly onAssigneeChange?: (agentId: string | null) => void;
 }) {
+  const { t, i18n } = useTranslation();
   const showPriority = cardProperties.priority && task.priority !== "none";
   const descText = cardProperties.description ? descriptionPreview(task.description) : "";
   const showChannel = cardProperties.channel && grouping !== "channel" && Boolean(channel);
@@ -210,8 +214,8 @@ const TaskCardContent = memo(function TaskCardContent({
                   trigger={
                     <button
                       type="button"
-                      aria-label={`优先级 ${TASK_PRIORITY_LABEL[task.priority]}`}
-                      title={TASK_PRIORITY_LABEL[task.priority]}
+                      aria-label={t("channels:tasks.board.priorityAria", { label: t(TASK_PRIORITY_LABEL_KEY[task.priority]) })}
+                      title={t(TASK_PRIORITY_LABEL_KEY[task.priority])}
                       className="inline-flex size-5 cursor-pointer items-center justify-center rounded transition-colors hover:bg-muted"
                     >
                       <PriorityIcon priority={task.priority} className="size-3.5" />
@@ -231,11 +235,11 @@ const TaskCardContent = memo(function TaskCardContent({
 
         {assignee?.presence === "working" && (
           <span
-            title={`@${assignee.handle} 执行中`}
+            title={t("channels:tasks.board.agentWorkingTitle", { handle: assignee.handle })}
             className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-amber-600 dark:text-amber-400"
           >
             <span className="size-1.5 animate-pulse rounded-full bg-current" />
-            <span>Working</span>
+            <span>{t("channels:tasks.board.workingBadge")}</span>
           </span>
         )}
       </div>
@@ -299,7 +303,7 @@ const TaskCardContent = memo(function TaskCardContent({
                   trigger={
                     <button
                       type="button"
-                      aria-label={assignee ? `负责人 @${assignee.handle}` : "指派负责人"}
+                      aria-label={assignee ? t("channels:tasks.board.assigneeAria", { handle: assignee.handle }) : t("channels:tasks.board.assignAssigneeAria")}
                       className="-ml-1 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-muted/80"
                     >
                       {assignee ? (
@@ -312,7 +316,7 @@ const TaskCardContent = memo(function TaskCardContent({
                       ) : (
                         <>
                           <CircleUser className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
-                          <span className="text-[11px] text-muted-foreground/75">未指派</span>
+                          <span className="text-[11px] text-muted-foreground/75">{t("channels:tasks.unassigned")}</span>
                         </>
                       )}
                     </button>
@@ -327,7 +331,7 @@ const TaskCardContent = memo(function TaskCardContent({
                     <span className="truncate font-mono text-[11px]">@{assignee.handle}</span>
                   </>
                 ) : (
-                  <span className="text-[11px] text-muted-foreground/75">未指派</span>
+                  <span className="text-[11px] text-muted-foreground/75">{t("channels:tasks.unassigned")}</span>
                 )}
               </span>
             )
@@ -337,7 +341,7 @@ const TaskCardContent = memo(function TaskCardContent({
 
           {cardProperties.updatedAt && (
             <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/80">
-              {formatRelativeTime(task.updatedAt)}
+              {formatRelativeTime(task.updatedAt, t, i18n.language)}
             </span>
           )}
         </div>
@@ -478,6 +482,7 @@ const BoardColumn = memo(function BoardColumn({
   readonly onCopyKey: (task: ChannelTaskRecord) => void;
   readonly onRequestDelete: (task: ChannelTaskRecord) => void;
 }) {
+  const { t } = useTranslation();
   const { setNodeRef, isOver } = useDroppable({ id: group.id });
   const items = useMemo(
     () => issueIds.flatMap(id => {
@@ -509,7 +514,7 @@ const BoardColumn = memo(function BoardColumn({
             )}
             <span className="truncate">{group.title}</span>
             {group.parked && (
-              <span title="暂存状态：指派 Agent 后暂不自动启动">
+              <span title={t("channels:tasks.board.parkedTooltip")}>
                 <CirclePause className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
               </span>
             )}
@@ -524,7 +529,7 @@ const BoardColumn = memo(function BoardColumn({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`${group.title} 更多操作`}
+                  aria-label={t("channels:tasks.board.columnMoreAria", { title: group.title })}
                   className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
                 >
                   <MoreHorizontal className="size-3.5" aria-hidden="true" />
@@ -533,7 +538,7 @@ const BoardColumn = memo(function BoardColumn({
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={onHideColumn}>
                   <EyeOff className="size-3.5" aria-hidden="true" />
-                  <span>隐藏此列</span>
+                  <span>{t("channels:tasks.board.hideColumn")}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -545,8 +550,8 @@ const BoardColumn = memo(function BoardColumn({
               onClick={() => {
                 if (group.status) onCreateInStatus(group.status);
               }}
-              aria-label={`在 ${group.title} 新建任务`}
-              title={`在 ${group.title} 新建任务`}
+              aria-label={t("channels:tasks.board.createInColumnAria", { title: group.title })}
+              title={t("channels:tasks.board.createInColumnAria", { title: group.title })}
               className="text-muted-foreground hover:text-foreground"
             >
               <Plus className="size-3.5" aria-hidden="true" />
@@ -560,7 +565,7 @@ const BoardColumn = memo(function BoardColumn({
         {isOver && sortLockedLabel && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/45">
             <span className="rounded-md border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-(--surface-shadow)">
-              按「{sortLockedLabel}」自动排序
+              {t("channels:tasks.board.autoSortedBy", { label: sortLockedLabel })}
             </span>
           </div>
         )}
@@ -573,7 +578,7 @@ const BoardColumn = memo(function BoardColumn({
         >
           {items.length === 0 ? (
             <p className="py-8 text-center text-xs text-muted-foreground/65 select-none">
-              暂无任务
+              {t("channels:tasks.board.noTasks")}
             </p>
           ) : (
             <SortableContext items={[...issueIds]} strategy={verticalListSortingStrategy}>
@@ -648,9 +653,10 @@ export function TaskBoardView({
   readonly onCopyKey: (task: ChannelTaskRecord) => void;
   readonly onRequestDelete: (task: ChannelTaskRecord) => void;
 }) {
+  const { t } = useTranslation();
   const groups = useMemo(
-    () => buildBoardGroups(grouping, visibleStatuses, agents, channels, tasks),
-    [grouping, visibleStatuses, agents, channels, tasks],
+    () => buildBoardGroups(grouping, visibleStatuses, agents, channels, tasks, t),
+    [grouping, visibleStatuses, agents, channels, tasks, t],
   );
   const groupIds = useMemo(() => new Set(groups.map(g => g.id)), [groups]);
   const groupById = useMemo(() => new Map(groups.map(g => [g.id, g])), [groups]);
@@ -686,7 +692,7 @@ export function TaskBoardView({
   const collisionDetection = useMemo(() => makeKanbanCollision(groupIds), [groupIds]);
   const pan = useBoardDragPan<HTMLDivElement>();
 
-  const sortLockedLabel = sortBy !== "position" ? SORT_FIELD_LABELS[sortBy] : null;
+  const sortLockedLabel = sortBy !== "position" ? t(SORT_FIELD_LABEL_KEYS[sortBy]) : null;
   const activeTask = activeTaskId ? taskMap.get(activeTaskId) : undefined;
 
   const handleDragStart = useCallback(

@@ -4,6 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import Placeholder from "@tiptap/extension-placeholder";
+import { useTranslation } from "@/i18n/react";
 import { cn } from "@/lib/utils";
 
 export interface TaskDescriptionEditorRef {
@@ -31,8 +32,8 @@ export const TaskDescriptionEditor = forwardRef<
 >(function TaskDescriptionEditor(
   {
     value,
-    placeholder = "添加描述…（支持 Markdown 语法）",
-    ariaLabel = "任务描述",
+    placeholder,
+    ariaLabel,
     className,
     minHeightClass = "min-h-[120px]",
     onChange,
@@ -41,6 +42,9 @@ export const TaskDescriptionEditor = forwardRef<
   },
   ref,
 ) {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("channels:tasks.editor.placeholder");
+  const resolvedAriaLabel = ariaLabel ?? t("channels:tasks.editor.ariaLabel");
   const lastEmittedRef = useRef(value);
   const onChangeRef = useRef(onChange);
   const onBlurRef = useRef(onBlur);
@@ -58,9 +62,10 @@ export const TaskDescriptionEditor = forwardRef<
       TaskItem.configure({ nested: true }),
       Markdown,
       Placeholder.configure({
-        placeholder,
-        emptyEditorClass:
+        placeholder: resolvedPlaceholder,
+        emptyEditorClass: cn(
           "before:pointer-events-none before:float-left before:h-0 before:text-muted-foreground/55 before:content-[attr(data-placeholder)]",
+        ),
       }),
     ],
     content: value || "",
@@ -69,7 +74,7 @@ export const TaskDescriptionEditor = forwardRef<
       attributes: {
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": ariaLabel,
+        "aria-label": resolvedAriaLabel,
         class: cn(
           "outline-none text-[13px] leading-relaxed text-foreground",
           "[&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",

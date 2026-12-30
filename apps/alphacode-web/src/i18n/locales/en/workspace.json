@@ -569,6 +569,7 @@
   "teamsChannelNoMoreMembers": "All active teammates are already here",
   "teamsChannelCopyMessage": "Copy message",
   "teamsSidebarUnread": "Unread updates",
+  "teamsAuthorYou": "You",
   "usage": {
     "title": "Usage",
     "description": "Review estimated API spend, token usage, and prompt cache savings.",
@@ -629,7 +630,8 @@
     "colTime": "Time",
     "colSessions": "Sessions",
     "unknownModel": "Unknown model (legacy history)",
-    "otherProvider": "Other"
+    "otherProvider": "Other",
+    "zeroTotal": "{{label}}: 0"
   },
   "update": {
     "bannerLabel": "App update notification",

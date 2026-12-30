@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from "react";
 import { useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SessionInfo, SessionView } from "./api";
@@ -160,6 +160,25 @@ function useWorkspaceState() {
   const [exportSessionId, setExportSessionId] = useState<string | undefined>(undefined);
   const [replacements, setReplacements] = useState<Record<string, string>>({});
   const [focusTarget, setFocusTarget] = useState<{ sessionId?: string; count: number }>({ count: 0 });
+  const [visibleCanvasPanels, setVisibleCanvasPanels] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const setCanvasPanelSession = useCallback((panelId: string, sessionId: string | undefined) => {
+    setVisibleCanvasPanels(previous => {
+      if (sessionId === undefined) {
+        if (!previous.has(panelId)) return previous;
+        const next = new Map(previous);
+        next.delete(panelId);
+        return next;
+      }
+      if (previous.get(panelId) === sessionId) return previous;
+      const next = new Map(previous);
+      next.set(panelId, sessionId);
+      return next;
+    });
+  }, []);
+  const visibleSessionIds = useMemo<ReadonlySet<string>>(
+    () => new Set(visibleCanvasPanels.values()),
+    [visibleCanvasPanels],
+  );
   const commands = useMemo(() => new SessionCommands(gateway, {
     get: id => client.getQueryData<SessionView>(sessionKeys.detail(id)),
     write: view => cacheSession(client, view),
@@ -187,7 +206,7 @@ function useWorkspaceState() {
     creatingIds, setCreatingIds, creationErrors, setCreationErrors, creationErrorCodes, setCreationErrorCodes, uploading, uploadingIds, setUploadingIds, uploadErrors, setUploadErrors,
     deletedIds, setDeletedIds, removedProjects, setRemovedProjects,
     openedProjects, setOpenedProjects, projectDialogOpen, setProjectDialogOpen, diffSheetOpen, setDiffSheetOpen, diffSelectedPath, setDiffSelectedPath, browserSheetOpen, setBrowserSheetOpen, backgroundTasksSheetOpen, setBackgroundTasksSheetOpen, selectedBackgroundTaskId, setSelectedBackgroundTaskId, dismissBrowserAutoOpen, isBrowserAutoOpenDismissed, exportSessionId, setExportSessionId, replacements, setReplacements,
-    focusTarget, setFocusTarget, draftStore, commands };
+    focusTarget, setFocusTarget, visibleSessionIds, setCanvasPanelSession, draftStore, commands };
 }
 
 const WorkspaceStateContext = createContext<ReturnType<typeof useWorkspaceState> | null>(null);

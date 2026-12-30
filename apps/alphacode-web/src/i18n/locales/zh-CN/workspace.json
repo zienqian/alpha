@@ -564,6 +564,7 @@
   "teamsChannelNoMoreMembers": "所有在岗同事均已在频道内",
   "teamsChannelCopyMessage": "复制消息",
   "teamsSidebarUnread": "有新进展",
+  "teamsAuthorYou": "我",
   "usage": {
     "title": "用量",
     "description": "查看 API 估算费用、Token 消耗与提示词缓存节省。",
@@ -622,7 +623,8 @@
     "colTime": "时段",
     "colSessions": "会话",
     "unknownModel": "未知模型（历史记录）",
-    "otherProvider": "其他"
+    "otherProvider": "其他",
+    "zeroTotal": "{{label}}：0"
   },
   "update": {
     "bannerLabel": "应用更新通知",

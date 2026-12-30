@@ -137,7 +137,7 @@ export function resolveWakeupTriggerMeta(trigger: ChatMessageTrigger): ResolvedT
     || trigger.detail !== undefined;
 
   if (hasStructured) {
-    const isOneShotWakeup = trigger.kind === "loop" && trigger.label.startsWith("定时唤醒");
+    const isOneShotWakeup = trigger.kind === "loop" && /^定时唤醒/.test(trigger.label);
     const isBatch = (trigger.count ?? 0) > 1;
     return {
       title: trigger.title?.trim() || trigger.label,

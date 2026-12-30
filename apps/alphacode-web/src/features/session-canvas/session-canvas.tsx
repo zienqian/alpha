@@ -10,6 +10,7 @@ import { WorkspaceGitSummaryControls } from "@/features/sessions/workspace-diff-
 import { WorkspaceBrowserControl } from "@/features/sessions/workspace-browser-sidebar";
 import { WorkspaceBackgroundTasksControl } from "@/features/sessions/workspace-background-tasks-sidebar";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
+import { useSharedWorkspace } from "@/features/sessions/workspace-state";
 import { SessionApiError } from "@/features/sessions/api";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
 import { addPanel, collapseAxis, collapseGroup, expandGroupAction, focusedTab, focusPanel, getPanels, isCollapsed, minimumSize, readCanvas, removePanel, saveCanvas, selectPanel, sessionIdOf, syncCollapsedGroups, tabJson } from "./layout";
@@ -31,10 +32,15 @@ const CanvasSession = memo(function CanvasSession({ sessionId, panelId, closeMis
   sessionId: string; panelId: string; closeMissing: (id: string, sessionId: string) => void; focus: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const { setCanvasPanelSession } = useSharedWorkspace();
   const workspace = useSessionWorkspace(sessionId);
   const title = workspace.selectedSession?.title || t("sessions:new");
   const error = workspace.history.error;
   const hasHistory = Boolean(workspace.history.data);
+  useEffect(() => {
+    setCanvasPanelSession(panelId, sessionId);
+    return () => { setCanvasPanelSession(panelId, undefined); };
+  }, [panelId, sessionId, setCanvasPanelSession]);
   useEffect(() => {
     if (!hasHistory && error instanceof SessionApiError && error.status === 404) closeMissing(panelId, sessionId);
   }, [error, hasHistory, panelId, sessionId, closeMissing]);
@@ -247,7 +253,8 @@ export default function SessionCanvas({ workspace }: { workspace: SessionWorkspa
       values.buttons.push(
         <div
           key="inspector-switcher"
-          className="me-0.5 inline-flex items-center gap-0.5 rounded-lg border border-border/75 bg-surface-sunken/75 p-0.5 empty:hidden"
+          data-inspector-switcher="true"
+          className="inline-flex items-center gap-0.5 empty:hidden"
         >
           <WorkspaceContextControl sessionId={tabSessionId} />
           <WorkspaceBackgroundTasksControl sessionId={tabSessionId} />

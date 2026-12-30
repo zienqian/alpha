@@ -415,6 +415,31 @@ describe("experimental session canvas", () => {
     expect(store.mock.calls.filter(([key]) => key === canvasStorageKey)).toHaveLength(0);
     expect(geometry(readCanvas())).toEqual(geometry(saved));
   });
+
+  it("renders pane inspector controls directly on the tab bar without a sunken background capsule", async () => {
+    renderCanvas();
+    await screen.findByRole("region", { name: "项目说明与约定" });
+    const summaryButton = await screen.findByRole("button", { name: "查看更改摘要" });
+    const switcher = required(summaryButton.closest<HTMLElement>('[data-inspector-switcher="true"]'));
+    const classes = switcher.className.split(/\s+/).filter(Boolean);
+    expect(classes.some(token => (
+      token.startsWith("bg-")
+      || token === "border"
+      || token.startsWith("border-")
+      || token.startsWith("rounded-")
+      || token.startsWith("p-")
+    ))).toBe(false);
+
+    const contextButton = required(switcher.querySelector<HTMLButtonElement>('[data-context-control="true"]'));
+    fireEvent.click(contextButton);
+    expect(contextButton.className).toContain("bg-accent");
+    expect(contextButton.className).not.toContain("bg-background");
+    fireEvent.click(contextButton);
+
+    fireEvent.click(summaryButton);
+    expect(summaryButton.className).toContain("bg-accent");
+    expect(summaryButton.className).not.toContain("bg-background");
+  });
 });
 
 it("migrates grid sessions without capping tabs and excludes draft content and untrusted options", () => {

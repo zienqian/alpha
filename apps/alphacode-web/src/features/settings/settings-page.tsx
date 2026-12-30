@@ -279,7 +279,11 @@ export function SettingsPage() {
         t("settings:mcp.sectionSubtitle", { lng }),
         "MCP", "mcp.json", "stdio", "http",
       ] : field === "cloud" ? [
-        "Cloud Control Plane & Nodes", "cloud", "云端", "节点", "node", "handsd", "API key", "密钥",
+        t("settings:nav.cloud", { lng }),
+        t("settings:cloud.sectionTitle", { lng }),
+        t("settings:cloud.connectedNodesHeading", { lng, count: 0 }),
+        t("settings:cloud.apiKeysHeading", { lng, count: 0 }),
+        "cloud", "node", "handsd",
       ] : field === "theme" ? [
         t("settings:colorTheme", { lng }), t("settings:appearance", { lng }),
         t("settings:light", { lng }), t("settings:dark", { lng }),

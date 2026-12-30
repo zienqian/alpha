@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { Marked, type marked } from "marked";
-import { Node, mergeAttributes } from "@tiptap/core";
+import { Extension, Node, mergeAttributes } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type NodeViewProps } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -22,6 +22,7 @@ import {
   sanitizeAttachmentAlt,
 } from "@/lib/attachment-refs";
 import { parseRichClipboardHtml, type ParsedRichClipboard } from "@/lib/message-clipboard";
+import { resolveExternalLinkIcon } from "@/lib/file-links";
 import { cn } from "@/lib/utils";
 
 export interface MarkdownEditorCursorContext {
@@ -202,6 +203,28 @@ const AttachmentImage = Node.create({
   },
 });
 
+const LinkIconAttribute = Extension.create({
+  name: "linkIconAttribute",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["link"],
+        attributes: {
+          linkIcon: {
+            default: null,
+            parseHTML: () => null,
+            renderHTML(attributes) {
+              const href = typeof attributes.href === "string" ? attributes.href : "";
+              const icon = resolveExternalLinkIcon(href);
+              return icon ? { "data-link-icon": icon } : {};
+            },
+          },
+        },
+      },
+    ];
+  },
+});
+
 interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
@@ -290,6 +313,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         trailingNode: false,
         link: { openOnClick: false, autolink: false, linkOnPaste: false },
       }),
+      LinkIconAttribute,
       TaskList,
       TaskItem.configure({ nested: true }),
       TableKit.configure({ table: { resizable: false, renderWrapper: true } }),

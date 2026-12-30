@@ -542,7 +542,7 @@ export function ChannelPage() {
       roomId,
       authorKind: "user",
       authorId: "user",
-      authorName: "我",
+      authorName: t("workspace:teamsAuthorYou"),
       content,
       ...(currentReply ? { replyToMessageId: currentReply } : {}),
       createdAt: new Date().toISOString(),
