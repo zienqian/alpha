@@ -149,6 +149,65 @@ test("createMacDmg stages the app bundle, Applications symlink, README, builds U
   ]);
 });
 
+test("createMacDmg retries transient hdiutil create and verify locks without repeating create on verify failure", async () => {
+  const root = await tempRoot();
+  const appPath = join(root, "AlphaCode.app");
+  const outputPath = join(root, macDmgFileName("x64"));
+  await mkdir(appPath, { recursive: true });
+
+  let createCalls = 0;
+  let verifyCalls = 0;
+  const delays: number[] = [];
+  const result = await createMacDmg({
+    appPath,
+    outputPath,
+    maxAttempts: 3,
+    retryDelayMs: 500,
+    sleep: async ms => { delays.push(ms); },
+    exec: async (command, args) => {
+      if (command === "hdiutil" && args[0] === "create") {
+        createCalls += 1;
+        await writeFile(outputPath, `attempt-${createCalls}`);
+        if (createCalls === 1) throw new Error("hdiutil create failed: Resource busy");
+      } else if (command === "hdiutil" && args[0] === "verify") {
+        verifyCalls += 1;
+        if (verifyCalls < 3) throw new Error("hdiutil verify failed: Resource temporarily unavailable");
+      }
+    },
+  });
+
+  expect(result).toBe(outputPath);
+  expect(createCalls).toBe(2);
+  expect(verifyCalls).toBe(3);
+  expect(delays).toEqual([500, 500, 1000]);
+  expect(await readFile(outputPath, "utf8")).toBe("attempt-2");
+});
+
+test("createMacDmg propagates persistent hdiutil errors after exhausting retries", async () => {
+  const root = await tempRoot();
+  const appPath = join(root, "AlphaCode.app");
+  const outputPath = join(root, macDmgFileName("arm64"));
+  await mkdir(appPath, { recursive: true });
+
+  let verifyCalls = 0;
+  await expect(
+    createMacDmg({
+      appPath,
+      outputPath,
+      maxAttempts: 2,
+      retryDelayMs: 100,
+      sleep: async () => undefined,
+      exec: async (command, args) => {
+        if (command === "hdiutil" && args[0] === "verify") {
+          verifyCalls += 1;
+          throw new Error("corrupted disk image");
+        }
+      },
+    }),
+  ).rejects.toThrow("corrupted disk image");
+  expect(verifyCalls).toBe(2);
+});
+
 test("resolveRuntimeWorkspaces discovers transitive workspace dependencies including @alpha/memory", async () => {
   const workspaces = await resolveRuntimeWorkspaces(repository);
   const paths = workspaces.map(workspace => workspace.path);
