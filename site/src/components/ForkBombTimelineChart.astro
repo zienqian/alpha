@@ -1,0 +1,92 @@
+---
+// Empirical timeline chart: Minute-by-minute session spawn cascade and post-incident wakeup tail
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <svg
+      viewBox="0 0 720 270"
+      class="mx-auto block h-auto w-full min-w-[560px]"
+      role="img"
+      aria-label="事故期间每分钟衍生会话数量与事后三次后台自动唤醒时间轴图"
+    >
+      {/* Chart titles */}
+      <text x="28" y="24" font-size="11.5" font-weight="600" fill="var(--fg)">
+        雪崩阶段：每分钟自动衍生会话数（共 46 个，持续 4 分 18 秒）
+      </text>
+      <text x="454" y="24" font-size="11.5" font-weight="600" fill="#d97706">
+        事后拖尾：零号会话自动唤醒
+      </text>
+
+      {/* Left panel: Bar chart grid */}
+      <line x1="52" y1="54" x2="412" y2="54" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3" />
+      <line x1="52" y1="98" x2="412" y2="98" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3" />
+      <line x1="52" y1="142" x2="412" y2="142" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3" />
+      <line x1="52" y1="186" x2="412" y2="186" stroke="var(--border-strong)" stroke-width="1.2" />
+
+      {/* Y-axis labels */}
+      <text x="42" y="58" text-anchor="end" font-size="10" fill="var(--fg-subtle)">12</text>
+      <text x="42" y="102" text-anchor="end" font-size="10" fill="var(--fg-subtle)">8</text>
+      <text x="42" y="146" text-anchor="end" font-size="10" fill="var(--fg-subtle)">4</text>
+      <text x="42" y="190" text-anchor="end" font-size="10" fill="var(--fg-subtle)">0</text>
+
+      {/* Bars: 12 units = 132px -> 11px per session */}
+      {/* 10:57 -> 7 sessions (height 77, y = 109) */}
+      <rect x="74" y="109" width="44" height="77" rx="6" fill="#ef4444" fill-opacity="0.82" />
+      <text x="96" y="102" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">7</text>
+      <text x="96" y="206" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">10:57</text>
+
+      {/* 10:58 -> 10 sessions (height 110, y = 76) */}
+      <rect x="142" y="76" width="44" height="110" rx="6" fill="#ef4444" fill-opacity="0.88" />
+      <text x="164" y="69" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">10</text>
+      <text x="164" y="206" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">10:58</text>
+
+      {/* 10:59 -> 11 sessions (height 121, y = 65) */}
+      <rect x="210" y="65" width="44" height="121" rx="6" fill="#ef4444" />
+      <text x="232" y="58" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">11</text>
+      <text x="232" y="206" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">10:59</text>
+
+      {/* 11:00 -> 10 sessions (height 110, y = 76) */}
+      <rect x="278" y="76" width="44" height="110" rx="6" fill="#ef4444" fill-opacity="0.88" />
+      <text x="300" y="69" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">10</text>
+      <text x="300" y="206" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">11:00</text>
+
+      {/* 11:01 -> 8 sessions (height 88, y = 98) */}
+      <rect x="346" y="98" width="44" height="88" rx="6" fill="#ef4444" fill-opacity="0.84" />
+      <text x="368" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">8</text>
+      <text x="368" y="206" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">11:01</text>
+
+      {/* Left summary note */}
+      <text x="232" y="238" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">
+        平均间隔 5.74 秒 · 中位间隔 5.71 秒 · 区间 4.47–7.76 秒
+      </text>
+
+      {/* Divider */}
+      <line x1="432" y1="20" x2="432" y2="246" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4" />
+
+      {/* Right panel: Post-incident wakeup tail */}
+      <rect x="454" y="54" width="244" height="38" rx="8" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.1" />
+      <text x="468" y="77" font-size="10.5" font-weight="500" fill="var(--fg)">11:06:50</text>
+      <text x="530" y="77" font-size="10.5" fill="var(--fg-subtle)">零号会话首轮提交（耗时 13.2 分）</text>
+
+      <rect x="454" y="102" width="244" height="34" rx="8" fill="var(--bg)" stroke="#d97706" stroke-width="1.2" />
+      <text x="468" y="123" font-size="10.5" font-weight="600" fill="#d97706">11:11:51</text>
+      <text x="530" y="123" font-size="10.5" fill="var(--fg-subtle)">第 1 次后台退出自动唤醒（+5 分）</text>
+
+      <rect x="454" y="146" width="244" height="34" rx="8" fill="var(--bg)" stroke="#d97706" stroke-width="1.2" />
+      <text x="468" y="167" font-size="10.5" font-weight="600" fill="#d97706">11:16:51</text>
+      <text x="530" y="167" font-size="10.5" fill="var(--fg-subtle)">第 2 次后台退出自动唤醒（+5 分）</text>
+
+      <rect x="454" y="190" width="244" height="34" rx="8" fill="var(--bg)" stroke="#d97706" stroke-width="1.2" />
+      <text x="468" y="211" font-size="10.5" font-weight="600" fill="#d97706">11:21:52</text>
+      <text x="530" y="211" font-size="10.5" fill="var(--fg-subtle)">第 3 次后台退出自动唤醒（+5 分）</text>
+
+      <text x="576" y="246" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">
+        雪崩停止 20 分钟后，父会话仍被残余子进程反复拉醒
+      </text>
+    </svg>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 2 · 事故实测时间线：左侧为 4 分 18 秒内稳定以每分钟 7 至 11 个速率增殖的 46 个衍生会话；右侧为零号初始会话在事后持续 20 分钟的三次自动唤醒拖尾。
+  </figcaption>
+</figure>

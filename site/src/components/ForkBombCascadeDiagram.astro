@@ -1,0 +1,86 @@
+---
+// Vector architecture diagram: Three-layer failure cascade of the AI Recursive Fork Bomb
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <svg
+      viewBox="0 0 720 340"
+      class="mx-auto block h-auto w-full min-w-[580px]"
+      role="img"
+      aria-label="三层防御缝隙叠加导致递归会话雪崩的故障传播链路图"
+    >
+      <defs>
+        <marker id="fb-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" class="text-[var(--fg-subtle)]" />
+        </marker>
+        <marker id="fb-arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444" />
+        </marker>
+        <marker id="fb-arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706" />
+        </marker>
+      </defs>
+
+      {/* Top feedback loop arc: Generation n+1 repeats Layer 1 */}
+      <path
+        d="M 610 82 C 610 20, 110 20, 110 82"
+        fill="none"
+        stroke="#ef4444"
+        stroke-width="1.5"
+        stroke-dasharray="5 4"
+        marker-end="url(#fb-arrow-red)"
+      />
+      <rect x="242" y="10" width="236" height="26" rx="13" fill="var(--bg)" stroke="#ef4444" stroke-width="1.1" />
+      <text x="360" y="27" text-anchor="middle" font-size="11" font-weight="500" fill="#ef4444">
+        递归闭环：平均每 5.7 秒增殖 1 个新会话（共 46 个）
+      </text>
+
+      {/* Stage 1: Model + Layer 1 Leak */}
+      <rect x="18" y="86" width="188" height="106" rx="12" fill="var(--bg)" stroke="#ef4444" stroke-width="1.3" />
+      <text x="112" y="109" text-anchor="middle" font-size="10" font-weight="500" fill="#ef4444">第一层缝隙 · 失败即放行</text>
+      <text x="112" y="131" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">内置命令拦截器穿透</text>
+      <text x="112" y="153" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">模型拼接退出码后缀</text>
+      <text x="112" y="171" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">严格解析拒绝 → 落入宿主机终端</text>
+
+      {/* Arrow 1 -> 2 */}
+      <line x1="206" y1="139" x2="256" y2="139" stroke="#ef4444" stroke-width="1.4" marker-end="url(#fb-arrow-red)" />
+
+      {/* Stage 2: Layer 2 CLI Fallback */}
+      <rect x="262" y="86" width="196" height="106" rx="12" fill="var(--bg)" stroke="#ef4444" stroke-width="1.3" />
+      <text x="360" y="109" text-anchor="middle" font-size="10" font-weight="500" fill="#ef4444">第二层缝隙 · 宽容降级</text>
+      <text x="360" y="131" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">外部主程序误判为对话</text>
+      <text x="360" y="153" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">未保留虚拟子命令命名空间</text>
+      <text x="360" y="171" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">按首句提示词新建持久化会话</text>
+
+      {/* Arrow 2 -> 3 */}
+      <line x1="458" y1="139" x2="508" y2="139" stroke="#ef4444" stroke-width="1.4" marker-end="url(#fb-arrow-red)" />
+
+      {/* Stage 3: Layer 3 Recursive Model Turn */}
+      <rect x="514" y="86" width="188" height="106" rx="12" fill="var(--bg)" stroke="#ef4444" stroke-width="1.3" />
+      <text x="608" y="109" text-anchor="middle" font-size="10" font-weight="500" fill="#ef4444">第三层缝隙 · 自维持复制</text>
+      <text x="608" y="131" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">新会话响应并复现指令</text>
+      <text x="608" y="153" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">沿用同一模型与终端习惯</text>
+      <text x="608" y="171" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">再次发出带后缀的内置指令</text>
+
+      {/* Side effect branch down from Stage 2 & Stage 3 */}
+      <line x1="360" y1="192" x2="360" y2="238" stroke="#d97706" stroke-width="1.3" marker-end="url(#fb-arrow-amber)" />
+      <line x1="608" y1="192" x2="608" y2="238" stroke="#d97706" stroke-width="1.3" marker-end="url(#fb-arrow-amber)" />
+
+      {/* Secondary failure box 1 */}
+      <rect x="56" y="244" width="328" height="76" rx="10" fill="var(--bg)" stroke="#d97706" stroke-width="1.2" />
+      <text x="220" y="268" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">次生锁定 A · 后台挂起与退出唤醒风暴</text>
+      <text x="220" y="288" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">全屏终端在子进程中永不退出 → 超时转入后台</text>
+      <text x="220" y="306" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">退出事件反复唤醒父会话，雪崩停后仍持续 20 分钟</text>
+
+      {/* Secondary failure box 2 */}
+      <rect x="404" y="244" width="298" height="76" rx="10" fill="var(--bg)" stroke="#d97706" stroke-width="1.2" />
+      <text x="553" y="268" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">次生锁定 B · 孤儿运行态标记阻断删除</text>
+      <text x="553" y="288" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">异常中断后内存句柄消失，磁盘占位标记残留</text>
+      <text x="553" y="306" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">删除路径机械校验磁盘标记 → 永久拒删</text>
+    </svg>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 1 · 事故三层连锁放大模型：严格解析器的“静默放行”、外部入口的“宽容降级”与模型行为惯性首尾相接，构成自维持递归雪崩，并派生两类会话清理死锁。
+  </figcaption>
+</figure>

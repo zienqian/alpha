@@ -1,0 +1,71 @@
+---
+// Vector architecture diagram: Three-layer defense-in-depth & lifecycle self-healing
+---
+
+<figure class="not-prose my-10">
+  <div class="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-5 sm:p-7">
+    <svg
+      viewBox="0 0 720 300"
+      class="mx-auto block h-auto w-full min-w-[580px]"
+      role="img"
+      aria-label="三层纵深防御与会话生命周期自愈架构图"
+    >
+      <defs>
+        <marker id="dd-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3b82f6" />
+        </marker>
+        <marker id="dd-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" class="text-[var(--fg-subtle)]" />
+        </marker>
+      </defs>
+
+      {/* Layer 1 Defense */}
+      <rect x="18" y="22" width="212" height="156" rx="12" fill="var(--bg)" stroke="#3b82f6" stroke-width="1.4" />
+      <text x="124" y="46" text-anchor="middle" font-size="10" font-weight="600" fill="#3b82f6">第一道防线 · 会话运行时层</text>
+      <text x="124" y="69" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">虚拟命令失败即阻断</text>
+      <line x1="42" y1="84" x2="206" y2="84" stroke="var(--border)" stroke-width="1" />
+      <text x="124" y="106" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">引号感知词法识别，不误伤普通检索</text>
+      <text x="124" y="126" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">命中任意虚拟命名空间即就地截停</text>
+      <text x="124" y="146" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">主会话与子代理统一兜底，零穿透</text>
+      <text x="124" y="166" text-anchor="middle" font-size="10" font-weight="500" fill="#3b82f6">阻断点：命令永不触达宿主机终端</text>
+
+      {/* Connector 1 -> 2 */}
+      <line x1="230" y1="100" x2="250" y2="100" stroke="var(--fg-subtle)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#dd-arrow-muted)" />
+
+      {/* Layer 2 Defense */}
+      <rect x="254" y="22" width="212" height="156" rx="12" fill="var(--bg)" stroke="#3b82f6" stroke-width="1.4" />
+      <text x="360" y="46" text-anchor="middle" font-size="10" font-weight="600" fill="#3b82f6">第二道防线 · 外部入口路由层</text>
+      <text x="360" y="69" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">保留子命令与嵌套熔断</text>
+      <line x1="278" y1="84" x2="442" y2="84" stroke="var(--border)" stroke-width="1" />
+      <text x="360" y="106" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">内置子命令注册为全局保留词</text>
+      <text x="360" y="126" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">外部误调立即报错，绝不当提示词</text>
+      <text x="360" y="146" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">子进程继承嵌套标记，禁止拉起界面</text>
+      <text x="360" y="166" text-anchor="middle" font-size="10" font-weight="500" fill="#3b82f6">阻断点：杜绝意外新建持久化会话</text>
+
+      {/* Connector 2 -> 3 */}
+      <line x1="466" y1="100" x2="486" y2="100" stroke="var(--fg-subtle)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#dd-arrow-muted)" />
+
+      {/* Layer 3 Defense */}
+      <rect x="490" y="22" width="212" height="156" rx="12" fill="var(--bg)" stroke="#3b82f6" stroke-width="1.4" />
+      <text x="596" y="46" text-anchor="middle" font-size="10" font-weight="600" fill="#3b82f6">第三道防线 · 会话存储治理层</text>
+      <text x="596" y="69" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">活跃态解耦与孤儿自愈</text>
+      <line x1="514" y1="84" x2="678" y2="84" stroke="var(--border)" stroke-width="1" />
+      <text x="596" y="106" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">运行中保护以内存活跃句柄为准</text>
+      <text x="596" y="126" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">无活跃句柄时允许回收残留占位</text>
+      <text x="596" y="146" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">并发写入冲突由乐观版本校验兜底</text>
+      <text x="596" y="166" text-anchor="middle" font-size="10" font-weight="500" fill="#3b82f6">阻断点：异常中断不再留下僵尸会话</text>
+
+      {/* Bottom invariant banner */}
+      <rect x="18" y="206" width="684" height="72" rx="12" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
+      <text x="360" y="232" text-anchor="middle" font-size="12" font-weight="600" fill="var(--fg)">
+        正交纵深原则：任意单层失效，其余两层仍独立保证系统有界收敛
+      </text>
+      <text x="360" y="256" text-anchor="middle" font-size="10.5" fill="var(--fg-subtle)">
+        不依赖提示词叮嘱 · 不削弱严格权限策略格 · 全链路由端到端回归与形式化不变量持续守护
+      </text>
+    </svg>
+  </div>
+  <figcaption class="mt-3 text-center text-[0.8125rem] text-[var(--fg-subtle)] text-pretty">
+    图 2 · 三层正交纵深防线：将“识别意图”与“严格语法放行”解耦，并在外部入口与持久化生命周期建立独立熔断与自愈边界。
+  </figcaption>
+</figure>
