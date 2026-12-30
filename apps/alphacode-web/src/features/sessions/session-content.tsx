@@ -45,6 +45,7 @@ import { SessionInlineAlert } from "./session-inline-alert";
 import { SessionPlanBar, shouldDisplaySessionPlan } from "./session-plan";
 import { SessionRetry } from "./session-retry";
 import { formatWakeupTriggerSummary, TurnWakeupCard, WakeupTriggerDivider } from "./turn-wakeup-card";
+import { useOptionalSharedWorkspace } from "./workspace-state";
 
 function TurnErrorBlock({
   title,
@@ -155,6 +156,7 @@ export const SessionContent = memo(function SessionContent({
   onPrefillMessage?: (text: string) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const sharedWorkspace = useOptionalSharedWorkspace();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [localRunStartedAt, setLocalRunStartedAt] = useState<number | undefined>(() => (busy ? Date.now() : undefined));
   const [rewindTarget, setRewindTarget] = useState<{ messageId: string; turnIndex: number } | null>(null);
@@ -177,8 +179,14 @@ export const SessionContent = memo(function SessionContent({
     () => buildSessionHistory(session.messages, busy, phase, connected),
     [session.messages, busy, phase, connected],
   );
+  // Finished background task wakeups live in the Background Tasks Output side panel
+  // rather than cluttering the conversation body.
+  const visibleItems = useMemo(
+    () => items.filter(item => !(item.type === "message" && item.message.role === "user" && item.message.trigger?.kind === "background_task")),
+    [items],
+  );
   const outlineEntries = useMemo(
-    () => buildSessionOutline(items, finalReplyIds, {
+    () => buildSessionOutline(visibleItems, finalReplyIds, {
       messageText: message => message.trigger
         ? formatWakeupTriggerSummary(t, message.trigger)
         : message.localResult
@@ -188,8 +196,18 @@ export const SessionContent = memo(function SessionContent({
       assistantFallback: t("sessions:assistantMessage"),
       attachmentSummary: count => t("sessions:attachmentCount", { count }),
     }),
-    [items, finalReplyIds, t],
+    [visibleItems, finalReplyIds, t],
   );
+  const handleInspectBackgroundTask = (taskId: string) => {
+    if (sharedWorkspace) {
+      sharedWorkspace.setDiffSheetOpen(false);
+      sharedWorkspace.setBrowserSheetOpen(false);
+      sharedWorkspace.setSelectedBackgroundTaskId(taskId);
+      sharedWorkspace.setBackgroundTasksSheetOpen(true);
+      return;
+    }
+    setInspectBgTaskId(taskId);
+  };
   useEffect(() => {
     if (!rewindTarget) {
       setRewindPreview(null);
@@ -325,8 +343,8 @@ export const SessionContent = memo(function SessionContent({
       <MessageScroller>
         <MessageScrollerViewport ref={viewportRef} tabIndex={0} aria-label={t("sessions:history")} className="scroll-pt-4">
           <MessageScrollerContent role="list" aria-label={t("sessions:messages")} className="mx-auto w-full max-w-[744px] gap-0 px-4 py-4 sm:px-8 sm:py-5">
-            {items.map((item, index) => {
-              const previous = index > 0 ? items[index - 1] : undefined;
+            {visibleItems.map((item, index) => {
+              const previous = index > 0 ? visibleItems[index - 1] : undefined;
               const spacingClass = getHistoryItemSpacing(
                 item,
                 previous,
@@ -409,7 +427,7 @@ export const SessionContent = memo(function SessionContent({
                         return (
                           <WakeupTriggerDivider
                             trigger={item.message.trigger}
-                            onInspectTask={taskId => setInspectBgTaskId(taskId)}
+                            onInspectTask={handleInspectBackgroundTask}
                           />
                         );
                       }
@@ -532,6 +550,7 @@ export const SessionContent = memo(function SessionContent({
                   loops={loops}
                   awaitingWakeup={awaitingWakeup}
                   disabled={wakeupDisabled}
+                  onInspectTask={handleInspectBackgroundTask}
                   externalInspectTaskId={inspectBgTaskId}
                   onClearExternalInspect={() => setInspectBgTaskId(null)}
                 />

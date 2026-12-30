@@ -22,6 +22,7 @@ import { CreateProjectDialog } from "@/features/sessions/create-project-dialog";
 import { type GitScope } from "@/features/sessions/git-api";
 import { WorkspaceDiffSidebar } from "@/features/sessions/workspace-diff-sheet";
 import { WorkspaceBrowserSidebar } from "@/features/sessions/workspace-browser-sidebar";
+import { WorkspaceBackgroundTasksSidebar } from "@/features/sessions/workspace-background-tasks-sidebar";
 import { detectSessionBrowserActivity } from "@/features/sessions/browser-api";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
 import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
@@ -283,7 +284,10 @@ function WorkspaceLayout() {
     if (!sessionOpen) returnToSession();
     workspace.setDiffSheetOpen(open => {
       const next = !open;
-      if (next) workspace.setBrowserSheetOpen(false);
+      if (next) {
+        workspace.setBrowserSheetOpen(false);
+        workspace.setBackgroundTasksSheetOpen(false);
+      }
       return next;
     });
   }, [gitScope, sessionOpen, returnToSession, workspace]);
@@ -294,6 +298,7 @@ function WorkspaceLayout() {
     if (!sessionOpen || workspace.isLocal || !selectedSessionId || !activeBrowserCommand) return;
     if (workspace.browserSheetOpen || workspace.isBrowserAutoOpenDismissed(selectedSessionId)) return;
     workspace.setDiffSheetOpen(false);
+    workspace.setBackgroundTasksSheetOpen(false);
     workspace.setBrowserSheetOpen(true);
   }, [sessionOpen, workspace, selectedSessionId, activeBrowserCommand]);
 
@@ -453,8 +458,12 @@ function WorkspaceLayout() {
         onToggleBrowser={!workspace.isLocal && selectedSessionId ? () => {
           workspace.setBrowserSheetOpen(previous => {
             const next = !previous;
-            if (next) workspace.setDiffSheetOpen(false);
-            else workspace.dismissBrowserAutoOpen(selectedSessionId);
+            if (next) {
+              workspace.setDiffSheetOpen(false);
+              workspace.setBackgroundTasksSheetOpen(false);
+            } else {
+              workspace.dismissBrowserAutoOpen(selectedSessionId);
+            }
             return next;
           });
         } : undefined}
@@ -595,6 +604,22 @@ function WorkspaceLayout() {
             canCancelRun={workspace.connected && !workspace.actions.controlling && Boolean(workspace.history.data?.requestId) && workspace.history.data?.state.phase !== "stopping"}
             onResumeAgent={prompt => { void workspace.send(prompt); }}
             canResumeAgent={workspace.connected && !workspace.actions.pending && !workspace.actions.controlling && Boolean(workspace.history.data?.state.canSend)}
+          />
+        </ErrorBoundary>
+        <ErrorBoundary
+          variant="panel"
+          scope="background-tasks-sidebar"
+          resetKeys={[workspace.backgroundTasksSheetOpen, selectedSessionId]}
+          onReset={() => workspace.setBackgroundTasksSheetOpen(false)}
+          className="m-3 w-80 shrink-0 self-start"
+        >
+          <WorkspaceBackgroundTasksSidebar
+            open={sessionOpen && workspace.backgroundTasksSheetOpen && !workspace.isLocal && Boolean(selectedSessionId)}
+            onClose={() => workspace.setBackgroundTasksSheetOpen(false)}
+            sessionId={workspace.isLocal ? undefined : selectedSessionId}
+            tasks={workspace.history.data?.state.backgroundTasks}
+            selectedTaskId={workspace.selectedBackgroundTaskId}
+            onSelectTask={workspace.setSelectedBackgroundTaskId}
           />
         </ErrorBoundary>
       </div>

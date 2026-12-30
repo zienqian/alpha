@@ -610,7 +610,16 @@
     "triggerBatchBackgroundTasks_other": "{{count}} 个后台任务状态更新",
     "triggerBatchMonitors_other": "{{count}} 条监听事件",
     "triggerBatchSwarm_other": "{{count}} 条 Swarm 事件",
-    "triggerLoopRun": "第 {{number}} 次执行"
+    "triggerLoopRun": "第 {{number}} 次执行",
+    "backgroundOutputTitle": "后台任务输出",
+    "backgroundTasksTitle": "后台任务",
+    "toggleSidebar": "切换后台任务面板",
+    "toggleTaskList": "切换任务列表",
+    "copyCommand": "复制命令",
+    "copiedCommand": "已复制",
+    "expandPanel": "加宽面板",
+    "restorePanel": "恢复默认宽度",
+    "noTasks": "暂无后台任务"
   },
   "retryingToolTruncated": "工具调用超限，正在自动压缩重试（{{attempt}}/{{max}}）",
   "retryingOutputTruncated": "输出达到上限，正在自动续写（{{attempt}}/{{max}}）",

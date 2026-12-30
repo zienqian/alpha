@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CheckCircle2,
-  ChevronDown,
   Clock,
   Pause,
   Play,
@@ -23,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
@@ -38,6 +38,7 @@ import {
   type SessionBackgroundTaskView,
   type SessionLoopView,
 } from "./api";
+import { useOptionalSharedWorkspace } from "./workspace-state";
 
 function formatElapsed(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -478,12 +479,19 @@ export function WakeupTriggerDivider({
   );
 }
 
+/**
+ * Minimal in-chat indicator shown ONLY while background tasks or scheduled loops are active.
+ * Hovering or clicking opens a lightweight popover listing running tasks; clicking a task
+ * opens the docked Background Task Output side panel. Once all tasks finish, renders nothing
+ * in the conversation body.
+ */
 export function TurnWakeupCard({
   sessionId,
   backgroundTasks = [],
   loops = [],
   awaitingWakeup = false,
   disabled = false,
+  onInspectTask,
   externalInspectTaskId,
   onClearExternalInspect,
 }: {
@@ -492,17 +500,24 @@ export function TurnWakeupCard({
   loops?: readonly SessionLoopView[];
   awaitingWakeup?: boolean;
   disabled?: boolean;
+  onInspectTask?: (taskId: string) => void;
   externalInspectTaskId?: string | null;
   onClearExternalInspect?: () => void;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(true);
+  const sharedWorkspace = useOptionalSharedWorkspace();
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [logTaskId, setLogTaskId] = useState<string | null>(null);
   const [logOutput, setLogOutput] = useState<BackgroundTaskOutputSnapshot | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const hoverTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== undefined) window.clearTimeout(hoverTimerRef.current);
+  }, []);
 
   const activeLogTaskId = logTaskId ?? externalInspectTaskId ?? null;
 
@@ -536,6 +551,38 @@ export function TurnWakeupCard({
       });
     return () => controller.abort();
   }, [sessionId, activeLogTaskId, t]);
+
+  function openHoverPopover() {
+    if (hoverTimerRef.current !== undefined) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = undefined;
+    }
+    setPopoverOpen(true);
+  }
+
+  function scheduleCloseHoverPopover() {
+    if (hoverTimerRef.current !== undefined) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      setPopoverOpen(false);
+      hoverTimerRef.current = undefined;
+    }, 140);
+  }
+
+  function handleInspectTask(taskId: string) {
+    setPopoverOpen(false);
+    if (onInspectTask) {
+      onInspectTask(taskId);
+      return;
+    }
+    if (sharedWorkspace) {
+      sharedWorkspace.setDiffSheetOpen(false);
+      sharedWorkspace.setBrowserSheetOpen(false);
+      sharedWorkspace.setSelectedBackgroundTaskId(taskId);
+      sharedWorkspace.setBackgroundTasksSheetOpen(true);
+      return;
+    }
+    setLogTaskId(taskId);
+  }
 
   async function refreshLog() {
     if (!activeLogTaskId) return;
@@ -584,13 +631,12 @@ export function TurnWakeupCard({
     }
   }
 
-  const visibleTasks = runningTasks;
-  const totalCount = visibleTasks.length + loops.length;
+  const totalCount = runningTasks.length + loops.length;
 
-  const runningMonitorsCount = visibleTasks.filter(item => item.kind === "monitor").length;
-  const runningNonDaemonTasksCount = visibleTasks.filter(item => !item.isDaemon && item.kind !== "monitor").length;
+  const runningMonitorsCount = runningTasks.filter(item => item.kind === "monitor").length;
+  const runningNonDaemonTasksCount = runningTasks.filter(item => !item.isDaemon && item.kind !== "monitor").length;
   const runningNonDaemonCount = runningMonitorsCount + runningNonDaemonTasksCount;
-  const runningDaemonCount = visibleTasks.filter(item => item.isDaemon).length;
+  const runningDaemonCount = runningTasks.filter(item => item.isDaemon).length;
   const nextActiveLoop = loops.find(item => item.status === "scheduled");
   const nextLoopCountdown = nextActiveLoop
     ? formatElapsed(Math.max(0, nextActiveLoop.nextFireAt - now))
@@ -609,193 +655,135 @@ export function TurnWakeupCard({
   const logTone = logOutput ? getTriggerTone(logOutput.status, logOutput.exitCode) : "neutral";
   const logHasSeparateCommand = Boolean(logOutput?.label && logOutput.command && logOutput.label !== logOutput.command);
 
+  if (totalCount === 0 && !activeLogTaskId) return null;
+
   return (
     <>
       {totalCount > 0 && (
-        <section
+        <div
           aria-label={t("sessions:wakeup.regionLabel")}
           data-slot="turn-wakeup-card"
-          className="overflow-hidden rounded-lg border border-border bg-surface-sunken dark:bg-card"
+          className="inline-flex max-w-full items-center"
         >
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(prev => !prev)}
-            className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-start text-[0.8125rem] leading-[1.4] outline-none transition-colors duration-100 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-          >
-            <span
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                awaitingWakeup
-                  ? "bg-status-warning motion-safe:animate-pulse"
-                  : runningDaemonCount > 0
-                    ? "bg-status-success"
-                    : "bg-muted-foreground/60",
-              )}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 truncate font-medium text-foreground">{headline}</span>
-            {nextActiveLoop && runningNonDaemonCount > 0 && nextLoopCountdown && (
-              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
-                <Clock className="size-3" aria-hidden="true" />
-                {nextLoopCountdown}
-              </span>
-            )}
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {awaitingWakeup ? t("sessions:wakeup.autoResumeHint") : ""}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {t("sessions:wakeup.itemCount", { count: totalCount })}
-            </span>
-            <ChevronDown
-              className={cn(
-                "size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform duration-150 ease-out",
-                expanded && "rotate-180",
-              )}
-              aria-hidden="true"
-            />
-          </button>
-
-          {expanded && (
-            <div className="divide-y divide-separator border-t border-separator">
-              {visibleTasks.map(task => {
-                const elapsed = formatElapsed(now - task.startedAt);
-                const isMonitor = task.kind === "monitor";
-                const remainingDeadline = isMonitor && task.expiresAt !== undefined
-                  ? formatElapsed(Math.max(0, task.expiresAt - now))
-                  : undefined;
-                const isBusy = disabled || pendingId === task.taskId;
-                return (
-                  <div
-                    key={task.taskId}
-                    className="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[0.8125rem]"
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        task.isDaemon ? "bg-status-success" : "bg-status-warning motion-safe:animate-pulse",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className={cn(
-                            "min-w-0 truncate font-medium text-foreground",
-                            task.label ? "text-[0.8125rem]" : "font-mono text-xs",
-                          )}
+          <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                onMouseEnter={openHoverPopover}
+                onMouseLeave={scheduleCloseHoverPopover}
+                className={cn(
+                  "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-sm py-0.5 text-start text-[0.8125rem] leading-[1.4] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+                  awaitingWakeup && "shimmer motion-reduce:shimmer-none",
+                )}
+              >
+                <span className="truncate">{headline}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              sideOffset={8}
+              onMouseEnter={openHoverPopover}
+              onMouseLeave={scheduleCloseHoverPopover}
+              onOpenAutoFocus={event => event.preventDefault()}
+              className="w-80 max-w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-1.5 shadow-(--shadow-overlay)"
+            >
+              {runningTasks.length > 0 && (
+                <div>
+                  <div className="px-2.5 pt-1 pb-1 text-xs font-medium text-muted-foreground">
+                    {t("sessions:wakeup.backgroundTasksTitle")}
+                  </div>
+                  <div className="space-y-0.5">
+                    {runningTasks.map(task => {
+                      const isMonitor = task.kind === "monitor";
+                      const remainingDeadline = isMonitor && task.expiresAt !== undefined
+                        ? formatElapsed(Math.max(0, task.expiresAt - now))
+                        : undefined;
+                      const label = task.label || task.command;
+                      return (
+                        <button
+                          key={task.taskId}
+                          type="button"
+                          onClick={() => handleInspectTask(task.taskId)}
                           title={task.command}
+                          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] leading-[1.4] text-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
                         >
-                          {task.label || task.command}
-                        </span>
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none text-muted-foreground">
                           {isMonitor
-                            ? t("sessions:wakeup.monitorBadge")
-                            : task.isDaemon
-                              ? t("sessions:wakeup.daemonBadge")
-                              : t("sessions:wakeup.autoWakeBadge")}
-                        </span>
-                      </div>
-                      <p className="truncate text-xs leading-[1.4] text-muted-foreground tabular-nums">
-                        {t("sessions:wakeup.elapsed", { time: elapsed })}
-                        {remainingDeadline ? ` · ${t("sessions:wakeup.expiresIn", { time: remainingDeadline })}` : ""}
-                        {isMonitor && task.maxEvents !== undefined
-                          ? ` · ${t("sessions:wakeup.monitorEvents", { count: task.eventCount ?? 0, max: task.maxEvents })}`
-                          : ""}
-                        {` · ${task.taskId}`}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => setLogTaskId(task.taskId)}
-                      >
-                        <ScrollText className="size-3" aria-hidden="true" />
-                        {t("sessions:wakeup.viewLog")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-status-danger"
-                        onClick={() => { void handleStopTask(task.taskId); }}
-                      >
-                        <Square className="size-2.5" aria-hidden="true" />
-                        {t("sessions:wakeup.stop")}
-                      </Button>
-                    </div>
+                            ? <Radio className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            : <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                          <span className="min-w-0 flex-1 truncate">{label}</span>
+                          {isMonitor && (
+                            <span className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">
+                              {[
+                                task.maxEvents !== undefined ? `${task.eventCount ?? 0}/${task.maxEvents}` : undefined,
+                                remainingDeadline,
+                              ].filter(Boolean).join(" · ")}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                </div>
+              )}
 
-              {loops.map(loop => {
-                const isPaused = loop.status === "paused";
-                const remaining = formatElapsed(Math.max(0, loop.nextFireAt - now));
-                const isBusy = disabled || pendingId === loop.id;
-                const badgeText = loop.kind === "wakeup"
-                  ? t("sessions:wakeup.oneShotBadge")
-                  : (loop.expression ?? t("sessions:wakeup.cronBadge"));
-                return (
-                  <div
-                    key={loop.id}
-                    className="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[0.8125rem]"
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        isPaused ? "bg-muted-foreground/45" : "bg-status-warning motion-safe:animate-pulse",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={loop.prompt}>
-                          {loop.reason || loop.prompt}
-                        </span>
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-muted-foreground">
-                          {badgeText}
-                        </span>
-                      </div>
-                      <p className="truncate text-xs leading-[1.4] text-muted-foreground tabular-nums">
-                        {isPaused ? t("sessions:wakeup.paused") : t("sessions:wakeup.firesIn", { time: remaining })}
-                        {loop.runCount > 0 ? ` · ${t("sessions:wakeup.runCount", { count: loop.runCount })}` : ""}
-                        {` · #${loop.id}`}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => { void handleToggleLoop(loop); }}
-                      >
-                        {isPaused ? <Play className="size-2.5" aria-hidden="true" /> : <Pause className="size-2.5" aria-hidden="true" />}
-                        {isPaused ? t("sessions:wakeup.resume") : t("sessions:wakeup.pause")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        className="h-6 px-2 text-xs text-muted-foreground hover:text-status-danger"
-                        onClick={() => { void handleCancelLoop(loop.id); }}
-                      >
-                        <X className="size-2.5" aria-hidden="true" />
-                        {t("sessions:wakeup.cancel")}
-                      </Button>
-                    </div>
+              {loops.length > 0 && (
+                <div className={cn(runningTasks.length > 0 && "mt-1 border-t border-separator pt-1")}>
+                  <div className="px-2.5 pt-1 pb-1 text-xs font-medium text-muted-foreground">
+                    {t("sessions:wakeup.triggerKindLoop")}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                  <div className="space-y-0.5">
+                    {loops.map(loop => {
+                      const isPaused = loop.status === "paused";
+                      const remaining = formatElapsed(Math.max(0, loop.nextFireAt - now));
+                      const isBusy = disabled || pendingId === loop.id;
+                      return (
+                        <div
+                          key={loop.id}
+                          className="flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"
+                        >
+                          <Repeat className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-foreground" title={loop.prompt}>
+                              {loop.reason || loop.prompt}
+                            </p>
+                            <p className="truncate text-[0.6875rem] text-muted-foreground tabular-nums">
+                              {isPaused ? t("sessions:wakeup.paused") : t("sessions:wakeup.firesIn", { time: remaining })}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={isBusy}
+                              aria-label={isPaused ? t("sessions:wakeup.resume") : t("sessions:wakeup.pause")}
+                              className="size-6 text-muted-foreground hover:text-foreground"
+                              onClick={() => { void handleToggleLoop(loop); }}
+                            >
+                              {isPaused ? <Play className="size-3" aria-hidden="true" /> : <Pause className="size-3" aria-hidden="true" />}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={isBusy}
+                              aria-label={t("sessions:wakeup.cancel")}
+                              className="size-6 text-muted-foreground hover:text-status-danger"
+                              onClick={() => { void handleCancelLoop(loop.id); }}
+                            >
+                              <X className="size-3" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+        </div>
       )}
 
       <Dialog open={Boolean(activeLogTaskId)} onOpenChange={open => { if (!open) closeLogDialog(); }}>

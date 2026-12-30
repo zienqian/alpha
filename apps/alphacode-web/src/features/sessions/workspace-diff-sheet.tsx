@@ -144,6 +144,7 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
     setSummaryOpen(false);
     if (filePath) shared.setDiffSelectedPath(filePath);
     shared.setBrowserSheetOpen(false);
+    shared.setBackgroundTasksSheetOpen(false);
     shared.setDiffSheetOpen(true);
   };
 
@@ -301,7 +302,10 @@ export function WorkspaceGitSummaryControls({ sessionId }: { sessionId?: string 
             aria-label={t("sessions:git.toggleSidebar")}
             onClick={() => shared.setDiffSheetOpen(previous => {
               const next = !previous;
-              if (next) shared.setBrowserSheetOpen(false);
+              if (next) {
+                shared.setBrowserSheetOpen(false);
+                shared.setBackgroundTasksSheetOpen(false);
+              }
               return next;
             })}
             className={cn(

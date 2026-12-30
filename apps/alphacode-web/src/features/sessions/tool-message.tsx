@@ -409,6 +409,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
                 title={tool.path}
                 onClick={() => {
                   sharedWorkspace.setBrowserSheetOpen(false);
+                  sharedWorkspace.setBackgroundTasksSheetOpen(false);
                   sharedWorkspace.setDiffSelectedPath(tool.path ?? null);
                   sharedWorkspace.setDiffSheetOpen(true);
                 }}
@@ -432,6 +433,7 @@ export function ToolMessage({ message, active = false }: { message: SessionMessa
                 type="button"
                 onClick={() => {
                   sharedWorkspace.setDiffSheetOpen(false);
+                  sharedWorkspace.setBackgroundTasksSheetOpen(false);
                   sharedWorkspace.setBrowserSheetOpen(true);
                 }}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
