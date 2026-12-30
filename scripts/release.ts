@@ -6,7 +6,11 @@ import { join, resolve } from "node:path";
 export const manifests = ["apps/alphacode/package.json", "apps/alphacode-app/package.json"];
 export const versionFiles = [...manifests, "bun.lock"];
 export const targets = ["linux-x64", "win32-x64", "darwin-x64", "darwin-arm64"];
-export const assetNames = targets.flatMap(target => ["cli", "app"].map(kind => `alphacode-${kind}-${target}.tar.gz`)).sort();
+export const macTargets = ["darwin-x64", "darwin-arm64"];
+export const assetNames = [
+  ...targets.flatMap(target => ["cli", "app"].map(kind => `alphacode-${kind}-${target}.tar.gz`)),
+  ...macTargets.map(target => `alphacode-app-${target}.dmg`),
+].sort();
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function parts(version: string) {
@@ -131,6 +135,33 @@ export async function checkAssets(directory: string) {
 type Release = { tag_name: string; draft: boolean; prerelease: boolean; html_url: string };
 export type Run = (args: string[], cwd: string) => string;
 
+export function releaseNotes(repository: string, tag: string): string {
+  const downloadBase = `https://github.com/${repository}/releases/download/${tag}`;
+  return [
+    "App 压缩包（及 macOS `.dmg` 镜像）包含完整运行环境和 CLI。CLI 压缩包为构建产物，需检出本 Release 的 tag 并安装 Bun 和项目依赖。校验文件见 SHA256SUMS。",
+    "",
+    "### macOS 安装与打开方式（ad-hoc 签名，未公证）",
+    "",
+    "**方式一（推荐，终端一键安装到「应用程序」，不触发浏览器隔离，无需 `xattr`，装完即可直接打开）：**",
+    "```bash",
+    "# Apple Silicon (M 系列芯片)",
+    `tmp=$(mktemp -d) && curl -fL "${downloadBase}/alphacode-app-darwin-arm64.tar.gz" | tar -xz -C "$tmp" && rm -rf /Applications/AlphaCode.app && mv "$tmp/AlphaCode-darwin-arm64/AlphaCode.app" /Applications/ && rm -rf "$tmp" && open /Applications/AlphaCode.app`,
+    "",
+    "# Intel Mac",
+    `tmp=$(mktemp -d) && curl -fL "${downloadBase}/alphacode-app-darwin-x64.tar.gz" | tar -xz -C "$tmp" && rm -rf /Applications/AlphaCode.app && mv "$tmp/AlphaCode-darwin-x64/AlphaCode.app" /Applications/ && rm -rf "$tmp" && open /Applications/AlphaCode.app`,
+    "```",
+    "",
+    "**方式二（图形化安装：下载 `.dmg` 镜像拖入「应用程序」）：**",
+    "1. 下载对应芯片的 `alphacode-app-darwin-arm64.dmg`（Apple Silicon）或 `alphacode-app-darwin-x64.dmg`（Intel）。",
+    "2. 双击打开 `.dmg`，将 `AlphaCode.app` 拖入右侧 `Applications` 文件夹。",
+    "3. 首次打开前在终端执行一次解除浏览器隔离（因未经过 Apple 开发者公证）：",
+    "```bash",
+    "xattr -cr /Applications/AlphaCode.app && open /Applications/AlphaCode.app",
+    "```",
+    "",
+  ].join("\n");
+}
+
 export async function publishAssets(version: string, assets: string[], previous: string | undefined, root = process.cwd(), run: Run = command) {
   const repository = process.env.GITHUB_REPOSITORY;
   if (!repository) throw new Error("Missing GITHUB_REPOSITORY");
@@ -141,29 +172,7 @@ export async function publishAssets(version: string, assets: string[], previous:
   if (existing && !existing.draft) return existing.html_url;
   if (!existing) {
     const notes = join(root, "dist", "release-notes.md");
-    const downloadBase = `https://github.com/${repository}/releases/download/${tag}`;
-    await writeFile(notes, [
-      "App 压缩包包含完整运行环境和 CLI，解压后启动应用。CLI 压缩包为构建产物，需检出本 Release 的 tag 并安装 Bun 和项目依赖。校验文件见 SHA256SUMS。",
-      "",
-      "### macOS 内部测试版打开方式（ad-hoc 签名，未公证）",
-      "",
-      "**方式一（推荐，终端一键下载解压，不触发浏览器隔离，可直接双击打开）：**",
-      "```bash",
-      `# Apple Silicon (M 系列芯片)`,
-      `curl -fL "${downloadBase}/alphacode-app-darwin-arm64.tar.gz" | tar -xz`,
-      "open AlphaCode-darwin-arm64/AlphaCode.app",
-      "",
-      "# Intel Mac",
-      `curl -fL "${downloadBase}/alphacode-app-darwin-x64.tar.gz" | tar -xz`,
-      "open AlphaCode-darwin-x64/AlphaCode.app",
-      "```",
-      "",
-      "**方式二（如果已通过浏览器下载解压）：**",
-      "```bash",
-      "xattr -cr AlphaCode-darwin-arm64/AlphaCode.app && open AlphaCode-darwin-arm64/AlphaCode.app",
-      "```",
-      "",
-    ].join("\n"));
+    await writeFile(notes, releaseNotes(repository, tag));
     run(["gh", "release", "create", tag, "--verify-tag", "--title", `AlphaCode ${tag}`, "--draft", "--generate-notes", "--notes-file", notes,
       ...(previous ? ["--notes-start-tag", previous] : [])], root);
   }

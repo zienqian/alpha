@@ -22,6 +22,8 @@ import { McpSettingsSection } from "./mcp-settings";
 import { PermissionsSettingsSection } from "./permissions-settings";
 import { ProvidersSettingsSection } from "./providers-settings";
 import { SessionCreationRecoverySection } from "./session-creation-recovery";
+import { AppUpdatesSettingsSection } from "./app-updates-section";
+import { useAppUpdater } from "@/features/updates/app-updater-context";
 import { CloudSettingsSection } from "@/features/cloud/cloud-settings-section";
 import { isCloudMode } from "@/features/cloud/cloud-auth";
 
@@ -132,6 +134,7 @@ export function SettingsPage() {
   const client = useQueryClient();
   const { theme, setTheme } = useTheme();
   const { preference, setPreference } = useLanguage();
+  const updater = useAppUpdater();
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const requestedSection = searchParams.get("section");
@@ -235,7 +238,7 @@ export function SettingsPage() {
   }, []);
 
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (field: SettingsCategory | "theme" | "language" | "memory") => {
+  const matches = (field: SettingsCategory | "theme" | "language" | "memory" | "updates") => {
     // Search both supported languages so switching language keeps the result and focus.
     const text = ["zh-CN", "en"].flatMap(lng => [
       t("settings:general", { lng }),
@@ -288,6 +291,13 @@ export function SettingsPage() {
         t("settings:memory.description", { lng }),
         t("settings:memory.autoExtractLabel", { lng }),
         t("settings:memory.autoDreamLabel", { lng }),
+      ] : field === "updates" ? [
+        t("settings:updates.sectionTitle", { lng }),
+        t("settings:updates.versionLabel", { lng, version: "" }),
+        t("settings:updates.autoCheckLabel", { lng }),
+        t("settings:updates.autoCheckDescription", { lng }),
+        t("settings:updates.checkNow", { lng }),
+        "update", "version",
       ] : [
         t("settings:preferences", { lng }), t("settings:system", { lng }),
         t("settings:colorTheme", { lng }), t("settings:appearance", { lng }),
@@ -305,6 +315,7 @@ export function SettingsPage() {
   const showTheme = matches("theme");
   const showLanguage = matches("language");
   const showMemory = matches("memory");
+  const showUpdates = updater.supported && matches("updates");
   const showProviders = matches("providers");
   const showGovernance = matches("governance");
   const showHooks = matches("hooks");
@@ -312,11 +323,11 @@ export function SettingsPage() {
   const showMcp = matches("mcp");
   const showCloud = cloudEnabled && matches("cloud");
   const showRecovery = matches("recovery");
-  const resultCount = Number(showTheme || showLanguage || showMemory) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions) + Number(showMcp) + Number(showCloud) + Number(showRecovery);
+  const resultCount = Number(showTheme || showLanguage || showMemory || showUpdates) + Number(showProviders) + Number(showGovernance) + Number(showHooks) + Number(showInstructions) + Number(showMcp) + Number(showCloud) + Number(showRecovery);
 
   const searching = terms.length > 0;
   const matched: Record<SettingsCategory, boolean> = {
-    general: showTheme || showLanguage || showMemory,
+    general: showTheme || showLanguage || showMemory || showUpdates,
     providers: showProviders,
     governance: showGovernance,
     hooks: showHooks,
@@ -682,6 +693,8 @@ export function SettingsPage() {
                     </div>
                   </section>
                 )}
+
+                {showUpdates && <AppUpdatesSettingsSection />}
               </div>
             )}
 

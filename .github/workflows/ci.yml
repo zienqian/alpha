@@ -179,6 +179,7 @@ jobs:
           bun -e 'import { join } from "node:path"; const rg = join(process.env.ALPHACODE_APP_TEST_RUNTIME, "bin", process.platform === "win32" ? "rg.exe" : "rg"); const result = Bun.spawnSync([rg, "--version"], { stdout: "inherit", stderr: "inherit" }); if (result.exitCode !== 0) throw new Error("Packaged ripgrep failed to start")'
           if [[ "${TARGET}" == darwin-* ]]; then
             codesign --verify --deep --strict --verbose=2 "apps/alphacode-app/dist/AlphaCode-${TARGET}/AlphaCode.app"
+            test -s "apps/alphacode-app/dist/AlphaCode-${TARGET}.dmg"
           fi
         env:
           ALPHACODE_APP_TEST_RUNTIME: ${{ github.workspace }}/apps/alphacode-app/dist/AlphaCode-${{ matrix.target }}/${{ matrix.runtime }}
@@ -191,12 +192,25 @@ jobs:
         run: |
           tar -czf "dist/alphacode-app-${TARGET}.tar.gz" \
             -C apps/alphacode-app/dist "AlphaCode-${TARGET}"
+          if [[ "${TARGET}" == darwin-* ]]; then
+            cp "apps/alphacode-app/dist/AlphaCode-${TARGET}.dmg" "dist/alphacode-app-${TARGET}.dmg"
+          fi
 
       - name: Upload desktop App
         uses: actions/upload-artifact@v7
         with:
           name: alphacode-app-${{ matrix.target }}
           path: dist/alphacode-app-${{ matrix.target }}.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload macOS disk image
+        if: startsWith(matrix.target, 'darwin-')
+        uses: actions/upload-artifact@v7
+        with:
+          name: alphacode-app-dmg-${{ matrix.target }}
+          path: dist/alphacode-app-${{ matrix.target }}.dmg
           archive: false
           if-no-files-found: error
           retention-days: 14

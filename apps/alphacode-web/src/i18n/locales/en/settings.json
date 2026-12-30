@@ -447,5 +447,23 @@
       "missingEvidence": "This creation has no worktree recovery record and cannot be resumed here. Inspect the original workspace manually.",
       "projectMissing": "The original project is no longer registered with this server. Verify its configuration and recheck."
     }
+  },
+  "updates": {
+    "sectionTitle": "App updates",
+    "versionLabel": "AlphaCode v{{version}}",
+    "upToDateBadge": "Up to date",
+    "newVersionBadge": "v{{version}} available",
+    "statusChecking": "Checking for updates…",
+    "statusAvailable": "Version v{{version}} is available.",
+    "statusDownloading": "Downloading v{{version}}…",
+    "statusDownloaded": "Version v{{version}} has been downloaded and is ready to extract.",
+    "statusUpToDate": "You are running the latest version.",
+    "statusIdle": "Check GitHub Releases for newer versions of AlphaCode.",
+    "lastChecked": "Last checked {{time}}",
+    "checkNow": "Check for updates",
+    "checkingButton": "Checking…",
+    "viewUpdate": "View update",
+    "autoCheckLabel": "Automatically check for updates",
+    "autoCheckDescription": "Check for new releases on startup and periodically in the background."
   }
 }

@@ -12,7 +12,8 @@ export type DesktopCommand =
   | "open-skills"
   | "open-alfi"
   | "open-schedules"
-  | "keyboard-shortcuts";
+  | "keyboard-shortcuts"
+  | "check-for-updates";
 
 export type DesktopBackendStatus =
   | { state: "starting" }
@@ -20,6 +21,60 @@ export type DesktopBackendStatus =
   | { state: "error"; code?: string };
 
 export type DesktopWidgetEvent = "activate" | "deactivate" | "toggle";
+
+export type DesktopAppUpdateStatus =
+  | "idle"
+  | "checking"
+  | "up-to-date"
+  | "available"
+  | "downloading"
+  | "downloaded"
+  | "error";
+
+export type DesktopAppUpdateErrorCode =
+  | "NETWORK_ERROR"
+  | "RATE_LIMITED"
+  | "INVALID_RELEASE"
+  | "NO_ASSET"
+  | "DOWNLOAD_FAILED"
+  | "CHECKSUM_MISMATCH"
+  | "CANCELLED";
+
+export interface DesktopAppUpdateState {
+  readonly status: DesktopAppUpdateStatus;
+  readonly currentVersion: string;
+  readonly autoCheck: boolean;
+  readonly latestVersion?: string;
+  readonly releaseName?: string;
+  readonly releaseNotes?: string;
+  readonly releaseUrl?: string;
+  readonly publishedAt?: string;
+  readonly assetName?: string;
+  readonly assetSize?: number;
+  readonly hasDirectDownload: boolean;
+  readonly downloadedBytes?: number;
+  readonly totalBytes?: number;
+  readonly downloadedPath?: string;
+  readonly checksumVerified?: boolean;
+  readonly lastCheckedAt?: string;
+  readonly skippedVersion?: string;
+  readonly dismissed: boolean;
+  readonly manualCheck: boolean;
+  readonly errorCode?: DesktopAppUpdateErrorCode;
+}
+
+export interface DesktopUpdaterBridge {
+  getState: () => Promise<DesktopAppUpdateState>;
+  onStateChange: (listener: (state: DesktopAppUpdateState) => void) => () => void;
+  checkForUpdates: () => Promise<DesktopAppUpdateState>;
+  downloadUpdate: () => Promise<DesktopAppUpdateState>;
+  cancelDownload: () => Promise<DesktopAppUpdateState>;
+  openReleasePage: () => Promise<boolean>;
+  revealDownload: () => Promise<boolean>;
+  dismiss: () => Promise<DesktopAppUpdateState>;
+  skipVersion: () => Promise<DesktopAppUpdateState>;
+  setAutoCheck: (enabled: boolean) => Promise<DesktopAppUpdateState>;
+}
 
 declare global {
   interface Window {
@@ -44,6 +99,7 @@ declare global {
       endWidgetDrag?: () => void;
       onWidgetEvent?: (listener: (event: DesktopWidgetEvent) => void) => () => void;
       quit?: () => void;
+      updater?: DesktopUpdaterBridge;
     };
   }
 }

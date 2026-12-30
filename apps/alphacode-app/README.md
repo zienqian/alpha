@@ -45,7 +45,15 @@ bun run package:app
 
 Electron 固定为 45.3.1，Electron Packager 固定为 20.3.0。
 包内 Bun、ripgrep 和 CLI 的 OpenTUI 原生依赖需要匹配目标操作系统和架构，因此必须在对应平台上打包。
-当前验证 Windows x64；macOS 产物在打包末尾自动执行本地 ad-hoc 重签（含内置 `bun`、`rg` 及原生依赖）并通过 `codesign --verify --deep --strict` 校验，供内部测试使用；暂未配置 Apple Developer ID 签名、公证、安装向导和自动更新发布。macOS 若通过浏览器下载解压，首次打开前需执行 `xattr -cr AlphaCode.app` 移除隔离属性，或直接用终端 `curl -fL <链接> | tar -xz` 下载解压。
+当前验证 Windows x64；macOS 产物在打包末尾自动执行本地 ad-hoc 重签（含内置 `bun`、`rg` 及原生依赖）、通过 `codesign --verify --deep --strict` 校验，并生成包含 `AlphaCode.app` 与 `Applications` 快捷方式的拖拽安装镜像 `AlphaCode-darwin-{arm64,x64}.dmg`（通过 `ditto` 与 `hdiutil` 无头构建并校验）。发行版 macOS 应用在 `/Applications` 外启动时会提示一键移至「应用程序」（也可通过 **工具 → 移至「应用程序」文件夹…** 手动触发，可通过 `ALPHACODE_APP_SKIP_MOVE_PROMPT=1` 跳过）；移动后再次启动会自动同步已有 App CLI 启动器的路径。暂未配置 Apple Developer ID 签名和公证。macOS 若通过浏览器下载 `.dmg` 安装，首次打开前需执行 `xattr -cr /Applications/AlphaCode.app` 移除隔离属性，或直接用 Release 中的终端一键命令安装到 `/Applications/AlphaCode.app`。
+
+## 自动更新检查
+
+发行版 App 在主进程（`src/updater.ts`）自动检测 GitHub Releases（`zienqian/alpha`）的最新稳定版，并在应用内提示用户更新：
+
+- **自动与手动检查**：发行版启动 5 秒后自动检查，之后每 4 小时后台检查一次（使用 HTTP `ETag` 避免消耗 API 配额，离线或限流时静默失败不打扰用户）。菜单栏（macOS「AlphaCode → 检查更新…」，Windows/Linux「帮助 → 检查更新…」）和「设置 → 常规 → 应用更新」支持随时手动检查与开关自动检查。
+- **更新提示与校验下载**：检测到更高版本时在界面右下角展示更新卡片并在侧栏底部显示提醒图标，支持查看更新日志、跳过该版本或稍后提醒。点击「下载更新」时由主进程经 `net.fetch` 流式下载对应平台的安装包（macOS 优先 `.dmg`，其余平台 `.tar.gz`）至系统下载目录，按发布页的 `SHA256SUMS` 执行 SHA-256 校验（不通过则自动删除临时文件并报错），完成后一键打开所在文件夹或前往发布页。
+- **安全边界**：所有外部网络请求、重定向校验（仅允许 HTTPS）和文件写入均在主进程完成；渲染器仅通过预加载桥接 `window.alphacodeDesktop.updater` 接收状态快照并触发白名单动作，不能传入任意 URL 或文件路径。偏好与缓存保存在 `userData/updater.json`。开发模式支持通过 `ALPHACODE_UPDATE_CHECK=1` 或 `ALPHACODE_UPDATE_URL` 测试自动检查。
 
 ## 随 App 提供的 CLI
 

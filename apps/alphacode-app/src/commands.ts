@@ -14,6 +14,7 @@ export const DESKTOP_COMMANDS = [
   "open-alfi",
   "open-schedules",
   "keyboard-shortcuts",
+  "check-for-updates",
 ] as const;
 
 export type DesktopCommand = (typeof DESKTOP_COMMANDS)[number];

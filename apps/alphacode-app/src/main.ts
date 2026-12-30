@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerNotificationIdentity } from "./notification-identity";
 import { readFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
@@ -8,9 +8,11 @@ import { pathToFileURL } from "node:url";
 import { createBackend, type BackendStatus } from "./backend";
 import { withBundledCommands } from "./cli-command";
 import type { DesktopCommand, DesktopWidgetEvent } from "./commands";
-import { installCliCommand } from "./install-cli";
+import { installCliCommand, syncInstalledCliBridge } from "./install-cli";
+import { promptAndMoveToApplications } from "./mac-applications";
 import { buildApplicationMenuTemplate } from "./menu";
 import { applicationContentSecurityPolicy, applicationURL, assetPath, clampDesktopWidgetPosition, createRendererCrashGuard, databaseArgument, desktopModeGlobalShortcut, developmentURL, documentPath, externalURL, isAllowedRendererPermission, isAllowedSubframeURL, isApplicationURL, isRendererURL, resolveDesktopWidgetBounds, shouldShowNotification, supportsNativeGlass, userDataDirectoryName } from "./policy";
+import { createAppUpdater, parseStableVersion, type AppUpdater } from "./updater";
 
 const applicationName = "AlphaCode";
 const applicationIcon = join(app.getAppPath(), "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -39,10 +41,27 @@ let opening: Promise<void> | undefined;
 let backend: ReturnType<typeof createBackend> | undefined;
 let backendStatus: BackendStatus = rendererURL ? { state: "ready" } : { state: "starting" };
 let backendConnecting: Promise<void> | undefined;
+let updater: AppUpdater | undefined;
 let savedTheme: "light" | "dark" | "system" | undefined;
 const chinese = () => app.getLocale().startsWith("zh");
 const label = (zh: string, en: string) => chinese() ? zh : en;
 const focus = () => { if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); };
+
+function resolveCurrentAppVersion(): string {
+  if (app.isPackaged) return app.getVersion();
+  try {
+    const manifest = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")) as { version?: unknown };
+    if (typeof manifest.version === "string" && parseStableVersion(manifest.version)) {
+      return manifest.version;
+    }
+  } catch { /* Fall back to Electron's app version when local manifest is unavailable. */ }
+  return app.getVersion();
+}
+
+function handleCheckForUpdates() {
+  sendDesktopCommand("check-for-updates");
+  void updater?.checkForUpdates({ manual: true });
+}
 
 function sendWidgetEvent(event: DesktopWidgetEvent) {
   if (widgetWindow && !widgetWindow.isDestroyed()) {
@@ -365,7 +384,34 @@ async function handleInstallCliCommand() {
   }
 }
 
+async function handleMoveToApplications(manual: boolean) {
+  const result = await promptAndMoveToApplications({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    locale: app.getLocale(),
+    applicationName,
+    userDataDir: app.getPath("userData"),
+    manual,
+    isInApplicationsFolder: () => app.isInApplicationsFolder(),
+    moveToApplicationsFolder: options => app.moveToApplicationsFolder(options),
+    showDialog: options => window && !window.isDestroyed()
+      ? dialog.showMessageBox(window, options)
+      : dialog.showMessageBox(options),
+    showConflictDialogSync: options => window && !window.isDestroyed()
+      ? dialog.showMessageBoxSync(window, options)
+      : dialog.showMessageBoxSync(options),
+    onBeforeMove: () => { app.releaseSingleInstanceLock(); },
+    onMoveAbort: () => { app.requestSingleInstanceLock(); },
+  });
+  if (result.moved) isQuitting = true;
+  return result;
+}
+
 function installMenu() {
+  let canMoveToApplications = false;
+  if (process.platform === "darwin" && app.isPackaged) {
+    try { canMoveToApplications = !app.isInApplicationsFolder(); } catch { canMoveToApplications = false; }
+  }
   const menu = buildApplicationMenuTemplate({
     platform: process.platform,
     locale: app.getLocale(),
@@ -373,6 +419,8 @@ function installMenu() {
     applicationName,
     onCommand: sendDesktopCommand,
     onInstallCli: app.isPackaged ? () => { void handleInstallCliCommand(); } : undefined,
+    onMoveToApplications: canMoveToApplications ? () => { void handleMoveToApplications(true); } : undefined,
+    onCheckForUpdates: handleCheckForUpdates,
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 }
@@ -439,6 +487,48 @@ async function createWindow() {
   created.webContents.ipc.handle("desktop-mode:exit", async event => {
     if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) throw new Error("UNTRUSTED_RENDERER");
     return exitDesktopMode();
+  });
+  const verifyMainSender = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
+    if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) {
+      throw new Error("UNTRUSTED_RENDERER");
+    }
+  };
+  created.webContents.ipc.handle("updater:get-state", event => {
+    verifyMainSender(event);
+    return updater?.getState();
+  });
+  created.webContents.ipc.handle("updater:check", async event => {
+    verifyMainSender(event);
+    return updater?.checkForUpdates({ manual: true });
+  });
+  created.webContents.ipc.handle("updater:download", async event => {
+    verifyMainSender(event);
+    return updater?.downloadUpdate();
+  });
+  created.webContents.ipc.handle("updater:cancel-download", async event => {
+    verifyMainSender(event);
+    return updater?.cancelDownload();
+  });
+  created.webContents.ipc.handle("updater:open-release", async event => {
+    verifyMainSender(event);
+    return updater ? updater.openReleasePage() : false;
+  });
+  created.webContents.ipc.handle("updater:reveal-download", event => {
+    verifyMainSender(event);
+    return updater ? updater.revealDownload() : false;
+  });
+  created.webContents.ipc.handle("updater:dismiss", event => {
+    verifyMainSender(event);
+    return updater?.dismiss();
+  });
+  created.webContents.ipc.handle("updater:skip-version", event => {
+    verifyMainSender(event);
+    return updater?.skipVersion();
+  });
+  created.webContents.ipc.handle("updater:set-auto-check", (event, enabled: unknown) => {
+    verifyMainSender(event);
+    if (typeof enabled !== "boolean") return updater?.getState();
+    return updater?.setAutoCheck(enabled);
   });
   created.webContents.ipc.on("app:quit", event => {
     if (event.senderFrame !== created.webContents.mainFrame || !trustedRenderer(event.senderFrame.url)) return;
@@ -601,6 +691,10 @@ async function createWindow() {
 }
 
 async function start() {
+  if (process.platform === "darwin" && app.isPackaged) {
+    const moveResult = await handleMoveToApplications(false);
+    if (moveResult.moved) return;
+  }
   if (process.platform === "win32") {
     try {
       // The Windows shell cannot read icons inside app.asar.
@@ -612,7 +706,10 @@ async function start() {
   const root = app.isPackaged ? join(process.resourcesPath, "runtime") : resolve(process.env.ALPHACODE_APP_REPOSITORY || join(app.getAppPath(), "../.."));
   const binary = process.platform === "win32" ? "bun.exe" : "bun";
   const bun = app.isPackaged ? join(root, "bin", binary) : process.env.ALPHACODE_APP_BUN || (existsSync(join(homedir(), ".bun/bin", binary)) ? join(homedir(), ".bun/bin", binary) : binary);
-  if (app.isPackaged) Object.assign(process.env, withBundledCommands(root, process.env));
+  if (app.isPackaged) {
+    Object.assign(process.env, withBundledCommands(root, process.env));
+    void syncInstalledCliBridge({ root, home: app.getPath("home") }).catch(() => undefined);
+  }
   const connection = createBackend({ root, bun, database: databaseArgument(process.argv) });
   backend = connection;
   const web = join(root, "apps/alphacode-web/dist");
@@ -653,16 +750,34 @@ async function start() {
   } catch (error) {
     console.warn("[alphacode-app] Could not register Desktop Mode global shortcut:", error);
   }
+  updater = createAppUpdater({
+    currentVersion: resolveCurrentAppVersion(),
+    userDataDir: app.getPath("userData"),
+    downloadsDir: app.getPath("downloads"),
+    endpoint: process.env.ALPHACODE_UPDATE_URL,
+    fetch: (input, init) => net.fetch(input, init),
+    openExternal: url => shell.openExternal(url),
+    showItemInFolder: filePath => shell.showItemInFolder(filePath),
+  });
+  updater.subscribe(nextState => {
+    if (window && !window.isDestroyed()) {
+      window.webContents.send("updater:state", nextState);
+    }
+  });
   // Window-first startup: kick off local daemon discovery/boot in parallel
   // while the window paints its lightweight splash frame immediately.
   if (!rendererURL) void ensureBackend();
   await createWindow();
+  if (app.isPackaged || process.env.ALPHACODE_UPDATE_CHECK === "1" || Boolean(process.env.ALPHACODE_UPDATE_URL)) {
+    updater.startAutoCheck();
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("before-quit", () => {
     isQuitting = true;
+    updater?.dispose();
     destroyTray();
     if (widgetWindow && !widgetWindow.isDestroyed()) {
       widgetWindow.destroy();
@@ -678,6 +793,7 @@ else {
   });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   app.on("activate", () => {
+    if (isQuitting) return;
     if (desktopModeActive) void exitDesktopMode();
     else if (window) focus();
     else if (!opening) {

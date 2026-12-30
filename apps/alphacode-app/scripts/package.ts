@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
 import { appDirectory, buildDesktop, repository, run } from "./desktop";
+import { createMacDmg, macDmgFileName } from "./mac-dmg";
 import { adHocSignMacApp, macInternalTestReadme } from "./mac-sign";
 import { cliBridge, cliCommandName } from "../src/cli-command";
 
@@ -190,8 +191,17 @@ async function packageDesktopApp() {
       if (platform === "darwin") {
         // Restore a consistent ad-hoc signature for Apple Silicon / internal testing
         // after @electron/packager mutates Info.plist, icons, helpers, and extra resources.
-        await adHocSignMacApp(join(destination, "AlphaCode.app"));
-        await writeFile(join(destination, "README-macOS.txt"), macInternalTestReadme("AlphaCode"));
+        const appBundlePath = join(destination, "AlphaCode.app");
+        const readmeContent = macInternalTestReadme("AlphaCode");
+        await adHocSignMacApp(appBundlePath);
+        await writeFile(join(destination, "README-macOS.txt"), readmeContent);
+        const dmgPath = await createMacDmg({
+          appPath: appBundlePath,
+          outputPath: join(dist, macDmgFileName(arch, "AlphaCode")),
+          volumeName: "AlphaCode",
+          readmeContent,
+        });
+        console.log(`macOS disk image: ${dmgPath}`);
       }
       console.log(`Desktop package: ${destination}`);
     }

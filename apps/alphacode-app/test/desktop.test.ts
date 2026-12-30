@@ -229,6 +229,7 @@ test("desktop widget bounds default to top-center, restore valid coordinates, an
 test("application menu builds platform-appropriate accelerators, localized labels, and dispatches commands", () => {
   const received: DesktopCommand[] = [];
   let installCliClicked = 0;
+  let checkForUpdatesClicked = 0;
 
   const macMenu = buildApplicationMenuTemplate({
     platform: "darwin",
@@ -237,10 +238,15 @@ test("application menu builds platform-appropriate accelerators, localized label
     applicationName: "AlphaCode",
     onCommand: command => received.push(command),
     onInstallCli: () => { installCliClicked += 1; },
+    onCheckForUpdates: () => { checkForUpdatesClicked += 1; },
   });
   expect(macMenu.map(item => item.label)).toEqual(["AlphaCode", "File", "Edit", "View", "Window", "Tools", "Help"]);
 
   const appSubmenu = macMenu[0]?.submenu as Electron.MenuItemConstructorOptions[];
+  const checkUpdatesMacItem = appSubmenu.find(item => item.label === "Check for Updates…");
+  expect(checkUpdatesMacItem).toBeTruthy();
+  checkUpdatesMacItem?.click?.({} as never, undefined, {} as never);
+  expect(checkForUpdatesClicked).toBe(1);
   const settingsItem = appSubmenu.find(item => item.accelerator === "CmdOrCtrl+,");
   expect(settingsItem?.label).toBe("Settings…");
   settingsItem?.click?.({} as never, undefined, {} as never);
@@ -263,6 +269,23 @@ test("application menu builds platform-appropriate accelerators, localized label
   const toolsSubmenu = macMenu[5]?.submenu as Electron.MenuItemConstructorOptions[];
   toolsSubmenu[0]?.click?.({} as never, undefined, {} as never);
   expect(installCliClicked).toBe(1);
+  expect(toolsSubmenu).toHaveLength(1);
+
+  let moveClicked = 0;
+  const macMenuWithMove = buildApplicationMenuTemplate({
+    platform: "darwin",
+    locale: "zh-CN",
+    isPackaged: true,
+    applicationName: "AlphaCode",
+    onCommand: command => received.push(command),
+    onInstallCli: () => { installCliClicked += 1; },
+    onMoveToApplications: () => { moveClicked += 1; },
+  });
+  const macToolsWithMove = macMenuWithMove[5]?.submenu as Electron.MenuItemConstructorOptions[];
+  expect(macToolsWithMove).toHaveLength(2);
+  expect(macToolsWithMove[1]?.label).toBe("移至「应用程序」文件夹…");
+  macToolsWithMove[1]?.click?.({} as never, undefined, {} as never);
+  expect(moveClicked).toBe(1);
 
   const helpSubmenu = macMenu[6]?.submenu as Electron.MenuItemConstructorOptions[];
   const shortcutsItem = helpSubmenu.find(item => item.accelerator === "CmdOrCtrl+/");
@@ -276,8 +299,14 @@ test("application menu builds platform-appropriate accelerators, localized label
     isPackaged: false,
     applicationName: "AlphaCode",
     onCommand: command => received.push(command),
+    onCheckForUpdates: () => { checkForUpdatesClicked += 1; },
   });
   expect(winMenu.map(item => item.label)).toEqual(["文件", "编辑", "视图", "窗口", "帮助"]);
+  const winHelpSubmenu = winMenu[4]?.submenu as Electron.MenuItemConstructorOptions[];
+  const checkUpdatesWinItem = winHelpSubmenu.find(item => item.label === "检查更新…");
+  expect(checkUpdatesWinItem).toBeTruthy();
+  checkUpdatesWinItem?.click?.({} as never, undefined, {} as never);
+  expect(checkForUpdatesClicked).toBe(2);
   const winFileSubmenu = winMenu[0]?.submenu as Electron.MenuItemConstructorOptions[];
   expect(winFileSubmenu.some(item => item.accelerator === "CmdOrCtrl+," && item.label === "设置…")).toBe(true);
   const winViewSubmenu = winMenu[2]?.submenu as Electron.MenuItemConstructorOptions[];

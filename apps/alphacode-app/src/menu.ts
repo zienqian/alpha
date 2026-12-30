@@ -8,6 +8,8 @@ export interface ApplicationMenuOptions {
   applicationName: string;
   onCommand: (command: DesktopCommand) => void;
   onInstallCli?: () => void;
+  onMoveToApplications?: () => void;
+  onCheckForUpdates?: () => void;
 }
 
 export function buildApplicationMenuTemplate({
@@ -17,15 +19,25 @@ export function buildApplicationMenuTemplate({
   applicationName,
   onCommand,
   onInstallCli,
+  onMoveToApplications,
+  onCheckForUpdates,
 }: ApplicationMenuOptions): MenuItemConstructorOptions[] {
   const chinese = locale.toLowerCase().startsWith("zh");
   const label = (zh: string, en: string) => (chinese ? zh : en);
   const darwin = platform === "darwin";
 
+  const checkForUpdatesItem: MenuItemConstructorOptions[] = onCheckForUpdates
+    ? [{
+      label: label("检查更新…", "Check for Updates…"),
+      click: onCheckForUpdates,
+    }]
+    : [];
+
   const macAppMenu: MenuItemConstructorOptions = {
     label: applicationName,
     submenu: [
       { role: "about" },
+      ...checkForUpdatesItem,
       { type: "separator" },
       {
         label: label("设置…", "Settings…"),
@@ -123,19 +135,27 @@ export function buildApplicationMenuTemplate({
     submenu: [{ role: "minimize" }, { role: "close" }],
   };
 
-  const toolsMenu: MenuItemConstructorOptions[] = isPackaged && onInstallCli
-    ? [{
-      label: label("工具", "Tools"),
-      submenu: [{
-        label: label("安装 alphacode 终端命令…", "Install alphacode Terminal Command…"),
-        click: onInstallCli,
-      }],
-    }]
+  const toolsSubmenu: MenuItemConstructorOptions[] = [];
+  if (isPackaged && onInstallCli) {
+    toolsSubmenu.push({
+      label: label("安装 alphacode 终端命令…", "Install alphacode Terminal Command…"),
+      click: onInstallCli,
+    });
+  }
+  if (darwin && isPackaged && onMoveToApplications) {
+    toolsSubmenu.push({
+      label: label("移至「应用程序」文件夹…", "Move to Applications Folder…"),
+      click: onMoveToApplications,
+    });
+  }
+  const toolsMenu: MenuItemConstructorOptions[] = toolsSubmenu.length > 0
+    ? [{ label: label("工具", "Tools"), submenu: toolsSubmenu }]
     : [];
 
   const helpMenu: MenuItemConstructorOptions = {
     label: label("帮助", "Help"),
     submenu: [
+      ...(!darwin && checkForUpdatesItem.length ? [...checkForUpdatesItem, { type: "separator" as const }] : []),
       {
         label: label("快捷键", "Keyboard Shortcuts"),
         accelerator: "CmdOrCtrl+/",

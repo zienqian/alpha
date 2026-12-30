@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { BackendStatus } from "./backend";
 import { isDesktopCommand, isDesktopWidgetEvent, type DesktopCommand, type DesktopWidgetEvent } from "./commands";
+import { isAppUpdateState, type AppUpdateState } from "./update-contract";
 
 function isBackendStatus(value: unknown): value is BackendStatus {
   if (!value || typeof value !== "object" || !("state" in value)) return false;
@@ -101,5 +102,23 @@ contextBridge.exposeInMainWorld("alphacodeDesktop", {
   },
   quit: () => {
     ipcRenderer.send("app:quit");
+  },
+  updater: {
+    getState: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:get-state"),
+    onStateChange: (listener: (state: AppUpdateState) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        if (isAppUpdateState(value)) listener(value);
+      };
+      ipcRenderer.on("updater:state", receive);
+      return () => ipcRenderer.removeListener("updater:state", receive);
+    },
+    checkForUpdates: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:check"),
+    downloadUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:download"),
+    cancelDownload: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:cancel-download"),
+    openReleasePage: (): Promise<boolean> => ipcRenderer.invoke("updater:open-release"),
+    revealDownload: (): Promise<boolean> => ipcRenderer.invoke("updater:reveal-download"),
+    dismiss: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:dismiss"),
+    skipVersion: (): Promise<AppUpdateState> => ipcRenderer.invoke("updater:skip-version"),
+    setAutoCheck: (enabled: boolean): Promise<AppUpdateState> => ipcRenderer.invoke("updater:set-auto-check", enabled),
   },
 });

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { affectsRelease, assetNames, checkAssets, command, createVersionCommit, manifests, nextVersion,
-  planRelease, prepareVersion, publishAssets, pushVersion } from "./release";
+  planRelease, prepareVersion, publishAssets, pushVersion, releaseNotes } from "./release";
 
 const roots: string[] = [];
 const originalRepository = process.env.GITHUB_REPOSITORY;
@@ -173,12 +173,23 @@ test("an existing tag at different source is never replaced", async () => {
 test("publication requires every platform asset and produces checksums", async () => {
   const root = await fixture();
   const directory = join(root, "dist");
+  expect(assetNames).toContain("alphacode-app-darwin-arm64.dmg");
+  expect(assetNames).toContain("alphacode-app-darwin-x64.dmg");
   await expect(checkAssets(directory)).rejects.toThrow("all four targets");
   for (const name of assetNames) await put(root, `dist/${name}`, "test archive");
-  expect(await checkAssets(directory)).toHaveLength(9);
-  expect((await readFile(join(directory, "SHA256SUMS"), "utf8")).trim().split("\n")).toHaveLength(8);
+  expect(await checkAssets(directory)).toHaveLength(11);
+  expect((await readFile(join(directory, "SHA256SUMS"), "utf8")).trim().split("\n")).toHaveLength(10);
   await put(root, `dist/${assetNames[0]}`, "");
   await expect(checkAssets(directory)).rejects.toThrow("Empty or invalid");
+});
+
+test("release notes provide both terminal /Applications installation and DMG drag instructions for macOS", () => {
+  const notes = releaseNotes("example/alpha", "v0.1.16");
+  expect(notes).toContain("alphacode-app-darwin-arm64.dmg");
+  expect(notes).toContain("alphacode-app-darwin-x64.dmg");
+  expect(notes).toContain("/Applications/AlphaCode.app");
+  expect(notes).toContain("xattr -cr /Applications/AlphaCode.app");
+  expect(notes).toContain("https://github.com/example/alpha/releases/download/v0.1.16/alphacode-app-darwin-arm64.tar.gz");
 });
 
 test("failed upload leaves a draft and retry uploads before publishing", async () => {

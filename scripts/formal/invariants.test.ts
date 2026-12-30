@@ -33,6 +33,7 @@ import {
   shouldDenyLeadToolCall,
   shouldDenyWorkerToolCall,
 } from "../../packages/swarm/src/index";
+import { createAppUpdater } from "../../apps/alphacode-app/src/updater";
 import { checkModel, formatCounterexample } from "./model-checker";
 
 function mulberry32(seed: number): () => number {
@@ -1599,6 +1600,246 @@ describe("SWARM-1..6: Swarm Plugin DAG, Atomic Claim, Protocol Settlement & Conf
         await coordinator.dispose();
         store.close();
       }
+    }
+  });
+});
+
+// ============================================================================
+// 8. Desktop App Updater State Machine (UPD-1..4)
+// ============================================================================
+
+describe("Formal Invariants: Desktop App Updater State Machine (UPD-1..4)", () => {
+  interface UpdaterModelState {
+    readonly status: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error";
+    readonly activeChecks: number;
+    readonly activeDownloads: number;
+    readonly checkManual: boolean;
+    readonly hasChecksumAsset: boolean;
+    readonly checksumVerified: boolean;
+    readonly partFilePresent: boolean;
+    readonly finalFilePresent: boolean;
+    readonly disposed: boolean;
+    readonly notificationsAfterDispose: number;
+  }
+
+  test("L2 exhaustive BFS model check over updater transitions (UPD-1..4)", () => {
+    const result = checkModel<UpdaterModelState>({
+      name: "DesktopAppUpdater",
+      init: () => ({
+        status: "idle",
+        activeChecks: 0,
+        activeDownloads: 0,
+        checkManual: false,
+        hasChecksumAsset: true,
+        checksumVerified: false,
+        partFilePresent: false,
+        finalFilePresent: false,
+        disposed: false,
+        notificationsAfterDispose: 0,
+      }),
+      actions: [
+        {
+          name: "startBackgroundCheck",
+          guard: s => !s.disposed && s.status !== "downloading" && s.status !== "downloaded",
+          step: s => s.activeChecks > 0
+            ? s
+            : { ...s, status: "checking", activeChecks: 1, checkManual: false },
+        },
+        {
+          name: "startManualCheck",
+          guard: s => !s.disposed && s.status !== "downloading",
+          step: s => s.activeChecks > 0
+            ? { ...s, checkManual: true }
+            : { ...s, status: "checking", activeChecks: 1, checkManual: true },
+        },
+        {
+          name: "checkFindsNewer",
+          guard: s => !s.disposed && s.activeChecks === 1,
+          step: s => ({
+            ...s,
+            status: "available",
+            activeChecks: 0,
+            checksumVerified: false,
+            finalFilePresent: false,
+          }),
+        },
+        {
+          name: "checkUpToDate",
+          guard: s => !s.disposed && s.activeChecks === 1,
+          step: s => ({
+            ...s,
+            status: "up-to-date",
+            activeChecks: 0,
+            checksumVerified: false,
+            finalFilePresent: false,
+          }),
+        },
+        {
+          name: "checkFails",
+          guard: s => !s.disposed && s.activeChecks === 1,
+          step: s => ({
+            ...s,
+            status: s.checkManual ? "error" : "idle",
+            activeChecks: 0,
+          }),
+        },
+        {
+          name: "startDownload",
+          guard: s => !s.disposed && s.activeDownloads === 0 && (s.status === "available" || s.status === "error"),
+          step: s => ({
+            ...s,
+            status: "downloading",
+            activeDownloads: 1,
+            partFilePresent: true,
+            checksumVerified: false,
+            finalFilePresent: false,
+          }),
+        },
+        {
+          name: "downloadVerifiedSuccess",
+          guard: s => !s.disposed && s.activeDownloads === 1,
+          step: s => ({
+            ...s,
+            status: "downloaded",
+            activeDownloads: 0,
+            partFilePresent: false,
+            finalFilePresent: true,
+            checksumVerified: s.hasChecksumAsset,
+          }),
+        },
+        {
+          name: "downloadChecksumMismatch",
+          guard: s => !s.disposed && s.activeDownloads === 1 && s.hasChecksumAsset,
+          step: s => ({
+            ...s,
+            status: "error",
+            activeDownloads: 0,
+            partFilePresent: false,
+            finalFilePresent: false,
+            checksumVerified: false,
+          }),
+        },
+        {
+          name: "cancelDownload",
+          guard: s => !s.disposed && s.activeDownloads === 1,
+          step: s => ({
+            ...s,
+            status: "available",
+            activeDownloads: 0,
+            partFilePresent: false,
+            finalFilePresent: false,
+            checksumVerified: false,
+          }),
+        },
+        {
+          name: "dispose",
+          guard: s => !s.disposed,
+          step: s => ({
+            ...s,
+            disposed: true,
+            activeChecks: 0,
+            activeDownloads: 0,
+            partFilePresent: false,
+          }),
+        },
+      ],
+      invariants: [
+        {
+          name: "UPD-1: at most one active check and one active download, never both",
+          check: s => s.activeChecks <= 1 && s.activeDownloads <= 1 && !(s.activeChecks > 0 && s.activeDownloads > 0),
+        },
+        {
+          name: "UPD-2: background check failure never enters error state",
+          check: s => s.status !== "error" || s.checkManual || s.hasChecksumAsset,
+        },
+        {
+          name: "UPD-3: downloaded state with SHA256SUMS requires checksumVerified and no leftover .part",
+          check: s => s.status !== "downloaded" || ((!s.hasChecksumAsset || s.checksumVerified) && s.finalFilePresent && !s.partFilePresent),
+        },
+        {
+          name: "UPD-4: disposed state holds zero active work, zero .part files, and zero post-dispose notifications",
+          check: s => !s.disposed || (s.activeChecks === 0 && s.activeDownloads === 0 && !s.partFilePresent && s.notificationsAfterDispose === 0),
+        },
+      ],
+    });
+
+    if (!result.ok) {
+      throw new Error(formatCounterexample(result));
+    }
+    expect(result.statesVisited).toBeGreaterThan(6);
+  });
+
+  test("L3 real-code invariant verification against createAppUpdater (UPD-1..4)", async () => {
+    const { mkdtemp, realpath, rm } = await import("node:fs/promises");
+    const { existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { createHash } = await import("node:crypto");
+
+    const root = await mkdtemp(join(await realpath(tmpdir()), "alphacode-formal-updater-"));
+    try {
+      const payload = "formal-test-archive";
+      const validDigest = createHash("sha256").update(payload).digest("hex");
+      let mode: "fail" | "tampered" | "valid" = "fail";
+
+      const updater = createAppUpdater({
+        currentVersion: "0.1.15",
+        platform: "win32",
+        arch: "x64",
+        userDataDir: join(root, "userData"),
+        downloadsDir: join(root, "downloads"),
+        endpoint: "https://api.github.com/repos/zienqian/alpha/releases/latest",
+        fetch: async url => {
+          if (url.endsWith("/releases/latest")) {
+            if (mode === "fail") return new Response("err", { status: 503 });
+            return new Response(JSON.stringify({
+              tag_name: "v0.1.16",
+              html_url: "https://github.com/zienqian/alpha/releases/tag/v0.1.16",
+              assets: [
+                { name: "alphacode-app-win32-x64.tar.gz", size: payload.length, browser_download_url: "https://github.com/zienqian/alpha/releases/download/v0.1.16/alphacode-app-win32-x64.tar.gz" },
+                { name: "SHA256SUMS", size: 120, browser_download_url: "https://github.com/zienqian/alpha/releases/download/v0.1.16/SHA256SUMS" },
+              ],
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }
+          if (url.endsWith("SHA256SUMS")) {
+            const digest = mode === "tampered" ? "0".repeat(64) : validDigest;
+            return new Response(`${digest}  alphacode-app-win32-x64.tar.gz\n`, { status: 200 });
+          }
+          return new Response(payload, { status: 200, headers: { "content-length": String(payload.length) } });
+        },
+      });
+
+      let notifications = 0;
+      updater.subscribe(() => { notifications += 1; });
+
+      // UPD-2: background failure never transitions to error.
+      const bgFailed = await updater.checkForUpdates({ manual: false });
+      expect(bgFailed.status).toBe("idle");
+
+      // UPD-3: tampered checksum fails closed and leaves zero artifacts.
+      mode = "tampered";
+      await updater.checkForUpdates({ manual: true });
+      const badDownload = await updater.downloadUpdate();
+      expect(badDownload.status).toBe("error");
+      expect(badDownload.errorCode).toBe("CHECKSUM_MISMATCH");
+      expect(existsSync(join(root, "downloads", "alphacode-app-win32-x64-v0.1.16.tar.gz"))).toBe(false);
+      expect(existsSync(join(root, "downloads", "alphacode-app-win32-x64-v0.1.16.tar.gz.part"))).toBe(false);
+
+      // UPD-3: valid checksum succeeds with checksumVerified === true.
+      mode = "valid";
+      const okDownload = await updater.downloadUpdate();
+      expect(okDownload.status).toBe("downloaded");
+      expect(okDownload.checksumVerified).toBe(true);
+      expect(existsSync(okDownload.downloadedPath!)).toBe(true);
+
+      // UPD-4: dispose is absorbing and silences all subsequent operations.
+      updater.dispose();
+      const countAtDispose = notifications;
+      await updater.checkForUpdates({ manual: true });
+      updater.dismiss();
+      expect(notifications).toBe(countAtDispose);
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

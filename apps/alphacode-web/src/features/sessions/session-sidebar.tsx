@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ArrowDownUp, BadgeCheck, BarChart3, Bell, Calendar, CalendarClock, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, Hash, KanbanSquare, Keyboard, List, Lock, Minimize2, Monitor, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
+import { ArrowDownToLine, ArrowDownUp, BadgeCheck, BarChart3, Bell, Calendar, CalendarClock, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, Hash, KanbanSquare, Keyboard, List, Lock, Minimize2, Monitor, PanelLeft, Play, Plus, Repeat, Search, SlidersHorizontal, Trash2, X, Blocks, SquarePen, RefreshCw, Settings, LoaderCircle } from "lucide-react";
 import { AnimatedHammerIcon, AnimatedIconSwap, TraceSummaryIcon } from "@/components/ui/animated-tool-icon";
 import type { ThemeMode } from "@/components/theme-provider";
 import { AlfiMiniIcon } from "@/features/personal/alfi-avatar";
@@ -111,9 +111,11 @@ interface SessionSidebarProps {
   onExportCurrentSession?: () => void;
   onCycleTheme?: () => void;
   themeMode?: ThemeMode;
+  updateAvailableVersion?: string;
+  onOpenUpdateDialog?: () => void;
 }
 
-export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onToggleDesktopMode, desktopModeActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode }: SessionSidebarProps) {
+export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onDeleteProject, onOpenProjectSettings, projectSettingsActiveId, selectedSessionId, onSelectSession, onNewSession, onNewWorktreeSession, onRenameSession, onDeleteSession, onForkSession, onExportSession, creatingIds, loading, refreshing, error, onRefresh, onOpenAlfi, alfiActive, onOpenSchedules, schedulesActive, activeScheduleCount = 0, runningScheduleCount = 0, onOpenSkills, skillsActive, onOpenSettings, settingsActive, onToggleDesktopMode, desktopModeActive, onOpenUsage, usageOpen, onAddToCanvas, teamsState, activeChannelId, activeEmployeeId, onActivateTeams, onOpenChannel, onDeleteChannel, onOpenEmployee, channelsState, activeRaftChannelId, channelsTasksActive, channelsActivityActive, onActivateChannels, onOpenRaftChannel, onDeleteRaftChannel, onOpenChannelsTasks, onOpenChannelsActivity, onChannelsStateChange, searchOpen: controlledSearchOpen, onSearchOpenChange, onOpenShortcuts, shortcutsOpen, onToggleDiff, onToggleBrowser, onOpenSettingsSection, onExportCurrentSession, onCycleTheme, themeMode, updateAvailableVersion, onOpenUpdateDialog }: SessionSidebarProps) {
   const { t } = useTranslation();
   const { completed, markRead } = useSessionCompletions(folders);
   const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
@@ -513,6 +515,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
           </nav>
         </SidebarContent>
         <SidebarFooter className="items-center gap-1.5 px-1.5 py-2.5">
+          {updateAvailableVersion && onOpenUpdateDialog && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon"
+              className="rail-action relative text-primary hover:bg-(--sidebar-hover) hover:text-primary"
+              aria-label={t("workspace:update.sidebarButtonLabel", { version: updateAvailableVersion })}
+              aria-haspopup="dialog"
+              onClick={onOpenUpdateDialog}>
+              <ArrowDownToLine aria-hidden="true" />
+              <span aria-hidden="true" className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="right">{t("workspace:update.sidebarButtonLabel", { version: updateAvailableVersion })}</TooltipContent></Tooltip>}
           {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon" className="rail-action hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground" aria-label={t("workspace:shortcuts.title")} aria-haspopup="dialog" aria-expanded={Boolean(shortcutsOpen)} onClick={onOpenShortcuts}><Keyboard aria-hidden="true" /></Button>
           </TooltipTrigger><TooltipContent side="right">{t("workspace:shortcuts.title")}</TooltipContent></Tooltip>}
@@ -1257,6 +1269,16 @@ export function SessionSidebar({ folders, selectedFolderId, onCreateProject, onD
               <BarChart3 className="size-icon" aria-hidden="true" />
             </Button>
           </TooltipTrigger><TooltipContent side="top">{t("workspace:usage.title")}</TooltipContent></Tooltip>}
+          {updateAvailableVersion && onOpenUpdateDialog && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm"
+              className="relative shrink-0 rounded-lg text-primary hover:bg-(--sidebar-hover) hover:text-primary"
+              aria-label={t("workspace:update.sidebarButtonLabel", { version: updateAvailableVersion })}
+              aria-haspopup="dialog"
+              onClick={() => { onOpenUpdateDialog(); setOpenMobile(false); }}>
+              <ArrowDownToLine className="size-icon" aria-hidden="true" />
+              <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-primary" />
+            </Button>
+          </TooltipTrigger><TooltipContent side="top">{t("workspace:update.sidebarButtonLabel", { version: updateAvailableVersion })}</TooltipContent></Tooltip>}
           {onOpenShortcuts && <Tooltip><TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm"
               className="ms-auto shrink-0 rounded-lg text-(--sidebar-muted) hover:bg-(--sidebar-hover) hover:text-sidebar-accent-foreground"

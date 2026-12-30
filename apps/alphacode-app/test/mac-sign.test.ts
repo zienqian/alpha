@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { repository } from "../scripts/desktop";
+import { createMacDmg, macDmgFileName } from "../scripts/mac-dmg";
 import { adHocSignMacApp, findMachOBinaries, isMachOHeader, macInternalTestReadme } from "../scripts/mac-sign";
 import { resolveRuntimeWorkspaces, sanitizeRuntimeBundle } from "../scripts/package";
 
@@ -92,6 +93,60 @@ test("adHocSignMacApp signs runtime binaries before sealing and strictly verifyi
     { command: "codesign", args: ["--verify", "--deep", "--strict", "--verbose=2", appPath] },
   ]);
   expect(macInternalTestReadme("AlphaCode")).toContain("xattr -cr");
+  expect(macInternalTestReadme("AlphaCode")).toContain("/Applications/AlphaCode.app");
+});
+
+test("createMacDmg stages the app bundle, Applications symlink, README, builds UDZO DMG, verifies, and cleans up", async () => {
+  const root = await tempRoot();
+  const appPath = join(root, "AlphaCode.app");
+  const outputPath = join(root, macDmgFileName("arm64"));
+  await mkdir(appPath, { recursive: true });
+
+  expect(macDmgFileName("arm64")).toBe("AlphaCode-darwin-arm64.dmg");
+  expect(macDmgFileName("x64")).toBe("AlphaCode-darwin-x64.dmg");
+
+  const calls: { command: string; args: string[] }[] = [];
+  let stagedDir = "";
+  let readmeInsideStage = "";
+  const result = await createMacDmg({
+    appPath,
+    outputPath,
+    volumeName: "AlphaCode",
+    exec: async (command, args) => {
+      calls.push({ command, args });
+      if (command === "hdiutil" && args[0] === "create") {
+        const srcIndex = args.indexOf("-srcfolder");
+        stagedDir = args[srcIndex + 1] ?? "";
+        readmeInsideStage = await readFile(join(stagedDir, "README-macOS.txt"), "utf8");
+      }
+    },
+  });
+
+  expect(result).toBe(outputPath);
+  expect(stagedDir).not.toBe("");
+  expect(existsSync(stagedDir)).toBe(false);
+  expect(readmeInsideStage).toContain("/Applications/AlphaCode.app");
+  expect(calls).toEqual([
+    { command: "ditto", args: [appPath, join(stagedDir, "AlphaCode.app")] },
+    { command: "ln", args: ["-s", "/Applications", join(stagedDir, "Applications")] },
+    {
+      command: "hdiutil",
+      args: [
+        "create",
+        "-volname",
+        "AlphaCode",
+        "-srcfolder",
+        stagedDir,
+        "-ov",
+        "-format",
+        "UDZO",
+        "-imagekey",
+        "zlib-level=9",
+        outputPath,
+      ],
+    },
+    { command: "hdiutil", args: ["verify", outputPath] },
+  ]);
 });
 
 test("resolveRuntimeWorkspaces discovers transitive workspace dependencies including @alpha/memory", async () => {

@@ -120,21 +120,22 @@ export async function adHocSignMacApp(appPath: string, exec: ExecCommand = defau
 
 export function macInternalTestReadme(appName = "AlphaCode"): string {
   return [
-    `${appName} macOS 内部测试版打开说明 / Internal Test Launch Guide`,
+    `${appName} macOS 安装与打开说明 / Installation & Launch Guide`,
     "",
     "本安装包使用本地 ad-hoc 签名（未经过 Apple Developer ID 签名与公证）。",
-    "如果通过浏览器下载解压，macOS 会为文件附加隔离属性（com.apple.quarantine），导致双击被拦截。",
+    "如果通过浏览器下载，macOS 会为文件附加隔离属性（com.apple.quarantine），导致双击被拦截。",
     "",
-    "方法一（推荐）：在「终端」中移除隔离属性后打开（只需执行一次）",
+    "安装到「应用程序」文件夹：",
+    `  将 ${appName}.app 拖入 Applications（应用程序）文件夹即可完成安装。`,
+    "",
+    "首次打开（仅浏览器下载时需要，执行一次即可）：",
     "  1. 打开「终端」（Terminal）",
-    `  2. 输入 xattr -cr （注意最后有一个空格），把 ${appName}.app 拖进终端窗口后按回车`,
-    `  3. 双击 ${appName}.app 即可正常打开`,
+    `  2. 执行：xattr -cr /Applications/${appName}.app && open /Applications/${appName}.app`,
     "",
-    "  或者直接在该解压目录下执行：",
-    `  xattr -cr ./${appName}.app && open ./${appName}.app`,
+    `  如果尚未移入「应用程序」，也可先输入 xattr -cr （末尾带空格），将 ${appName}.app 拖进终端窗口回车，再双击打开。`,
     "",
-    "方法二：下次直接用终端下载解压（不会触发 macOS 隔离拦截，下载后可直接双击打开）：",
-    "  curl -fL <Release 下载链接> | tar -xz",
+    "推荐的免隔离安装方式（终端一键安装到 /Applications，无需手动 xattr）：",
+    `  tmp=$(mktemp -d) && curl -fL "<Release tar.gz 下载链接>" | tar -xz -C "$tmp" && rm -rf /Applications/${appName}.app && mv "$tmp"/${appName}-darwin-*/${appName}.app /Applications/ && rm -rf "$tmp" && open /Applications/${appName}.app`,
     "",
   ].join("\n");
 }

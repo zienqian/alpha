@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DesktopTitlebar, type DesktopCommand } from "@/components/desktop-titlebar";
 import { BootSplashGate, dismissBootSplash } from "@/components/boot-splash";
 import { DesktopModeOrb } from "@/features/desktop/desktop-mode-orb";
+import { AppUpdaterProvider, useAppUpdater } from "@/features/updates/app-updater-context";
+import { AppUpdateBanner, AppUpdateDialog } from "@/features/updates/app-update-prompt";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { HistoryNavigation } from "@/components/history-navigation";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
@@ -118,6 +120,7 @@ const NEXT_THEME: Record<ThemeMode, ThemeMode> = {
 function WorkspaceLayout() {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
+  const updater = useAppUpdater();
   const workspace = useSessionWorkspace();
   useSessionNotifications();
   const location = useLocation();
@@ -358,8 +361,13 @@ function WorkspaceLayout() {
         setShortcutsOpen(false);
         openPage("/schedules");
         break;
+      case "check-for-updates":
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        updater.setDialogOpen(true);
+        break;
     }
-  }, [workspace, selectedFolder?.id, toggleDiff, openPage]);
+  }, [workspace, selectedFolder?.id, toggleDiff, openPage, updater]);
 
   const bootReady = !providerCatalogQuery.isPending && !workspace.index.isPending && !workspace.projects.isPending;
 
@@ -435,6 +443,8 @@ function WorkspaceLayout() {
         desktopModeActive={desktopModeOpen}
         onOpenUsage={() => { setSearchOpen(false); setShortcutsOpen(false); setUsageOpen(true); }}
         usageOpen={usageOpen}
+        updateAvailableVersion={updater.hasAvailableUpdate ? updater.state?.latestVersion : undefined}
+        onOpenUpdateDialog={updater.supported ? () => updater.setDialogOpen(true) : undefined}
         searchOpen={searchOpen}
         onSearchOpenChange={open => { if (open) setShortcutsOpen(false); setSearchOpen(open); }}
         shortcutsOpen={shortcutsOpen}
@@ -458,6 +468,8 @@ function WorkspaceLayout() {
     </ErrorBoundary>
     <CreateProjectDialog open={workspace.projectDialogOpen} onOpenChange={workspace.setProjectDialogOpen} onCreate={workspace.addProject} />
     <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+    <AppUpdateBanner />
+    <AppUpdateDialog />
     {usageOpen && (
       <ErrorBoundary variant="panel" scope="usage-dialog" resetKeys={[usageOpen]} onReset={() => setUsageOpen(false)} className="fixed right-4 bottom-4 z-50 max-w-sm shadow-lg">
         <Suspense fallback={null}>
@@ -613,7 +625,7 @@ export function App() {
       <BrowserRouter useTransitions={false}>
         <Routes>
           <Route path="/desktop-widget" element={<DesktopWidgetRoute />} />
-          <Route element={<><DesktopTitlebar /><ErrorBoundary variant="app" scope="workspace"><SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider></ErrorBoundary></>}>
+          <Route element={<><DesktopTitlebar /><ErrorBoundary variant="app" scope="workspace"><AppUpdaterProvider><SessionWorkspaceProvider><WorkspaceLayout /></SessionWorkspaceProvider></AppUpdaterProvider></ErrorBoundary></>}>
             <Route index element={<SessionPage />} />
             <Route path="alfi" element={<AlfiPage />} />
             <Route path="schedules" element={<SchedulesRoute />} />

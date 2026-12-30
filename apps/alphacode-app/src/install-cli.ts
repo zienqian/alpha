@@ -79,3 +79,25 @@ export async function installCliCommand(options: {
   await (options.registerPath ?? registerCliPath)(directory, options.home, env);
   return { kind: "installed", command };
 }
+
+/**
+ * Keep an existing App-owned CLI bridge in `~/.alphacode/bin` pointed at the
+ * current packaged runtime after the App is moved (for example into
+ * `/Applications/AlphaCode.app`). Never creates a new bridge or modifies
+ * user-installed binaries, symlinks, or shell PATH configuration.
+ */
+export async function syncInstalledCliBridge(options: {
+  root: string; home: string;
+}): Promise<boolean> {
+  const command = join(options.home, ".alphacode/bin", cliCommandName);
+  if (!await exists(command)) return false;
+  if ((await lstat(command)).isSymbolicLink() || !await isAppCliBridge(command)) {
+    return false;
+  }
+  const desired = cliBridge(options.root);
+  const current = await readFile(command, "utf8");
+  if (current === desired) return false;
+  await writeFile(command, desired);
+  if (process.platform !== "win32") await chmod(command, 0o755);
+  return true;
+}

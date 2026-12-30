@@ -99,6 +99,15 @@ approval and a documented rationale in the commit body.
 | **MON-3 (Terminal Absorbing)** | Once a monitor enters a terminal state (`completed` / `failed` / `killed` / `timed_out`) or is explicitly stopped, no further `monitor_lines` events are emitted from late chunks or timers. |
 | **MON-4 (Permission Parity)** | `monitor` actions always carry `kind === 'command'` and obey `PERM-1..5` (including `run_command(...)` deny/ask rules and `plan` read-only confinement). |
 
+### 8. Desktop App Updater State Machine (`apps/alphacode-app/src/updater.ts`)
+
+| ID | Formal invariant |
+| --- | --- |
+| **UPD-1 (Single In-Flight Mutual Exclusion)** | At most one release check and at most one archive download run concurrently (`activeChecks <= 1`, `activeDownloads <= 1`), and an active download is never preempted by a background check. |
+| **UPD-2 (Silent Background Failure)** | A failed automatic background check (`manual === false`) never transitions the updater into `status === 'error'`. |
+| **UPD-3 (Fail-Closed Integrity)** | Whenever a release publishes `SHA256SUMS`, `status === 'downloaded'` is reachable only with `checksumVerified === true` and zero leftover `.part` files; any mismatch deletes `.part` and transitions to `errorCode === 'CHECKSUM_MISMATCH'`. |
+| **UPD-4 (Disposed Absorbing & Clean Teardown)** | Once `dispose()` runs, timers and in-flight requests abort, temporary `.part` files are cleaned up, and zero subsequent observer notifications are emitted. |
+
 ---
 
 ## Agent protocol for formal changes

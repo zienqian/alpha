@@ -437,5 +437,23 @@
       "missingEvidence": "此创建缺少工作区恢复记录，无法在此续接。请人工检查原工作区。",
       "projectMissing": "原项目已不在服务中。请核对项目配置后重新检查。"
     }
+  },
+  "updates": {
+    "sectionTitle": "应用更新",
+    "versionLabel": "AlphaCode v{{version}}",
+    "upToDateBadge": "已是最新",
+    "newVersionBadge": "有新版本 v{{version}}",
+    "statusChecking": "正在检查更新…",
+    "statusAvailable": "发现新版本 v{{version}}。",
+    "statusDownloading": "正在下载 v{{version}}…",
+    "statusDownloaded": "v{{version}} 已下载完成，可解压替换。",
+    "statusUpToDate": "当前已是最新版本。",
+    "statusIdle": "检查 GitHub Releases 获取 AlphaCode 最新版本。",
+    "lastChecked": "上次检查：{{time}}",
+    "checkNow": "检查更新",
+    "checkingButton": "检查中…",
+    "viewUpdate": "查看更新",
+    "autoCheckLabel": "自动检查更新",
+    "autoCheckDescription": "启动时自动检查新版本，并在后台定期检测更新。"
   }
 }

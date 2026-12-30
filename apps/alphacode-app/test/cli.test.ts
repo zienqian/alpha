@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { cliBridge, cliBridgeMarker, cliCommandName, findInstalledCli, withBundledCommands } from "../src/cli-command";
-import { installCliCommand, registerShellCliPath } from "../src/install-cli";
+import { installCliCommand, registerShellCliPath, syncInstalledCliBridge } from "../src/install-cli";
 
 async function fixture(run: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "alphacode-cli-test-"));
@@ -82,4 +82,33 @@ test("shell setup preserves user configuration, appends PATH and is idempotent",
   const config = join(root, "fish config");
   await registerShellCliPath(bin, root, { SHELL: "/usr/bin/fish", XDG_CONFIG_HOME: config });
   expect(await readFile(join(config, "fish/conf.d/alphacode.fish"), "utf8")).toContain("set -gx PATH $PATH");
+}));
+
+test("syncInstalledCliBridge refreshes an existing App bridge after moving without creating or clobbering user commands", () => fixture(async root => {
+  const home = join(root, "home");
+  const originalRuntime = join(root, "downloads/AlphaCode.app/Contents/Resources/runtime");
+  const applicationsRuntime = join(root, "Applications/AlphaCode.app/Contents/Resources/runtime");
+
+  // Does not create a bridge when the user has never installed the CLI.
+  expect(await syncInstalledCliBridge({ root: applicationsRuntime, home })).toBe(false);
+
+  const installed = await installCliCommand({
+    root: originalRuntime,
+    home,
+    env: { PATH: "" },
+    registerPath: async () => undefined,
+  });
+  expect(installed.kind).toBe("installed");
+
+  // Syncing with the same runtime is a no-op.
+  expect(await syncInstalledCliBridge({ root: originalRuntime, home })).toBe(false);
+
+  // Syncing after moving to /Applications rewrites the bridge to the new runtime.
+  expect(await syncInstalledCliBridge({ root: applicationsRuntime, home })).toBe(true);
+  expect(await readFile(installed.command, "utf8")).toBe(cliBridge(applicationsRuntime));
+
+  // Never overwrites a user-owned binary.
+  await writeFile(installed.command, "user-owned binary");
+  expect(await syncInstalledCliBridge({ root: originalRuntime, home })).toBe(false);
+  expect(await readFile(installed.command, "utf8")).toBe("user-owned binary");
 }));
