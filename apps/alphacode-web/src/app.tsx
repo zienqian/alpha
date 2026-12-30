@@ -25,7 +25,7 @@ import { WorkspaceBrowserSidebar } from "@/features/sessions/workspace-browser-s
 import { WorkspaceBackgroundTasksSidebar } from "@/features/sessions/workspace-background-tasks-sidebar";
 import { detectSessionBrowserActivity } from "@/features/sessions/browser-api";
 import { useSessionWorkspace, type SessionWorkspace } from "@/features/sessions/use-session-workspace";
-import { SessionWorkspaceProvider } from "@/features/sessions/workspace-state";
+import { SessionWorkspaceProvider, useSharedWorkspace } from "@/features/sessions/workspace-state";
 import { useSessionNotifications } from "@/features/sessions/use-session-notifications";
 import { useExperimentalFeatures } from "@/features/settings/experimental-features";
 import { getProviderCatalog, providerCatalogQueryKey } from "@/features/settings/providers-api";
@@ -123,6 +123,7 @@ function WorkspaceLayout() {
   const { theme, setTheme } = useTheme();
   const updater = useAppUpdater();
   const workspace = useSessionWorkspace();
+  const { visibleSessionIds } = useSharedWorkspace();
   useSessionNotifications();
   const location = useLocation();
   const currentPath = useRef(location.pathname);
@@ -397,7 +398,7 @@ function WorkspaceLayout() {
       {sessionOpen ? t("sessions:skip") : t("common:skipContent")}</a>
     <ErrorBoundary variant="panel" scope="sidebar" className="m-2 w-60 shrink-0 self-start">
       <SessionSidebar
-        folders={folders} selectedSessionId={selectedSessionId} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
+        folders={folders} selectedSessionId={selectedSessionId} openSessionIds={visibleSessionIds} onSelectSession={id => workspace.selectSession(id)} onNewSession={id => workspace.newSession(id)}
         onNewWorktreeSession={id => workspace.newWorktreeSession(id)}
         selectedFolderId={selectedFolder?.id} onCreateProject={() => workspace.setProjectDialogOpen(true)} onDeleteProject={workspace.removeProject}
         onOpenProjectSettings={id => openPage(`/projects/${encodeURIComponent(id)}/settings`)}
