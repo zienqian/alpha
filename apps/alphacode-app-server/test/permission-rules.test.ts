@@ -274,3 +274,64 @@ test("session prefix approval, deny-rule tool telemetry, and /permissions comman
     await app.dispose();
   }
 });
+
+test("/permission and /permissions slash commands switch permission mode, preserve rule commands, and format markdown safely", async () => {
+  const app = await fixture((_body, index) => index % 2 === 1
+    ? toolResponse("run_command", { command: "echo mode-check" })
+    : textResponse("done"));
+  try {
+    expect(app.chat.state.permissionMode).toBe("ask");
+
+    // Status output escapes angle brackets and globs in backticks for markdown rendering.
+    await app.chat.send("/permissions");
+    const statusMsg = app.chat.state.messages.at(-1)?.text ?? "";
+    expect(statusMsg).toContain("`/permission <ask|auto|full>`");
+    expect(statusMsg).toContain("`/permissions allow|ask|deny <rule> [--global]`");
+    expect(statusMsg).toContain("`write(.env*)`");
+    expect(statusMsg).toContain("`run_command(rm -rf *)`");
+
+    // Direct mode switches via /permission and /permissions update ChatState and persist.
+    await app.chat.send("/permission full");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.error).toBeUndefined();
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Permission mode switched from `ask` to `full`.");
+
+    // Running a command in full mode executes without prompting for approval.
+    await app.chat.send("run echo in full mode");
+    expect(app.chat.state.approval).toBeUndefined();
+    expect(JSON.stringify(app.requests[1])).toContain("mode-check");
+
+    await app.chat.send("/permissions auto");
+    expect(app.chat.state.permissionMode).toBe("auto");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Permission mode switched from `full` to `auto`.");
+
+    await app.chat.send("/permissions mode ask");
+    expect(app.chat.state.permissionMode).toBe("ask");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Permission mode switched from `auto` to `ask`.");
+
+    await app.chat.send("/permission mode full");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Permission mode switched from `ask` to `full`.");
+
+    // Same mode reports cleanly without error.
+    await app.chat.send("/permission full");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Permission mode is already `full`.");
+
+    // Invalid mode reports usage without changing active permission mode.
+    await app.chat.send("/permission bogus");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Invalid permission mode. Usage: `/permission <ask|auto|full>`");
+
+    await app.chat.send("/permissions mode bogus");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.messages.at(-1)?.text).toContain("Invalid permission mode. Usage: `/permissions <ask|auto|full>`");
+
+    // `/permissions ask <rule>` continues to add an ask rule rather than switching mode.
+    await app.chat.send("/permissions ask run_command(git push *)");
+    expect(app.chat.state.permissionMode).toBe("full");
+    expect(app.chat.state.messages.at(-1)?.text).toContain('Added session ask rule "run_command(git push *)"');
+  } finally {
+    await app.dispose();
+  }
+});

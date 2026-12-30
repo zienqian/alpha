@@ -149,3 +149,44 @@ test("an open session cannot overwrite or execute with settings changed by anoth
     expect(app.requests).toHaveLength(0);
   } finally { await second?.close(); await app.dispose(); }
 });
+
+test("reopening a session after its custom provider is deleted reconciles metadata so setPermissionMode succeeds", async () => {
+  const app = await fixture(() => textResponse("saved reply"));
+  const db = new Database(app.config.databasePath);
+  let reopened: Chat | undefined;
+  try {
+    await app.chat.send("persist session");
+    await app.chat.close();
+
+    // Simulate a persisted session that referenced a custom provider later deleted from global config.
+    const original = archive(db, app.chat.sessionId);
+    db.query("UPDATE sessions SET body = ? WHERE id = ?").run(
+      JSON.stringify({
+        ...original,
+        metadata: {
+          ...original.metadata,
+          alphacode: { version: 1, modelId: "deleted-provider-model", providerId: "removed-provider", permissionMode: "ask" },
+        },
+      }),
+      app.chat.sessionId,
+    );
+
+    reopened = await createApplication({ ...app.config, sessionId: app.chat.sessionId });
+    expect(reopened.modelId).toBe(app.config.modelId);
+    expect(reopened.state.providerId).toBeUndefined();
+
+    // Switching permission must succeed instead of failing with SESSION_CONFLICT.
+    expect(await reopened.setPermissionMode("full")).toBe(true);
+    expect(reopened.state.permissionMode).toBe("full");
+    expect(reopened.state.error).toBeUndefined();
+    expect(archive(db, app.chat.sessionId).metadata.alphacode).toEqual({
+      version: 1,
+      modelId: app.config.modelId,
+      permissionMode: "full",
+    });
+  } finally {
+    await reopened?.close();
+    db.close();
+    await app.dispose();
+  }
+});
