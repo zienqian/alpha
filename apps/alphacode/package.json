@@ -1,6 +1,6 @@
 {
   "name": "@alpha/alphacode",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "module": "src/index.tsx",
   "type": "module",
   "private": true,
