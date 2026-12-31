@@ -956,3 +956,98 @@ test('completions tolerates empty tool arguments, EOF after finish_reason withou
   const compatEvents = await collect(compatModel.stream({ messages: [{ role: 'user', content: 'hi' }] }));
   assert.deepEqual(compatEvents.at(-1).result.toolCalls, [{ id: 'call_1', name: 'search', arguments: { query: 'foo' } }]);
 });
+
+test('Anthropic prompt caching places rolling breakpoints on penultimate and latest user turns within 4-breakpoint limit', async () => {
+  const bodies = [];
+  const provider = createProvider({ providers: {
+    anth5m: {
+      adapter: 'anthropic-messages',
+      options: { baseURL: 'https://anthropic.invalid/v1', apiKey: { value: 'k' }, maxOutputTokens: 128 },
+      models: { chat: { id: 'claude' } },
+    },
+    anth1h: {
+      adapter: 'anthropic-messages',
+      options: { baseURL: 'https://anthropic.invalid/v1', apiKey: { value: 'k' }, maxOutputTokens: 128, promptCacheTtl: '1h' },
+      models: { chat: { id: 'claude' } },
+    },
+  } }, {
+    fetch: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return reply({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+    },
+  });
+
+  const countBreakpoints = (body) => {
+    let count = 0;
+    for (const block of Array.isArray(body.system) ? body.system : []) {
+      if (block?.cache_control) count++;
+    }
+    for (const tool of Array.isArray(body.tools) ? body.tools : []) {
+      if (tool?.cache_control) count++;
+    }
+    for (const msg of Array.isArray(body.messages) ? body.messages : []) {
+      for (const block of Array.isArray(msg?.content) ? msg.content : []) {
+        if (block?.cache_control) count++;
+      }
+    }
+    return count;
+  };
+
+  const tools = [{ name: 'read_file', inputSchema: { type: 'object' } }];
+  const call1 = { id: 't1', name: 'read_file', arguments: { path: 'a.ts' } };
+  const call2 = { id: 't2', name: 'read_file', arguments: { path: 'b.ts' } };
+  const anth5m = provider.use('anth5m', 'chat');
+
+  // Turn 1: 1 user message -> 3 breakpoints (system, last tool, user_0).
+  await anth5m.generate({
+    messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'start' }],
+    tools,
+  });
+  assert.equal(countBreakpoints(bodies[0]), 3);
+  assert.deepEqual(bodies[0].messages[0].content[0].cache_control, { type: 'ephemeral' });
+
+  // Turn 2: 2 user turns -> 4 breakpoints (system, last tool, penultimate user_0, latest tool_result_1).
+  await anth5m.generate({
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'start' },
+      { role: 'assistant', content: 'reading a', toolCalls: [call1] },
+      { role: 'tool', toolCallId: 't1', content: 'file a' },
+    ],
+    tools,
+  });
+  assert.equal(countBreakpoints(bodies[1]), 4);
+  assert.deepEqual(bodies[1].messages[0].content[0].cache_control, { type: 'ephemeral' });
+  assert.deepEqual(bodies[1].messages[2].content[0].cache_control, { type: 'ephemeral' });
+
+  // Turn 3: 3 user turns -> still capped at 4 breakpoints (system, last tool, penultimate tool_result_1, latest tool_result_2).
+  await anth5m.generate({
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'start' },
+      { role: 'assistant', content: 'reading a', toolCalls: [call1] },
+      { role: 'tool', toolCallId: 't1', content: 'file a' },
+      { role: 'assistant', content: 'reading b', toolCalls: [call2] },
+      { role: 'tool', toolCallId: 't2', content: 'file b' },
+    ],
+    tools,
+  });
+  assert.equal(countBreakpoints(bodies[2]), 4);
+  assert.equal(bodies[2].messages[0].content[0].cache_control, undefined);
+  assert.deepEqual(bodies[2].messages[2].content[0].cache_control, { type: 'ephemeral' });
+  assert.deepEqual(bodies[2].messages[4].content[0].cache_control, { type: 'ephemeral' });
+
+  // Extended 1h TTL applies consistently to both penultimate and latest user turns.
+  await provider.use('anth1h', 'chat').generate({
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'start' },
+      { role: 'assistant', content: 'reading a', toolCalls: [call1] },
+      { role: 'tool', toolCallId: 't1', content: 'file a' },
+    ],
+    tools,
+  });
+  assert.equal(countBreakpoints(bodies[3]), 4);
+  assert.deepEqual(bodies[3].messages[0].content[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+  assert.deepEqual(bodies[3].messages[2].content[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+});
