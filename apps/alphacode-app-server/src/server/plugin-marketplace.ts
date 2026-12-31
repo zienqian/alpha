@@ -64,11 +64,11 @@ export const CURATED_PLUGIN_MARKETPLACE: readonly CuratedPluginSpec[] = Object.f
     iconKey: "figma",
     brandColor: "#A259FF",
     tagline: "Create designs, inspect layouts, ship pixel-accurate code",
-    taglineZh: "直连 Figma 设计稿，一键提取布局与样式并生成高还原前端代码",
+    taglineZh: "直连 Figma 桌面端 MCP，一键提取布局与样式并生成高还原前端代码",
     longDescription:
-      "Connect AlphaCode directly to Figma via the official Figma MCP server. Inspect frames, components, variables, and design tokens in real time, generate production UI code from any Figma URL, map components with Code Connect, and keep design systems in sync.",
+      "Connect AlphaCode directly to the official Figma Desktop MCP server (http://127.0.0.1:3845/mcp) with no OAuth registration required. Open your file in the Figma desktop app, enable the Desktop MCP server in Dev Mode, and inspect frames, components, variables, and design tokens in real time.",
     longDescriptionZh:
-      "通过 Figma 官方 MCP 服务将 AlphaCode 与你的设计文件直接打通。粘贴任意 Figma 链接即可实时读取图层结构、组件层级、变量与设计 Token，生成高还原度响应式前端代码，并配套设计系统规范与 Code Connect 技能。",
+      "通过 Figma 官方桌面端本地 MCP 服务（http://127.0.0.1:3845/mcp）直接打通设计稿与代码开发，免 OAuth 注册。在 Figma 桌面客户端中打开设计文件并开启 Dev Mode 的 Desktop MCP Server，即可实时读取图层结构、组件层级、变量与设计 Token。",
     websiteUrl: "https://www.figma.com",
     privacyPolicyUrl: "https://www.figma.com/legal/privacy/",
     termsOfServiceUrl: "https://www.figma.com/legal/tos/",
@@ -83,17 +83,16 @@ export const CURATED_PLUGIN_MARKETPLACE: readonly CuratedPluginSpec[] = Object.f
       "对比当前页面代码与这个 Figma 设计稿的视觉差异并逐项修复：",
     ],
     auth: {
-      kind: "oauth",
-      trigger: "on_install",
+      kind: "none",
       mcpServerName: "figma",
     },
     mcpServer: {
       name: "figma",
-      displayName: "Figma MCP",
-      description: "Official Figma remote MCP server for inspecting designs, tokens, and components.",
-      descriptionZh: "Figma 官方远程 MCP 服务，用于读取设计稿、变量、组件和导出截图上下文。",
+      displayName: "Figma Desktop MCP",
+      description: "Official Figma Desktop local MCP server (open Figma Desktop and enable Desktop MCP server in Dev Mode).",
+      descriptionZh: "Figma 官方桌面端本地 MCP 服务（在 Figma 桌面客户端 Dev Mode 中开启 Desktop MCP Server 即可连接，无需 OAuth）。",
       transport: "http",
-      url: "https://mcp.figma.com/mcp",
+      url: "http://127.0.0.1:3845/mcp",
     },
     skills: [
       {
@@ -194,15 +193,15 @@ description: Audit implemented UI components against a Figma reference frame and
       "排查当前仓库最近一次 GitHub Actions CI 失败原因并给出修复方案",
     ],
     auth: {
-      kind: "oauth",
+      kind: "credential",
       trigger: "on_install",
       mcpServerName: "github",
       credentialFields: [
         {
           key: "token",
-          label: "Personal Access Token (Optional fallback)",
-          placeholder: "ghp_...",
-          required: false,
+          label: "GitHub Personal Access Token",
+          placeholder: "ghp_... or github_pat_...",
+          required: true,
           secret: true,
           target: "header",
           headerName: "Authorization",
@@ -213,8 +212,8 @@ description: Audit implemented UI components against a Figma reference frame and
     mcpServer: {
       name: "github",
       displayName: "GitHub MCP",
-      description: "Official GitHub remote MCP server for repos, PRs, issues, and Actions.",
-      descriptionZh: "GitHub 官方远程 MCP 服务，覆盖仓库、PR、Issue 与 Actions 能力。",
+      description: "Official GitHub remote MCP server for repos, PRs, issues, and Actions (authenticated with a GitHub Personal Access Token).",
+      descriptionZh: "GitHub 官方远程 MCP 服务，覆盖仓库、PR、Issue 与 Actions 能力（使用 GitHub Personal Access Token 认证）。",
       transport: "http",
       url: "https://api.githubcopilot.com/mcp/",
     },

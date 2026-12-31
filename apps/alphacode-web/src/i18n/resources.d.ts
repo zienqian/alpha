@@ -1895,6 +1895,7 @@ export default interface Resources {
     "plugins": {
       "actions": {
         "backToPlugins": "Back to plugins",
+        "configureCredentials": "Configure credentials",
         "connectAccount": "Connect account",
         "connecting": "Opening browser…",
         "disable": "Disable plugin",

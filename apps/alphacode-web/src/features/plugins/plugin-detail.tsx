@@ -149,7 +149,7 @@ export function PluginDetailPage({
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [oauthStartedPluginId, setOauthStartedPluginId] = useState<string | null>(null);
-  const [showCredentials, setShowCredentials] = useState(false);
+  const [credentialsOverride, setCredentialsOverride] = useState<{ pluginId: string; open: boolean } | null>(null);
   const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
   const [testStatuses, setTestStatuses] = useState<Record<string, McpTestStatusView>>({});
   const [feedback, setFeedback] = useState<{ tone: "success" | "error"; message: string } | null>(null);
@@ -221,7 +221,7 @@ export function PluginDetailPage({
       if (result.nextAction === "oauth") {
         await handleStartOAuth(plugin.id);
       } else if (result.nextAction === "credentials") {
-        setShowCredentials(true);
+        setCredentialsOverride({ pluginId: plugin.id, open: true });
       }
     } catch (error) {
       setFeedback({
@@ -308,7 +308,7 @@ export function PluginDetailPage({
     try {
       await savePluginCredentials(plugin.id, credentialValues);
       setCredentialValues({});
-      setShowCredentials(false);
+      setCredentialsOverride({ pluginId: plugin.id, open: false });
       setFeedback({ tone: "success", message: t("skills:plugins.detail.credentialsSaved") });
       await refreshAll();
     } catch (error) {
@@ -356,6 +356,15 @@ export function PluginDetailPage({
   const prompts = isZh && plugin.defaultPromptsZh.length > 0 ? plugin.defaultPromptsZh : plugin.defaultPrompts;
   const categoryLabel = t(`skills:plugins.categories.${plugin.category}` as const);
   const credentialFields = plugin.auth?.credentialFields ?? [];
+  const autoShowCredentials = Boolean(
+    plugin.installed
+    && plugin.connectionState === "auth_required"
+    && plugin.authKind === "credential"
+    && credentialFields.length > 0,
+  );
+  const showCredentials = credentialsOverride?.pluginId === plugin.id
+    ? credentialsOverride.open
+    : autoShowCredentials;
 
   return (
     <section className="min-h-0 flex-1 overflow-y-auto">
@@ -419,7 +428,7 @@ export function PluginDetailPage({
                     variant="outline"
                     size="sm"
                     className="h-8.5 rounded-full border-border/80 bg-background px-3.5 text-xs font-medium shadow-none"
-                    onClick={() => setShowCredentials(v => !v)}
+                    onClick={() => setCredentialsOverride({ pluginId: plugin.id, open: !showCredentials })}
                   >
                     <Settings2 className="size-3.5" aria-hidden="true" />
                     {t("skills:plugins.actions.settings")}
@@ -459,6 +468,17 @@ export function PluginDetailPage({
                 {busyAction === "oauth"
                   ? t("skills:plugins.actions.connecting")
                   : t("skills:plugins.actions.connectAccount")}
+              </Button>
+            ) : plugin.connectionState === "auth_required" && plugin.authKind === "credential" ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                onClick={() => setCredentialsOverride({ pluginId: plugin.id, open: true })}
+                className="h-8.5 rounded-full px-4 text-xs font-medium"
+              >
+                <KeyRound className="size-3.5" aria-hidden="true" />
+                {t("skills:plugins.actions.configureCredentials")}
               </Button>
             ) : (
               <Button
@@ -565,6 +585,7 @@ export function PluginDetailPage({
                 <label className="block text-xs font-medium text-foreground">{field.label}</label>
                 <Input
                   type={field.secret === false ? "text" : "password"}
+                  required={Boolean(field.required)}
                   value={credentialValues[field.key] ?? ""}
                   onChange={e => setCredentialValues(prev => ({ ...prev, [field.key]: e.target.value }))}
                   placeholder={field.placeholder ?? ""}
@@ -573,7 +594,12 @@ export function PluginDetailPage({
               </div>
             ))}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setShowCredentials(false)}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setCredentialsOverride({ pluginId: plugin.id, open: false })}
+              >
                 {t("settings:providers.cancel")}
               </Button>
               <Button type="submit" size="sm" disabled={busyAction === "credentials"}>

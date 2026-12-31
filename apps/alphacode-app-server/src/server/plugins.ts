@@ -1,6 +1,14 @@
 import { realpath } from "node:fs/promises";
 import type { JsonObject } from "@alpha/adk/core";
-import { loadMcpConfig, loadSkills, testMcpServer, type McpHttpServerConfig, type McpServerConfig, type McpServerRuntimeStatus } from "@alpha/coding-agent";
+import {
+  isMcpOAuthError,
+  loadMcpConfig,
+  loadSkills,
+  testMcpServer,
+  type McpHttpServerConfig,
+  type McpServerConfig,
+  type McpServerRuntimeStatus,
+} from "@alpha/coding-agent";
 import { KERNEL_SINGLETON_SLOTS, type KernelSingletonSlot, type PluginAuthMetadata, type PluginManifest } from "@alpha/plugin-sdk";
 import {
   addPlugin,
@@ -697,7 +705,11 @@ export function createPluginRoutes(options: PluginRouteOptions) {
           return Response.json({ ok: true, ...started });
         } catch (error) {
           return Response.json(
-            { ok: false, code: "OAUTH_START_FAILED", message: error instanceof Error ? error.message : "Unable to start OAuth." },
+            {
+              ok: false,
+              code: isMcpOAuthError(error) ? error.code : "OAUTH_START_FAILED",
+              message: error instanceof Error ? error.message : "Unable to start OAuth.",
+            },
             { status: 502 },
           );
         }
@@ -726,7 +738,12 @@ export function createPluginRoutes(options: PluginRouteOptions) {
         if (authMeta?.credentialFields?.length) {
           for (const field of authMeta.credentialFields) {
             const raw = values[field.key];
-            if (typeof raw !== "string" || !raw.trim()) continue;
+            if (typeof raw !== "string" || !raw.trim()) {
+              if (field.required) {
+                return fail(400, "PLUGIN_CREDENTIALS_REQUIRED");
+              }
+              continue;
+            }
             const trimmed = raw.trim();
             if (field.target === "header" && field.headerName) {
               headers[field.headerName] = `${field.headerPrefix ?? ""}${trimmed}`;

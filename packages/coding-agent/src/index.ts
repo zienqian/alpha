@@ -29,8 +29,10 @@ export type {
 export {
   sanitizeMcpSegment, formatMcpQualifiedToolName, parseMcpQualifiedToolName,
   parseMcpConfig, loadMcpConfig, formatMcpCallResult, connectMcpServer, connectMcpServers, testMcpServer,
-  McpAuthRequiredError, isMcpAuthRequiredError, parseWwwAuthenticateHeader, createPkcePair, createOAuthState,
-  isMcpOAuthTokenExpired, discoverMcpOAuthMetadata, registerMcpOAuthClient, buildMcpOAuthAuthorizationUrl,
+  McpAuthRequiredError, isMcpAuthRequiredError, McpOAuthError, isMcpOAuthError,
+  parseWwwAuthenticateHeader, createPkcePair, createOAuthState,
+  isMcpOAuthTokenExpired, discoverMcpOAuthMetadata, selectMcpOAuthTokenEndpointAuthMethod,
+  registerMcpOAuthClient, buildMcpOAuthAuthorizationUrl,
   exchangeMcpOAuthCode, refreshMcpOAuthToken,
 } from './mcp/index';
 export type {
@@ -39,6 +41,7 @@ export type {
   McpSourceStatus, McpConfigLoadResult, McpPluginConfigPath, LoadMcpConfigOptions, McpToolAnnotations,
   McpToolDefinition, McpServerRuntimeStatus, McpToolImage, StoredMcpToolImage, McpToolCallResult, McpConnectOptions,
   McpClientHandle, McpSessionManager, ParseMcpConfigOptions, ParseMcpConfigResult,
+  McpOAuthErrorCode, McpOAuthTokenEndpointAuthMethod,
   McpOAuthProtectedResourceMetadata, McpOAuthServerMetadata, McpOAuthTokens, McpOAuthAuthProvider,
   WwwAuthenticateChallenge, DiscoveredMcpOAuth,
 } from './mcp/index';

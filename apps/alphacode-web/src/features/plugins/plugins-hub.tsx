@@ -140,6 +140,8 @@ export function PluginsHub({
         if (started?.authorizationUrl) {
           window.open(started.authorizationUrl, "_blank", "noopener,noreferrer");
         }
+      } else if (result.nextAction === "credentials") {
+        onOpenPlugin(item.id);
       } else {
         setNotice({ tone: "success", text: t("skills:plugins.importSuccess", { name: item.displayName }) });
       }

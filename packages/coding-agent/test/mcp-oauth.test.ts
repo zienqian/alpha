@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   McpAuthRequiredError,
+  McpOAuthError,
   buildMcpOAuthAuthorizationUrl,
   connectMcpServer,
   createPkcePair,
   discoverMcpOAuthMetadata,
   exchangeMcpOAuthCode,
+  isMcpOAuthError,
   loadMcpConfig,
   parseWwwAuthenticateHeader,
   refreshMcpOAuthToken,
   registerMcpOAuthClient,
+  selectMcpOAuthTokenEndpointAuthMethod,
   testMcpServer,
   type McpHttpServerConfig,
 } from '../src/index';
@@ -225,5 +228,120 @@ describe('MCP OAuth 2.1 client & plugin MCP config', () => {
     expect(figma?.pluginId).toBe('figma');
     expect(linear?.scope).toBe('user');
     expect(linear?.transport === 'http' ? linear.url : undefined).toBe('https://custom.linear.local/mcp');
+  });
+
+  test('negotiates token_endpoint_auth_method when server omits "none" and supports client_secret_basic', async () => {
+    const authServer = {
+      issuer: 'https://auth.strict.test',
+      authorization_endpoint: 'https://auth.strict.test/authorize',
+      token_endpoint: 'https://auth.strict.test/token',
+      registration_endpoint: 'https://auth.strict.test/register',
+      token_endpoint_auth_methods_supported: ['client_secret_basic'],
+    };
+    expect(selectMcpOAuthTokenEndpointAuthMethod(authServer)).toBe('client_secret_basic');
+
+    let registeredMethod = '';
+    const seenTokenRequests: Array<{ authHeader: string | null; body: string }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === authServer.registration_endpoint) {
+        const parsed = JSON.parse(String(init?.body)) as { token_endpoint_auth_method?: string };
+        registeredMethod = parsed.token_endpoint_auth_method ?? '';
+        return Response.json({
+          client_id: 'basic-client',
+          client_secret: 'basic-secret',
+          token_endpoint_auth_method: 'client_secret_basic',
+        }, { status: 201 });
+      }
+      if (url === authServer.token_endpoint) {
+        const headers = new Headers(init?.headers);
+        seenTokenRequests.push({
+          authHeader: headers.get('authorization'),
+          body: String(init?.body ?? ''),
+        });
+        return Response.json({
+          access_token: 'basic-access-token',
+          refresh_token: 'basic-refresh-token',
+          token_type: 'Bearer',
+          expires_in: 3600,
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    const reg = await registerMcpOAuthClient(authServer, {
+      redirectUri: 'http://127.0.0.1:4321/api/mcp/oauth/callback',
+      fetchImpl,
+    });
+    expect(registeredMethod).toBe('client_secret_basic');
+    expect(reg.tokenEndpointAuthMethod).toBe('client_secret_basic');
+
+    const tokens = await exchangeMcpOAuthCode({
+      tokenEndpoint: authServer.token_endpoint,
+      authorizationServer: authServer.issuer,
+      clientId: reg.clientId,
+      clientSecret: reg.clientSecret,
+      tokenEndpointAuthMethod: reg.tokenEndpointAuthMethod,
+      code: 'code-123',
+      redirectUri: 'http://127.0.0.1:4321/api/mcp/oauth/callback',
+      codeVerifier: 'verifier-123',
+      resource: 'https://mcp.strict.test/mcp',
+      fetchImpl,
+    });
+    expect(tokens.tokenEndpointAuthMethod).toBe('client_secret_basic');
+    const expectedBasic = `Basic ${Buffer.from('basic-client:basic-secret', 'utf8').toString('base64')}`;
+    expect(seenTokenRequests[0]?.authHeader).toBe(expectedBasic);
+    expect(seenTokenRequests[0]?.body).not.toContain('client_secret=');
+
+    await refreshMcpOAuthToken(tokens, { fetchImpl });
+    expect(seenTokenRequests[1]?.authHeader).toBe(expectedBasic);
+    expect(seenTokenRequests[1]?.body).not.toContain('client_secret=');
+  });
+
+  test('classifies HTTP 403 DCR rejection and missing registration_endpoint with structured McpOAuthError codes', async () => {
+    const noDcrServer = {
+      issuer: 'https://github.com/login/oauth',
+      authorization_endpoint: 'https://github.com/login/oauth/authorize',
+      token_endpoint: 'https://github.com/login/oauth/access_token',
+    };
+    let unsupportedError: unknown;
+    try {
+      await registerMcpOAuthClient(noDcrServer, {
+        redirectUri: 'http://127.0.0.1:4321/api/mcp/oauth/callback',
+      });
+    } catch (error) {
+      unsupportedError = error;
+    }
+    expect(unsupportedError).toBeInstanceOf(McpOAuthError);
+    expect(isMcpOAuthError(unsupportedError)).toBe(true);
+    expect((unsupportedError as McpOAuthError).code).toBe('OAUTH_DCR_UNSUPPORTED');
+
+    const allowlistServer = {
+      issuer: 'https://api.figma.com',
+      authorization_endpoint: 'https://www.figma.com/oauth/mcp',
+      token_endpoint: 'https://api.figma.com/v1/oauth/token',
+      registration_endpoint: 'https://api.figma.com/v1/oauth/mcp/register',
+      token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
+    };
+    let seenAuthMethod = '';
+    const forbiddenFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body)) as { token_endpoint_auth_method?: string };
+      seenAuthMethod = parsed.token_endpoint_auth_method ?? '';
+      return new Response('Forbidden', { status: 403 });
+    }) as typeof fetch;
+
+    let forbiddenError: unknown;
+    try {
+      await registerMcpOAuthClient(allowlistServer, {
+        redirectUri: 'http://127.0.0.1:4321/api/mcp/oauth/callback',
+        fetchImpl: forbiddenFetch,
+      });
+    } catch (error) {
+      forbiddenError = error;
+    }
+    expect(seenAuthMethod).toBe('client_secret_post');
+    expect(forbiddenError).toBeInstanceOf(McpOAuthError);
+    expect((forbiddenError as McpOAuthError).code).toBe('OAUTH_DCR_FORBIDDEN');
+    expect((forbiddenError as McpOAuthError).message).toContain('allowlisted clients');
   });
 });

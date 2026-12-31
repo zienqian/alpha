@@ -12,6 +12,7 @@ import {
   registerMcpOAuthClient,
   type McpHttpServerConfig,
   type McpOAuthAuthProvider,
+  type McpOAuthTokenEndpointAuthMethod,
   type McpOAuthTokens,
   type McpServerConfig,
 } from "@alpha/coding-agent";
@@ -277,6 +278,7 @@ interface PendingOAuthFlow {
   readonly codeVerifier: string;
   readonly clientId: string;
   readonly clientSecret?: string;
+  readonly tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
   readonly tokenEndpoint: string;
   readonly authorizationServer: string;
   readonly resource: string;
@@ -305,7 +307,12 @@ export interface CompletedOAuthFlow {
 
 export class McpOAuthFlowManager {
   private readonly pending = new Map<string, PendingOAuthFlow>();
-  private readonly dcrCache = new Map<string, { clientId: string; clientSecret?: string; redirectUri: string }>();
+  private readonly dcrCache = new Map<string, {
+    clientId: string;
+    clientSecret?: string;
+    tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
+    redirectUri: string;
+  }>();
 
   private pruneExpired(): void {
     const cutoff = Date.now() - PENDING_FLOW_TTL_MS;
@@ -376,6 +383,7 @@ export class McpOAuthFlowManager {
         client = {
           clientId: existing.tokens.clientId,
           clientSecret: existing.tokens.clientSecret,
+          tokenEndpointAuthMethod: existing.tokens.tokenEndpointAuthMethod,
           redirectUri: params.redirectUri,
         };
       } else {
@@ -410,6 +418,7 @@ export class McpOAuthFlowManager {
       codeVerifier: pkce.codeVerifier,
       clientId: client.clientId,
       clientSecret: client.clientSecret,
+      tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
       tokenEndpoint: discovered.authServer.token_endpoint,
       authorizationServer: discovered.authServer.issuer,
       resource: discovered.resource,
@@ -474,6 +483,7 @@ export class McpOAuthFlowManager {
         authorizationServer: flow.authorizationServer,
         clientId: flow.clientId,
         clientSecret: flow.clientSecret,
+        tokenEndpointAuthMethod: flow.tokenEndpointAuthMethod,
         code: params.code,
         redirectUri: flow.redirectUri,
         codeVerifier: flow.codeVerifier,
