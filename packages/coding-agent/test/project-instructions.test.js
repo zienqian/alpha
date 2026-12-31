@@ -213,3 +213,85 @@ test('denied tool calls never activate nested instructions and host absolute pat
   const inspected = await inspectProjectInstructions({ cwd: f.cwd });
   assert.equal(inspected.sources.some(s => s.path === 'AGENTS.md' && s.kind === 'root'), true);
 });
+
+test('dynamic scoped instructions stay anchored at their activation turn for prompt-cache stability across subsequent turns', async () => {
+  await using f = await fixture({
+    'AGENTS.md': 'Root rule.',
+    'apps/web/AGENTS.md': 'Nested web AGENTS rule.',
+    'apps/web/src/button.tsx': 'export const Button = () => null;\n',
+    'packages/api/AGENTS.md': 'Nested api AGENTS rule.',
+    'packages/api/src/index.ts': 'export const api = 1;\n',
+    'packages/core/index.ts': 'export const core = 1;\n',
+  });
+
+  const model = fakeModel(
+    request(call('read_file', { path: 'apps/web/src/button.tsx' })),
+    request(call('read_file', { path: 'packages/core/index.ts' })),
+    request(call('read_file', { path: 'packages/api/src/index.ts' })),
+    request(call('read_file', { path: 'packages/core/index.ts' })),
+    answer('done'),
+  );
+  const agent = await createCodingAgent({ model, cwd: f.cwd });
+  const res = await agent.prompt('inspect workspace');
+  assert.equal(res.status, 'completed');
+
+  const turn2 = model.inputs[1].messages;
+  const turn3 = model.inputs[2].messages;
+  const turn4 = model.inputs[3].messages;
+  const turn5 = model.inputs[4].messages;
+
+  // Turn 2 introduces web scoped rule at the end of turn 1's tool batch.
+  assert.match(turn2.at(-1).content, /Nested web AGENTS rule/);
+
+  // Turn 3 must preserve the ENTIRE Turn 2 message prefix byte-identically (web rule did not shift to tail).
+  assert.deepEqual(turn3.slice(0, turn2.length), turn2);
+  assert.equal(turn3.at(-1).content.includes('Nested web AGENTS rule'), false);
+
+  // Turn 4 preserves the ENTIRE Turn 3 prefix and anchors only the newly activated api rule at turn 3's tool batch.
+  assert.deepEqual(turn4.slice(0, turn3.length), turn3);
+  assert.match(turn4.at(-1).content, /Nested api AGENTS rule/);
+  assert.equal(turn4.at(-1).content.includes('Nested web AGENTS rule'), false);
+
+  // Turn 5 preserves the ENTIRE Turn 4 prefix byte-identically.
+  assert.deepEqual(turn5.slice(0, turn4.length), turn4);
+
+  await agent.close();
+});
+
+test('parallel tool calls anchor combined dynamic instructions after the complete tool batch', async () => {
+  await using f = await fixture({
+    'AGENTS.md': 'Root rule.',
+    'apps/web/AGENTS.md': 'Parallel web rule.',
+    'apps/web/a.ts': 'export const a = 1;\n',
+    'packages/api/AGENTS.md': 'Parallel api rule.',
+    'packages/api/b.ts': 'export const b = 2;\n',
+    'packages/core/c.ts': 'export const c = 3;\n',
+  });
+
+  const model = fakeModel(
+    request(
+      call('read_file', { path: 'apps/web/a.ts' }, 'c1'),
+      call('read_file', { path: 'packages/api/b.ts' }, 'c2'),
+    ),
+    request(call('read_file', { path: 'packages/core/c.ts' }, 'c3')),
+    answer('done'),
+  );
+  const agent = await createCodingAgent({ model, cwd: f.cwd });
+  const res = await agent.prompt('read parallel');
+  assert.equal(res.status, 'completed');
+
+  const turn2 = model.inputs[1].messages;
+  const turn3 = model.inputs[2].messages;
+
+  // Both parallel tool results come immediately before the single anchored scoped-instructions message.
+  assert.equal(turn2.at(-3).role, 'tool');
+  assert.equal(turn2.at(-2).role, 'tool');
+  assert.equal(turn2.at(-1).role, 'user');
+  assert.match(turn2.at(-1).content, /Parallel web rule/);
+  assert.match(turn2.at(-1).content, /Parallel api rule/);
+
+  // Turn 3 preserves the entire Turn 2 prefix byte-identically.
+  assert.deepEqual(turn3.slice(0, turn2.length), turn2);
+
+  await agent.close();
+});

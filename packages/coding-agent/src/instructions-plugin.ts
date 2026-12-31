@@ -57,12 +57,19 @@ export function createProjectInstructionsPlugin<C = undefined>(
   const discoverNested = options.discoverNested ?? (options.file === undefined);
   const resolveImports = options.resolveImports ?? true;
   const staticId = `coding-instructions:${globalThis.crypto.randomUUID()}`;
-  const dynamicId = `coding-scoped-instructions:${globalThis.crypto.randomUUID()}`;
+
+  interface AnchoredDynamicChunk {
+    readonly id: string;
+    readonly afterAssistantId?: string;
+    readonly content: string;
+  }
 
   let loaded: LoadedProjectInstructions | undefined;
   let staticContent = '';
   let dynamicEntries: LoadedInstructionEntry[] = [];
-  let dynamicContent = '';
+  let pendingDynamicEntries: LoadedInstructionEntry[] = [];
+  let pendingAfterAssistantId: string | undefined;
+  let anchoredChunks: AnchoredDynamicChunk[] = [];
   let used = false;
 
   const checkedDirs = new Set<string>();
@@ -83,9 +90,10 @@ export function createProjectInstructionsPlugin<C = undefined>(
     return dynamicEntries.reduce((sum, entry) => sum + entry.bytes, 0);
   }
 
-  async function activateForPaths(paths: readonly string[], signal?: AbortSignal): Promise<void> {
+  async function activateForPaths(paths: readonly string[], assistantId: string, signal?: AbortSignal): Promise<void> {
     if (!loaded || paths.length === 0) return;
     let changed = false;
+    const newlyActivated: LoadedInstructionEntry[] = [];
 
     for (const rawPath of paths) {
       checkSignal(signal);
@@ -112,6 +120,7 @@ export function createProjectInstructionsPlugin<C = undefined>(
         }
         rule.active = true;
         rule.activatedBy = normalized;
+        const startCount = dynamicEntries.length;
         dynamicEntries.push(rule);
         changed = true;
         if (resolveImports) {
@@ -129,6 +138,9 @@ export function createProjectInstructionsPlugin<C = undefined>(
             out: dynamicEntries,
             signal,
           });
+        }
+        for (let idx = startCount; idx < dynamicEntries.length; idx++) {
+          newlyActivated.push(dynamicEntries[idx]);
         }
       }
 
@@ -186,6 +198,7 @@ export function createProjectInstructionsPlugin<C = undefined>(
             activatedBy: normalized,
             active: true,
           };
+          const startCount = dynamicEntries.length;
           dynamicEntries.push(nestedEntry);
           changed = true;
           if (resolveImports) {
@@ -204,13 +217,19 @@ export function createProjectInstructionsPlugin<C = undefined>(
               signal,
             });
           }
+          for (let idx = startCount; idx < dynamicEntries.length; idx++) {
+            newlyActivated.push(dynamicEntries[idx]);
+          }
           break;
         }
       }
     }
 
+    if (newlyActivated.length > 0) {
+      pendingDynamicEntries.push(...newlyActivated);
+      pendingAfterAssistantId = assistantId;
+    }
     if (changed) {
-      dynamicContent = formatDynamicInstructionsMessage(dynamicEntries);
       emitSnapshot();
     }
   }
@@ -223,12 +242,57 @@ export function createProjectInstructionsPlugin<C = undefined>(
       used = true;
 
       api.hook('beforeModel', messages => {
-        if (!staticContent && !dynamicContent) return messages;
-        const next: Message[] = staticContent
-          ? [{ id: staticId, role: 'user', content: staticContent }, ...messages]
-          : [...messages];
-        if (dynamicContent) {
-          next.push({ id: dynamicId, role: 'user', content: dynamicContent });
+        if (pendingDynamicEntries.length > 0) {
+          const content = formatDynamicInstructionsMessage(pendingDynamicEntries);
+          if (content) {
+            anchoredChunks.push({
+              id: `coding-scoped-instructions:${globalThis.crypto.randomUUID()}`,
+              afterAssistantId: pendingAfterAssistantId,
+              content,
+            });
+          }
+          pendingDynamicEntries = [];
+          pendingAfterAssistantId = undefined;
+        }
+        if (!staticContent && anchoredChunks.length === 0) return messages;
+
+        // Anchor each dynamic chunk immediately after its triggering assistant's final
+        // toolResult so tool batches stay contiguous and prior turns remain byte-stable for prompt caching.
+        const lastToolResultIndexByAssistant = new Map<string, number>();
+        for (let i = 0; i < messages.length; i++) {
+          const msg = messages[i];
+          if (msg.role === 'toolResult') {
+            lastToolResultIndexByAssistant.set(msg.assistantId, i);
+          }
+        }
+
+        const headChunks: Message[] = [];
+        const chunksAfterIndex = new Map<number, Message[]>();
+        for (const chunk of anchoredChunks) {
+          const anchorIdx = chunk.afterAssistantId !== undefined
+            ? lastToolResultIndexByAssistant.get(chunk.afterAssistantId)
+            : undefined;
+          const message: Message = { id: chunk.id, role: 'user', content: chunk.content };
+          if (anchorIdx !== undefined) {
+            const list = chunksAfterIndex.get(anchorIdx);
+            if (list) list.push(message);
+            else chunksAfterIndex.set(anchorIdx, [message]);
+          } else {
+            headChunks.push(message);
+          }
+        }
+
+        const next: Message[] = [];
+        if (staticContent) {
+          next.push({ id: staticId, role: 'user', content: staticContent });
+        }
+        if (headChunks.length > 0) {
+          next.push(...headChunks);
+        }
+        for (let i = 0; i < messages.length; i++) {
+          next.push(messages[i]);
+          const anchored = chunksAfterIndex.get(i);
+          if (anchored) next.push(...anchored);
         }
         return next;
       });
@@ -253,7 +317,7 @@ export function createProjectInstructionsPlugin<C = undefined>(
           touched.push(discovered);
         }
         if (touched.length > 0) {
-          await activateForPaths(touched, ctx.signal);
+          await activateForPaths(touched, result.assistantId, ctx.signal);
         }
         return result.content;
       });
@@ -271,7 +335,9 @@ export function createProjectInstructionsPlugin<C = undefined>(
       });
       staticContent = formatStaticInstructionsMessage(loaded.staticEntries);
       dynamicEntries = [];
-      dynamicContent = '';
+      pendingDynamicEntries = [];
+      pendingAfterAssistantId = undefined;
+      anchoredChunks = [];
       checkedDirs.clear();
       budgetWarnedRules.clear();
       pendingCalls.clear();
@@ -281,7 +347,9 @@ export function createProjectInstructionsPlugin<C = undefined>(
       loaded = undefined;
       staticContent = '';
       dynamicEntries = [];
-      dynamicContent = '';
+      pendingDynamicEntries = [];
+      pendingAfterAssistantId = undefined;
+      anchoredChunks = [];
       checkedDirs.clear();
       budgetWarnedRules.clear();
       pendingCalls.clear();

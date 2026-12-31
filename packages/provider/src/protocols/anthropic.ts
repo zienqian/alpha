@@ -54,8 +54,12 @@ function cacheControl(ttl?: AnthropicPromptCacheTtl): { type: 'ephemeral'; ttl?:
 }
 
 /**
- * Injects up to 3 Anthropic prompt-cache breakpoints:
- * 1) system prompt, 2) final tool definition, 3) final block of the latest user/tool_result turn.
+ * Injects up to 4 Anthropic prompt-cache breakpoints:
+ * 1) system prompt, 2) final tool definition, 3) final eligible block of the
+ * penultimate user/tool_result turn, and 4) final eligible block of the latest
+ * user/tool_result turn. Marking both penultimate and latest user turns ensures
+ * rolling prefix hits even on gateways without Anthropic's 20-block lookback
+ * and across large parallel tool batches.
  */
 export function applyAnthropicPromptCaching(body: Record<string, unknown>, ttl?: AnthropicPromptCacheTtl): void {
   if (typeof body.system === 'string' && body.system.length > 0) {
@@ -68,17 +72,21 @@ export function applyAnthropicPromptCaching(body: Record<string, unknown>, ttl?:
     }
   }
   if (Array.isArray(body.messages)) {
-    for (let i = body.messages.length - 1; i >= 0; i--) {
+    let placed = 0;
+    for (let i = body.messages.length - 1; i >= 0 && placed < 2; i--) {
       const msg = body.messages[i] as { role?: string; content?: unknown[] } | undefined;
       if (msg?.role !== 'user' || !Array.isArray(msg.content) || msg.content.length === 0) continue;
-      const lastBlock = msg.content[msg.content.length - 1];
-      if (lastBlock && typeof lastBlock === 'object') {
-        const type = (lastBlock as { type?: unknown }).type;
-        if (type === 'text' || type === 'image' || type === 'tool_result') {
-          (lastBlock as Record<string, unknown>).cache_control = cacheControl(ttl);
+      for (let j = msg.content.length - 1; j >= 0; j--) {
+        const block = msg.content[j];
+        if (block && typeof block === 'object') {
+          const type = (block as { type?: unknown }).type;
+          if (type === 'text' || type === 'image' || type === 'tool_result') {
+            (block as Record<string, unknown>).cache_control = cacheControl(ttl);
+            placed++;
+            break;
+          }
         }
       }
-      break;
     }
   }
 }
