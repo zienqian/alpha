@@ -181,6 +181,7 @@
       "enable": "Enable plugin",
       "disable": "Disable plugin",
       "backToPlugins": "Back to plugins",
+      "configureCredentials": "Configure credentials",
       "saveCredentials": "Save credentials",
       "saving": "Saving…"
     },

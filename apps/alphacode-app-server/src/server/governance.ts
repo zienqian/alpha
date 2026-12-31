@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
+  isMcpOAuthError,
   testMcpServer,
   type CodingAction,
   type LifecycleHookEvent,
@@ -819,7 +820,11 @@ export function createGovernanceRoutes(options: GovernanceRouteOptions) {
         return Response.json({ ok: true, ...started });
       } catch (error) {
         return Response.json(
-          { ok: false, code: "OAUTH_START_FAILED", message: error instanceof Error ? error.message : "Unable to start OAuth." },
+          {
+            ok: false,
+            code: isMcpOAuthError(error) ? error.code : "OAUTH_START_FAILED",
+            message: error instanceof Error ? error.message : "Unable to start OAuth.",
+          },
           { status: 502 },
         );
       }

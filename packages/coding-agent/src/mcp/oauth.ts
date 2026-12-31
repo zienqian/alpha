@@ -7,11 +7,19 @@ export interface McpOAuthProtectedResourceMetadata {
   readonly scopes_supported?: readonly string[];
 }
 
+export type McpOAuthTokenEndpointAuthMethod = 'none' | 'client_secret_post' | 'client_secret_basic';
+
+export type McpOAuthErrorCode =
+  | 'OAUTH_DCR_UNSUPPORTED'
+  | 'OAUTH_DCR_FORBIDDEN'
+  | 'OAUTH_DCR_FAILED';
+
 export interface McpOAuthServerMetadata {
   readonly issuer: string;
   readonly authorization_endpoint: string;
   readonly token_endpoint: string;
   readonly registration_endpoint?: string;
+  readonly token_endpoint_auth_methods_supported?: readonly string[];
   readonly code_challenge_methods_supported?: readonly string[];
   readonly scopes_supported?: readonly string[];
 }
@@ -24,6 +32,7 @@ export interface McpOAuthTokens {
   readonly scope?: string;
   readonly clientId: string;
   readonly clientSecret?: string;
+  readonly tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
   readonly tokenEndpoint: string;
   readonly authorizationServer?: string;
   readonly resource?: string;
@@ -64,6 +73,25 @@ export class McpAuthRequiredError extends Error {
 export function isMcpAuthRequiredError(error: unknown): error is McpAuthRequiredError {
   return error instanceof McpAuthRequiredError
     || (error instanceof Error && (error as { code?: unknown }).code === 'MCP_AUTH_REQUIRED');
+}
+
+export class McpOAuthError extends Error {
+  readonly code: McpOAuthErrorCode;
+  readonly status?: number;
+
+  constructor(code: McpOAuthErrorCode, message: string, status?: number) {
+    super(message);
+    this.name = 'McpOAuthError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function isMcpOAuthError(error: unknown): error is McpOAuthError {
+  if (error instanceof McpOAuthError) return true;
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === 'OAUTH_DCR_UNSUPPORTED' || code === 'OAUTH_DCR_FORBIDDEN' || code === 'OAUTH_DCR_FAILED';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -170,6 +198,9 @@ function parseServerMetadata(raw: Record<string, unknown>): McpOAuthServerMetada
   const registrationEndpoint = typeof raw.registration_endpoint === 'string' && raw.registration_endpoint.trim()
     ? raw.registration_endpoint.trim()
     : undefined;
+  const tokenEndpointAuthMethods = Array.isArray(raw.token_endpoint_auth_methods_supported)
+    ? raw.token_endpoint_auth_methods_supported.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+    : undefined;
   const codeChallengeMethods = Array.isArray(raw.code_challenge_methods_supported)
     ? raw.code_challenge_methods_supported.filter((m): m is string => typeof m === 'string')
     : undefined;
@@ -181,6 +212,9 @@ function parseServerMetadata(raw: Record<string, unknown>): McpOAuthServerMetada
     authorization_endpoint: authorizationEndpoint,
     token_endpoint: tokenEndpoint,
     ...(registrationEndpoint ? { registration_endpoint: registrationEndpoint } : {}),
+    ...(tokenEndpointAuthMethods?.length
+      ? { token_endpoint_auth_methods_supported: Object.freeze(tokenEndpointAuthMethods) }
+      : {}),
     ...(codeChallengeMethods?.length ? { code_challenge_methods_supported: Object.freeze(codeChallengeMethods) } : {}),
     ...(scopesSupported?.length ? { scopes_supported: Object.freeze(scopesSupported) } : {}),
   });
@@ -291,7 +325,28 @@ export async function discoverMcpOAuthMetadata(
   });
 }
 
-/** Performs RFC 7591 Dynamic Client Registration for a public native/loopback client. */
+function isTokenEndpointAuthMethod(value: unknown): value is McpOAuthTokenEndpointAuthMethod {
+  return value === 'none' || value === 'client_secret_post' || value === 'client_secret_basic';
+}
+
+/** Selects the best supported token endpoint auth method, preferring PKCE public clients (`none`). */
+export function selectMcpOAuthTokenEndpointAuthMethod(
+  authServer: McpOAuthServerMetadata,
+): McpOAuthTokenEndpointAuthMethod {
+  const supported = authServer.token_endpoint_auth_methods_supported;
+  if (!supported || supported.length === 0 || supported.includes('none')) {
+    return 'none';
+  }
+  if (supported.includes('client_secret_post')) {
+    return 'client_secret_post';
+  }
+  if (supported.includes('client_secret_basic')) {
+    return 'client_secret_basic';
+  }
+  return 'none';
+}
+
+/** Performs RFC 7591 Dynamic Client Registration for a native/loopback MCP client. */
 export async function registerMcpOAuthClient(
   authServer: McpOAuthServerMetadata,
   options: {
@@ -300,11 +355,19 @@ export async function registerMcpOAuthClient(
     readonly fetchImpl?: typeof fetch;
     readonly signal?: AbortSignal;
   },
-): Promise<{ readonly clientId: string; readonly clientSecret?: string }> {
+): Promise<{
+  readonly clientId: string;
+  readonly clientSecret?: string;
+  readonly tokenEndpointAuthMethod: McpOAuthTokenEndpointAuthMethod;
+}> {
   if (!authServer.registration_endpoint) {
-    throw new Error(`Authorization server "${authServer.issuer}" does not expose a Dynamic Client Registration endpoint.`);
+    throw new McpOAuthError(
+      'OAUTH_DCR_UNSUPPORTED',
+      `Authorization server "${authServer.issuer}" does not expose a Dynamic Client Registration endpoint. Configure a Personal Access Token or pre-registered credentials instead.`,
+    );
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  const requestedAuthMethod = selectMcpOAuthTokenEndpointAuthMethod(authServer);
   const response = await fetchImpl(authServer.registration_endpoint, {
     method: 'POST',
     headers: {
@@ -316,13 +379,24 @@ export async function registerMcpOAuthClient(
       redirect_uris: [options.redirectUri],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
-      token_endpoint_auth_method: 'none',
+      token_endpoint_auth_method: requestedAuthMethod,
     }),
     signal: options.signal ?? AbortSignal.timeout(15_000),
   });
   const text = await response.text();
+  if (response.status === 403) {
+    throw new McpOAuthError(
+      'OAUTH_DCR_FORBIDDEN',
+      `Authorization server "${authServer.issuer}" rejected Dynamic Client Registration (HTTP 403). This remote MCP server likely restricts OAuth registration to allowlisted clients; use its local/desktop MCP server or token-based credentials instead.`,
+      403,
+    );
+  }
   if (!response.ok) {
-    throw new Error(`OAuth client registration failed (HTTP ${response.status}): ${text.slice(0, 200)}`);
+    throw new McpOAuthError(
+      'OAUTH_DCR_FAILED',
+      `OAuth client registration failed (HTTP ${response.status}): ${text.slice(0, 200)}`,
+      response.status,
+    );
   }
   let parsed: unknown;
   try {
@@ -336,9 +410,13 @@ export async function registerMcpOAuthClient(
   const clientSecret = typeof parsed.client_secret === 'string' && parsed.client_secret.trim()
     ? parsed.client_secret.trim()
     : undefined;
+  const tokenEndpointAuthMethod = isTokenEndpointAuthMethod(parsed.token_endpoint_auth_method)
+    ? parsed.token_endpoint_auth_method
+    : requestedAuthMethod;
   return Object.freeze({
     clientId: parsed.client_id.trim(),
     ...(clientSecret ? { clientSecret } : {}),
+    tokenEndpointAuthMethod,
   });
 }
 
@@ -370,6 +448,7 @@ function parseTokenResponse(
   meta: {
     readonly clientId: string;
     readonly clientSecret?: string;
+    readonly tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
     readonly tokenEndpoint: string;
     readonly authorizationServer?: string;
     readonly resource?: string;
@@ -398,10 +477,34 @@ function parseTokenResponse(
     ...(scope ? { scope } : {}),
     clientId: meta.clientId,
     ...(meta.clientSecret ? { clientSecret: meta.clientSecret } : {}),
+    ...(meta.tokenEndpointAuthMethod ? { tokenEndpointAuthMethod: meta.tokenEndpointAuthMethod } : {}),
     tokenEndpoint: meta.tokenEndpoint,
     ...(meta.authorizationServer ? { authorizationServer: meta.authorizationServer } : {}),
     ...(meta.resource ? { resource: meta.resource } : {}),
   });
+}
+
+function applyTokenClientAuth(
+  form: URLSearchParams,
+  headers: Record<string, string>,
+  params: {
+    readonly clientId: string;
+    readonly clientSecret?: string;
+    readonly tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
+  },
+): void {
+  if (params.tokenEndpointAuthMethod === 'client_secret_basic' && params.clientSecret) {
+    const basic = Buffer.from(
+      `${encodeURIComponent(params.clientId)}:${encodeURIComponent(params.clientSecret)}`,
+      'utf8',
+    ).toString('base64');
+    headers.Authorization = `Basic ${basic}`;
+    return;
+  }
+  form.set('client_id', params.clientId);
+  if (params.clientSecret) {
+    form.set('client_secret', params.clientSecret);
+  }
 }
 
 export async function exchangeMcpOAuthCode(params: {
@@ -409,6 +512,7 @@ export async function exchangeMcpOAuthCode(params: {
   readonly authorizationServer?: string;
   readonly clientId: string;
   readonly clientSecret?: string;
+  readonly tokenEndpointAuthMethod?: McpOAuthTokenEndpointAuthMethod;
   readonly code: string;
   readonly redirectUri: string;
   readonly codeVerifier: string;
@@ -421,19 +525,17 @@ export async function exchangeMcpOAuthCode(params: {
     grant_type: 'authorization_code',
     code: params.code,
     redirect_uri: params.redirectUri,
-    client_id: params.clientId,
     code_verifier: params.codeVerifier,
     resource: params.resource,
   });
-  if (params.clientSecret) {
-    form.set('client_secret', params.clientSecret);
-  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Accept: 'application/json',
+  };
+  applyTokenClientAuth(form, headers, params);
   const response = await fetchImpl(params.tokenEndpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-    },
+    headers,
     body: form.toString(),
     signal: params.signal ?? AbortSignal.timeout(15_000),
   });
@@ -453,6 +555,7 @@ export async function exchangeMcpOAuthCode(params: {
   return parseTokenResponse(parsed, {
     clientId: params.clientId,
     clientSecret: params.clientSecret,
+    tokenEndpointAuthMethod: params.tokenEndpointAuthMethod,
     tokenEndpoint: params.tokenEndpoint,
     authorizationServer: params.authorizationServer,
     resource: params.resource,
@@ -470,20 +573,18 @@ export async function refreshMcpOAuthToken(
   const form = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: tokens.refreshToken,
-    client_id: tokens.clientId,
   });
-  if (tokens.clientSecret) {
-    form.set('client_secret', tokens.clientSecret);
-  }
   if (tokens.resource) {
     form.set('resource', tokens.resource);
   }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Accept: 'application/json',
+  };
+  applyTokenClientAuth(form, headers, tokens);
   const response = await fetchImpl(tokens.tokenEndpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-    },
+    headers,
     body: form.toString(),
     signal: options.signal ?? AbortSignal.timeout(15_000),
   });
@@ -503,6 +604,7 @@ export async function refreshMcpOAuthToken(
   return parseTokenResponse(parsed, {
     clientId: tokens.clientId,
     clientSecret: tokens.clientSecret,
+    tokenEndpointAuthMethod: tokens.tokenEndpointAuthMethod,
     tokenEndpoint: tokens.tokenEndpoint,
     authorizationServer: tokens.authorizationServer,
     resource: tokens.resource,

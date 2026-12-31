@@ -179,6 +179,7 @@
       "enable": "启用插件",
       "disable": "禁用插件",
       "backToPlugins": "返回插件",
+      "configureCredentials": "配置凭据",
       "saveCredentials": "保存凭据",
       "saving": "保存中…"
     },

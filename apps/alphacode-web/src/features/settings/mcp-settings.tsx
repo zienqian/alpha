@@ -196,8 +196,8 @@ export function McpSettingsSection({ projectId }: { projectId?: string } = {}) {
       if (started.authorizationUrl) {
         window.open(started.authorizationUrl, "_blank", "noopener,noreferrer");
       }
-    } catch {
-      setOauthError(t("settings:mcp.oauthFailed"));
+    } catch (error) {
+      setOauthError(error instanceof Error && error.message ? error.message : t("settings:mcp.oauthFailed"));
     } finally {
       setOauthServer(null);
     }
