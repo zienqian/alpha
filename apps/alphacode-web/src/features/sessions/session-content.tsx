@@ -1,5 +1,5 @@
 import { useTranslation } from "@/i18n/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, Check, FileMinus2, GitFork, MessageSquare, RotateCcw } from "lucide-react";
 import {
   AlertDialog,
@@ -191,7 +191,12 @@ export const SessionContent = memo(function SessionContent({
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
   const [inspectBgTaskId, setInspectBgTaskId] = useState<string | null>(null);
+  const [planExpandedState, setPlanExpandedState] = useState<{ sessionId: string; expanded: boolean } | undefined>(undefined);
   const effectiveRunStartedAt = runStartedAt ?? localRunStartedAt;
+  const planExpandedOverride = planExpandedState?.sessionId === session.id ? planExpandedState.expanded : undefined;
+  const handlePlanExpandedChange = useCallback((expanded: boolean) => {
+    setPlanExpandedState({ sessionId: session.id, expanded });
+  }, [session.id]);
 
   useEffect(() => () => {
     rewindAbortRef.current?.abort();
@@ -366,6 +371,12 @@ export const SessionContent = memo(function SessionContent({
   }
   const hasSpecialStatus = !connected || phase === "stopping" || phase === "saving" || Boolean(modelActivity?.retry);
   const lastHasFooter = last ? Boolean(hasFooterByItemId.get(last.id)) : false;
+  const displayPlan = plan && shouldDisplaySessionPlan(plan, session.messages) ? plan : undefined;
+  const hasLiveTurnProcess = busy && !lastTurnProcessId && !hasCurrentTurnReply;
+  const planAttachedToTurnProcess = Boolean(displayPlan && (lastTurnProcessId || hasLiveTurnProcess));
+  const standalonePlanBeforeItemId = displayPlan && !planAttachedToTurnProcess && hasCurrentTurnReply
+    ? visibleItems.at(-1)?.id
+    : undefined;
 
   return (
     <>
@@ -427,8 +438,23 @@ export const SessionContent = memo(function SessionContent({
                   </>
                   : undefined;
 
+              const insertStandalonePlanBefore = Boolean(displayPlan && standalonePlanBeforeItemId === item.id);
+              const itemSpacingClass = insertStandalonePlanBefore ? "mt-3" : spacingClass;
+
               return (
-                <MessageScrollerItem key={item.id} messageId={item.id} role="listitem" className={spacingClass}>
+                <Fragment key={item.id}>
+                {insertStandalonePlanBefore && displayPlan && (
+                  <MessageScrollerItem key="in-turn-plan" messageId={`${session.id}-plan`} role="listitem" className={spacingClass}>
+                    <SessionPlanBar
+                      key={`plan-${session.id}`}
+                      plan={displayPlan}
+                      busy={busy}
+                      expanded={planExpandedOverride}
+                      onExpandedChange={handlePlanExpandedChange}
+                    />
+                  </MessageScrollerItem>
+                )}
+                <MessageScrollerItem messageId={item.id} role="listitem" className={itemSpacingClass}>
                   <article className="min-w-0" aria-label={item.type === "process" ? t("tools:activity") : item.type === "preview" ? item.preview.title : item.message.role === "user" ? t("sessions:userMessage") : t("sessions:assistantMessage")}>
                     {item.type === "process" ? (
                       <TurnProcess
@@ -440,6 +466,10 @@ export const SessionContent = memo(function SessionContent({
                         toolsActive={busy && connected && phase !== "stopping" && phase !== "saving" && item.id === lastTurnProcessId}
                         live={busy && !hasCurrentTurnReply && item.id === lastTurnProcessId}
                         startedAt={busy && item.id === lastTurnProcessId ? effectiveRunStartedAt : undefined}
+                        plan={item.id === lastTurnProcessId ? displayPlan : undefined}
+                        planBusy={busy}
+                        planExpanded={item.id === lastTurnProcessId ? planExpandedOverride : undefined}
+                        onPlanExpandedChange={item.id === lastTurnProcessId ? handlePlanExpandedChange : undefined}
                         trailingActivity={busy && !hasCurrentTurnReply && hasSpecialStatus && item.id === lastTurnProcessId
                           ? <ReplyProgress hasContent={false} phase={phase} connected={connected} activity={modelActivity} />
                           : undefined}
@@ -507,10 +537,11 @@ export const SessionContent = memo(function SessionContent({
                     })()}
                   </article>
                 </MessageScrollerItem>
+                </Fragment>
               );
             })}
             {/* Render a unified live process block before tools or final prose arrive. */}
-            {busy && !lastTurnProcessId && !hasCurrentTurnReply && (
+            {hasLiveTurnProcess && (
               <MessageScrollerItem key="live-turn-process" messageId={`${session.id}-progress`} role="listitem" className={items.length === 0 ? undefined : lastHasFooter ? "mt-2" : "mt-4"}>
                 <article aria-label={t("tools:activity")}>
                   <TurnProcess
@@ -520,6 +551,10 @@ export const SessionContent = memo(function SessionContent({
                     toolsActive={connected && phase !== "stopping" && phase !== "saving"}
                     live
                     startedAt={effectiveRunStartedAt}
+                    plan={displayPlan}
+                    planBusy={busy}
+                    planExpanded={planExpandedOverride}
+                    onPlanExpandedChange={handlePlanExpandedChange}
                     trailingActivity={<ReplyProgress hasContent={false} phase={phase} connected={connected} activity={modelActivity} />}
                   />
                 </article>
@@ -547,10 +582,16 @@ export const SessionContent = memo(function SessionContent({
             {mutateError && !rewindTarget && (
               <SessionInlineAlert title={mutateError} className="mt-3" />
             )}
-            {/* In-Turn Convergence: active Turn status modules live inside the turn flow rather than stacking above the composer. */}
-            {plan && shouldDisplaySessionPlan(plan, session.messages) && (
+            {/* Standalone fallback when the latest turn has a plan without a TurnProcess or assistant reply. */}
+            {displayPlan && !planAttachedToTurnProcess && !standalonePlanBeforeItemId && (
               <MessageScrollerItem key="in-turn-plan" messageId={`${session.id}-plan`} role="listitem" className="mt-3">
-                <SessionPlanBar key={`plan-${session.id}`} plan={plan} busy={busy} />
+                <SessionPlanBar
+                  key={`plan-${session.id}`}
+                  plan={displayPlan}
+                  busy={busy}
+                  expanded={planExpandedOverride}
+                  onExpandedChange={handlePlanExpandedChange}
+                />
               </MessageScrollerItem>
             )}
             {approval && onAnswerApproval && (

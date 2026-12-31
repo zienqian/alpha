@@ -13,6 +13,8 @@ export function ChainOfThought({
   tooltip,
   description,
   meta,
+  headerAccessory,
+  afterHeader,
   trailing,
   divider = false,
   running = false,
@@ -26,6 +28,8 @@ export function ChainOfThought({
   tooltip?: string;
   description?: string;
   meta?: ReactNode;
+  headerAccessory?: ReactNode;
+  afterHeader?: ReactNode;
   trailing?: ReactNode;
   divider?: boolean;
   running?: boolean;
@@ -38,7 +42,7 @@ export function ChainOfThought({
   const [open, setOpen] = useState(defaultOpen);
   const leading = indicator !== undefined ? indicator : Icon ? <TraceIcon><Icon /></TraceIcon> : null;
   const line = (
-    <TraceLine status={status ?? (running ? "running" : undefined)} className={divider ? "text-inherit" : undefined}>
+    <TraceLine status={status ?? (running ? "running" : undefined)} className={divider || headerAccessory ? "text-inherit" : undefined}>
       {leading}
       <TraceTitle className="min-w-0 truncate font-normal" title={tooltip ?? label}>{label}</TraceTitle>
       {meta}
@@ -54,12 +58,13 @@ export function ChainOfThought({
     <Trace data-surface="inline">
       {children ? (
         <TraceCollapsible open={open} onOpenChange={setOpen}>
-          <TraceCollapsibleTrigger divider={divider} trailing={trailing}>{line}</TraceCollapsibleTrigger>
+          <TraceCollapsibleTrigger divider={divider} accessory={headerAccessory} trailing={trailing}>{line}</TraceCollapsibleTrigger>
           <TraceCollapsibleContent><Trace>{children}</Trace></TraceCollapsibleContent>
         </TraceCollapsible>
       ) : (
         <div role="status" aria-live="polite" className="flex min-h-6 items-center py-0.5">{line}</div>
       )}
+      {afterHeader}
     </Trace>
   );
 }

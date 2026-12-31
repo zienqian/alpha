@@ -3,6 +3,7 @@
     "regionLabel": "会话任务计划",
     "title": "任务计划",
     "progress": "{{completed}}/{{total}}",
+    "stepsProgress_other": "{{completed}}/{{total}} 步",
     "progressLabel": "任务计划进度：已完成 {{completed}} / {{total}} 项",
     "allCompleted": "全部步骤已完成",
     "pausedPreview": "已暂停 · {{step}}",

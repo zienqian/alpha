@@ -74,13 +74,49 @@ export function TraceCollapsible({ className, ...props }: Omit<ComponentProps<ty
 export function TraceCollapsibleTrigger({
   className,
   children,
+  accessory,
   trailing,
   divider = false,
   ...props
 }: Omit<ComponentProps<typeof CollapsibleTrigger>, "asChild"> & {
+  accessory?: ReactNode;
   trailing?: ReactNode;
   divider?: boolean;
 }) {
+  if (accessory) {
+    return (
+      <div
+        data-slot="turn-process-header"
+        data-divider={divider ? "true" : undefined}
+        className={cn(
+          "group/trace-collapsible-trigger flex min-h-7 w-full items-center justify-between gap-3 pt-0.5",
+          divider ? "border-b border-separator pb-2" : "pb-1",
+        )}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CollapsibleTrigger
+            data-slot="trace-collapsible-trigger"
+            data-divider={divider ? "true" : undefined}
+            className={cn(
+              "group/trace-trigger -ms-2 inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-start text-foreground/80 transition-colors duration-150 ease-out outline-none hover:bg-accent/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 has-[[data-status=error]]:text-status-danger has-[[data-status=warning]]:text-status-warning",
+              className,
+            )}
+            {...props}
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {children}
+              <ChevronRight
+                aria-hidden="true"
+                className="size-3.5 shrink-0 stroke-[1.75] text-muted-foreground/70 transition-[transform,color] duration-150 ease-out group-hover/trace-trigger:text-foreground group-aria-expanded/trace-trigger:rotate-90 rtl:-scale-x-100"
+              />
+            </span>
+          </CollapsibleTrigger>
+          {accessory}
+        </div>
+        {trailing}
+      </div>
+    );
+  }
   return (
     <CollapsibleTrigger
       data-slot="trace-collapsible-trigger"
