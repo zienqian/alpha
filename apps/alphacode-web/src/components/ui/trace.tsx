@@ -98,7 +98,7 @@ export function TraceCollapsibleTrigger({
             data-slot="trace-collapsible-trigger"
             data-divider={divider ? "true" : undefined}
             className={cn(
-              "group/trace-trigger -ms-2 inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-start text-foreground/80 transition-colors duration-150 ease-out outline-none hover:bg-accent/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 has-[[data-status=error]]:text-status-danger has-[[data-status=warning]]:text-status-warning",
+              "group/trace-trigger -ms-2 inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-start text-muted-foreground transition-colors duration-150 ease-out outline-none hover:bg-accent/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 has-[[data-status=error]]:text-status-danger has-[[data-status=warning]]:text-status-warning",
               className,
             )}
             {...props}

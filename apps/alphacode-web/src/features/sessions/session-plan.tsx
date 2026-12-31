@@ -99,7 +99,7 @@ function PlanProgressRing({
         fill="none"
         stroke="currentColor"
         strokeWidth="2.1"
-        className="text-foreground/18 dark:text-foreground/22"
+        className="text-current opacity-25"
       />
       {ratio > 0 && (
         <circle
@@ -115,7 +115,7 @@ function PlanProgressRing({
           transform="rotate(-90 8 8)"
           className={cn(
             "motion-safe:transition-[stroke-dashoffset] duration-200 ease-out",
-            allCompleted ? "text-status-success" : "text-foreground/85",
+            allCompleted ? "text-status-success" : "text-current",
           )}
         />
       )}
@@ -167,8 +167,8 @@ export function SessionPlanTrigger({
         title={t(expanded ? "sessions:taskPlan.collapse" : "sessions:taskPlan.expand")}
         onClick={onToggle}
         className={cn(
-          "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-accent/85 px-2.5 text-[0.8125rem] leading-none font-medium text-foreground/90 tabular-nums transition-colors duration-150 ease-out outline-none hover:bg-border/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-muted/85 dark:hover:bg-accent",
-          expanded && "bg-border/55 text-foreground dark:bg-accent",
+          "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-muted px-2.5 text-[0.8125rem] leading-none font-normal text-muted-foreground tabular-nums transition-colors duration-150 ease-out outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+          expanded && "bg-accent text-muted-foreground",
           className,
         )}
       >
@@ -248,7 +248,7 @@ export function SessionPlanCard({
                     }
                     items={[
                       { key: "completed", node: <CheckCircle2 className="size-3.5 stroke-[1.75] text-muted-foreground/85" /> },
-                      { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 stroke-[1.75] text-foreground motion-safe:animate-spin" /> },
+                      { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 stroke-[1.75] text-muted-foreground motion-safe:animate-spin" /> },
                       { key: "in_progress_idle", node: <Pause className="size-3.5 stroke-[1.75] text-muted-foreground" /> },
                       { key: "cancelled", node: <CircleSlash className="size-3.5 stroke-[1.75] text-muted-foreground/55" /> },
                       { key: "pending", node: <Circle className="size-3.5 stroke-[1.75] text-muted-foreground/55" /> },

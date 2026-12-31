@@ -43,6 +43,8 @@ describe("SessionPlanBar", () => {
     const toggle = screen.getByRole("button");
     expect(toggle.getAttribute("data-slot")).toBe("session-plan-trigger");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.className).toContain("text-muted-foreground");
+    expect(toggle.className).not.toContain("text-foreground/90");
     expect(toggle.querySelector('[data-slot="session-plan-ring"]')).toBeTruthy();
     expect(toggle.textContent).toMatch(/1\/3\s*(steps?|步)/);
 
