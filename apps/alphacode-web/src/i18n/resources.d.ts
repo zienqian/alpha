@@ -1112,6 +1112,8 @@ export default interface Resources {
         "paused": "Paused",
         "pending": "Pending"
       },
+      "stepsProgress_one": "{{completed}}/{{total}} step",
+      "stepsProgress_other": "{{completed}}/{{total}} steps",
       "title": "Task plan"
     },
     "thinking": "Thinking",

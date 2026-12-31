@@ -3,6 +3,8 @@
     "regionLabel": "Session task plan",
     "title": "Task plan",
     "progress": "{{completed}}/{{total}}",
+    "stepsProgress_one": "{{completed}}/{{total}} step",
+    "stepsProgress_other": "{{completed}}/{{total}} steps",
     "progressLabel": "Task plan progress: {{completed}} of {{total}} completed",
     "allCompleted": "All steps completed",
     "pausedPreview": "Paused · {{step}}",

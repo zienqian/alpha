@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { useTranslation } from "@/i18n/react";
 import type { Translate } from "@/i18n/instance";
@@ -12,9 +12,11 @@ import { Badge } from "@/components/ui/badge";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { SessionMessage } from "@/features/sessions/types";
-import type { ToolEditMatchStrategy, ToolSubagentSummary } from "@/features/sessions/api";
+import type { SessionPlan, ToolEditMatchStrategy, ToolSubagentSummary } from "@/features/sessions/api";
 import { isInteractiveBrowserCommand } from "@/features/sessions/browser-api";
 import { useOptionalSharedWorkspace } from "@/features/sessions/workspace-state";
+import { cn } from "@/lib/utils";
+import { SessionPlanCard, SessionPlanTrigger, summarizeSessionPlan } from "./session-plan";
 
 const matchStrategyKeys: Readonly<Record<Exclude<ToolEditMatchStrategy, "exact">, "tools:diff.strategy.crlf" | "tools:diff.strategy.line-trimmed" | "tools:diff.strategy.indent-flexible" | "tools:diff.strategy.mixed">> = {
   crlf: "tools:diff.strategy.crlf",
@@ -125,6 +127,10 @@ export function TurnProcess({
   defaultOpen = false,
   startedAt,
   trailingActivity,
+  plan,
+  planBusy,
+  planExpanded,
+  onPlanExpandedChange,
 }: {
   sessionId?: string;
   messages: SessionMessage[];
@@ -136,11 +142,17 @@ export function TurnProcess({
   defaultOpen?: boolean;
   startedAt?: number;
   trailingActivity?: ReactNode;
+  plan?: SessionPlan;
+  planBusy?: boolean;
+  planExpanded?: boolean;
+  onPlanExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const planListId = useId();
   const [fallbackStartedAt] = useState(Date.now);
   const [now, setNow] = useState(Date.now);
   const [liveExpanded, setLiveExpanded] = useState(defaultOpen);
+  const [localPlanExpanded, setLocalPlanExpanded] = useState<boolean | undefined>(undefined);
   const effectiveToolsActive = toolsActive ?? active;
   useEffect(() => {
     if (!effectiveToolsActive) return;
@@ -164,6 +176,30 @@ export function TurnProcess({
     >
       {formattedTime}
     </time>
+  ) : undefined;
+
+  const effectivePlanBusy = planBusy ?? active;
+  const hasPlan = Boolean(plan && plan.items.length > 0);
+  const planSummary = hasPlan && plan ? summarizeSessionPlan(plan.items) : undefined;
+  const isPlanExpanded = hasPlan
+    ? (planExpanded ?? localPlanExpanded ?? (effectivePlanBusy && Boolean(planSummary?.hasActiveSteps)))
+    : false;
+  const togglePlanExpanded = () => {
+    const next = !isPlanExpanded;
+    if (onPlanExpandedChange) onPlanExpandedChange(next);
+    else setLocalPlanExpanded(next);
+  };
+  const planTrigger = hasPlan && plan ? (
+    <SessionPlanTrigger
+      plan={plan}
+      busy={effectivePlanBusy}
+      expanded={isPlanExpanded}
+      controlsId={planListId}
+      onToggle={togglePlanExpanded}
+    />
+  ) : undefined;
+  const planCard = hasPlan && plan && isPlanExpanded ? (
+    <SessionPlanCard id={planListId} plan={plan} busy={effectivePlanBusy} className="mt-1.5" />
   ) : undefined;
 
   const stepsList = (
@@ -225,10 +261,17 @@ export function TurnProcess({
         <div
           data-slot="turn-process-header"
           data-divider="true"
-          className="flex min-h-6 w-full items-center justify-between gap-3 border-b border-separator pb-2 pt-0.5 text-[0.8125rem] leading-[1.4] text-muted-foreground tabular-nums"
+          className={cn(
+            "flex w-full items-center justify-between gap-3 pt-0.5 text-[0.8125rem] leading-[1.4] text-muted-foreground tabular-nums",
+            hasPlan ? "min-h-7 pb-1" : "min-h-6 border-b border-separator pb-2",
+          )}
         >
-          <span>{label}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span>{label}</span>
+            {planTrigger}
+          </div>
         </div>
+        {planCard}
         <div className="mt-2 min-w-0 space-y-1">
           {messages.length === 0 ? (
             trailingActivity
@@ -283,8 +326,10 @@ export function TurnProcess({
   return (
     <ChainOfThought
       label={label}
+      headerAccessory={planTrigger}
+      afterHeader={planCard}
       trailing={trailing}
-      divider
+      divider={!hasPlan}
       running={false}
       defaultOpen={defaultOpen}
       indicator={null}

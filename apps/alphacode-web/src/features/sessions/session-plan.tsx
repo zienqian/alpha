@@ -1,10 +1,13 @@
 import { useId, useState } from "react";
-import { CheckCircle2, ChevronDown, Circle, CircleDot, CircleSlash, LoaderCircle } from "lucide-react";
-import { AnimatedIconSwap, AnimatedToolIcon } from "@/components/ui/animated-tool-icon";
+import { CheckCircle2, Circle, CircleSlash, LoaderCircle, Pause } from "lucide-react";
+import { AnimatedIconSwap } from "@/components/ui/animated-tool-icon";
 import { cn } from "@/lib/utils";
 import type { PlanItem, SessionPlan } from "./api";
 import type { SessionMessage } from "./types";
 import { useTranslation } from "@/i18n/react";
+
+const RING_RADIUS = 5.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function isPlanMutationToolMessage(message: SessionMessage): boolean {
   if (message.role !== "tool" || !message.tool) return false;
@@ -16,8 +19,8 @@ function isPlanMutationToolMessage(message: SessionMessage): boolean {
 }
 
 /**
- * Returns whether the session-level task plan should be displayed at the bottom
- * of the current conversation flow.
+ * Returns whether the session-level task plan should be displayed in the
+ * current conversation flow.
  * Active plans (with pending or in_progress steps) continue across turns; a
  * finished plan from an earlier turn is hidden once a newer user turn exists
  * without creating or updating a plan.
@@ -70,9 +73,217 @@ export function summarizeSessionPlan(items: readonly PlanItem[]) {
   return { completed, total, inProgress, pending, cancelled, activeItem, hasActiveSteps, allCompleted, percent };
 }
 
-export function SessionPlanBar({ plan, busy = false }: {
+function PlanProgressRing({
+  completed,
+  total,
+  allCompleted,
+}: {
+  completed: number;
+  total: number;
+  allCompleted: boolean;
+}) {
+  const ratio = total > 0 ? Math.max(0, Math.min(1, completed / total)) : 0;
+  const dashOffset = RING_CIRCUMFERENCE * (1 - ratio);
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      data-slot="session-plan-ring"
+      className="size-3.5 shrink-0"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r={RING_RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        className="text-current opacity-25"
+      />
+      {ratio > 0 && (
+        <circle
+          cx="8"
+          cy="8"
+          r={RING_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={dashOffset}
+          strokeLinecap="round"
+          transform="rotate(-90 8 8)"
+          className={cn(
+            "motion-safe:transition-[stroke-dashoffset] duration-200 ease-out",
+            allCompleted ? "text-status-success" : "text-current",
+          )}
+        />
+      )}
+    </svg>
+  );
+}
+
+export function SessionPlanTrigger({
+  plan,
+  busy = false,
+  expanded,
+  controlsId,
+  onToggle,
+  className,
+}: {
+  plan: SessionPlan;
+  busy?: boolean;
+  expanded: boolean;
+  controlsId: string;
+  onToggle: () => void;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const summary = summarizeSessionPlan(plan.items);
+  const announcement = busy && summary.activeItem
+    ? t("sessions:taskPlan.announcementActive", { completed: summary.completed, total: summary.total, step: summary.activeItem.step })
+    : t("sessions:taskPlan.announcement", { completed: summary.completed, total: summary.total });
+
+  return (
+    <span
+      data-slot="session-plan"
+      aria-label={t("sessions:taskPlan.regionLabel")}
+      className="inline-flex max-w-full shrink-0 items-center"
+    >
+      <p role="status" className="sr-only">{announcement}</p>
+      <span
+        role="progressbar"
+        aria-label={t("sessions:taskPlan.progressLabel", { completed: summary.completed, total: summary.total })}
+        aria-valuemin={0}
+        aria-valuemax={summary.total}
+        aria-valuenow={summary.completed}
+        className="sr-only"
+      />
+      <button
+        type="button"
+        data-slot="session-plan-trigger"
+        aria-expanded={expanded}
+        aria-controls={controlsId}
+        title={t(expanded ? "sessions:taskPlan.collapse" : "sessions:taskPlan.expand")}
+        onClick={onToggle}
+        className={cn(
+          "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-muted px-2.5 text-[0.8125rem] leading-none font-normal text-muted-foreground tabular-nums transition-colors duration-150 ease-out outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+          expanded && "bg-accent text-muted-foreground",
+          className,
+        )}
+      >
+        <PlanProgressRing completed={summary.completed} total={summary.total} allCompleted={summary.allCompleted} />
+        <span className="truncate">
+          {t("sessions:taskPlan.stepsProgress", {
+            count: summary.total,
+            completed: summary.completed,
+            total: summary.total,
+          })}
+        </span>
+      </button>
+    </span>
+  );
+}
+
+export function SessionPlanCard({
+  plan,
+  busy = false,
+  id,
+  className,
+}: {
+  plan: SessionPlan;
+  busy?: boolean;
+  id: string;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      id={id}
+      data-slot="session-plan-card"
+      className={cn(
+        "overflow-hidden rounded-lg border border-border bg-background dark:bg-card",
+        className,
+      )}
+    >
+      <div className="max-h-60 overflow-y-auto overscroll-contain px-3.5 py-2.5">
+        {plan.explanation && (
+          <p className="mb-2 text-xs leading-[1.5] text-muted-foreground">{plan.explanation}</p>
+        )}
+        <ol className="space-y-1.5">
+          {plan.items.map(item => {
+            const isRunningStep = item.status === "in_progress" && busy;
+            const isPausedStep = item.status === "in_progress" && !busy;
+            const stepState = isRunningStep
+              ? "running"
+              : isPausedStep
+                ? "paused"
+                : item.status;
+            const statusLabel = isPausedStep
+              ? t("sessions:taskPlan.status.paused")
+              : t(`sessions:taskPlan.status.${item.status}`);
+            return (
+              <li
+                key={item.id}
+                data-step-status={stepState}
+                className={cn(
+                  "flex min-w-0 items-start gap-2.5 py-0.5 text-[0.8125rem] leading-[1.45]",
+                  (isRunningStep || isPausedStep) && "font-medium text-foreground",
+                  item.status === "completed" && "text-muted-foreground",
+                  item.status === "cancelled" && "text-muted-foreground/70",
+                  item.status === "pending" && "text-foreground/85",
+                )}
+              >
+                <span
+                  className="mt-[0.1875rem] flex shrink-0 items-center"
+                  aria-hidden="true"
+                  title={statusLabel}
+                >
+                  <AnimatedIconSwap
+                    activeKey={
+                      item.status === "in_progress"
+                        ? busy ? "in_progress_busy" : "in_progress_idle"
+                        : item.status
+                    }
+                    items={[
+                      { key: "completed", node: <CheckCircle2 className="size-3.5 stroke-[1.75] text-muted-foreground/85" /> },
+                      { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 stroke-[1.75] text-muted-foreground motion-safe:animate-spin" /> },
+                      { key: "in_progress_idle", node: <Pause className="size-3.5 stroke-[1.75] text-muted-foreground" /> },
+                      { key: "cancelled", node: <CircleSlash className="size-3.5 stroke-[1.75] text-muted-foreground/55" /> },
+                      { key: "pending", node: <Circle className="size-3.5 stroke-[1.75] text-muted-foreground/55" /> },
+                    ]}
+                  />
+                </span>
+                <span className="sr-only">{statusLabel}</span>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 wrap-break-word motion-reduce:shimmer-none",
+                    isRunningStep && "shimmer",
+                    item.status === "cancelled" && "line-through decoration-muted-foreground/45",
+                  )}
+                >
+                  {item.step}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+export function SessionPlanBar({
+  plan,
+  busy = false,
+  expanded: controlledExpanded,
+  onExpandedChange,
+}: {
   plan: SessionPlan | undefined;
   busy?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t } = useTranslation();
   const listId = useId();
@@ -80,149 +291,33 @@ export function SessionPlanBar({ plan, busy = false }: {
 
   const items = plan?.items ?? [];
   const summary = summarizeSessionPlan(items);
-  const announcement = items.length === 0
-    ? ""
-    : busy && summary.activeItem
-      ? t("sessions:taskPlan.announcementActive", { completed: summary.completed, total: summary.total, step: summary.activeItem.step })
-      : t("sessions:taskPlan.announcement", { completed: summary.completed, total: summary.total });
 
-  if (items.length === 0) {
-    return <p role="status" className="sr-only">{announcement}</p>;
+  if (!plan || items.length === 0) {
+    return <p role="status" className="sr-only" />;
   }
 
-  const expanded = userExpanded ?? (busy && summary.hasActiveSteps);
-  const headerPreview = summary.activeItem
-    ? busy
-      ? summary.activeItem.step
-      : t("sessions:taskPlan.pausedPreview", { step: summary.activeItem.step })
-    : summary.allCompleted
-      ? t("sessions:taskPlan.allCompleted")
-      : undefined;
+  const expanded = controlledExpanded ?? userExpanded ?? (busy && summary.hasActiveSteps);
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (onExpandedChange) onExpandedChange(next);
+    else setUserExpanded(next);
+  };
 
   return (
     <section
       aria-label={t("sessions:taskPlan.regionLabel")}
-      data-slot="session-plan"
-      className="overflow-hidden rounded-lg border border-border bg-surface-sunken dark:bg-card"
+      className="flex min-w-0 flex-col gap-2"
     >
-      <p role="status" className="sr-only">{announcement}</p>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={listId}
-        title={t(expanded ? "sessions:taskPlan.collapse" : "sessions:taskPlan.expand")}
-        onClick={() => setUserExpanded(!expanded)}
-        className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-start text-[0.8125rem] leading-[1.4] outline-none transition-colors duration-100 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-      >
-        <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
-          <AnimatedIconSwap
-            activeKey={summary.allCompleted ? "completed" : "active"}
-            items={[
-              { key: "completed", node: <CheckCircle2 className="size-3.5 text-status-success" /> },
-              { key: "active", node: <AnimatedToolIcon kind="plan" active={busy && summary.hasActiveSteps} className="size-3.5 text-muted-foreground" /> },
-            ]}
-          />
-          <span>{t("sessions:taskPlan.title")}</span>
-        </span>
-        <span
-          className={cn(
-            "shrink-0 font-mono text-xs tabular-nums",
-            summary.allCompleted ? "text-status-success" : "text-muted-foreground",
-          )}
-        >
-          {t("sessions:taskPlan.progress", { completed: summary.completed, total: summary.total })}
-        </span>
-        {headerPreview && (
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={headerPreview}>
-            {headerPreview}
-          </span>
-        )}
-        {!headerPreview && <span className="flex-1" />}
-        <ChevronDown
-          className={cn(
-            "size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform duration-150 ease-out",
-            expanded && "rotate-180",
-          )}
-          aria-hidden="true"
-        />
-      </button>
-      <div
-        role="progressbar"
-        aria-label={t("sessions:taskPlan.progressLabel", { completed: summary.completed, total: summary.total })}
-        aria-valuemin={0}
-        aria-valuemax={summary.total}
-        aria-valuenow={summary.completed}
-        className="h-[2px] w-full bg-separator"
-      >
-        <div
-          className={cn(
-            "h-full motion-safe:transition-[width] duration-200 ease-out",
-            summary.allCompleted ? "bg-status-success" : "bg-primary",
-          )}
-          style={{ width: `${summary.percent}%` }}
+      <div className="flex items-center">
+        <SessionPlanTrigger
+          plan={plan}
+          busy={busy}
+          expanded={expanded}
+          controlsId={listId}
+          onToggle={toggleExpanded}
         />
       </div>
-      {expanded && (
-        <div id={listId} className="max-h-56 overflow-y-auto overscroll-contain px-3 py-2">
-          {plan?.explanation && (
-            <p className="mb-1.5 text-xs leading-[1.5] text-muted-foreground">{plan.explanation}</p>
-          )}
-          <ol className="space-y-0.5">
-            {items.map(item => {
-              const isRunningStep = item.status === "in_progress" && busy;
-              const isPausedStep = item.status === "in_progress" && !busy;
-              const statusLabel = isPausedStep
-                ? t("sessions:taskPlan.status.paused")
-                : t(`sessions:taskPlan.status.${item.status}`);
-              return (
-                <li
-                  key={item.id}
-                  className={cn(
-                    "flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-[0.8125rem] leading-[1.45]",
-                    isRunningStep && "bg-muted/60 font-medium text-foreground",
-                    isPausedStep && "text-foreground/90",
-                    item.status === "completed" && "text-muted-foreground",
-                    item.status === "cancelled" && "text-muted-foreground/80",
-                    item.status === "pending" && "text-foreground/90",
-                  )}
-                >
-                  <span className="mt-[0.1875rem] flex shrink-0 items-center" aria-hidden="true">
-                    <AnimatedIconSwap
-                      activeKey={
-                        item.status === "in_progress"
-                          ? busy ? "in_progress_busy" : "in_progress_idle"
-                          : item.status
-                      }
-                      items={[
-                        { key: "completed", node: <CheckCircle2 className="size-3.5 text-status-success" /> },
-                        { key: "in_progress_busy", node: <LoaderCircle className="size-3.5 text-primary motion-safe:animate-spin" /> },
-                        { key: "in_progress_idle", node: <CircleDot className="size-3.5 text-muted-foreground" /> },
-                        { key: "cancelled", node: <CircleSlash className="size-3.5 text-muted-foreground/70" /> },
-                        { key: "pending", node: <Circle className="size-3.5 text-muted-foreground/70" /> },
-                      ]}
-                    />
-                  </span>
-                  <span className="sr-only">{statusLabel}: </span>
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 wrap-break-word motion-reduce:shimmer-none",
-                      isRunningStep && "shimmer",
-                      (item.status === "completed" || item.status === "cancelled") && "line-through decoration-muted-foreground/50",
-                    )}
-                  >
-                    {item.step}
-                  </span>
-                  {(isRunningStep || isPausedStep || item.status === "cancelled") && (
-                    <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                      {statusLabel}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      )}
+      {expanded && <SessionPlanCard id={listId} plan={plan} busy={busy} />}
     </section>
   );
 }
