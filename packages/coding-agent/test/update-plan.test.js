@@ -1,6 +1,6 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { createCodingAgent, updatePlanTool } from '../dist/index';
+import { createCodingAgent, readFileTool, updatePlanTool } from '../dist/index';
 import { answer, call, fakeModel, fixture, request, results } from './helpers';
 
 test('update_plan creates, updates, warns on multiple in_progress, emits events, and clears plan', async () => {
@@ -99,4 +99,53 @@ test('initialPlan injects compaction/restore reminder only when no update_plan c
 
   const persisted = agent.state.messages.map(m => m.role === 'user' ? m.content : '').join('\n');
   assert.equal(persisted.includes('[Active Task Plan]'), false);
+});
+
+test('initialPlan reminder keeps a stable prefix position across multiple turns before update_plan is called', async () => {
+  await using workspace = await fixture({
+    'a.txt': 'alpha',
+    'b.txt': 'beta',
+  });
+  const model = fakeModel(
+    request(call('read_file', { path: 'a.txt' }, 'r1')),
+    request(call('read_file', { path: 'b.txt' }, 'r2')),
+    request(call('update_plan', {
+      plan: [
+        { id: 'a', step: 'Inspect', status: 'completed' },
+        { id: 'b', step: 'Verify', status: 'completed' },
+      ],
+    }, 'p1')),
+    answer('All verified.'),
+  );
+
+  const agent = await createCodingAgent({
+    model,
+    cwd: workspace.cwd,
+    shell: false,
+    tools: [readFileTool, updatePlanTool],
+    initialPlan: {
+      explanation: 'Resumed checklist',
+      items: [
+        { id: 'a', step: 'Inspect', status: 'completed' },
+        { id: 'b', step: 'Verify', status: 'in_progress' },
+      ],
+      updatedAt: '2026-12-10T05:00:00.000Z',
+    },
+  });
+  const res = await agent.prompt('Continue verifying');
+  await agent.close();
+
+  assert.equal(res.status, 'completed');
+  const turn1 = model.inputs[0].messages;
+  const turn2 = model.inputs[1].messages;
+  const turn3 = model.inputs[2].messages;
+  const turn4 = model.inputs[3].messages;
+
+  // Reminder is present on Turn 1 and stays in the exact same prefix position on Turn 2 & Turn 3 (no tail-shifting).
+  assert.equal(turn1.some(m => typeof m.content === 'string' && m.content.includes('[Active Task Plan]')), true);
+  assert.deepEqual(turn2.slice(0, turn1.length), turn1);
+  assert.deepEqual(turn3.slice(0, turn2.length), turn2);
+
+  // Once update_plan is called in visible history, the reminder is no longer injected.
+  assert.equal(turn4.some(m => typeof m.content === 'string' && m.content.includes('[Active Task Plan]')), false);
 });

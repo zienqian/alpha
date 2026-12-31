@@ -75,6 +75,7 @@ export function createCodingPlugin<C>(
   hasMonitorTool = false,
 ): Plugin<CodingContext<C>> {
   const { cwd, shell, controls, state } = context;
+  const planReminderId = `coding-plan:${globalThis.crypto.randomUUID()}`;
   return {
     id: 'coding/runtime', apiVersion: 1,
     setup(api) {
@@ -89,13 +90,15 @@ export function createCodingPlugin<C>(
           && state.plan.items.some(item => item.status === 'pending' || item.status === 'in_progress')
           && !hasVisiblePlanCall(next)
         ) {
+          // Prepend at a stable prefix position instead of tail-appending so
+          // prompt caches stay valid across turns before update_plan is called.
           next = [
-            ...next,
             {
-              id: `coding-plan:${globalThis.crypto.randomUUID()}`,
+              id: planReminderId,
               role: 'user',
               content: formatActivePlanReminder(state.plan),
             },
+            ...next,
           ];
         }
         const bgNotifications = context.backgroundCommands?.consumeNotifications();
